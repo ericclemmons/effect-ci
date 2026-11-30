@@ -86,7 +86,7 @@ export const makeTurboToolchain = <Environment>(
     const planFile = ".effect-ci/turbo/plan.json"
     const discover = CI.action(`${prefix}:plan`, function* () {
       yield* prerequisites
-      return () => workspace.exec(command({ operation: "plan", file: planFile, tags }))
+      return () => workspace.exec(command({ operation: "plan", file: planFile, tags }), { cache: false })
     })
     return Effect.gen(function* () {
       const planned = yield* discover()
@@ -122,7 +122,7 @@ export const makeTurboToolchain = <Environment>(
           const files = yield* filesFrom(parents.map((parent, index) => ({ task: parent.task, workspace: results[index]! })))
           return () => planned.exec(command({
             operation: "run", file: resultFile(task), task, hashes, files,
-          }))
+          }), { cache: false })
         })
         factories.set(id, run)
         return run
@@ -132,7 +132,7 @@ export const makeTurboToolchain = <Environment>(
       yield* CI.parallel(sinks.map(task => factory(task.taskId)()))
       const outputs = yield* Effect.all(sinks.map(task => factory(task.taskId)()))
       const files = yield* filesFrom(sinks.map((task, index) => ({ task, workspace: outputs[index]! })))
-      return yield* planned.exec(command({ operation: "restore", file: planFile, files }))
+      return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { cache: false })
     })
   }),
 })

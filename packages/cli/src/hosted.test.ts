@@ -31,7 +31,8 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
       assert.deepEqual(output.plan.nodes.map((node: { id: string }) => node.id), ["write release notes"])
       assert.equal(readFileSync(join(root, "notes.txt"), "utf8"), "authored")
       assert.equal(readFileSync(join(root, "package.json"), "utf8"), '{"type":"module"}')
-      assert.equal(existsSync(join(root, "node_modules")), false)
+      // Vite+ may keep its task cache in node_modules, but the SDK is never linked there.
+      assert.equal(existsSync(join(root, "node_modules/@effect-ci-testbed")), false)
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
