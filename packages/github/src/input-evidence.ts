@@ -75,6 +75,7 @@ interface PlanStep {
           | { readonly type: "dir"; readonly entries?: ReadonlyArray<string>; readonly mayBeMissing?: true }
           | { readonly type: "missing" }>>
       }
+      readonly outputs?: ReadonlyArray<string> | "notDownloaded"
     }
   }
 }
@@ -103,7 +104,30 @@ const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
   // A trace that saw no project file proves nothing about the project.
   if (plan.version !== 1 || untracedHits(body).length > 0) return undefined
   const steps = leafSteps(plan.plan)
-  if (steps.length === 0 || steps.some(step => step.cache?.status !== "hit")) return undefined
+  if (steps.length === 0) return undefined
+  // A dry run marks every step after one that writes files `unknown`, even when the
+  // step reads none of them. Such a step still counts if its inputs miss those outputs.
+  const written: string[] = []
+  let writtenKnown = true
+  for (const step of steps) {
+    const baseline = step.cache?.baseline
+    if (step.cache?.status === "unknown") {
+      const reads = Object.entries(baseline?.fingerprint?.inputs ?? {})
+      if (!writtenKnown || reads.length === 0) return undefined
+      // A write inside a read directory only matters if it adds an entry the run did not list.
+      const readsWritten = ([path, input]: (typeof reads)[number]) => written.some(output => {
+        if (output === path) return true
+        const below = path === "." ? output : output.startsWith(`${path}/`) ? output.slice(path.length + 1) : undefined
+        if (below === undefined) return false
+        if (input.type !== "dir") return true
+        const [child] = below.split("/")
+        return input.entries !== undefined && !input.entries.includes(child!)
+      })
+      if (reads.some(readsWritten)) return undefined
+    } else if (step.cache?.status !== "hit") return undefined
+    if (Array.isArray(baseline?.outputs)) written.push(...baseline.outputs)
+    else writtenKnown = false
+  }
   const inputs: Record<string, PathEvidence> = {}
   const env: Record<string, string | null> = {}
   for (const step of steps) {
