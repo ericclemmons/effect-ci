@@ -1,4 +1,4 @@
-/** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.6) that the log uses. */
+/** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
   readonly plan?: RunPlan["plan"]
   readonly cache?: {

@@ -32,7 +32,7 @@ const manifest = {
   type: "module",
   packageManager: "pnpm@12.8.1",
   scripts: { build: "tsc -b && vp build" },
-  devDependencies: { "vite-plus": "1.6.0", typescript: "7.1.0-beta" },
+  devDependencies: { "vite-plus": "1.8.0", typescript: "7.1.0-beta" },
 };
 const saveManifest = () =>
   writeFileSync(join(project, "package.json"), JSON.stringify(manifest, null, 2));

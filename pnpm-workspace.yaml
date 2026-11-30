@@ -9,6 +9,7 @@ packages:
 
 catalog:
   typescript: 7.1.0-beta
+  vite-plus: 1.8.0
 
 allowBuilds:
   "@google/genai": false
