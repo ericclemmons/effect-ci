@@ -131,11 +131,12 @@ export const commandTaskName = (command: string): string =>
  * A `vite.config.js` for `cwd` that declares `command` as the Vite+ task `name` and keeps the
  * project's own config. Changes to `CLOUDFLARE_*`, `NODE_ENV` and `VITE_*` variables miss the
  * cache; every other variable still reaches the command but doesn't change the cache key.
- * Undefined when `cwd` has no package.json, or has its own `vite.config.js`, which Vite+ would
- * load instead.
+ * Undefined when `cwd` has no package.json or node_modules, or has its own `vite.config.js`,
+ * which Vite+ would load instead.
  */
 export const synthesizedConfig = (cwd: string, name: string, command: string): string | undefined => {
-  if (!existsSync(join(cwd, "package.json"))) return undefined
+  // Vite+ keeps its cache in node_modules, so a project without installed dependencies stays as is.
+  if (!existsSync(join(cwd, "package.json")) || !existsSync(join(cwd, "node_modules"))) return undefined
   const own = join(cwd, "vite.config.js")
   if (existsSync(own) && !readFileSync(own, "utf8").startsWith(synthesizedConfigMarker)) return undefined
   const task = JSON.stringify({ command, cache: { env: ["CLOUDFLARE_*", "NODE_ENV", "VITE_*"], untrackedEnv: ["*"] } })
@@ -148,4 +149,19 @@ export default async env => {
   return { ...base, run: { ...base.run, tasks: { ...base.run?.tasks, ${JSON.stringify(name)}: ${task} } } }
 }
 `
+}
+
+/**
+ * The package.json script that `command` runs, such as `lint` for `pnpm lint` or `npm run lint`,
+ * when the script exists in `cwd`. Arguments or anything else make it an ordinary command.
+ */
+export const packageScript = (cwd: string, command: string): string | undefined => {
+  const [, runner, script] = /^(npm run|npm|pnpm run|pnpm|yarn run|yarn|bun run) ([\w:.-]+)$/.exec(command.trim()) ?? []
+  if (!script || !existsSync(join(cwd, "package.json"))) return undefined
+  // Without `run`, npm only runs its script shortcuts, and every manager runs its own commands first.
+  if (runner === "npm" && !["test", "start", "stop", "restart"].includes(script)) return undefined
+  if (!runner?.endsWith(" run") && ["install", "add", "remove", "update", "publish", "pack", "link", "exec"].includes(script))
+    return undefined
+  const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, string> }
+  return typeof scripts?.[script] === "string" ? script : undefined
 }

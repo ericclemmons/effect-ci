@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import picomatch from "picomatch"
@@ -16,7 +16,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { cacheLog, commandTaskName, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
+import { cacheLog, commandTaskName, packageScript, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
 export type { SourceComparison, SourceChanges, SourceQueries } from "./source-changes.ts"
 export { makeRuntimeObservers, type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export { boundedCommandOutput, commandDiagnosticLimit, encodeCommandDiagnostics, decodeCommandDiagnostics, type CommandDiagnostics } from "./command-diagnostics.ts"
@@ -71,11 +71,15 @@ export interface ExecOptions {
    * caches package.json scripts. A cache hit replays the output and restores the files the
    * command wrote, without running it. Set `false` for commands whose effect is outside the
    * workspace, such as deploys, installs and pushes. `effect-ci run --force` runs every command.
-   * Ignored without Vite+, without a package.json in the workspace, or when the workspace has
-   * its own `vite.config.js`.
+   * Ignored without Vite+, without a package.json and installed node_modules in the workspace,
+   * or when the workspace has its own `vite.config.js`.
    */
   readonly cache?: boolean
+  /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
+  readonly [displayedCommand]?: string
 }
+
+const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
 
 type InternalStepOptions = StepOptions & Pick<CheckOptions, "reuse">
 
@@ -927,7 +931,8 @@ const vitePlusRun = (
   workspace: Workspace,
   name: string,
   cache: boolean,
-  adHoc = false,
+  // For a `workspace.exec` command: what the plan shows, and whether its task is synthesized.
+  adHoc?: { readonly command: string; readonly synthesized: boolean },
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* force) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* force)
@@ -936,9 +941,14 @@ const vitePlusRun = (
     // In node_modules, so the plan is never an input of the task it describes.
     // One file per task, so parallel steps never read each other's plan.
     const file = `node_modules/.effect-ci-vite-plus-run-plan-${name.replaceAll(/[^\w-]/g, "_")}.json`
-    yield* workspace.exec(`mkdir -p node_modules && ${vp} run --dry-run --json${noCache} -vv ${shellQuote(name)} > ${file}`,
-      { diagnostic: true })
-    const body = yield* workspace.readFile(file)
+    const dryRun = `${vp} run --dry-run --json${noCache} -vv ${shellQuote(name)}`
+    // A workspace.exec command is local, and its plan shows only the command itself.
+    const body = adHoc ? yield* Effect.tryPromise(() => new Promise<string>((resolve, reject) =>
+      execFile("sh", ["-c", dryRun], { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+        env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "EFFECT_CI_EVENT_FD")) },
+        (error, stdout) => error ? reject(error) : resolve(stdout))))
+      : yield* workspace.exec(`mkdir -p node_modules && ${dryRun} > ${file}`, { diagnostic: true })
+        .pipe(Effect.andThen(workspace.readFile(file)))
     if (body === undefined) return yield* Effect.fail(new Error(`Vite+ wrote no run plan to ${file}`))
     const lines = yield* Effect.try({ try: () => cacheLog(body), catch: error => error })
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
@@ -946,13 +956,25 @@ const vitePlusRun = (
     if (untraced.length > 0) {
       // A command such as `echo` reads no files by design, so only a script's trace is suspicious.
       const message = `vite+ ${untraced.join(", ")}: the cached run read no project files, so running without the cache`
-      yield* adHoc ? Effect.logDebug(message) : Effect.logWarning(message)
+      yield* adHoc?.synthesized ? Effect.logDebug(message) : Effect.logWarning(message)
       noCache = " --no-cache"
       traced = false
     }
   }
-  return yield* workspace.exec(`${vp} run -v${noCache} ${shellQuote(name)}`,
-    traced ? { trace: { tool: "vite-plus", task: name } } : { cache: false })
+  const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run -v${flags} ${shellQuote(name)}`, {
+    ...(trace ? { trace: { tool: "vite-plus", task: name } } : { cache: false }),
+    ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
+  })
+  if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
+  // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
+  // (Vite+ 1.8). Rerun the command untraced: the nested run still caches, and only the work
+  // before it repeats.
+  return yield* run(noCache, traced).pipe(Effect.catch(error =>
+    error instanceof CommandError && /Failed to spawn process: underlying os error: Invalid argument/
+      .test(`${error.output?.stdout}${error.output?.stderr}`)
+      ? Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
+        .pipe(Effect.andThen(run(" --no-cache", false)))
+      : Effect.fail(error)))
 })
 
 // One synthesized config per directory at a time: parallel steps in a directory take turns.
@@ -966,15 +988,20 @@ const synthesizedConfigLocks = new Map<string, Semaphore.Semaphore>()
  */
 const vitePlusExec = (workspace: Workspace, command: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
+    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, { cache: false })
+    // Run a package.json script as a script, so Vite+ expands the `vp run` or `vpr` inside it.
+    // A cached `vp run` spawned inside a traced task fails on macOS ("Failed to spawn process").
+    const script = packageScript(workspace.cwd, command)
+    if (script) return yield* vitePlusRun(workspace, script, true, { command, synthesized: false })
     const name = commandTaskName(command)
-    const config = (yield* executionMode) === "execute" ? synthesizedConfig(workspace.cwd, name, command) : undefined
+    const config = synthesizedConfig(workspace.cwd, name, command)
     if (config === undefined) return yield* workspace.exec(command, { cache: false })
     const path = join(workspace.cwd, "vite.config.js")
     let lock = synthesizedConfigLocks.get(workspace.cwd)
     if (!lock) synthesizedConfigLocks.set(workspace.cwd, lock = Semaphore.makeUnsafe(1))
     return yield* lock.withPermits(1)(Effect.acquireUseRelease(
       Effect.sync(() => writeFileSync(path, config)),
-      () => vitePlusRun(workspace, name, true, true),
+      () => vitePlusRun(workspace, name, true, { command, synthesized: true }),
       () => Effect.sync(() => {
         if (existsSync(path) && readFileSync(path, "utf8").startsWith(synthesizedConfigMarker)) rmSync(path)
       }),
@@ -2464,7 +2491,7 @@ const makeRuntime = (
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
-        node.commands.push({ command, cwd: workspace.cwd })
+        node.commands.push({ command: execOptions?.[displayedCommand] ?? command, cwd: workspace.cwd })
         const commandIndex = node.commands.length
 
         if (mode === "plan") {
