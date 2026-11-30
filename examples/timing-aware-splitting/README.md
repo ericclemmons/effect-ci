@@ -76,8 +76,8 @@ memoizes actions by ID, not by arguments:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=shards "source {2}")
 
-The join waits for both shards and passes their reports to the recorder as one
-shell-quoted argument. It materializes those reports in its own filesystem, so
+The join waits for both shards and pipes their reports to the recorder's stdin.
+It materializes those reports in its own filesystem, so
 it works with isolated Containers as well as local runs:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=shellQuote "source")
