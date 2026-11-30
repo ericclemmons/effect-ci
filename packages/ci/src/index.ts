@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
+import { promisify } from "node:util"
 import picomatch from "picomatch"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
@@ -943,10 +944,10 @@ const vitePlusRun = (
     const file = `node_modules/.effect-ci-vite-plus-run-plan-${name.replaceAll(/[^\w-]/g, "_")}.json`
     const dryRun = `${vp} run --dry-run --json${noCache} -vv ${shellQuote(name)}`
     // A workspace.exec command is local, and its plan shows only the command itself.
-    const body = adHoc ? yield* Effect.tryPromise(() => new Promise<string>((resolve, reject) =>
-      execFile("sh", ["-c", dryRun], { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
-        env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "EFFECT_CI_EVENT_FD")) },
-        (error, stdout) => error ? reject(error) : resolve(stdout))))
+    const body = adHoc ? yield* Effect.tryPromise(async () => (await promisify(execFile)("sh", ["-c", dryRun], {
+      cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+      env: (({ EFFECT_CI_EVENT_FD: _eventPipe, ...env }) => env)(process.env),
+    })).stdout)
       : yield* workspace.exec(`mkdir -p node_modules && ${dryRun} > ${file}`, { diagnostic: true })
         .pipe(Effect.andThen(workspace.readFile(file)))
     if (body === undefined) return yield* Effect.fail(new Error(`Vite+ wrote no run plan to ${file}`))
