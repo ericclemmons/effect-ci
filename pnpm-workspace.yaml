@@ -7,6 +7,9 @@ packages:
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
 
+catalog:
+  typescript: 7.1.0-beta
+
 allowBuilds:
   "@google/genai": false
   core-js-pure: false

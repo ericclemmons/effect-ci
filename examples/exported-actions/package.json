@@ -10,6 +10,6 @@
     "@effect-ci-testbed/ci": "workspace:*",
     "@effect-ci-testbed/cli": "workspace:*",
     "@types/node": "^26.6.3",
-    "typescript": "7.1.0-beta"
+    "typescript": "catalog:"
   }
 }
