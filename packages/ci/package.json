@@ -28,6 +28,6 @@
   "devDependencies": {
     "@types/node": "^26.6.3",
     "@types/picomatch": "4.0.2",
-    "typescript": "^7.0.2"
+    "typescript": "catalog:"
   }
 }
