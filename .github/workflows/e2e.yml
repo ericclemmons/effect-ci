@@ -402,6 +402,9 @@ jobs:
       - name: Verify README-only approval policy
         if: matrix.example == 'conditional-deploy'
         run: node --test examples/small-change/workflow.test.ts
+      - name: Verify squash-safe input evidence
+        if: matrix.example == 'verification-evidence'
+        run: pnpm --dir examples/verification-evidence test
 
   automatic-data-tracking:
     name: vite-plus-cache / automatic data tracking
