@@ -1,3 +1,4 @@
+import { DurableObject } from "cloudflare:workers";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci-testbed/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -32,6 +33,34 @@ const pushedEvent = (body: unknown): PushedEvent | undefined => {
   return event as PushedEvent;
 };
 
+/** `effect-ci push` pushes these refs to check that a new subscription delivers
+ * events before it pushes the branch. They never start a run. */
+const probeRef = /^refs\/effect-ci\/probe\/([a-z0-9-]{1,64})$/;
+
+/** Probes each repository's subscription has delivered, kept for an hour. */
+export class ArtifactsDeliveries extends DurableObject {
+  async record(probe: string) {
+    await this.ctx.storage.put(probe, Date.now());
+    await this.ctx.storage.setAlarm(Date.now() + 3_600_000);
+  }
+  async delivered(probe: string): Promise<boolean> { return await this.ctx.storage.get(probe) !== undefined; }
+  override async alarm() { await this.ctx.storage.deleteAll(); }
+}
+
+type Deliveries = DurableObjectNamespace<ArtifactsDeliveries>;
+const deliveries = (context: ExecutionContext) =>
+  (context.exports as unknown as { ArtifactsDeliveries: Deliveries }).ArtifactsDeliveries;
+
+/** `GET /artifacts/deliveries/<repo>/<probe>`: 204 once the probe's event arrived. */
+export async function artifactsDelivery(request: Request, token: string | undefined, context: ExecutionContext): Promise<Response> {
+  if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
+    return new Response("Unauthorized", { status: 401 });
+  const [, repo, probe] = new URL(request.url).pathname.match(/^\/artifacts\/deliveries\/([^/]+)\/([^/]+)$/) ?? [];
+  if (!repo || !probe) return new Response("Not found", { status: 404 });
+  const delivered = await deliveries(context).getByName(repo).delivered(probe);
+  return new Response(null, { status: delivered ? 204 : 404, headers: { "cache-control": "no-store" } });
+}
+
 /** Same commit, same run: redelivered events and pushes to several branches
  * reuse one Workflow instance. `effect-ci push` derives the same ID. */
 export const artifactsRunId = (repo: string, revision: string): string =>
@@ -46,6 +75,7 @@ export async function startArtifactsRuns(
   batch: MessageBatch,
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
+  context: ExecutionContext,
 ): Promise<void> {
   for (const message of batch.messages) {
     let event: PushedEvent | undefined;
@@ -54,6 +84,13 @@ export async function startArtifactsRuns(
       message.ack();
       continue;
     }
+    const probe = probeRef.exec(event.payload.ref)?.[1];
+    if (probe) {
+      await deliveries(context).getByName(event.source.repoName).record(probe);
+      message.ack();
+      continue;
+    }
+    if (event.payload.ref.startsWith("refs/effect-ci/")) { message.ack(); continue; }
     const repository = artifactsRemote(event.metadata.accountId, event.source.namespace, event.source.repoName);
     if (!artifactsCheckoutRepository(repository)) {
       message.ack();

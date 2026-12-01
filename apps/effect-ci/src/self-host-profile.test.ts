@@ -71,6 +71,7 @@ test("the actual standalone deployment config has no cross-Worker demo dependenc
   assert.equal(config.worker.name, "acme-ci");
   assert.equal(config.worker.entrypoint, "./src/standalone-worker.ts");
   assert.deepEqual(Object.keys(config.worker.exports).sort(), [
+    "ArtifactsDeliveries",
     "EffectCIWorkflow",
     "GitCheckoutOutbound",
     "OidcRepositories",

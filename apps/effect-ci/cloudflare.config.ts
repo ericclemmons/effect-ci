@@ -108,6 +108,7 @@ export default profile.profile === "demo" ? demo : defineConfig({
     exports: {
       TokenLease: exports.durableObject({ storage: "sqlite" }),
       OidcRepositories: exports.durableObject({ storage: "sqlite" }),
+      ArtifactsDeliveries: exports.durableObject({ storage: "sqlite" }),
       GitCheckoutOutbound: exports.worker(),
       WorkspaceContainer: exports.durableObject({ storage: "sqlite", container: standaloneWorkspace! }),
       EffectCIWorkflow: exports.workflow({ name: profile.name }),

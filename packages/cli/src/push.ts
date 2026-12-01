@@ -43,7 +43,8 @@ const cf = (...args: ReadonlyArray<string>): unknown =>
  * pushes to the host's queue, and add the `cloudflare` remote. Uses the
  * caller's own `cf` login; the host never receives account credentials. */
 export const setupArtifactsRemote = (root: string, name: string, repo: string,
-  host: { readonly namespace: string; readonly queue: string }, branch: string, log: (line: string) => void): ArtifactsTarget => {
+  host: { readonly namespace: string; readonly queue: string }, branch: string, log: (line: string) => void,
+): { readonly target: ArtifactsTarget; readonly subscribed: boolean } => {
   let remote: string
   try {
     remote = (cf("artifacts", "namespaces", "repos", "get", repo, "--namespace", host.namespace) as { remote: string }).remote
@@ -70,14 +71,15 @@ export const setupArtifactsRemote = (root: string, name: string, repo: string,
   log(`Added Git remote ${name} → ${remote}`)
   const match = artifactsRemote.exec(remote)
   if (!match) throw new Error("Artifacts returned an unexpected remote URL")
-  return { remote, namespace: match[1]!, repo: match[2]! }
+  return { target: { remote, namespace: match[1]!, repo: match[2]! }, subscribed: !existing }
 }
 
 /** Push without putting the token in argv, the remote URL or Git config files. */
-export const pushToArtifacts = (root: string, target: ArtifactsTarget, refspec: string, token: string): number =>
-  spawnSync("git", ["push", target.remote, refspec], {
+export const pushToArtifacts = (root: string, target: ArtifactsTarget, refspecs: string | ReadonlyArray<string>,
+  token: string, quiet = false): number =>
+  spawnSync("git", ["push", ...(quiet ? ["--quiet"] : []), target.remote, ...[refspecs].flat()], {
     cwd: root,
-    stdio: ["ignore", "inherit", "inherit"],
+    stdio: ["ignore", quiet ? "ignore" : "inherit", quiet ? "ignore" : "inherit"],
     env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
       GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`, GIT_TERMINAL_PROMPT: "0" },
   }).status ?? 1
