@@ -37,6 +37,7 @@ export const recordTimings = CI.action("record timings", () => function* () {
   const workspace = yield* checkout()
   // Carry reports as durable action results, then materialize them in the join's
   // own filesystem. This works with isolated Containers as well as local runs.
-  const command = `node scripts/update-history.mjs --reports-json ${shellQuote(JSON.stringify(reports))}`
+  // The shell's printf builtin pipes them, so node never gets a large argument.
+  const command = `printf '%s' ${shellQuote(JSON.stringify(reports))} | node scripts/update-history.mjs --reports-stdin`
   return yield* workspace.exec(command)
 })
