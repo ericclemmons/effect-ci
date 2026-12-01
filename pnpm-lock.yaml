@@ -1165,8 +1165,8 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
       vite-plus:
-        specifier: 1.6.0
-        version: 1.6.0(@astrojs/compiler-rs@0.5.2)(@types/node@26.6.3)(@vitest/ui@5.1.0)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.1.0-beta)(yaml@2.9.1)
+        specifier: 'catalog:'
+        version: 1.8.0(@astrojs/compiler-rs@0.5.2)(@types/node@26.6.3)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.1.0-beta)(yaml@2.9.1)
 
   examples/vite-plus-cache:
     dependencies:
