@@ -4,7 +4,13 @@ import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/gi
 export interface ArtifactsEnvironment {
   readonly ARTIFACTS?: Artifacts;
   readonly EFFECT_CI_ARTIFACTS_NAMESPACE?: string;
+  readonly EFFECT_CI_ARTIFACTS_QUEUE?: string;
 }
+
+/** Where `effect-ci push` creates repositories and subscribes their pushes. */
+export const artifactsCapability = (environment: ArtifactsEnvironment) =>
+  environment.ARTIFACTS && environment.EFFECT_CI_ARTIFACTS_NAMESPACE && environment.EFFECT_CI_ARTIFACTS_QUEUE
+    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, queue: environment.EFFECT_CI_ARTIFACTS_QUEUE } : undefined;
 
 interface PushedEvent {
   readonly type: "cf.artifacts.repo.pushed";

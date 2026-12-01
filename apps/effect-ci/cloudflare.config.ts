@@ -114,13 +114,12 @@ export default profile.profile === "demo" ? demo : defineConfig({
     },
     env: {
       EFFECT_CI_PROJECT_ROOT: bindings.text(profile.root),
-      ...(profile.artifactsNamespace ? {
-        ARTIFACTS: bindings.artifacts({ namespace: profile.artifactsNamespace }),
-        EFFECT_CI_ARTIFACTS_NAMESPACE: bindings.text(profile.artifactsNamespace),
-      } : {}),
+      ARTIFACTS: bindings.artifacts({ namespace: profile.artifactsNamespace }),
+      EFFECT_CI_ARTIFACTS_NAMESPACE: bindings.text(profile.artifactsNamespace),
+      EFFECT_CI_ARTIFACTS_QUEUE: bindings.text(`${profile.name}-artifacts`),
     },
-    // Artifacts `pushed` event subscriptions deliver to this queue.
-    ...(profile.artifactsNamespace ? { triggers: [triggers.queue({ name: `${profile.name}-artifacts` })] } : {}),
+    // Artifacts `pushed` event subscriptions deliver here. Start each run without batching delay.
+    triggers: [triggers.queue({ name: `${profile.name}-artifacts`, maxBatchTimeout: 0 })],
   },
   containers: [standaloneWorkspace!],
 });

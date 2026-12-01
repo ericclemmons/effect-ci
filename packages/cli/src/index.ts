@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts } from "./push.ts"
+import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -483,19 +483,38 @@ const followRemoteRun = async (
   return { ...run, events }
 }
 
-const runPush = async (args: ReadonlyArray<string>, cwd: string, format: OutputFormat): Promise<void> => {
+const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+  if (requested !== undefined && requested !== "text" && requested !== "json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push supports --format=text or --format=json")
+  const format: OutputFormat = requested ?? detected
+  const args = input.filter(arg => !arg.startsWith("--format="))
   const to = args[0] === "--to" ? args[1] : undefined
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci push [--to <git remote>]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push runs inside a Git repository")
   const name = to ?? "cloudflare"
-  const target = artifactsTarget(root, name)
-  if (!target) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable,
-    `Git remote "${name}" is not a Cloudflare Artifacts repository. Add one with: git remote add ${name} <artifacts remote>`)
   const remote = remoteConnection(cwd)
   const connection = { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
+  const log = (line: string) => { if (format === "text") console.log(line) }
+  let target = artifactsTarget(root, name)
+  if (!target) {
+    if (hasGitRemote(root, name)) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable,
+      `Git remote "${name}" is not a Cloudflare Artifacts repository`)
+    const response = await fetch(new URL("capabilities", connection.remoteUrl), {
+      headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
+    const host = response?.ok ? (await response.json() as { artifacts?: { namespace?: unknown; queue?: unknown } }).artifacts : undefined
+    if (typeof host?.namespace !== "string" || typeof host.queue !== "string")
+      throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host does not accept Artifacts pushes. Update the host, or add an Artifacts remote yourself.")
+    const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
+    try { target = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, queue: host.queue }, branch, log) }
+    catch (error) {
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+        `Could not set up the Artifacts repository (${error instanceof Error ? error.message : String(error)}). Run cf auth login and try again.`)
+    }
+  }
   const revision = git(root, "rev-parse", "HEAD")
   let token: string
   try { token = artifactsPushToken(target) }
@@ -1272,6 +1291,8 @@ export const runCli = async (
     }
     args = remaining.length ? remaining : ["--help"]
     if (args[0] === "push") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
       await runPush(args.slice(1), cwd, format === "json" ? "json" : "text")
       return
     }

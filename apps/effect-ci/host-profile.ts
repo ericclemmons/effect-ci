@@ -4,7 +4,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
  * the reduced portable entrypoint. No credentials here. */
 export function hostProfile(
   env: Environment,
-): { profile: "demo" } | { profile: "standalone"; name: string; root: string; artifactsNamespace?: string; image?: string } {
+): { profile: "demo" } | { profile: "standalone"; name: string; root: string; artifactsNamespace: string; image?: string } {
   const profile = env.EFFECT_CI_PROFILE ?? "demo";
   if (profile === "demo") return { profile };
   if (profile !== "standalone") throw Error("EFFECT_CI_PROFILE must be standalone or demo");
@@ -19,9 +19,10 @@ export function hostProfile(
       root.split("/").some((part) => !part || part === "." || part === ".."))
   )
     throw Error("Use a relative project root without traversal");
-  const artifactsNamespace = env.EFFECT_CI_ARTIFACTS_NAMESPACE;
-  if (artifactsNamespace !== undefined && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(artifactsNamespace))
+  // Repositories pushed with `effect-ci push` live in a namespace named after the host.
+  const artifactsNamespace = env.EFFECT_CI_ARTIFACTS_NAMESPACE ?? name;
+  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(artifactsNamespace))
     throw Error("Use a lowercase Artifacts namespace of 1–63 letters, numbers, hyphens or underscores");
   const image = env.EFFECT_CI_WORKSPACE_IMAGE;
-  return { profile, name, root, ...(artifactsNamespace ? { artifactsNamespace } : {}), ...(image ? { image } : {}) };
+  return { profile, name, root, artifactsNamespace, ...(image ? { image } : {}) };
 }

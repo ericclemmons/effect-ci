@@ -5,7 +5,7 @@ export { TokenLease, OidcRepositories } from "./oidc.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
 import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCheckout, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 
@@ -20,10 +20,10 @@ const ci = GitHubCloudflare.worker({
 });
 
 export default {
-  async fetch(request: Request, environment: GitHubCloudflare.WorkerEnvironment & OidcEnvironment, context: ExecutionContext) {
+  async fetch(request: Request, environment: GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment, context: ExecutionContext) {
     const path = new URL(request.url).pathname;
     const forward = async (verified: Request, auth: OidcEnvironment) =>
-      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context));
+      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     if (path === "/api/oidc/repositories" && request.method === "POST") return enrollWorkload(request, environment, repositoryRegistry(context));
     if (path.startsWith("/api/")) return workloadRemote(request, environment, repositoryRegistry(context), forward);
     if (path === "/oidc/repositories") return operatorRemote(request, environment, (verified, auth) => oidc(verified, { ...environment, ...auth }, context));

@@ -36,7 +36,7 @@ test("standalone deployment has its own configurable identity; existing demo def
       EFFECT_CI_WORKER_NAME: "acme-ci",
       EFFECT_CI_PROJECT_ROOT: "apps/web",
     }),
-    { profile: "standalone", name: "acme-ci", root: "apps/web" },
+    { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci" },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
@@ -79,6 +79,9 @@ test("the actual standalone deployment config has no cross-Worker demo dependenc
   ]);
   assert.deepEqual(config.worker.env, {
     EFFECT_CI_PROJECT_ROOT: { type: "text", value: "apps/web" },
+    ARTIFACTS: { type: "artifacts", namespace: "acme-ci" },
+    EFFECT_CI_ARTIFACTS_NAMESPACE: { type: "text", value: "acme-ci" },
+    EFFECT_CI_ARTIFACTS_QUEUE: { type: "text", value: "acme-ci-artifacts" },
   });
   assert.equal(config.containers.length, 1);
   assert.deepEqual(Object.keys(config.containers[0].images), ["workspace"]);
