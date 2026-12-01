@@ -20,6 +20,7 @@ test(
       readFileSync(join(output, "workers/default/worker.config.json"), "utf8"),
     );
     assert.deepEqual(Object.keys(config.exports).sort(), [
+      "ArtifactsDeliveries",
       "EffectCIWorkflow",
       "GitCheckoutOutbound",
       "OidcRepositories",
