@@ -78,8 +78,9 @@ Put the host behind an Access application as in [Configure Access](./SELF-HOST.m
 The first `effect-ci push` uses your own `cf` login to create the repository in
 the host's Artifacts namespace (the Worker name), subscribe its `pushed` events
 to the host's queue, and add a `cloudflare` Git remote. A new subscription drops
-events for its first 30–60 seconds, so the CLI pushes throwaway
-`refs/effect-ci/probe/*` refs until the host receives one, then pushes the branch.
+events for its first 30–60 seconds, so after the push the CLI asks the host to
+start the run (`POST /artifacts/runs`). The host checks that the branch points at
+that commit. The `pushed` event, when it arrives, finds the same run and does nothing.
 Each pushed commit starts one run (`artifacts-<repo>-<sha>`); the host mints a
 10-minute read token for checkout and revokes it afterwards. `effect-ci push`
 streams that run. A plain `git push cloudflare` starts the same run without streaming it.

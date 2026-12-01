@@ -44,7 +44,7 @@ const cf = (...args: ReadonlyArray<string>): unknown =>
  * caller's own `cf` login; the host never receives account credentials. */
 export const setupArtifactsRemote = (root: string, name: string, repo: string,
   host: { readonly namespace: string; readonly queue: string }, branch: string, log: (line: string) => void,
-): { readonly target: ArtifactsTarget; readonly subscribed: boolean } => {
+): ArtifactsTarget => {
   let remote: string
   try {
     remote = (cf("artifacts", "namespaces", "repos", "get", repo, "--namespace", host.namespace) as { remote: string }).remote
@@ -71,7 +71,7 @@ export const setupArtifactsRemote = (root: string, name: string, repo: string,
   log(`Added Git remote ${name} → ${remote}`)
   const match = artifactsRemote.exec(remote)
   if (!match) throw new Error("Artifacts returned an unexpected remote URL")
-  return { target: { remote, namespace: match[1]!, repo: match[2]! }, subscribed: !existing }
+  return { remote, namespace: match[1]!, repo: match[2]! }
 }
 
 /** Push without putting the token in argv, the remote URL or Git config files. */

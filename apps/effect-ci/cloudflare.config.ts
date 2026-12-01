@@ -108,7 +108,8 @@ export default profile.profile === "demo" ? demo : defineConfig({
     exports: {
       TokenLease: exports.durableObject({ storage: "sqlite" }),
       OidcRepositories: exports.durableObject({ storage: "sqlite" }),
-      ArtifactsDeliveries: exports.durableObject({ storage: "sqlite" }),
+      // Held `effect-ci push` probe receipts (one-hour TTL). Remove this tombstone once deployed hosts drop it.
+      ArtifactsDeliveries: exports.durableObject({ state: "deleted" }),
       GitCheckoutOutbound: exports.worker(),
       WorkspaceContainer: exports.durableObject({ storage: "sqlite", container: standaloneWorkspace! }),
       EffectCIWorkflow: exports.workflow({ name: profile.name }),

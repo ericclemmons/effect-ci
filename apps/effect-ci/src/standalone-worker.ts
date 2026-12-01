@@ -5,8 +5,7 @@ export { TokenLease, OidcRepositories } from "./oidc.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
 import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsDelivery, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
-export { ArtifactsDeliveries } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, startArtifactsRun, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 
@@ -20,6 +19,9 @@ const ci = GitHubCloudflare.worker({
   remoteAuthentication: ["api-token", "cloudflare-access-identity", "github-oidc", "hosted-workload"],
 });
 
+const effectCIWorkflow = (context: ExecutionContext) =>
+  (context.exports as unknown as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
+
 export default {
   async fetch(request: Request, environment: GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment, context: ExecutionContext) {
     const path = new URL(request.url).pathname;
@@ -30,13 +32,12 @@ export default {
     if (path === "/oidc/repositories") return operatorRemote(request, environment, (verified, auth) => oidc(verified, { ...environment, ...auth }, context));
     if (["/token", "/revoke"].includes(path)) return oidc(request, environment, context);
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward);
-    if (path.startsWith("/artifacts/deliveries/")) return operatorRemote(request, environment,
-      async (verified, auth) => artifactsDelivery(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, context));
+    if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
+      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context)));
     return ci.fetch(request, environment, context);
   },
   async queue(batch: MessageBatch, environment: ArtifactsEnvironment, context: ExecutionContext) {
-    const workflow = (context.exports as unknown as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
-    await startArtifactsRuns(batch, environment, workflow, context);
+    await startArtifactsRuns(batch, environment, effectCIWorkflow(context));
   },
 };
 
