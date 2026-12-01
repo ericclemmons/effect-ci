@@ -1,4 +1,3 @@
-import { DurableObject } from "cloudflare:workers";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci-testbed/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -33,34 +32,6 @@ const pushedEvent = (body: unknown): PushedEvent | undefined => {
   return event as PushedEvent;
 };
 
-/** `effect-ci push` pushes these refs to check that a new subscription delivers
- * events before it pushes the branch. They never start a run. */
-const probeRef = /^refs\/effect-ci\/probe\/([a-z0-9-]{1,64})$/;
-
-/** Probes each repository's subscription has delivered, kept for an hour. */
-export class ArtifactsDeliveries extends DurableObject {
-  async record(probe: string) {
-    await this.ctx.storage.put(probe, Date.now());
-    await this.ctx.storage.setAlarm(Date.now() + 3_600_000);
-  }
-  async delivered(probe: string): Promise<boolean> { return await this.ctx.storage.get(probe) !== undefined; }
-  override async alarm() { await this.ctx.storage.deleteAll(); }
-}
-
-type Deliveries = DurableObjectNamespace<ArtifactsDeliveries>;
-const deliveries = (context: ExecutionContext) =>
-  (context.exports as unknown as { ArtifactsDeliveries: Deliveries }).ArtifactsDeliveries;
-
-/** `GET /artifacts/deliveries/<repo>/<probe>`: 204 once the probe's event arrived. */
-export async function artifactsDelivery(request: Request, token: string | undefined, context: ExecutionContext): Promise<Response> {
-  if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
-    return new Response("Unauthorized", { status: 401 });
-  const [, repo, probe] = new URL(request.url).pathname.match(/^\/artifacts\/deliveries\/([^/]+)\/([^/]+)$/) ?? [];
-  if (!repo || !probe) return new Response("Not found", { status: 404 });
-  const delivered = await deliveries(context).getByName(repo).delivered(probe);
-  return new Response(null, { status: delivered ? 204 : 404, headers: { "cache-control": "no-store" } });
-}
-
 /** Same commit, same run: redelivered events and pushes to several branches
  * reuse one Workflow instance. `effect-ci push` derives the same ID. */
 export const artifactsRunId = (repo: string, revision: string): string =>
@@ -69,49 +40,86 @@ export const artifactsRunId = (repo: string, revision: string): string =>
 export const artifactsRemote = (accountId: string, namespace: string, repo: string): string =>
   `https://${accountId}.artifacts.cloudflare.net/git/${namespace}/${repo}.git`;
 
+type RunStart = { readonly started: boolean } | { readonly retry: true };
+
+/** Start the run for one pushed commit unless it already exists. */
+const startRun = async (
+  workflow: Workflow<WorkflowParameters>, repository: string, repo: string, ref: string, revision: string,
+): Promise<RunStart> => {
+  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision };
+  const id = artifactsRunId(repo, revision);
+  try {
+    await workflow.create({ id, params });
+    console.info("[artifacts-run]", { id, ref });
+    return { started: true };
+  } catch (error) {
+    // An existing instance means this commit already has a run.
+    if (await workflow.get(id).then(() => true, () => false)) return { started: false };
+    console.error("[artifacts-run] start failed", { id, error: String(error) });
+    return { retry: true };
+  }
+};
+
 /** Queue consumer for Artifacts `pushed` event subscriptions. Only the bound
- * namespace is accepted: events from other namespaces are acknowledged and dropped. */
+ * namespace is accepted: events from other namespaces are acknowledged and dropped.
+ * `effect-ci push` usually starts the same run first; the event is then a no-op. */
 export async function startArtifactsRuns(
   batch: MessageBatch,
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
-  context: ExecutionContext,
 ): Promise<void> {
   for (const message of batch.messages) {
     let event: PushedEvent | undefined;
     try { event = pushedEvent(message.body); } catch { event = undefined; }
-    if (!event || event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE) {
+    if (!event || event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE ||
+        event.payload.ref.startsWith("refs/effect-ci/")) {
       message.ack();
       continue;
     }
-    const probe = probeRef.exec(event.payload.ref)?.[1];
-    if (probe) {
-      await deliveries(context).getByName(event.source.repoName).record(probe);
-      message.ack();
-      continue;
-    }
-    if (event.payload.ref.startsWith("refs/effect-ci/")) { message.ack(); continue; }
     const repository = artifactsRemote(event.metadata.accountId, event.source.namespace, event.source.repoName);
     if (!artifactsCheckoutRepository(repository)) {
       message.ack();
       continue;
     }
-    const params: RemoteWorkflowParameters = {
-      trigger: "remote", repository, ref: event.payload.ref, revision: event.payload.after,
-    };
-    const id = artifactsRunId(event.source.repoName, event.payload.after);
-    try {
-      await workflow.create({ id, params });
-      console.info("[artifacts-run]", { id, ref: event.payload.ref });
-    } catch (error) {
-      // An existing instance means this commit already has a run.
-      if (await workflow.get(id).then(() => true, () => false)) { message.ack(); continue; }
-      console.error("[artifacts-run] start failed", { id, error: String(error) });
-      message.retry();
-      continue;
-    }
-    message.ack();
+    const result = await startRun(workflow, repository, event.source.repoName, event.payload.ref, event.payload.after);
+    if ("retry" in result) message.retry();
+    else message.ack();
   }
+}
+
+/** `POST /artifacts/runs` `{ repo, ref, revision }`: `effect-ci push` starts its
+ * run without waiting for the `pushed` event, which a new subscription can drop.
+ * The ref must already point at the revision in the host's namespace. */
+export async function startArtifactsRun(
+  request: Request,
+  token: string | undefined,
+  environment: ArtifactsEnvironment,
+  workflow: Workflow<WorkflowParameters>,
+): Promise<Response> {
+  if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
+    return new Response("Unauthorized", { status: 401 });
+  if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE)
+    return new Response("This host does not accept Artifacts pushes", { status: 404 });
+  const input = await request.json().catch(() => undefined) as { repo?: unknown; ref?: unknown; revision?: unknown } | undefined;
+  const { repo, ref, revision } = input ?? {};
+  if (typeof repo !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(repo) ||
+      typeof ref !== "string" || !/^refs\/heads\/[^\s]{1,200}$/.test(ref) ||
+      typeof revision !== "string" || !sha.test(revision) || revision === zero)
+    return new Response("Expected { repo, ref: refs/heads/<branch>, revision: <40-character SHA> }", { status: 400 });
+  let repository: string;
+  let head: string | undefined;
+  try {
+    using artifacts = await environment.ARTIFACTS.get(repo);
+    repository = (await artifacts.info()).remote;
+    [head] = (await artifacts.log({ ref, limit: 1 })).map(commit => commit.hash);
+  } catch {
+    return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
+  }
+  if (head !== revision) return new Response(`${ref} is not at ${revision}`, { status: 409 });
+  if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
+  const result = await startRun(workflow, repository, repo, ref, revision);
+  if ("retry" in result) return new Response("Could not start the run; try again", { status: 503 });
+  return Response.json({ instanceId: artifactsRunId(repo, revision) }, { status: result.started ? 201 : 200 });
 }
 
 /** Mint a short-lived read token for this run's repository, revoke it after checkout.

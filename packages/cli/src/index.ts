@@ -501,7 +501,6 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const log = (line: string) => { if (format === "text") console.log(line) }
   let target = artifactsTarget(root, name)
-  let verifyDelivery = false
   if (!target) {
     if (hasGitRemote(root, name)) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable,
       `Git remote "${name}" is not a Cloudflare Artifacts repository`)
@@ -512,9 +511,7 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
       throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host does not accept Artifacts pushes. Update the host, or add an Artifacts remote yourself.")
     const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
     try {
-      const setup = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, queue: host.queue }, branch, log)
-      target = setup.target
-      verifyDelivery = setup.subscribed
+      target = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, queue: host.queue }, branch, log)
     }
     catch (error) {
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
@@ -528,37 +525,30 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
       `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
   }
-  // A new subscription drops events for its first 30–60 seconds. Push throwaway
-  // refs until the host receives one, so the branch push is not lost.
-  if (verifyDelivery) {
-    log("Waiting for Artifacts to deliver push events to the host…")
-    const started = Date.now()
-    const probes: Array<string> = []
-    let delivered = false
-    while (!delivered && Date.now() - started < 180_000) {
-      const probe = `${revision.slice(0, 12)}-${probes.length}`
-      probes.push(`refs/effect-ci/probe/${probe}`)
-      if (pushToArtifacts(root, target, `HEAD:${probes.at(-1)}`, token, true) !== 0)
-        throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; no run was started")
-      for (const wait = Date.now() + 10_000; !delivered && Date.now() < wait;) {
-        await new Promise(resolve => setTimeout(resolve, 1000))
-        const response = await fetch(new URL(`artifacts/deliveries/${target.repo}/${probe}`, connection.remoteUrl), {
-          headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
-        await response?.body?.cancel().catch(() => {})
-        delivered = response?.status === 204
-      }
-    }
-    pushToArtifacts(root, target, probes.map(ref => `:${ref}`), token, true)
-    if (!delivered) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable,
-      `Artifacts did not deliver push events for ${target.namespace}/${target.repo} within 3 minutes. Nothing was pushed to ${branch}; run effect-ci push again.`)
-    log(`Push events reach the host (${Math.round((Date.now() - started) / 1000)} s)`)
-  }
   if (pushToArtifacts(root, target, `HEAD:refs/heads/${branch}`, token) !== 0)
     throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; no run was started")
   const instanceId = artifactsRunId(target.repo, revision)
   const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
   if (format === "text") console.log(`Waiting for the run of ${revision.slice(0, 7)} on ${connection.remoteUrl}…`)
-  // The pushed event reaches the host through a queue; the run appears shortly after.
+  // Start the run now: a new event subscription drops its first pushed events.
+  // The pushed event, when it arrives, finds the same run and does nothing.
+  // Older hosts without this route (404) still start the run from the event.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await fetch(new URL("artifacts/runs", connection.remoteUrl), {
+      method: "POST", headers: await connection.requestHeaders(),
+      body: JSON.stringify({ repo: target.repo, ref: `refs/heads/${branch}`, revision }),
+      redirect: "error", signal: AbortSignal.timeout(15_000),
+    }).catch(() => undefined)
+    const detail = response && !response.ok ? (await response.text().catch(() => "")).trim() : ""
+    if (response?.ok) await response.body?.cancel().catch(() => {})
+    if (response?.status === 401 || response?.status === 403)
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; the push succeeded, but its run cannot be started or followed")
+    if (response?.status === 400)
+      throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The push succeeded, but the host could not start its run: ${detail}`, { instanceId })
+    // 409: the host does not see the pushed ref yet. 5xx or no response: transient.
+    if (response?.ok || response?.status === 404 || attempt === 4) break
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
+  }
   const deadline = Date.now() + 60_000
   while (true) {
     const response = await fetch(remoteEventUrl(connection.remoteUrl, run.statusUrl), {
