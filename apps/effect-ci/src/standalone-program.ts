@@ -43,8 +43,16 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   );
   const run = CI.action("project workflow", () => function* () {
     const workspace = yield* install();
+    // A push without an authored workflow runs the project's usual CI scripts.
+    let goals = targets;
+    if (!goals.length && !workflow && (yield* workspace.readFile(".cloudflare/ci/workflow.ts")) === undefined &&
+        (yield* workspace.readFile(".cloudflare/ci/ci.ts")) === undefined) {
+      const manifest = yield* workspace.readFile("package.json");
+      const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
+      goals = ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");
+    }
     // Explicit local execution cannot recurse into the host's remote endpoint.
-    return yield* workspace.exec(["node /opt/effect-ci/src/hosted.ts run", ...targets,
+    return yield* workspace.exec(["node /opt/effect-ci/src/hosted.ts run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),
       // Its stderr logs return in this step's output, in order, on the remote event stream.
       ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []),

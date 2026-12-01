@@ -5,6 +5,8 @@ export { TokenLease, OidcRepositories } from "./oidc.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
 import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
+import { artifactsCapability, artifactsCheckout, artifactsDelivery, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
+export { ArtifactsDeliveries } from "./artifacts-push.ts";
 
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 
@@ -19,16 +21,22 @@ const ci = GitHubCloudflare.worker({
 });
 
 export default {
-  async fetch(request: Request, environment: GitHubCloudflare.WorkerEnvironment & OidcEnvironment, context: ExecutionContext) {
+  async fetch(request: Request, environment: GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment, context: ExecutionContext) {
     const path = new URL(request.url).pathname;
     const forward = async (verified: Request, auth: OidcEnvironment) =>
-      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context));
+      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     if (path === "/api/oidc/repositories" && request.method === "POST") return enrollWorkload(request, environment, repositoryRegistry(context));
     if (path.startsWith("/api/")) return workloadRemote(request, environment, repositoryRegistry(context), forward);
     if (path === "/oidc/repositories") return operatorRemote(request, environment, (verified, auth) => oidc(verified, { ...environment, ...auth }, context));
     if (["/token", "/revoke"].includes(path)) return oidc(request, environment, context);
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward);
+    if (path.startsWith("/artifacts/deliveries/")) return operatorRemote(request, environment,
+      async (verified, auth) => artifactsDelivery(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, context));
     return ci.fetch(request, environment, context);
+  },
+  async queue(batch: MessageBatch, environment: ArtifactsEnvironment, context: ExecutionContext) {
+    const workflow = (context.exports as unknown as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
+    await startArtifactsRuns(batch, environment, workflow, context);
   },
 };
 
@@ -44,6 +52,7 @@ export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
   },
   {
     remoteGitHubCheckout: true,
+    remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     commandEnvironment,
     slackLayout: "status-thread",
     slackCommandOutput: "failed",

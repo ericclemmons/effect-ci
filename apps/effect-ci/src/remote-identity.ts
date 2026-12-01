@@ -9,7 +9,8 @@ export type RemoteForward = (request: Request, environment: OidcEnvironment) => 
 
 const allowedRoute = (request: Request, pathname: string) =>
   request.method === "POST" && pathname === "/runs" || request.method === "GET" &&
-  (pathname === "/capabilities" || /^\/runs\/[A-Za-z0-9_-]+(?:\/events)?$/.test(pathname))
+  (pathname === "/capabilities" || /^\/runs\/[A-Za-z0-9_-]+(?:\/events)?$/.test(pathname) ||
+    /^\/artifacts\/deliveries\/[A-Za-z0-9_.-]+\/[a-z0-9-]+$/.test(pathname))
 
 /** Access is the operator identity. The internal bearer only adapts the legacy
  * worker gate and never leaves this request or reaches a project workspace. */

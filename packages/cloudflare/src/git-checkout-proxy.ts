@@ -19,6 +19,20 @@ export function githubCheckoutRepository(repository: string): string {
   return `${match[1]}/${match[2]}.git`
 }
 
+const artifactsRemote = /^https:\/\/([a-f0-9]{32})\.artifacts\.cloudflare\.net\/git\/([a-z0-9][a-z0-9_-]{0,62})\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
+
+/** Canonical Cloudflare Artifacts remote, as returned by the binding and REST API. */
+export function artifactsCheckoutRepository(repository: string): { readonly origin: string; readonly path: string } | undefined {
+  const match = artifactsRemote.exec(repository)
+  if (!match || match[3] === "." || match[3] === "..") return undefined
+  return { origin: `https://${match[1]}.artifacts.cloudflare.net`, path: `git/${match[2]}/${match[3]}.git` }
+}
+
+/** Proxy path for a supported authenticated remote: GitHub or Artifacts. */
+export function checkoutRepositoryPath(repository: string): string {
+  return artifactsCheckoutRepository(repository)?.path ?? githubCheckoutRepository(repository)
+}
+
 export async function gitCheckoutRequest(
   request: Request,
   repository: string,
@@ -27,7 +41,8 @@ export async function gitCheckoutRequest(
 ): Promise<Response> {
   const deny = () => new Response("Git checkout request denied", { status: 403 })
   const url = new URL(request.url)
-  const root = `/${githubCheckoutRepository(repository)}`
+  const artifacts = artifactsCheckoutRepository(repository)
+  const root = `/${artifacts?.path ?? githubCheckoutRepository(repository)}`
   const advertisement = request.method === "GET" && url.pathname === `${root}/info/refs` && url.search === "?service=git-upload-pack"
   const uploadPack = request.method === "POST" && url.pathname === `${root}/git-upload-pack` && url.search === "" && request.headers.get("content-type") === "application/x-git-upload-pack-request"
   if (url.origin !== `http://${gitCheckoutHost}` || (!advertisement && !uploadPack) || request.headers.has("authorization")) return deny()
@@ -37,14 +52,14 @@ export async function gitCheckoutRequest(
     const body = uploadPack ? await request.arrayBuffer() : undefined
     if (body && body.byteLength > 1024 * 1024) return deny()
     // Never copy container headers, cookies, authorization, or redirect policy.
-    const headers = new Headers({ authorization: `Basic ${btoa(`x-access-token:${token}`)}` })
+    const headers = new Headers({ authorization: artifacts ? `Bearer ${token}` : `Basic ${btoa(`x-access-token:${token}`)}` })
     if (uploadPack) headers.set("content-type", "application/x-git-upload-pack-request")
     // Git compresses larger negotiation requests. Forward the allowlisted
     // encoding with the raw bytes; stripping it makes GitHub parse gzip as pkt-lines.
     if (encoding) headers.set("content-encoding", encoding)
     const protocol = request.headers.get("git-protocol")
     if (protocol === "version=2") headers.set("git-protocol", protocol)
-    const response = await upstream(new Request(`https://github.com${url.pathname}${url.search}`, { method: request.method, headers, ...(body ? { body } : {}), redirect: "manual" }))
+    const response = await upstream(new Request(`${artifacts?.origin ?? "https://github.com"}${url.pathname}${url.search}`, { method: request.method, headers, ...(body ? { body } : {}), redirect: "manual" }))
     const type = advertisement ? "application/x-git-upload-pack-advertisement" : "application/x-git-upload-pack-result"
     // Error/redirect bodies and headers may reflect credentials. Do not relay them.
     if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0] !== type) {
