@@ -5,6 +5,7 @@ export { TokenLease, OidcRepositories } from "./oidc.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
 import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
+import { artifactsCheckout, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 
@@ -30,6 +31,10 @@ export default {
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward);
     return ci.fetch(request, environment, context);
   },
+  async queue(batch: MessageBatch, environment: ArtifactsEnvironment, context: ExecutionContext) {
+    const workflow = (context.exports as unknown as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
+    await startArtifactsRuns(batch, environment, workflow);
+  },
 };
 
 export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
@@ -44,6 +49,7 @@ export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
   },
   {
     remoteGitHubCheckout: true,
+    remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     commandEnvironment,
     slackLayout: "status-thread",
     slackCommandOutput: "failed",

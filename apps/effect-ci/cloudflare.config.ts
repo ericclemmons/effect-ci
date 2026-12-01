@@ -1,4 +1,4 @@
-import { defineConfig, defineContainer, exports, bindings } from "cf/config";
+import { defineConfig, defineContainer, exports, bindings, triggers } from "cf/config";
 import { hostProfile } from "./host-profile.ts";
 
 // cf/config does not yet expose Access resources. SELF-HOST.md has the
@@ -96,7 +96,8 @@ const demo = defineConfig({
 const profile = hostProfile(process.env);
 const standaloneWorkspace = profile.profile === "standalone" ? defineContainer({
   name: `${profile.name}-workspace`, schedulingPolicy: "durable-object",
-  images: { workspace: { dockerfile: "./Dockerfile.standalone" } },
+  // A prebuilt image deploys without local Docker.
+  images: { workspace: profile.image ? { reference: profile.image } : { dockerfile: "./Dockerfile.standalone" } },
 }) : undefined;
 
 export default profile.profile === "demo" ? demo : defineConfig({
@@ -111,7 +112,15 @@ export default profile.profile === "demo" ? demo : defineConfig({
       WorkspaceContainer: exports.durableObject({ storage: "sqlite", container: standaloneWorkspace! }),
       EffectCIWorkflow: exports.workflow({ name: profile.name }),
     },
-    env: { EFFECT_CI_PROJECT_ROOT: bindings.text(profile.root) },
+    env: {
+      EFFECT_CI_PROJECT_ROOT: bindings.text(profile.root),
+      ...(profile.artifactsNamespace ? {
+        ARTIFACTS: bindings.artifacts({ namespace: profile.artifactsNamespace }),
+        EFFECT_CI_ARTIFACTS_NAMESPACE: bindings.text(profile.artifactsNamespace),
+      } : {}),
+    },
+    // Artifacts `pushed` event subscriptions deliver to this queue.
+    ...(profile.artifactsNamespace ? { triggers: [triggers.queue({ name: `${profile.name}-artifacts` })] } : {}),
   },
   containers: [standaloneWorkspace!],
 });
