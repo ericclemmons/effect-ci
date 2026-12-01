@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "vite-plus": "1.6.0"
+    "vite-plus": "1.8.0"
   }
 }
