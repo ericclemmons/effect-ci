@@ -6,13 +6,13 @@ import { ShowcaseSelection, ShowcaseRevision, ShowcaseRerun } from "./showcase-p
 export const showcasePreviewRef = "refs/heads/demo/showcase-preview";
 export const showcaseReleaseRef = "refs/heads/demo/showcase";
 const Repository = Schema.Literals([
-  "https://github.com/ericclemmons/effect-ci-testbed",
-  "https://github.com/ericclemmons/effect-ci-testbed.git",
+  "https://github.com/ericclemmons/effect-ci",
+  "https://github.com/ericclemmons/effect-ci.git",
 ]);
 const Source = Schema.Struct({ repository: Repository, revision: ShowcaseRevision });
 const Push = Schema.Struct({
   repository: Repository,
-  repositoryName: Schema.Literal("ericclemmons/effect-ci-testbed"),
+  repositoryName: Schema.Literal("ericclemmons/effect-ci"),
   installationId: Schema.Literal(165265172),
   revision: ShowcaseRevision,
   ref: Schema.Literals([showcasePreviewRef, showcaseReleaseRef]),

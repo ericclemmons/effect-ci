@@ -19,7 +19,7 @@ test("source is fixed-target, full-commit, bounded and redirect-denying", async 
     assert.equal(options?.redirect, "manual");
     assert.ok(
       String(url).startsWith(
-        `https://raw.githubusercontent.com/ericclemmons/effect-ci-testbed/${revision}/examples/containerless-site/site/`,
+        `https://raw.githubusercontent.com/ericclemmons/effect-ci/${revision}/examples/containerless-site/site/`,
       ),
     );
     return new Response(source[String(url).split("/").at(-1)!]);

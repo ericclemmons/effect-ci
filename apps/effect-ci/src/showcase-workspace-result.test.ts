@@ -29,7 +29,7 @@ test("the showcase consumes a signed checked build in another run and rebuilds e
     export class Publisher extends WorkerEntrypoint {async publish(revision,assets){publications.push({revision,assets});published=await demoSite(revision,assets);return{revision,digest:published.digest,url:demoSiteUrl(published)}}}
     globalThis.fetch=async input=>{const name=new URL(String(input)).pathname.split('/').at(-1);return new Response(published.assets[name],{headers:{'x-site-revision':published.revision,'x-site-digest':published.digest}})};
     export default{async fetch(request,env,ctx){const input=await request.json();
-      if(input.op==='start'){await ctx.exports.ShowcaseCIWorkflow.create({id:input.id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision:input.revision??'a'.repeat(40)}});return Response.json(true)}
+      if(input.op==='start'){await ctx.exports.ShowcaseCIWorkflow.create({id:input.id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci.git',revision:input.revision??'a'.repeat(40)}});return Response.json(true)}
       if(input.op==='status')return Response.json(await(await ctx.exports.ShowcaseCIWorkflow.get(input.id)).status());
       if(input.op==='expire'){snapshots.delete(input.snapshot);return Response.json(true)}
       if(input.op==='private-receipt')return Response.json(await ctx.exports.TrustedDemoChecks.getByName('showcase-trusted-runner-v1').forCommit('a'.repeat(40)));

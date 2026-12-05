@@ -149,7 +149,7 @@ From this recipe's directory, with Docker running and Wrangler authenticated:
 
 ```sh
 pnpm exec wrangler deploy
-pnpm exec wrangler workflows trigger effect-ci-timing-aware-splitting '{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"COMMIT_SHA"}' --id timing-aware-splitting-1
+pnpm exec wrangler workflows trigger effect-ci-timing-aware-splitting '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}' --id timing-aware-splitting-1
 pnpm exec wrangler workflows instances describe effect-ci-timing-aware-splitting timing-aware-splitting-1 --json
 ```
 

@@ -47,7 +47,7 @@ test("retained push releases the same checked candidate through four delegated t
   assert.equal(validations, 5, "five definite image-validation rejections, not ambiguous updates or Workflow retries");
   const commands = h.steps.filter((s: any) => s.name.startsWith("command:")); assert.equal(commands.length, 9); for (const s of commands) { assert.equal(s.success, true); assert.equal(s.attempts.length, 1); assert.equal(s.config.retries.limit, 0); }
   assert.equal(h.output.nodes.length, 11); assert.ok(h.output.nodes.every((n: any) => n.status === "complete"));
-  const checks = read("gh", "api", `repos/ericclemmons/effect-ci-testbed/commits/${revision}/check-runs`).check_runs.filter((c: any) => c.app.id === 5089816); assert.equal(checks.length, 12); assert.ok(checks.every((c: any) => c.conclusion === "success"));
+  const checks = read("gh", "api", `repos/ericclemmons/effect-ci/commits/${revision}/check-runs`).check_runs.filter((c: any) => c.app.id === 5089816); assert.equal(checks.length, 12); assert.ok(checks.every((c: any) => c.conclusion === "success"));
   const version = cf("workers", "versions", "get", candidate.version, "--worker-id", "effect-ci-hmd-demo"); assert.equal(version.annotations["workers/commit_sha"], revision); assert.equal(version.annotations["workers/message"], `effect-ci-vite:${candidate.digest}:${candidate.moduleDigest}`);
   assert.deepEqual(version.bindings, [{ name: "FAILURE_RATE", text: "0", type: "plain_text" }, { name: "WORKER_METADATA", type: "version_metadata" }]);
   const verifier = JSON.parse(compact('command:["verify build",1]').stdout.trim()); assert.deepEqual(verifier.files.map((f: any) => f.path), ["dist/index.html", "dist/app.js", "dist/message.js"]);

@@ -1,6 +1,6 @@
 import { createAppJwt, type GitHubAppCredentials } from "../../../packages/github/src/app.ts";
 
-const base = "https://api.github.com/repos/ericclemmons/effect-ci-testbed/git/";
+const base = "https://api.github.com/repos/ericclemmons/effect-ci/git/";
 const unavailable = () => new Error("Demo evidence read unavailable");
 
 /** Host-only GET capability. No token is returned to the adapter or project. */
@@ -26,7 +26,7 @@ export const withDemoEvidenceRead = async (
       signal: AbortSignal.timeout(10_000),
       headers: headers(jwt),
       body: JSON.stringify({
-        repositories: ["effect-ci-testbed"],
+        repositories: ["effect-ci"],
         permissions: { contents: "read" },
       }),
     },

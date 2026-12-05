@@ -174,7 +174,7 @@ function assertCandidateVersion(checked: any, identity: CandidateIdentity, versi
     checked.annotations?.["workers/commit_sha"] !== identity.revision ||
     checked.annotations?.["workers/message"] !== message ||
     checked.annotations?.["workers/repository_url"] !==
-      "https://github.com/ericclemmons/effect-ci-testbed"
+      "https://github.com/ericclemmons/effect-ci"
   )
     throw Error("Candidate readback identity mismatch");
   const bindings = checked.resources?.bindings;
@@ -208,7 +208,7 @@ export async function uploadCandidate(
     observability: { enabled: true, head_sampling_rate: 1 },
     annotations: {
       "workers/commit_sha": identity.revision,
-      "workers/repository_url": "https://github.com/ericclemmons/effect-ci-testbed",
+      "workers/repository_url": "https://github.com/ericclemmons/effect-ci",
       "workers/message": message,
     },
   };

@@ -3,8 +3,8 @@ import test from "node:test";
 import { demoGitHubAllowed, demoGitHubRef, demoProductionAllowed, demoRunAllowed } from "./demo-policy.ts";
 test("demo push enrollment pins repository, installation and exact revision, with main-only release authority", () => {
   const good = {
-    repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
-    repositoryName: "ericclemmons/effect-ci-testbed",
+    repository: "https://github.com/ericclemmons/effect-ci.git",
+    repositoryName: "ericclemmons/effect-ci",
     installationId: 165265172,
     ref: demoGitHubRef,
     revision: "a".repeat(40),

@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-test("Access-only CLI negotiates host enrollment before any default or selected dispatch; API profiles stay optional only for that mode", async () => {
+test("Access-only CLI (session or service token) negotiates host enrollment before any default or selected dispatch", async () => {
   const directory = await mkdtemp(join(tmpdir(), "effect-ci-access-only-")), server = createServer()
   let enrolled = true, allowed = true, dispatches = 0, capabilityReads = 0
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
@@ -21,7 +21,14 @@ test("Access-only CLI negotiates host enrollment before any default or selected 
     const origin = `http://127.0.0.1:${address.port}/demo`
     server.on("request", async (request, response) => {
       assert.equal(request.headers.authorization, undefined)
-      assert.equal(request.headers["cf-access-token"], "fixture-owner-access")
+      // An Access session wins; an Access service token (agents) is the fallback.
+      if (request.headers["cf-access-token"]) {
+        assert.equal(request.headers["cf-access-token"], "fixture-owner-access")
+        assert.equal(request.headers["cf-access-client-secret"], undefined)
+      } else {
+        assert.equal(request.headers["cf-access-client-id"], "fixture-service-id")
+        assert.equal(request.headers["cf-access-client-secret"], "fixture-service-secret")
+      }
       if (request.url === "/demo/capabilities") {
         capabilityReads++
         response.writeHead(allowed ? 200 : 401, { "content-type": "application/json" })
@@ -69,8 +76,9 @@ test("Access-only CLI negotiates host enrollment before any default or selected 
     enrolled = true; allowed = false
     const denied = await run(["run", "test"])
     assert.equal(denied.code, 3); assert.equal(dispatches, 2)
-    const before = capabilityReads, service = await run(["doctor"], true)
-    assert.equal(service.code, 3, service.output); assert.equal(capabilityReads, before)
+    allowed = true
+    const before = capabilityReads, service = await run(["run", "test"], true)
+    assert.equal(service.code, 0, service.output); assert.equal(capabilityReads, before + 1); assert.equal(dispatches, 3)
     assert.doesNotMatch(service.output, /fixture-service-secret|fixture-owner-access/)
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))

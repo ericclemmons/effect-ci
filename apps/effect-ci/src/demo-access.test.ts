@@ -75,7 +75,7 @@ test("real signature verification composes with the existing demo enrollment gat
     return app.fetch(await demoAccessRequest(original, environment.EFFECT_CI_API_TOKEN, verify), environment);
   };
   assert.equal((await call("/demo/capabilities")).status, 200); assert.equal(created.length, 0);
-  const body = { repository: "https://github.com/ericclemmons/effect-ci-testbed.git", revision: "a".repeat(40), targets: ["test", "build"] };
+  const body = { repository: "https://github.com/ericclemmons/effect-ci.git", revision: "a".repeat(40), targets: ["test", "build"] };
   assert.equal((await call("/demo/runs", "POST", body)).status, 202); assert.equal(created.length, 1);
   assert.doesNotMatch(JSON.stringify(created), /internal-host-key|cf-access|owned-fixture-user/);
   assert.equal((await call("/demo/runs", "POST", { ...body, repository: "https://github.com/foreign/repo.git" })).status, 403);

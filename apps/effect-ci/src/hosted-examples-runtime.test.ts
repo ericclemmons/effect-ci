@@ -65,11 +65,11 @@ test(
         const url=new URL(String(input));if(url.origin!=='https://api.github.com')throw Error('Unexpected destination '+url);
         if(url.pathname==='/app/installations/165265172/access_tokens')return Response.json({token:'fixture-installation-token'},{status:201});
         const body=init.body?JSON.parse(init.body):{};
-        if(init.method==='POST'&&url.pathname==='/repos/ericclemmons/effect-ci-testbed/check-runs'){
+        if(init.method==='POST'&&url.pathname==='/repos/ericclemmons/effect-ci/check-runs'){
           const id=++nextCheck;checks.push({id,name:body.name,status:body.status,conclusion:body.conclusion,op:'create'});
           return Response.json({id,html_url:'https://github.com/runs/'+id},{status:201});
         }
-        const update=url.pathname.match(/^\\/repos\\/ericclemmons\\/effect-ci-testbed\\/check-runs\\/(\\d+)$/);
+        const update=url.pathname.match(/^\\/repos\\/ericclemmons\\/effect-ci\\/check-runs\\/(\\d+)$/);
         if(init.method==='PATCH'&&update){const id=Number(update[1]);checks.push({id,name:body.name,status:body.status,conclusion:body.conclusion,op:'update'});return Response.json({id,html_url:'https://github.com/runs/'+id});}
         throw Error('Unexpected GitHub operation '+init.method+' '+url.pathname);
       };
@@ -149,7 +149,7 @@ test(
             action: "requested",
             check_suite: { app: { id: 1234 }, head_branch: "main", head_sha: "a".repeat(40) },
             installation: { id: 165265172 },
-            repository: { clone_url: "https://github.com/ericclemmons/effect-ci-testbed.git", full_name: "ericclemmons/effect-ci-testbed" },
+            repository: { clone_url: "https://github.com/ericclemmons/effect-ci.git", full_name: "ericclemmons/effect-ci" },
           });
           const webhook = await mf.dispatchFetch("https://host.invalid/webhooks/github", { method: "POST", body, headers: {
             "x-github-event": "check_suite", "x-github-delivery": delivery,

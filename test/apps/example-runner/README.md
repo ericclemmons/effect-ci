@@ -56,7 +56,7 @@ Create an instance against a committed revision, using the authenticated `cf` CL
 
 ```sh
 cf workflows instances create effect-ci-example-node-npm \
-  --body '{"instance_id":"npm-1","params":{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"COMMIT_SHA"}}'
+  --body '{"instance_id":"npm-1","params":{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}}'
 
 cf workflows instances get npm-1 \
   --workflow-name effect-ci-example-node-npm --simple true

@@ -23,13 +23,17 @@
 
 ## Try it locally
 
-Node 24.11+ or 26+, pnpm, and Git. From a clone of this repository:
+Node 24.11+ or 26+ and Git. In any project:
 
 ```sh
-pnpm install
-export PATH="$PWD/node_modules/.bin:$PATH"
-effect-ci --help
+npm install -D effect-ci      # or: pnpm add -D effect-ci
+npx effect-ci list            # package.json scripts and Vite+ tasks become actions
+npx effect-ci run build
 ```
+
+Workflows import the SDK from the same package: `import * as CI from "effect-ci"`.
+To run on your own host, `npx effect-ci login https://<your-host>` signs in
+through Cloudflare Access ([self-hosting](./apps/effect-ci/SELF-HOST.md)).
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 

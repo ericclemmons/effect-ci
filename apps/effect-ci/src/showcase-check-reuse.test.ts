@@ -41,8 +41,8 @@ test("a remote showcase test signs once and the same pushed commit reuses its ex
       if(url.hostname==='api.github.com')return Response.json(url.pathname.endsWith('/access_tokens')?{token:'fake-token'}:{id:1234,html_url:'https://github.com/example/check'});
       return new Response(published.assets[url.pathname.split('/').at(-1)],{headers:{'x-site-revision':published.revision,'x-site-digest':published.digest}})};
     export default{async fetch(request,env,ctx){const input=await request.json();
-      if(input.op==='start'){changed=input.changed??false;await ctx.exports.ShowcaseCIWorkflow.create({id:input.id,params:{trigger:input.push?'github':'remote',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision:input.revision??'a'.repeat(40),
-        ...(input.push?{repositoryName:'ericclemmons/effect-ci-testbed',installationId:165265172,deliveryId:input.id,summaryCheckId:999,ref:'refs/heads/demo/showcase-preview'}:{targets:['test']})}});return Response.json(true)}
+      if(input.op==='start'){changed=input.changed??false;await ctx.exports.ShowcaseCIWorkflow.create({id:input.id,params:{trigger:input.push?'github':'remote',repository:'https://github.com/ericclemmons/effect-ci.git',revision:input.revision??'a'.repeat(40),
+        ...(input.push?{repositoryName:'ericclemmons/effect-ci',installationId:165265172,deliveryId:input.id,summaryCheckId:999,ref:'refs/heads/demo/showcase-preview'}:{targets:['test']})}});return Response.json(true)}
       if(input.op==='status')return Response.json(await(await ctx.exports.ShowcaseCIWorkflow.get(input.id)).status());
       return Response.json({commands});
     }};

@@ -16,7 +16,7 @@ export const demoGitHubAllowed = (input: {
   readonly repository: string; readonly repositoryName: string; readonly revision: string;
   readonly installationId: number; readonly ref?: string;
   readonly target?: string; readonly targets?: ReadonlyArray<string>;
-}): boolean => input.target === undefined && input.targets === undefined && demoRunAllowed(input) && input.repositoryName === "ericclemmons/effect-ci-testbed" &&
+}): boolean => input.target === undefined && input.targets === undefined && demoRunAllowed(input) && input.repositoryName === "ericclemmons/effect-ci" &&
   input.installationId === 165265172 && typeof input.ref === "string" &&
   input.ref.startsWith("refs/heads/") && input.ref.length > "refs/heads/".length &&
   input.ref.length <= 1024 && !/[\x00-\x20\x7f]/.test(input.ref);
@@ -47,8 +47,8 @@ export const demoRunAllowed = (input: {
   readonly targets?: ReadonlyArray<string>;
 }): boolean => {
   if (![
-    "https://github.com/ericclemmons/effect-ci-testbed.git",
-    "https://github.com/ericclemmons/effect-ci-testbed",
+    "https://github.com/ericclemmons/effect-ci.git",
+    "https://github.com/ericclemmons/effect-ci",
   ].includes(input.repository) || !/^[0-9a-f]{40}$/.test(input.revision)) return false;
   try { demoRemoteSelection(input); return true; } catch { return false; }
 };

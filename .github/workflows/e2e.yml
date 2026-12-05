@@ -733,7 +733,7 @@ jobs:
             --containers-rollout=none
       - name: Execute the workflow in Cloudflare locally
         env:
-          REPOSITORY: ${{ github.event.pull_request.head.repo.clone_url || 'https://github.com/ericclemmons/effect-ci-testbed.git' }}
+          REPOSITORY: ${{ github.event.pull_request.head.repo.clone_url || github.event.repository.clone_url }}
           REVISION: ${{ matrix.revision == 'sha' && (github.event.pull_request.head.sha || github.sha) || github.head_ref || github.ref_name }}
         run: |
           log="$RUNNER_TEMP/${{ matrix.example }}.log"
@@ -948,7 +948,7 @@ jobs:
       - run: pnpm install
       - name: Verify cache miss then hit across Workflow instances
         env:
-          REPOSITORY: ${{ github.event.pull_request.head.repo.clone_url || 'https://github.com/ericclemmons/effect-ci-testbed.git' }}
+          REPOSITORY: ${{ github.event.pull_request.head.repo.clone_url || github.event.repository.clone_url }}
           REVISION: ${{ github.head_ref || github.ref_name }}
         run: |
           log="$RUNNER_TEMP/${{ matrix.example }}.log"
