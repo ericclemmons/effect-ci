@@ -17,7 +17,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { cacheLog, commandTaskName, forgetCachedRuns, packageScript, planWorkspaceRoot, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
+import { cacheLog, commandTaskName, packageScript, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
 export type { SourceComparison, SourceChanges, SourceQueries } from "./source-changes.ts"
 export { makeRuntimeObservers, type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export { boundedCommandOutput, commandDiagnosticLimit, encodeCommandDiagnostics, decodeCommandDiagnostics, type CommandDiagnostics } from "./command-diagnostics.ts"
@@ -961,21 +961,14 @@ const vitePlusRun = (
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
       // fspy can miss every read of some tools (TypeScript 7.0's `tsc` on macOS), so a hit that read no project
-      // files may be stale. Drop it and rerun with the cache: a tool that is traced now (after an upgrade) records
-      // a real baseline, instead of the untraced one being replayed, or skipped, forever.
+      // files may be stale: run without the cache. Vite+ has no public way to drop one task's entry, and a run
+      // with --no-cache records nothing, so the entry stays until `vp cache clean`: the warning says so.
       // A command such as `echo` reads no files by design, so only a script's trace is suspicious.
-      const labels = untraced.map(hit => hit.label).join(", ")
-      const forget = forgetCachedRuns(planWorkspaceRoot(body) ?? workspace.cwd, untraced.map(hit => hit.task))
-      const forgotten = yield* workspace.exec(forget, { diagnostic: true, cache: false }).pipe(
-        Effect.as(true), Effect.orElseSucceed(() => false))
-      const message = forgotten
-        ? `vite+ ${labels}: the cached run read no project files, so running it again to record a new one`
-        : `vite+ ${labels}: the cached run read no project files and couldn't be cleared, so running without the cache`
+      const message = `vite+ ${untraced.join(", ")}: the cached run read no project files, so running without the cache. ` +
+        "Once Vite+ can trace the tool (TypeScript 7.1 or later for `tsc` on macOS), run `vp cache clean` once to cache it again"
       yield* adHoc?.synthesized ? Effect.logDebug(message) : Effect.logWarning(message)
-      if (!forgotten) {
-        noCache = " --no-cache"
-        traced = false
-      }
+      noCache = " --no-cache"
+      traced = false
     }
   }
   const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run -v${flags} ${shellQuote(name)}`, {

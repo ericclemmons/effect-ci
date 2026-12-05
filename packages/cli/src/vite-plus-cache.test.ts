@@ -14,7 +14,7 @@ const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus
 // TypeScript 7.0's `tsc` on macOS reads files Vite+ can't see (voidzero-dev/vite-task#587), so its
 // cached run records no inputs. This stands in for it: a build tool outside the project, which Vite+
 // doesn't trace, that first reads nothing and, once "upgraded", reads src/input.txt.
-test("an untraced cached run is replaced once the tool is traced, without vp cache clean", () => {
+test("an untraced cached run is never replayed, and vp cache clean caches the traced tool again", () => {
   const root = mkdtempSync(join(tmpdir(), "ci-vite-plus-untraced-"))
   const tool = mkdtempSync(join(tmpdir(), "ci-vite-plus-tool-"))
   try {
@@ -53,11 +53,18 @@ export default CI.workflow("untraced", function* () { yield* build() })
     }
 
     run()
-    assert.match(run(), /read no project files, so running it again to record a new one/)
-    // The upgrade. Vite+ sees no change, so before the fix it replayed, or skipped, the untraced run forever.
+    // A hit that read nothing can't be trusted: it runs, uncached, and says how to recover.
+    const untraced = run()
+    assert.match(untraced, /read no project files, so running without the cache/)
+    assert.match(untraced, /run `vp cache clean` once/)
+    // The upgrade. Vite+ sees no change to the cached run, so only running it uncached picks this up.
     writeFileSync(join(tool, "build.cjs"), `const fs = require("fs"); fs.writeFileSync("out.txt", fs.readFileSync("src/input.txt", "utf8"))`)
-    assert.match(run(), /read no project files, so running it again/)
+    assert.match(run(), /read no project files, so running without the cache/)
     assert.equal(readFileSync(join(root, "out.txt"), "utf8"), "traced")
+    // What the warning says to do. A --no-cache run records nothing, so the untraced run stays until then.
+    const clean = spawnSync(join(root, "node_modules/.bin/vp"), ["cache", "clean"], { cwd: root, encoding: "utf8" })
+    assert.equal(clean.status, 0, clean.stdout + clean.stderr)
+    assert.doesNotMatch(run(), /read no project files/)
     rmSync(join(root, "out.txt"))
     const hit = run()
     assert.match(hit, /◉ cache hit/)
