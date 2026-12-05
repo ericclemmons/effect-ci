@@ -21,7 +21,7 @@ export const operatorRemote = async (request: Request, environment: OidcEnvironm
     return false
   }): Promise<Response> => {
   const url = new URL(request.url)
-  if (!allowedRoute(request, url.pathname) && !(request.method === "POST" && url.pathname === "/oidc/repositories")) return forward(request, environment)
+  if (!allowedRoute(request, url.pathname) && !(request.method === "POST" && ["/oidc/repositories", "/artifacts/runs"].includes(url.pathname))) return forward(request, environment)
   if (request.headers.has("authorization")) return forward(request, environment)
   const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site")
   if (origin !== null && origin !== url.origin || site !== null && !["none", "same-origin"].includes(site) ||

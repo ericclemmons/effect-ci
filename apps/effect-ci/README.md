@@ -64,6 +64,30 @@ root by default. It discovers `.cloudflare/ci/workflow.ts` or conventional packa
 scripts there. `effect-ci run build --remote` selects the repository's build action;
 no target runs its whole workflow. The host never imports repository workflow code.
 
+### Push without GitHub
+
+The `standalone` host is one Worker. Deploy it with `cf`, then push any project
+to [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/) instead of GitHub:
+
+```sh
+EFFECT_CI_PROFILE=standalone EFFECT_CI_WORKER_NAME=effect-ci cf deploy --secrets-file <private-file>
+EFFECT_CI_REMOTE_URL=https://effect-ci.<subdomain>.workers.dev effect-ci push
+```
+
+Put the host behind an Access application as in [Configure Access](./SELF-HOST.md#configure-access).
+The first `effect-ci push` uses your own `cf` login to create the repository in
+the host's Artifacts namespace (the Worker name), subscribe its `pushed` events
+to the host's queue, and add a `cloudflare` Git remote. A new subscription drops
+events for its first 30–60 seconds, so after the push the CLI asks the host to
+start the run (`POST /artifacts/runs`). The host checks that the branch points at
+that commit. The `pushed` event, when it arrives, finds the same run and does nothing.
+Each pushed commit starts one run (`artifacts-<repo>-<sha>`); the host mints a
+10-minute read token for checkout and revokes it afterwards. `effect-ci push`
+streams that run. A plain `git push cloudflare` starts the same run without streaming it.
+Without an authored workflow, the run uses the package's `check`, `lint`, `test`
+and `build` scripts. See the [queue consumer](./src/artifacts-push.ts "source")
+and the [CLI push](../../packages/cli/src/push.ts "source").
+
 For Vite+ task caching, prefer pnpm. The default transport restores
 `node_modules/.vite/task-cache` before installation, but npm's frozen `npm ci`
 install deletes it. npm builds can succeed without reusing task results; see the

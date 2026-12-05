@@ -23,7 +23,7 @@ import { taskCacheProgram } from "@effect-ci-testbed/ci/task-cache"
 import { makeActionExecutor } from "./action-step.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
-import { authenticatedGitFailure, gitCheckoutHost, githubCheckoutRepository, gitCheckoutRequest } from "./git-checkout-proxy.ts"
+import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
 export { wobsLoggerLayer, withWobsLogging } from "./wobs-logger.ts"
 export { SourceRevisions, readDurableSource } from "./durable-source.ts"
 
@@ -509,7 +509,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (this.gitCheckout) throw new Error("Git checkout already active")
     let remote = repository
     if (token) {
-      const path = githubCheckoutRepository(repository)
+      const path = checkoutRepositoryPath(repository)
       const outbound = (this.ctx.exports as unknown as {
         GitCheckoutOutbound: (options: { props: { workspaceId: string; capability: string } }) => Fetcher
       }).GitCheckoutOutbound

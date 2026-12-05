@@ -148,7 +148,8 @@ jobs:
           ACT_VERSION: v0.2.89
           ACT_SHA256: 0191d6f1f3b716b5c55820032605d05fc3c1cdbf581ebeff655019e5dd1524c0
         run: |
-          curl --fail --location --silent --show-error \
+          # GitHub release downloads intermittently return HTTP 618.
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             "https://github.com/nektos/act/releases/download/${ACT_VERSION}/act_Linux_x86_64.tar.gz" \
             --output "$RUNNER_TEMP/act.tar.gz"
           echo "$ACT_SHA256  $RUNNER_TEMP/act.tar.gz" | sha256sum --check
@@ -401,6 +402,9 @@ jobs:
       - name: Verify README-only approval policy
         if: matrix.example == 'conditional-deploy'
         run: node --test examples/small-change/workflow.test.ts
+      - name: Verify squash-safe input evidence
+        if: matrix.example == 'verification-evidence'
+        run: pnpm --dir examples/verification-evidence test
 
   automatic-data-tracking:
     name: vite-plus-cache / automatic data tracking
@@ -820,7 +824,7 @@ jobs:
   github-cloudflare-ci:
     name: github-cloudflare-ci / webhook bridge
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4

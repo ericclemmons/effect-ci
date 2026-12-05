@@ -2,7 +2,10 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 
 const paths = process.argv.slice(2)
 if (paths.length === 0) throw new Error("Supply the reports from one complete run")
-const reports = paths[0] === "--reports-json"
+// The deployed host runs its bundled workflow, which may still pass --reports-json.
+const reports = paths[0] === "--reports-stdin"
+  ? JSON.parse(readFileSync(0, "utf8"))
+  : paths[0] === "--reports-json"
   ? JSON.parse(paths[1])
   : paths.map((path) => JSON.parse(readFileSync(path, "utf8")))
 const total = reports[0].total

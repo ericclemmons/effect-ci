@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "node --check app/index.js"
+    "lint": "node --check app/index.js",
+    "test": "node --test .cloudflare/ci/tests/*.test.ts"
   },
   "dependencies": {
     "@effect-ci-testbed/ci": "workspace:*",
@@ -13,6 +14,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.3",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

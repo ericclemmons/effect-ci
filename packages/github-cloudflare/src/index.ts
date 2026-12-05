@@ -99,6 +99,10 @@ export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.
   /** Opt-in for self-hosted remote runs: resolve this host App's installation,
    * borrow a repository-only Contents-read token, revoke after checkout. */
   readonly remoteGitHubCheckout?: boolean
+  /** Host-owned checkout credential for other trusted remotes, such as an
+   * Artifacts read token. Undefined keeps the default checkout. */
+  readonly remoteCheckout?: (environment: Environment, parameters: WorkflowParameters) =>
+    ((checkout: (token: string | undefined) => Promise<void>) => Promise<void>) | undefined
   readonly stepResultCache?: (environment: Environment, context: {
     readonly runner: Cloudflare.Runner
     readonly exports: unknown
@@ -240,6 +244,7 @@ export const workflowEntrypoint = <A>(
     const token = github
       ? () => GitHub.createInstallationToken(credentials(this.env), github.installationId)
       : undefined
+    const remoteCheckout = github ? undefined : options.remoteCheckout?.(this.env, event.payload)
     const root = typeof options.root === "function" ? options.root(event.payload) : options.root
     const cache = typeof options.cache === "function" ? options.cache(event.payload) : options.cache
     const runner = Cloudflare.makeRunner({
@@ -258,7 +263,7 @@ export const workflowEntrypoint = <A>(
       // Source credentials cannot write checks/comments or read another installed
       // repository. Reporting retains its independent host-only credential path.
       ...(github ? { token: () => GitHub.createInstallationToken(credentials(this.env), github.installationId, github.repositoryName.split("/")[1] ?? "") } : {}),
-      ...(!github && options.remoteGitHubCheckout ? {
+      ...(remoteCheckout ? { withCheckoutToken: remoteCheckout } : !github && options.remoteGitHubCheckout ? {
         withCheckoutToken: (checkout: (token: string | undefined) => Promise<void>) =>
           GitHub.withRepositoryCheckoutToken(credentials(this.env), event.payload.repository, checkout),
       } : {}),

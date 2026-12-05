@@ -1,5 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
+import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -385,6 +386,15 @@ const builtInRemote = async (
 
   if (invocation.format === "text") console.log(`Remote Workflow ${run.instanceId}`)
 
+  return followRemoteRun(connection, invocation.format, run)
+}
+
+const followRemoteRun = async (
+  connection: ReturnType<typeof remoteConnection>,
+  format: OutputFormat,
+  run: RemoteRunResponse,
+): Promise<unknown> => {
+  const { remoteUrl } = connection
   const events: WorkflowInstanceEvent[] = []
   const cursor: { value?: number } = {}
   let interruptions = 0
@@ -396,7 +406,7 @@ const builtInRemote = async (
     try {
       await streamRemoteEvents(await fetch(eventUrl, {
         headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(30_000),
-      }), invocation.format, events, cursor)
+      }), format, events, cursor)
       if (["workflow_completed", "workflow_errored", "workflow_terminated"].includes(events.at(-1)?.type ?? "")) break
     } catch (error) {
       // Authentication/protocol failures are actionable, not transient disconnects.
@@ -421,6 +431,7 @@ const builtInRemote = async (
       }
       if (status.status === "complete") {
         completedByStatus = true
+        if (format === "text") console.log("✓ Workflow completed")
         break
       }
       // A confirmed live run may be quiet for longer than the reconnect budget.
@@ -432,7 +443,7 @@ const builtInRemote = async (
         "Could not resume remote logs. The Workflow may still be running; inspect its details before dispatching again.",
         { instanceId: run.instanceId, events })
     }
-    if (invocation.format === "text") console.log("Remote logs disconnected; reconnecting to the same Workflow…")
+    if (format === "text") console.log("Remote logs disconnected; reconnecting to the same Workflow…")
     await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * interruptions, 5000)))
   }
   const terminal = events.at(-1)
@@ -471,6 +482,90 @@ const builtInRemote = async (
     }
   }
   return { ...run, events }
+}
+
+const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+  if (requested !== undefined && requested !== "text" && requested !== "json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push supports --format=text or --format=json")
+  const format: OutputFormat = requested ?? detected
+  const args = input.filter(arg => !arg.startsWith("--format="))
+  const to = args[0] === "--to" ? args[1] : undefined
+  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci push [--to <git remote>]")
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push runs inside a Git repository")
+  const name = to ?? "cloudflare"
+  const remote = remoteConnection(cwd)
+  const connection = { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
+  const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
+  const log = (line: string) => { if (format === "text") console.log(line) }
+  let target = artifactsTarget(root, name)
+  if (!target) {
+    if (hasGitRemote(root, name)) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable,
+      `Git remote "${name}" is not a Cloudflare Artifacts repository`)
+    const response = await fetch(new URL("capabilities", connection.remoteUrl), {
+      headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
+    const host = response?.ok ? (await response.json() as { artifacts?: { namespace?: unknown; queue?: unknown } }).artifacts : undefined
+    if (typeof host?.namespace !== "string" || typeof host.queue !== "string")
+      throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host does not accept Artifacts pushes. Update the host, or add an Artifacts remote yourself.")
+    const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
+    try {
+      target = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, queue: host.queue }, branch, log)
+    }
+    catch (error) {
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+        `Could not set up the Artifacts repository (${error instanceof Error ? error.message : String(error)}). Run cf auth login and try again.`)
+    }
+  }
+  const revision = git(root, "rev-parse", "HEAD")
+  let token: string
+  try { token = artifactsPushToken(target) }
+  catch (error) {
+    throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+      `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
+  }
+  if (pushToArtifacts(root, target, `HEAD:refs/heads/${branch}`, token) !== 0)
+    throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; no run was started")
+  const instanceId = artifactsRunId(target.repo, revision)
+  const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
+  if (format === "text") console.log(`Waiting for the run of ${revision.slice(0, 7)} on ${connection.remoteUrl}…`)
+  // Start the run now: a new event subscription drops its first pushed events.
+  // The pushed event, when it arrives, finds the same run and does nothing.
+  // Older hosts without this route (404) still start the run from the event.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await fetch(new URL("artifacts/runs", connection.remoteUrl), {
+      method: "POST", headers: await connection.requestHeaders(),
+      body: JSON.stringify({ repo: target.repo, ref: `refs/heads/${branch}`, revision }),
+      redirect: "error", signal: AbortSignal.timeout(15_000),
+    }).catch(() => undefined)
+    const detail = response && !response.ok ? (await response.text().catch(() => "")).trim() : ""
+    if (response?.ok) await response.body?.cancel().catch(() => {})
+    if (response?.status === 401 || response?.status === 403)
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; the push succeeded, but its run cannot be started or followed")
+    if (response?.status === 400)
+      throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The push succeeded, but the host could not start its run: ${detail}`, { instanceId })
+    // 409: the host does not see the pushed ref yet. 5xx or no response: transient.
+    if (response?.ok || response?.status === 404 || attempt === 4) break
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
+  }
+  const deadline = Date.now() + 60_000
+  while (true) {
+    const response = await fetch(remoteEventUrl(connection.remoteUrl, run.statusUrl), {
+      headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000),
+    }).catch(() => undefined)
+    if (response?.status === 401 || response?.status === 403)
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; the push succeeded, but its run cannot be followed")
+    if (response?.ok) break
+    await response?.body?.cancel().catch(() => {})
+    if (Date.now() > deadline)
+      throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable,
+        `The push succeeded, but no run started for ${revision} within 60 seconds. Check the Artifacts event subscription for ${target.namespace}/${target.repo}.`, { instanceId })
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+  if (format === "text") console.log(`Remote Workflow ${instanceId}`)
+  const result = await followRemoteRun(connection, format, run)
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "push", revision, result }))
 }
 
 interface ParsedInvocation {
@@ -612,6 +707,7 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
+  effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets
@@ -1215,6 +1311,12 @@ export const runCli = async (
       }
     }
     args = remaining.length ? remaining : ["--help"]
+    if (args[0] === "push") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await runPush(args.slice(1), cwd, format === "json" ? "json" : "text")
+      return
+    }
     if (args[0] === "oidc") {
       await runOidc(args.slice(1), cwd, remoteHeaders(process.env.EFFECT_CI_REMOTE_URL ?? "https://effect-ci-github-cloudflare.eclemmons.workers.dev"))
       return

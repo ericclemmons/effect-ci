@@ -20,7 +20,8 @@ git(repository, "config", "user.name", "Effect CI")
 git(repository, "config", "user.email", "effect-ci@example.test")
 mkdirSync(join(repository, "app"))
 writeFileSync(join(repository, "package.json"), JSON.stringify({
-  name: "input-evidence", private: true, type: "module", scripts: { lint: "node --check app/index.js" },
+  name: "input-evidence", private: true, type: "module", packageManager: "pnpm@12.8.1",
+  scripts: { lint: "node --check app/index.js" },
 }))
 writeFileSync(join(repository, ".gitignore"), "node_modules/\n")
 writeFileSync(join(repository, "app/index.js"), "export const answer = 42\n")
