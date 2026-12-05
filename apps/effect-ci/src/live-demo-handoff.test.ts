@@ -26,7 +26,7 @@ test(
     assert.equal(history.params.revision, "5798f262c54cba2a66fd95ef8c8f4f5a2cfb0d2f");
     assert.equal(
       history.params.repository,
-      "https://github.com/ericclemmons/effect-ci-testbed.git",
+      "https://github.com/ericclemmons/effect-ci.git",
     );
     assert.equal(history.output.environment, "cloudflare");
     assert.deepEqual(

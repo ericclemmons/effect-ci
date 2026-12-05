@@ -1,7 +1,7 @@
 import { prepareStaticAssets } from "./static-assets-source.ts"
 import { prepareStaticBuildSource } from "./static-assets-build.ts"
 
-const base = "https://api.github.com/repos/ericclemmons/effect-ci-testbed/git/"
+const base = "https://api.github.com/repos/ericclemmons/effect-ci/git/"
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")
 
 /** Closed immutable Git API reads through a host-owned, already-scoped GET capability. */

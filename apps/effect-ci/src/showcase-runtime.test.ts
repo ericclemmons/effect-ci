@@ -89,8 +89,8 @@ test("native showcase checkpoints authored actions, consumes the checked build a
       });
       const p=await request.json();
       if(p.op==='start'){commands.length=messages.length=publications.length=reads.length=github.length=0;thread=prepared=phase=commits=rollbacks=0;journal=undefined;mode=p.mode??'';
-        await ctx.exports.ShowcaseCIWorkflow.create({id:p.id,params:{trigger:p.release?'github':'remote',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision:'a'.repeat(40),
-          ...(p.release?{repositoryName:'ericclemmons/effect-ci-testbed',installationId:165265172,deliveryId:p.id,summaryCheckId:999,ref:'refs/heads/demo/showcase'}:{}),
+        await ctx.exports.ShowcaseCIWorkflow.create({id:p.id,params:{trigger:p.release?'github':'remote',repository:'https://github.com/ericclemmons/effect-ci.git',revision:'a'.repeat(40),
+          ...(p.release?{repositoryName:'ericclemmons/effect-ci',installationId:165265172,deliveryId:p.id,summaryCheckId:999,ref:'refs/heads/demo/showcase'}:{}),
           ...(p.targets?{targets:p.targets}:{})}});return Response.json({started:true});}
       if(p.op==='status')return Response.json(await(await ctx.exports.ShowcaseCIWorkflow.get(p.id)).status());
       return Response.json({commands,messages,publications,reads,github,prepared,phase,commits,rollbacks,stopped,journal});

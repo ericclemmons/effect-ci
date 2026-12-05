@@ -8,10 +8,10 @@ import { finalizeDemoRun } from "./demo-run-finalizer.ts";
 test("preview publication keeps a link on the same card without accessing release capabilities", async () => {
   const revision = "a".repeat(40), digest = "b".repeat(64);
   const url = demoSiteUrl({ revision, digest });
-  const card = new RunCard({ instanceId: "preview-test", repository: "ericclemmons/effect-ci-testbed", revision });
+  const card = new RunCard({ instanceId: "preview-test", repository: "ericclemmons/effect-ci", revision });
   const published: string[] = [];
   const context = {
-    parameters: { trigger: "github", repository: "https://github.com/ericclemmons/effect-ci-testbed", repositoryName: "ericclemmons/effect-ci-testbed",
+    parameters: { trigger: "github", repository: "https://github.com/ericclemmons/effect-ci", repositoryName: "ericclemmons/effect-ci",
       installationId: 165265172, ref: "refs/heads/demo/rehearsal", revision },
     value: { revision, digest, url }, card,
     get environment() { throw Error("Preview must not request a production binding"); },

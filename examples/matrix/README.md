@@ -91,7 +91,7 @@ From this recipe's directory, with Docker running and Wrangler authenticated:
 
 ```sh
 pnpm exec wrangler deploy
-pnpm exec wrangler workflows trigger effect-ci-matrix '{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"COMMIT_SHA"}' --id matrix-1
+pnpm exec wrangler workflows trigger effect-ci-matrix '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}' --id matrix-1
 pnpm exec wrangler workflows instances describe effect-ci-matrix matrix-1 --json
 ```
 

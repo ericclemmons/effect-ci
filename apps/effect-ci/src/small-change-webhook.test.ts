@@ -4,7 +4,7 @@ import test from "node:test";
 import { smallChangeWebhook } from "./small-change-webhook.ts";
 
 const secret = "fixture-only", delivery = "11111111-1111-4111-8111-111111111111";
-const body = { action: "opened", number: 50, repository: { full_name: "ericclemmons/effect-ci-testbed" }, installation: { id: 165265172 } };
+const body = { action: "opened", number: 50, repository: { full_name: "ericclemmons/effect-ci" }, installation: { id: 165265172 } };
 const request = (value: unknown, event = "pull_request", signature?: string) => {
   const text = JSON.stringify(value);
   return new Request("https://ci.invalid/webhooks/github", { method: "POST", body: text, headers: {

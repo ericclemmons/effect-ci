@@ -26,7 +26,7 @@ test("the actual showcase API composes with verified Access without granting rel
       const token=input+'.'+Buffer.from(signature).toString('base64url'),created=[],id='22222222-2222-4222-8222-222222222222';
       const environment={EFFECT_CI_API_TOKEN:'private-host-key'};
       const context={exports:{ShowcaseCIWorkflow:{create:async p=>{created.push(p);return{id}}},TrustedDemoChecks:{getByName:()=>({executionHistory:async()=>({executions:[]})})}}};
-      const body={repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision:'a'.repeat(40),targets:['test','build']};
+      const body={repository:'https://github.com/ericclemmons/effect-ci.git',revision:'a'.repeat(40),targets:['test','build']};
       const call=async(path,method='GET',payload,headers={})=>{
         const request=new Request(demoAccessOrigin+path,{method,headers:{'cf-access-jwt-assertion':token,'content-type':'application/json',...headers},...(payload?{body:JSON.stringify(payload)}:{})});
         return showcaseApi.fetch(await demoAccessRequest(request,environment.EFFECT_CI_API_TOKEN,verify),environment,context);

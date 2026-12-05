@@ -39,7 +39,7 @@ test("the same hosted demo returns signed immutable observations of its actual n
       if(p.op==='fail'){failLint=true;return Response.json(true)}
       if(p.op==='reset'){failLint=false;return Response.json(true)}
       if(p.op==='unavailable'){unavailable=true;return Response.json(true)}
-      if(p.op==='start'){await ctx.exports.ShowcaseCIWorkflow.create({id:p.id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision:p.revision??'a'.repeat(40),targets:['lint']}});return Response.json(true)}
+      if(p.op==='start'){await ctx.exports.ShowcaseCIWorkflow.create({id:p.id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci.git',revision:p.revision??'a'.repeat(40),targets:['lint']}});return Response.json(true)}
       if(p.op==='status')return Response.json(await(await ctx.exports.ShowcaseCIWorkflow.get(p.id)).status());
       return Response.json({commands});
     }};
@@ -112,7 +112,7 @@ test("the same hosted demo returns signed immutable observations of its actual n
     const dispatch = async (targets: string[], rerunFrom?: string, failure = false, revision = "c".repeat(40)) => {
       const response = await runtime.dispatchFetch("https://fixture.invalid/showcase/runs", {
         method: "POST", headers: { authorization: "Bearer fixture-only-api-token" },
-        body: JSON.stringify({ repository: "https://github.com/ericclemmons/effect-ci-testbed.git", revision,
+        body: JSON.stringify({ repository: "https://github.com/ericclemmons/effect-ci.git", revision,
           targets, ...(rerunFrom ? { rerunFrom } : {}) }),
       });
       assert.equal(response.status, 202, await response.clone().text());

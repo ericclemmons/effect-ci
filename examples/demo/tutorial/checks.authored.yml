@@ -22,7 +22,7 @@ jobs:
       # The prototype CLI is unpublished. Install it outside the app checkout.
       - uses: actions/checkout@v7
         with:
-          repository: ericclemmons/effect-ci-testbed
+          repository: ericclemmons/effect-ci
           ref: main
           path: effect-ci
           persist-credentials: false

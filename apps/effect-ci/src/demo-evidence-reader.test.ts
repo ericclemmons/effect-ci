@@ -10,7 +10,7 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 const credentials = { appId: "5089816", privateKey };
 const url =
-  "https://api.github.com/repos/ericclemmons/effect-ci-testbed/git/ref/notes/effect-ci-hosted-checks-v1";
+  "https://api.github.com/repos/ericclemmons/effect-ci/git/ref/notes/effect-ci-hosted-checks-v1";
 const harness = (permissions: Record<string, string> = { contents: "read", metadata: "read" }, expectedUrl = url) => {
   let revoked = 0,
     reads = 0;
@@ -18,7 +18,7 @@ const harness = (permissions: Record<string, string> = { contents: "read", metad
     if (String(input).endsWith("/access_tokens")) {
       assert.equal(init?.redirect, "manual");
       assert.deepEqual(JSON.parse(String(init?.body)), {
-        repositories: ["effect-ci-testbed"],
+        repositories: ["effect-ci"],
         permissions: { contents: "read" },
       });
       return Response.json({ token: "fixture.token-with-hyphens", permissions });
@@ -60,7 +60,7 @@ test("the additional exact test namespace uses the same narrowed read and mandat
 });
 test("foreign endpoints, writes, extra permissions and operation failures revoke and fail closed", async () => {
   for (const [target, method] of [
-    [url.replace("effect-ci-testbed", "another-repo"), "GET"],
+    [url.replace("effect-ci", "another-repo"), "GET"],
     [url, "POST"],
     [url.replace("ref/notes/effect-ci-hosted-checks-v1", "../issues"), "GET"],
   ]) {

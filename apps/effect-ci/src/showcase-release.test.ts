@@ -26,7 +26,7 @@ test("checked previews require a consumed human decision before any candidate or
         assert.equal(requestedDigest, digest);
         throw Error("Stop at candidate boundary");
       } } },
-      parameters: { trigger: "github", repository: "https://github.com/ericclemmons/effect-ci-testbed.git", repositoryName: "ericclemmons/effect-ci-testbed",
+      parameters: { trigger: "github", repository: "https://github.com/ericclemmons/effect-ci.git", repositoryName: "ericclemmons/effect-ci",
         installationId: 165265172, revision, ref: showcaseReleaseRef },
       instanceId: "owned", value: receipt,
       card: new RunCard({ instanceId: "owned", repository: "owned/repo", revision }),

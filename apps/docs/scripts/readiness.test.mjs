@@ -74,7 +74,7 @@ test("snapshot collection paginates, rejects pending latest checks and retains f
   assert.equal(cell.passing, false)
   assert.equal(cell.failing, true)
   assert.equal(cell.state, "node-npm / github: failure")
-  assert.equal(cell.href, "https://github.com/ericclemmons/effect-ci-testbed/runs/3")
+  assert.equal(cell.href, "https://github.com/ericclemmons/effect-ci/runs/3")
   const missing = cellResult(finished, ["absent"], "effect-ci")
   assert.equal(missing.passing, false)
   assert.equal(missing.failing, false)
