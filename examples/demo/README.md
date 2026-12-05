@@ -274,7 +274,7 @@ account can sign in through its Access policy.
 
    ```sh
    export EFFECT_CI_REMOTE_URL=https://effect-ci-github-cloudflare.eclemmons.workers.dev
-   cloudflared access login --quiet "$EFFECT_CI_REMOTE_URL"
+   effect-ci login "$EFFECT_CI_REMOTE_URL"
    ```
 
    ```console frame="terminal"

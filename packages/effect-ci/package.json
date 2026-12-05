@@ -1,0 +1,88 @@
+{
+  "name": "effect-ci",
+  "version": "0.1.0",
+  "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ericclemmons/effect-ci-testbed.git",
+    "directory": "packages/effect-ci"
+  },
+  "bin": {
+    "effect-ci": "./dist/effect-ci.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./command-diagnostics": {
+      "types": "./dist/types/command-diagnostics.d.ts",
+      "default": "./dist/command-diagnostics.js"
+    },
+    "./directory-deployment": {
+      "types": "./dist/types/directory-deployment.d.ts",
+      "default": "./dist/directory-deployment.js"
+    },
+    "./source-changes": {
+      "types": "./dist/types/source-changes.d.ts",
+      "default": "./dist/source-changes.js"
+    },
+    "./task-cache": {
+      "types": "./dist/types/task-cache.d.ts",
+      "default": "./dist/task-cache.js"
+    },
+    "./paths": {
+      "types": "./dist/types/paths.d.ts",
+      "default": "./dist/paths.js"
+    },
+    "./vite-plus": {
+      "types": "./dist/types/vite-plus.d.ts",
+      "default": "./dist/vite-plus.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "check": "tsc --noEmit && node build.ts && node --test package.test.ts",
+    "prepack": "node build.ts"
+  },
+  "dependencies": {
+    "@vercel/detect-agent": "^1.2.5",
+    "effect": "^4.1.2",
+    "picomatch": "^4.0.7",
+    "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "esbuild": ">=0.28",
+    "miniflare": ">=5.20260930.0-alpha",
+    "vite-plus": ">=1.8.0"
+  },
+  "peerDependenciesMeta": {
+    "esbuild": {
+      "optional": true
+    },
+    "miniflare": {
+      "optional": true
+    },
+    "vite-plus": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@effect-ci-testbed/ci": "workspace:*",
+    "@effect-ci-testbed/cli": "workspace:*",
+    "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
+    "@types/node": "^26.6.3",
+    "esbuild": "0.28.2",
+    "typescript": "catalog:"
+  }
+}

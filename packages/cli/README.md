@@ -7,6 +7,7 @@ Cloudflare CI app. Run `effect-ci --help` for execution and planning commands.
 
 | Command | Result |
 | --- | --- |
+| `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
 | `effect-ci list` | Runnable project goals. |
 | `effect-ci plan test build --format=mermaid` | Dependency graph; no execution. |
 | `effect-ci plan test build --format=dot` | Graphviz DOT graph; no execution. |
