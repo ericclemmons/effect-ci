@@ -32,6 +32,19 @@ effect-ci --help
 ```
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
+Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):
+
+```sh
+npx tiged ericclemmons/effect-ci-testbed/examples/vite-react-cloudflare my-app
+```
+
+Already have an app? [Run its package scripts](./examples/zero-config/README.md) without a workflow.
+
+> [!IMPORTANT]
+> Existing Cloudflare Vite+ app? Wrap its plugins in `lazyPlugins(() => [...])`
+> in `vite.config.ts`. Otherwise `vp lint`, `vp fmt` and `vp check` delete
+> `.cloudflare/output`, and lint running beside the build loses its output.
+> See [existing apps](./examples/zero-config/README.md#existing-cloudflare-vite-apps).
 
 ## Guides
 

@@ -58,6 +58,21 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`,
 
 ## 2. Create the app
 
+> [!TIP]
+> In a hurry? Start from the finished app instead of following the steps below, then
+> continue at [step 3](#3-inspect-before-running):
+>
+> ```sh
+> npx tiged ericclemmons/effect-ci-testbed/examples/vite-react-cloudflare walkthrough
+> cd walkthrough
+> pnpm install
+> git init --initial-branch=main
+> git add .
+> git commit -m "feat: Create the app"
+> ```
+>
+> See [the template](../vite-react-cloudflare/README.md) for what it contains.
+
 1. Create a React app with the Vite+ starter and commit it:
 
    ```sh
@@ -100,9 +115,12 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`,
 
    [`vite.config.ts`](./tutorial/vite.diff "source")
 
-   `vp lint`, `vp fmt` and `vp check` load `vite.config.ts` for their settings,
-   and skip plugins inside `lazyPlugins`. Outside it, the Cloudflare plugin would
-   delete `.cloudflare/output` whenever lint runs.
+   > [!IMPORTANT]
+   > Adding Effect CI to an existing Cloudflare Vite app? Wrap its plugins in
+   > `lazyPlugins(() => [...])`. `vp lint`, `vp fmt` and `vp check` load
+   > `vite.config.ts` for their settings and skip plugins inside `lazyPlugins`.
+   > Outside it, the Cloudflare plugin deletes `.cloudflare/output` whenever lint
+   > runs, so lint running beside the build loses the build's output.
 
 6. Call the API from React:
 
