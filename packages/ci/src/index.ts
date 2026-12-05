@@ -73,7 +73,7 @@ export interface ExecOptions {
    * command wrote, without running it. Set `false` for commands whose effect is outside the
    * workspace, such as deploys, installs and pushes. `effect-ci run --force` runs every command.
    * Ignored without Vite+, without a package.json and installed node_modules in the workspace,
-   * or when the workspace has its own `vite.config.js`.
+   * when the workspace has its own `vite.config.js`, or in a check reused by commit.
    */
   readonly cache?: boolean
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
@@ -702,10 +702,14 @@ export class Workspace {
   exec(command: string, options?: ExecOptions): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> {
     const workspace = this
     return Effect.gen(function* () {
-      if (options?.cache !== false && !options?.diagnostic && !options?.trace && workspace.kind === "local" &&
-        (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
+      // A check reused by commit is signed for the exact command on a clean checkout. Vite+ would
+      // change the command and, for an ad-hoc task, write a vite.config.js that dirties the checkout.
+      const reuse = runtime.definitions.get(stepId)?.options.reuse
+      const reusedByCommit = typeof reuse === "object" && reuse.scope === "commit"
+      if (options?.cache !== false && !options?.diagnostic && !options?.trace && !reusedByCommit &&
+        workspace.kind === "local" && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
       return yield* runtime.execute(stepId, workspace, command, options)
     })
   }
