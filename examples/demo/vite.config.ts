@@ -52,7 +52,10 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: ["dist/**", ".cloudflare/**"],
-    overrides: [{ files: ["src/app.ts"], env: { browser: true } }],
+    overrides: [
+      { files: ["src/app.ts"], env: { browser: true } },
+      { files: ["tutorial/worker.index.ts"], env: { worker: true } },
+    ],
     rules: {
       "no-undef": "error",
     },

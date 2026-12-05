@@ -31,7 +31,7 @@ the [source providers recipe](../source-providers) swaps `CI.Source`.
 
 ## 1. Make the CLI available
 
-Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+, `gh`, `cf`,
+Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`,
 `cloudflared`, and `beautiful-mermaid`.
 
 1. Clone the prototype in your projects directory:
@@ -58,55 +58,87 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+, `gh`, `cf`,
 
 ## 2. Create the app
 
-1. Run:
+1. Create a React app with the Vite+ starter and commit it:
 
    ```sh
-   vp create cloudflare
+   vp create vite:application --directory walkthrough --git --no-hooks --no-interactive -- --template react-ts
+   cd walkthrough
+   git add .
+   git commit -m "feat: Create the app"
    ```
 
-2. Choose **walkthrough → Framework Starter → React → TypeScript → pnpm**.
-   Enable Git. Skip deployment.
+   `--no-hooks` skips the starter's pre-commit hook; Effect CI runs lint for
+   you in step 13.
 
-3. Start the app:
+2. Add `cf`, the Cloudflare Vite plugin and TypeScript 7.1:
 
    ```sh
-   cd walkthrough
+   pnpm add -D --allow-build=workerd cf @cloudflare/vite-plugin@rc typescript@rc
+   ```
+
+   `--allow-build=workerd` lets pnpm run the Workers runtime's install script.
+   On macOS, Vite+ cannot see what TypeScript 7.0's `tsc` reads
+   ([vite-task#587](https://github.com/voidzero-dev/vite-task/issues/587)), so
+   Effect CI would run the build uncached. TypeScript 7.1 fixes this; until it is
+   stable, use the release candidate.
+
+3. Add the Worker API and describe it in `cloudflare.config.ts`:
+
+   [`worker/index.ts`](./tutorial/worker.index.ts "source")
+
+   [`cloudflare.config.ts`](./tutorial/cloudflare.config.ts "source")
+
+4. Type-check the Worker in its own scope, without the DOM:
+
+   [`tsconfig.worker.json`](./tutorial/tsconfig.worker.json "source")
+
+   [`tsconfig.json`](./tutorial/tsconfig.diff "source")
+
+   [`tsconfig.node.json`](./tutorial/tsconfig.node.diff "source")
+
+5. Add the Cloudflare plugin inside `lazyPlugins`:
+
+   [`vite.config.ts`](./tutorial/vite.diff "source")
+
+   `vp lint`, `vp fmt` and `vp check` load `vite.config.ts` for their settings,
+   and skip plugins inside `lazyPlugins`. Outside it, the Cloudflare plugin would
+   delete `.cloudflare/output` whenever lint runs.
+
+6. Call the API from React:
+
+   [`src/App.tsx`](./tutorial/app.diff "source")
+
+7. Ignore generated output and local publication state:
+
+   [`.gitignore`](./tutorial/ignore.diff "source")
+
+8. Start the app:
+
+   ```sh
    vp dev
    ```
 
-4. Open the printed URL. Click **Name from API**.
+   Open the printed URL. Click **Name from API is unknown**. The button shows
+   `Cloudflare`, from `/api/`:
 
    ```json
    { "name": "Cloudflare" }
    ```
 
-5. Stop the server with Ctrl-C. Commit the starter if needed, then migrate its
-   Wrangler configuration for `cf`:
-
-   ```sh
-   git add .
-   git commit -m "feat: Create the app"
-   ```
+9. Stop the server with Ctrl-C. Lint, then commit:
 
    ```console frame="terminal"
-   $ cf migrate
-   Updated 3 file(s):
-   ├─ cloudflare.config.ts
-   ├─ package.json
-   └─ pnpm-lock.yaml
+   $ vp lint
    …
-   ✔ Migration complete.
+   Found 0 warnings and 0 errors.
 
-   $ pnpm add -D @cloudflare/vite-plugin@beta
-   …
+   $ git add .
+   $ git commit -m "feat: Add the Worker API"
    ```
 
-6. Ignore generated output and local publication state:
-
-   [`.gitignore`](./tutorial/ignore.diff "source")
-
 - [ ] React reaches the Worker API.
-- [ ] `cf` configuration preserves the Worker entrypoint and SPA assets.
+- [ ] `cloudflare.config.ts` declares the Worker entrypoint and SPA assets; there is no Wrangler configuration.
+- [ ] The app lints clean.
 
 ## 3. Inspect before running
 
@@ -181,19 +213,7 @@ There is nothing to configure. Effect CI runs every package script with
 `vp run --cache`. Vite+ records the files each
 command reads and writes, then replays the run while those files are unchanged.
 
-1. Use TypeScript 7.1:
-
-   ```sh
-   pnpm add -D typescript@beta
-   ```
-
-   On macOS, Vite+ cannot see what TypeScript 7.0's `tsc` reads
-   ([vite-task#587](https://github.com/voidzero-dev/vite-task/issues/587)).
-   Effect CI then runs the build uncached, so a hit can't hide type errors.
-   TypeScript 7.1 fixes this; until it is stable, use the beta. On Linux, 7.0
-   is traced too.
-
-2. Run twice to prove unchanged inputs reuse the build:
+1. Run twice to prove unchanged inputs reuse the build:
 
    ```console frame="terminal"
    $ effect-ci run build
@@ -206,11 +226,11 @@ command reads and writes, then replays the run while those files are unchanged.
    ✓ build depends on install
    ```
 
-3. Change the API response:
+2. Change the API response:
 
    [`worker/index.ts`](./tutorial/worker.diff "source")
 
-4. Run again to prove source edits invalidate the cache:
+3. Run again to prove source edits invalidate the cache:
 
    ```console frame="terminal"
    $ effect-ci run build -v
@@ -222,7 +242,7 @@ command reads and writes, then replays the run while those files are unchanged.
    …
    ```
 
-5. Delete the output and run once more. The hit restores it:
+4. Delete the output and run once more. The hit restores it:
 
    ```console frame="terminal"
    $ rm -rf .cloudflare/output
@@ -636,6 +656,8 @@ switch previews the gate.
    ```console frame="terminal"
    $ EFFECT_CI_APPROVAL=approved effect-ci run --local
    …
+   Found 0 warnings and 0 errors.
+   …
    ✓ build depends on install
 
    ✓ lint depends on install
@@ -643,18 +665,32 @@ switch previews the gate.
    ✓ publish local site depends on build, lint
    ```
 
-4. Introduce a lint error, change the API response again and run:
+4. Leave a `debugger` statement in the Worker, change the API response again
+   and run:
+
+   ```ts title="worker/index.ts" ins={3}
+   export default {
+     fetch(request: Request) {
+       debugger;
+       const url = new URL(request.url);
+   ```
 
    ```console frame="terminal"
    $ EFFECT_CI_APPROVAL=approved effect-ci run --local
    …
-   Error [CI_COMMAND_FAILED]: Command failed (1): pnpm exec vp lint
+     ! eslint(no-debugger): `debugger` statement is not allowed
+      ,-[worker/index.ts:3:5]
+   …
+   Found 1 warning and 0 errors.
+   …
+   Error [CI_COMMAND_FAILED]: Command failed (1): pnpm exec vp lint --deny-warnings
 
    $ echo $?
    1
    ```
 
-   Fix the lint error before continuing.
+   `--deny-warnings` makes CI fail on warnings, too. Remove the `debugger`
+   statement before continuing.
 
 - [ ] Lint and build run at the same time; install runs once.
 - [ ] A lint failure blocks publication.

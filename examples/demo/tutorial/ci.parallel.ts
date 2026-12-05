@@ -25,7 +25,7 @@ const install = CI.action("install", function* () {
 export const lint = CI.check("lint", function* () {
   const workspace = yield* install();
   const pm = yield* CI.PackageManager.JavaScript(workspace);
-  return () => pm.exec("vp lint");
+  return () => pm.exec("vp lint --deny-warnings");
 });
 
 export const build = CI.action("build", function* () {
