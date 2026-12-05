@@ -6,7 +6,7 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ericclemmons/effect-ci-testbed.git",
+    "url": "git+https://github.com/ericclemmons/effect-ci.git",
     "directory": "packages/effect-ci"
   },
   "bin": {
