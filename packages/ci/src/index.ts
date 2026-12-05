@@ -17,7 +17,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { cacheLog, commandTaskName, packageScript, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
+import { cacheLog, commandTaskName, forgetCachedRuns, packageScript, planWorkspaceRoot, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
 export type { SourceComparison, SourceChanges, SourceQueries } from "./source-changes.ts"
 export { makeRuntimeObservers, type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export { boundedCommandOutput, commandDiagnosticLimit, encodeCommandDiagnostics, decodeCommandDiagnostics, type CommandDiagnostics } from "./command-diagnostics.ts"
@@ -920,8 +920,8 @@ export const VitePlusAvailable = Context.Reference<(workspace: Workspace) => boo
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
-// Prefer the global vp; fall back to the project's own when a runner has none.
-const vp = `PATH="$PATH:$PWD/node_modules/.bin" vp`
+// Prefer the project's own vp, which matches its vite-plus and cache format; fall back to the global one.
+const vp = `PATH="$PWD/node_modules/.bin:$PATH" vp`
 
 /**
  * Runs a script or Vite+ task with `vp run -v`. A dry run first logs whether each step would
@@ -951,15 +951,31 @@ const vitePlusRun = (
       : yield* workspace.exec(`mkdir -p node_modules && ${dryRun} > ${file}`, { diagnostic: true })
         .pipe(Effect.andThen(workspace.readFile(file)))
     if (body === undefined) return yield* Effect.fail(new Error(`Vite+ wrote no run plan to ${file}`))
-    const lines = yield* Effect.try({ try: () => cacheLog(body), catch: error => error })
+    const lines = yield* Effect.try({ try: () => cacheLog(body), catch: error => error as Error }).pipe(
+      // Log which vp ran: a stale global one is the usual cause of an unreadable plan.
+      Effect.tapError(() => workspace.exec(`PATH="$PWD/node_modules/.bin:$PATH"; command -v vp; vp --version`,
+        { diagnostic: true, cache: false }).pipe(Effect.ignore)),
+      Effect.mapError(error => new Error(`${error.message}. effect-ci runs node_modules/.bin/vp, else the global vp, ` +
+        "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
+      // fspy can miss every read of some tools (TypeScript 7.0's `tsc` on macOS), so a hit that read no project
+      // files may be stale. Drop it and rerun with the cache: a tool that is traced now (after an upgrade) records
+      // a real baseline, instead of the untraced one being replayed, or skipped, forever.
       // A command such as `echo` reads no files by design, so only a script's trace is suspicious.
-      const message = `vite+ ${untraced.join(", ")}: the cached run read no project files, so running without the cache`
+      const labels = untraced.map(hit => hit.label).join(", ")
+      const forget = forgetCachedRuns(planWorkspaceRoot(body) ?? workspace.cwd, untraced.map(hit => hit.task))
+      const forgotten = yield* workspace.exec(forget, { diagnostic: true, cache: false }).pipe(
+        Effect.as(true), Effect.orElseSucceed(() => false))
+      const message = forgotten
+        ? `vite+ ${labels}: the cached run read no project files, so running it again to record a new one`
+        : `vite+ ${labels}: the cached run read no project files and couldn't be cleared, so running without the cache`
       yield* adHoc?.synthesized ? Effect.logDebug(message) : Effect.logWarning(message)
-      noCache = " --no-cache"
-      traced = false
+      if (!forgotten) {
+        noCache = " --no-cache"
+        traced = false
+      }
     }
   }
   const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run -v${flags} ${shellQuote(name)}`, {
@@ -1247,7 +1263,7 @@ export const JavaScript = (
 
 /**
  * The detected manager, with `run` always through Vite+. Use it for Vite+ tasks or wherever
- * a run must be cached. The global `vp` runs it, or the project's own from `node_modules/.bin`.
+ * a run must be cached. The project's own `vp` from `node_modules/.bin` runs it, or the global one.
  * Install and exec stay with the detected manager, which owns the lockfile.
  */
 export const VitePlus = (

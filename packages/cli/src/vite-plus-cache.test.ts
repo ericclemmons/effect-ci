@@ -1,0 +1,79 @@
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import test from "node:test"
+import { parseRunPlan } from "../../ci/src/vite-plus.ts"
+
+const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+const ci = new URL("../../ci/src/index.ts", import.meta.url).href
+const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
+
+// TypeScript 7.0's `tsc` on macOS reads files Vite+ can't see (voidzero-dev/vite-task#587), so its
+// cached run records no inputs. This stands in for it: a build tool outside the project, which Vite+
+// doesn't trace, that first reads nothing and, once "upgraded", reads src/input.txt.
+test("an untraced cached run is replaced once the tool is traced, without vp cache clean", () => {
+  const root = mkdtempSync(join(tmpdir(), "ci-vite-plus-untraced-"))
+  const tool = mkdtempSync(join(tmpdir(), "ci-vite-plus-tool-"))
+  try {
+    mkdirSync(join(root, "node_modules/.bin"), { recursive: true })
+    mkdirSync(join(root, "src"))
+    symlinkSync(vitePlus, join(root, "node_modules/vite-plus"), "dir")
+    // The project's own vp, which effect-ci prefers over a global one.
+    writeFileSync(join(root, "node_modules/.bin/vp"), `#!/bin/sh\nexec node ${JSON.stringify(join(vitePlus, "bin/vp"))} "$@"\n`)
+    chmodSync(join(root, "node_modules/.bin/vp"), 0o755)
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "untraced", private: true, type: "module",
+      scripts: { build: `node ${join(tool, "build.cjs")}` } }))
+    writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "untraced", lockfileVersion: 3,
+      packages: { "": { name: "untraced" } } }))
+    // No install step: npm would prune the linked vite-plus.
+    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
+    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+const checkout = CI.action("checkout", function* () {
+  const source = yield* CI.Source
+  return () => source.checkout()
+})
+export const build = CI.action("build", function* () {
+  const workspace = yield* checkout()
+  return function* () { yield* (yield* CI.PackageManager.JavaScript(workspace)).run("build") }
+})
+export default CI.workflow("untraced", function* () { yield* build() })
+`)
+    writeFileSync(join(root, "src/input.txt"), "traced")
+    writeFileSync(join(tool, "build.cjs"), `require("fs").writeFileSync("out.txt", "untraced")`)
+
+    const run = () => {
+      const result = spawnSync(process.execPath, [bin, "run", "build", "--format=text"], {
+        cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" }, timeout: 120_000,
+      })
+      assert.equal(result.status, 0, result.stdout + result.stderr)
+      return result.stdout + result.stderr
+    }
+
+    run()
+    assert.match(run(), /read no project files, so running it again to record a new one/)
+    // The upgrade. Vite+ sees no change, so before the fix it replayed, or skipped, the untraced run forever.
+    writeFileSync(join(tool, "build.cjs"), `const fs = require("fs"); fs.writeFileSync("out.txt", fs.readFileSync("src/input.txt", "utf8"))`)
+    assert.match(run(), /read no project files, so running it again/)
+    assert.equal(readFileSync(join(root, "out.txt"), "utf8"), "traced")
+    rmSync(join(root, "out.txt"))
+    const hit = run()
+    assert.match(hit, /◉ cache hit/)
+    assert.doesNotMatch(hit, /read no project files/)
+    assert.equal(readFileSync(join(root, "out.txt"), "utf8"), "traced")
+    writeFileSync(join(root, "src/input.txt"), "changed")
+    assert.match(run(), /cache miss: .src\/input.txt. modified/)
+    assert.equal(readFileSync(join(root, "out.txt"), "utf8"), "changed")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(tool, { recursive: true, force: true })
+  }
+})
+
+test("a run plan after a vp banner still parses, and garbage names what it got", () => {
+  const plan = parseRunPlan(`VITE+ - The Unified Toolchain for the Web\n\n{"version":1,"plan":{}}`)
+  assert.deepEqual(plan.plan, {})
+  assert.throws(() => parseRunPlan("VITE+ v0.1.11\nnot a plan"), /JSON run plan.*VITE\+ v0\.1\.11/)
+})

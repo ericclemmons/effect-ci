@@ -36,10 +36,10 @@ export const vitePlusTasks = (root: string): {
   return JSON.parse(result.slice("EFFECT_CI_VITE_TASKS=".length)) as ReturnType<typeof vitePlusTasks>
 }
 
-/** Whether `vp` resolves the way the Vite+ toolchain runs it: globally, then from the project. */
+/** Whether `vp` resolves the way the Vite+ toolchain runs it: from the project, then globally. */
 export const vitePlusAvailable = (cwd: string): boolean => {
   try {
-    execFileSync("sh", ["-c", 'PATH="$PATH:$PWD/node_modules/.bin"; command -v vp'], { cwd, stdio: "ignore" })
+    execFileSync("sh", ["-c", 'PATH="$PWD/node_modules/.bin:$PATH"; command -v vp'], { cwd, stdio: "ignore" })
     return true
   } catch {
     return false

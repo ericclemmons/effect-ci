@@ -25,7 +25,27 @@ interface RunPlanStep {
 
 interface RunPlan {
   readonly version: number
-  readonly plan: Readonly<Record<string, { readonly steps: ReadonlyArray<RunPlanStep> }>>
+  readonly workspaceRoot?: string
+  readonly plan: Readonly<Record<string, { readonly name?: string; readonly steps: ReadonlyArray<RunPlanStep> }>>
+}
+
+/**
+ * Parses `vp run --dry-run --json`. Some `vp` builds print a banner or warning to stdout
+ * before the plan, so anything before the first line that starts with `{` is skipped.
+ */
+export const parseRunPlan = (body: string): RunPlan => {
+  const start = body.startsWith("{") ? 0 : body.indexOf("\n{") + 1
+  let plan: RunPlan
+  try {
+    plan = JSON.parse(body.slice(start)) as RunPlan
+  } catch (error) {
+    throw new Error(`Expected a JSON run plan from \`vp run --dry-run --json\`, got: ${JSON.stringify(body.slice(0, 200))}`,
+      { cause: error })
+  }
+  if (plan?.version !== 1 || typeof plan.plan !== "object" || plan.plan === null) {
+    throw new Error("Expected a version 1 Vite+ run plan from `vp run --dry-run --json`")
+  }
+  return plan
 }
 
 export interface CacheLogLine {
@@ -64,10 +84,7 @@ const describeStatus = (cache: RunPlanStep["cache"]): string => {
  * and, from a `-vv` plan, the inputs and outputs of the cached run at Debug.
  */
 export const cacheLog = (body: string): CacheLogLine[] => {
-  const plan = JSON.parse(body) as RunPlan
-  if (plan.version !== 1 || typeof plan.plan !== "object" || plan.plan === null) {
-    throw new Error("Expected a version 1 Vite+ run plan from `vp run --dry-run --json`")
-  }
+  const plan = parseRunPlan(body)
   const lines: CacheLogLine[] = []
   const visit = (tasks: RunPlan["plan"], prefix: string) => {
     for (const [id, task] of Object.entries(tasks)) {
@@ -95,11 +112,12 @@ export const cacheLog = (body: string): CacheLogLine[] => {
 /**
  * Cache hits whose run read no project file. fspy can miss every read of some native tools,
  * such as TypeScript 7's `tsc` on macOS (voidzero-dev/vite-task#587). Such a hit would replay
- * a stale result forever, so it must not be trusted. Needs a `-vv` plan.
+ * a stale result forever, so it must not be trusted. Needs a `-vv` plan. `task` is the Vite+
+ * task name, for `forgetCachedRuns`.
  */
-export const untracedHits = (body: string): string[] => {
-  const plan = JSON.parse(body) as RunPlan
-  const labels: string[] = []
+export const untracedHits = (body: string): Array<{ readonly label: string; readonly task: string }> => {
+  const plan = parseRunPlan(body)
+  const hits: Array<{ label: string; task: string }> = []
   const visit = (tasks: RunPlan["plan"], prefix: string) => {
     for (const [id, task] of Object.entries(tasks)) {
       task.steps.forEach((step, index) => {
@@ -108,14 +126,53 @@ export const untracedHits = (body: string): string[] => {
         if (step.cache?.status !== "hit") return
         const paths = Object.keys(step.cache.baseline?.fingerprint?.inputs ?? {})
         if (!paths.some(path => path !== "." && path !== "node_modules" && !path.startsWith("node_modules/"))) {
-          labels.push(label)
+          hits.push({ label, task: task.name ?? id.slice(id.lastIndexOf("#") + 1) })
         }
       })
     }
   }
   visit(plan.plan, "")
-  return labels
+  return hits
 }
+
+// Deletes every cached run of the named tasks from Vite+'s task cache, so the next `vp run --cache`
+// executes them and records a fresh baseline. Vite+ (1.8, 1.9) keeps the cache in
+// node_modules/.vite/task-cache/v*/cache.db: `task_fingerprints` maps each task step to its key in
+// `cache_entries`, and both keys hold the task name as a u64 little-endian length and its UTF-8 bytes.
+// Vite+ has no command for this; `vp cache clean` would drop every task's cache.
+const forgetScript = `
+const { DatabaseSync } = require("node:sqlite")
+const { existsSync, readdirSync } = require("node:fs")
+const { join } = require("node:path")
+const [root, ...names] = process.argv.slice(1)
+const dir = join(root, "node_modules", ".vite", "task-cache")
+let forgotten = 0
+for (const version of existsSync(dir) ? readdirSync(dir) : []) {
+  const file = join(dir, version, "cache.db")
+  if (!existsSync(file)) continue
+  const db = new DatabaseSync(file, { timeout: 10000 })
+  try {
+    for (const name of names) {
+      const bytes = Buffer.from(name)
+      const length = Buffer.alloc(8)
+      length.writeBigUInt64LE(BigInt(bytes.length))
+      const needle = Buffer.concat([length, bytes])
+      forgotten += Number(db.prepare("DELETE FROM cache_entries WHERE key IN (SELECT value FROM task_fingerprints WHERE instr(key, ?) > 0)").run(needle).changes)
+      db.prepare("DELETE FROM task_fingerprints WHERE instr(key, ?) > 0").run(needle)
+    }
+  } finally { db.close() }
+}
+if (forgotten === 0) { console.error("No cached run of " + names.join(", ") + " in " + dir); process.exit(1) }
+`
+
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+
+/** A shell command that deletes the cached runs of `tasks` from the Vite+ cache of the workspace at `root`. */
+export const forgetCachedRuns = (root: string, tasks: ReadonlyArray<string>): string =>
+  ["node", "--no-warnings", "-e", forgetScript, root, ...new Set(tasks)].map(shellQuote).join(" ")
+
+/** The plan's workspace root: where Vite+ keeps its task cache. */
+export const planWorkspaceRoot = (body: string): string | undefined => parseRunPlan(body).workspaceRoot
 
 /** The first line of a config effect-ci writes. A file that starts with it is safe to replace or delete. */
 export const synthesizedConfigMarker = "// Generated by effect-ci for one command. Safe to delete."
