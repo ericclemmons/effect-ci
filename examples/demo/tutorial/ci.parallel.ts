@@ -1,8 +1,8 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "effect-ci";
 import {
   directoryDeployment,
   type DirectoryDeploymentReceipt,
-} from "@effect-ci-testbed/ci/directory-deployment";
+} from "effect-ci/directory-deployment";
 import { fileURLToPath, URL } from "node:url";
 
 const site = directoryDeployment({
