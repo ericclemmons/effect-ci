@@ -8,6 +8,7 @@ import { artifactsCapability, artifactsCheckout, dispatchArtifactsPush, startArt
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
+import { deployCredentialsEnabled, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 
@@ -24,7 +25,7 @@ const ci = GitHubCloudflare.worker({
   remoteAuthentication: ["api-token", "cloudflare-access-identity"],
 });
 
-type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & {
+type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & {
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
@@ -76,9 +77,9 @@ export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unkno
 
 const instance = (environment: Environment): InstanceType =>
   instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
-    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-1";
+    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-2";
 
-export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
+const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports) => {
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
@@ -99,5 +100,23 @@ export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
         (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || undefined),
       instance: instance(environment as unknown as Environment),
     }),
+    // Only the project workflow's command sees the push event and, on a deploy
+    // ref with an issuer configured, a short-lived Cloudflare deploy token.
+    commandEnvironment: async (environment, parameters, run) => run.stepId === "project workflow"
+      ? runEnvironment(environment as unknown as Environment, { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) })
+      : {},
   },
 );
+
+/** The run, then revocation of any deploy token it minted, whatever the outcome. */
+export class EffectCIWorkflow extends RunWorkflow {
+  override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
+    try { return await super.run(event, step); }
+    finally {
+      const environment = this.env as unknown as Environment;
+      if (deployCredentialsEnabled(environment))
+        await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
+          () => revokeRunCredentials(environment, event.instanceId));
+    }
+  }
+}

@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { revokeRunCredentials, runEnvironment, runTokenName } from "./deploy-credentials.ts";
+
+const account = "a".repeat(32);
+const configured = { CLOUDFLARE_TOKEN_ISSUER: "issuer-secret", EFFECT_CI_DEPLOY_ACCOUNT_ID: account };
+
+const fakeApi = () => {
+  const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+  let tokens: Array<{ id: string; name: string }> = [{ id: "other", name: "someone else" }];
+  const fetcher = (async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input);
+    const method = init.method ?? "GET";
+    const path = url.pathname.replace("/client/v4", "") + url.search;
+    assert.equal((init.headers as Record<string, string>).authorization, "Bearer issuer-secret");
+    calls.push({ method, path, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    const ok = (result: unknown) => Response.json({ success: true, result });
+    if (url.pathname.endsWith("/tokens/permission_groups")) return ok([{ id: "workers-write", name: url.searchParams.get("name") }]);
+    if (method === "POST") {
+      const body = JSON.parse(String(init.body)) as { name: string };
+      const id = `t${tokens.length}`;
+      tokens.push({ id, name: body.name });
+      return ok({ id, value: `secret-${id}` });
+    }
+    if (method === "DELETE") {
+      tokens = tokens.filter(token => !url.pathname.endsWith(`/${token.id}`));
+      return ok({ id: url.pathname.split("/").at(-1) });
+    }
+    return ok(tokens);
+  }) as typeof fetch;
+  return { calls, fetcher, tokens: () => tokens };
+};
+
+test("feature-branch runs get the push event but no credential", async () => {
+  const api = fakeApi();
+  assert.deepEqual(await runEnvironment(configured, { instanceId: "run-1", ref: "refs/heads/feat/x" }, api.fetcher),
+    { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/feat/x" });
+  assert.equal(api.calls.length, 0);
+});
+
+test("hosts without an issuer never mint", async () => {
+  const api = fakeApi();
+  assert.deepEqual(await runEnvironment({}, { instanceId: "run-1", ref: "refs/heads/main" }, api.fetcher),
+    { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main" });
+  assert.equal(api.calls.length, 0);
+});
+
+test("main runs get a short-lived Workers Scripts Write token for the account, revoked by run name", async () => {
+  const api = fakeApi();
+  const environment = await runEnvironment(configured, { instanceId: "run-1", ref: "refs/heads/main" }, api.fetcher);
+  assert.deepEqual(environment, {
+    EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main",
+    CLOUDFLARE_API_TOKEN: "secret-t1", CLOUDFLARE_ACCOUNT_ID: account,
+  });
+  const create = api.calls.find(call => call.method === "POST")!.body as {
+    name: string; expires_on: string; policies: Array<{ permission_groups: Array<{ id: string }>; resources: Record<string, string> }>;
+  };
+  assert.equal(create.name, runTokenName("run-1"));
+  assert.match(create.expires_on, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.ok(Date.parse(create.expires_on) - Date.now() <= 30 * 60_000);
+  assert.deepEqual(create.policies[0]!.permission_groups, [{ id: "workers-write" }]);
+  assert.deepEqual(create.policies[0]!.resources, { [`com.cloudflare.api.account.${account}`]: "*" });
+
+  // A retried step mints again; revocation removes every token of the run, nothing else.
+  await runEnvironment(configured, { instanceId: "run-1", ref: "refs/heads/main" }, api.fetcher);
+  assert.equal(await revokeRunCredentials(configured, "run-1", api.fetcher), 2);
+  assert.deepEqual(api.tokens(), [{ id: "other", name: "someone else" }]);
+});
+
+test("allowed refs are configurable", async () => {
+  const api = fakeApi();
+  const environment = await runEnvironment({ ...configured, EFFECT_CI_DEPLOY_REFS: "refs/heads/release" },
+    { instanceId: "run-2", ref: "refs/heads/main" }, api.fetcher);
+  assert.equal(environment.CLOUDFLARE_API_TOKEN, undefined);
+});
+
+test("per-run tokens are user tokens created by the issuer", async () => {
+  const api = fakeApi();
+  await runEnvironment(configured, { instanceId: "run-3", ref: "refs/heads/main" }, api.fetcher);
+  assert.deepEqual(api.calls.map(call => `${call.method} ${call.path.split("?")[0]}`),
+    ["GET /user/tokens/permission_groups", "POST /user/tokens"]);
+});
+
+test("without an issuer, a deploy-only token reaches main runs as-is, and there is nothing to revoke", async () => {
+  const api = fakeApi();
+  const environment = { CLOUDFLARE_DEPLOY_TOKEN: "deploy-secret", EFFECT_CI_DEPLOY_ACCOUNT_ID: account };
+  assert.equal((await runEnvironment(environment, { instanceId: "run-4", ref: "refs/heads/main" }, api.fetcher)).CLOUDFLARE_API_TOKEN, "deploy-secret");
+  assert.equal((await runEnvironment(environment, { instanceId: "run-4", ref: "refs/heads/feat" }, api.fetcher)).CLOUDFLARE_API_TOKEN, undefined);
+  assert.equal(await revokeRunCredentials(environment, "run-4", api.fetcher), 0);
+  assert.equal(api.calls.length, 0);
+});

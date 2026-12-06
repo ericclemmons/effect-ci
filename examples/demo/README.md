@@ -557,6 +557,73 @@ successful-deployment baseline adapter yet.
 
 ## 11. Deploy with temporary credentials
 
+Pick the path that matches where your CI runs: your own host from step 7, or
+GitHub Actions.
+
+### On your own host
+
+Prerequisite: your host has
+[deploy credentials](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials)
+on. Authorize the token profile once, then redeploy with credentials:
+
+```sh
+cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
+pnpm run deploy --deploy-credentials   # in apps/effect-ci
+```
+
+1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.
+   It runs `cf deploy` with the token the host grants to that run:
+
+   ```ts
+   const deploy = CI.action("deploy", function* () {
+     const workspace = yield* build();
+     const pm = yield* CI.PackageManager.JavaScript(workspace);
+     return function* () {
+       yield* CI.Secret("CLOUDFLARE_API_TOKEN");
+       return yield* pm.exec("cf deploy");
+     };
+   });
+
+   export default CI.workflow("walkthrough", function* () {
+     yield* CI.parallel([lint(), build()]);
+     return yield* CI.when(
+       CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
+       deploy(),
+     );
+   });
+   ```
+
+2. Push a feature branch. Lint and build run; nothing deploys:
+
+   ```console frame="terminal"
+   $ git switch -c feat/deploy && git commit -am "ci: Deploy main"
+   $ effect-ci push
+   …
+   ✓ lint  ✓ build
+   – deploy depends on build
+     if: event in [push] and ref in [refs/heads/main]
+   ```
+
+3. Merge to `main` and push. The run deploys with a token that only it holds:
+
+   ```console frame="terminal"
+   $ git switch main && git merge --no-ff feat/deploy
+   $ effect-ci push
+   …
+   ✓ deploy depends on build
+   https://walkthrough.<subdomain>.workers.dev
+   ```
+
+   Merge with a new commit (`--no-ff`). Each commit runs once per host, so
+   pushing the feature branch's own commit to `main` does not start a second run.
+
+4. Open the deployed URL. Click **Name from API**.
+
+- [ ] A feature-branch push builds and lints but does not deploy.
+- [ ] A push to `main` deploys; the host revokes the run's token when the run ends.
+
+### On GitHub Actions
+
 Prerequisite: this host permits deployment to your intended Cloudflare account.
 This job deploys independently of the local publication lesson.
 

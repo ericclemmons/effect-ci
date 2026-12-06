@@ -10,6 +10,10 @@
 //   4. cf workers secrets update EFFECT_CI_ACCESS_AUD   (the Worker only trusts this app)
 //   5. cf workers secrets update EFFECT_CI_RECEIPT_KEY  (once: the key that signs check receipts)
 //   6. cf workers secrets update EFFECT_CI_RECEIPT_IDENTITIES  (who may submit check evidence)
+//   7. --deploy-credentials: cf user tokens create|roll  (with the `effect-ci-tokens`
+//      cf profile) + cf workers secrets update CLOUDFLARE_TOKEN_ISSUER. Runs on
+//      main then get a 30-minute Workers Scripts Write token for `cf deploy`.
+//      Token values are never printed.
 // The Worker refuses every request that Access did not authenticate.
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -22,7 +26,9 @@ import { parseArgs } from "node:util";
 import { hostProfile } from "./host-profile.ts";
 
 const app = fileURLToPath(new URL(".", import.meta.url));
-const { values } = parseArgs({ options: { email: { type: "string", multiple: true }, "skip-deploy": { type: "boolean" } } });
+const { values } = parseArgs({ options: {
+  email: { type: "string", multiple: true }, "skip-deploy": { type: "boolean" }, "deploy-credentials": { type: "boolean" },
+} });
 const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: process.env.EFFECT_CI_PROFILE || "standalone" });
 if (profile.profile !== "standalone") throw Error("deploy.ts deploys the standalone host. Use `pnpm run deploy:demo` for the demo host.");
 const { name } = profile;
@@ -49,6 +55,27 @@ let organization: { auth_domain?: string } | undefined;
 try { organization = cf(["zero-trust", "organization", "get"], { quiet: true }); } catch { organization = undefined; }
 if (!organization?.auth_domain)
   throw Error("Cloudflare Access needs a Zero Trust organization. Create one (free) at https://one.dash.cloudflare.com, then rerun.");
+
+// Opt-in deploy credentials, created from a cf login that can manage API tokens.
+// Check it before changing anything.
+const tokenProfile = process.env.EFFECT_CI_TOKEN_PROFILE || "effect-ci-tokens";
+const authorize = `cf auth create ${tokenProfile} --scopes user-api-tokens.write user:read account:read`;
+type PermissionGroup = { id: string; name: string; scopes?: ReadonlyArray<string> };
+let deployGroups: { issuer: PermissionGroup; workers: PermissionGroup } | undefined;
+if (values["deploy-credentials"]) {
+  const profiles = cf<ReadonlyArray<{ name: string }>>(["auth", "list"], { quiet: true });
+  if (!profiles.some(entry => entry.name === tokenProfile))
+    throw Error(`--deploy-credentials creates API tokens with the cf profile ${tokenProfile}. Authorize it once (opens the browser), then rerun:\n  ${authorize}`);
+  const group = (name: string, scope: string) => {
+    let groups: ReadonlyArray<PermissionGroup>;
+    try { groups = cf(["--profile", tokenProfile, "user", "tokens", "permission-groups", "list", "--name", encodeURIComponent(name)], { quiet: true }); }
+    catch { throw Error(`The cf profile ${tokenProfile} cannot manage API tokens. Authorize it again, then rerun:\n  cf auth logout --profile ${tokenProfile}; ${authorize}`); }
+    const found = groups.find(entry => entry.name === name && (entry.scopes ?? [scope]).includes(scope));
+    if (!found) throw Error(`Permission group ${name} not found`);
+    return found;
+  };
+  deployGroups = { issuer: group("API Tokens Write", "com.cloudflare.api.user"), workers: group("Workers Scripts Write", "com.cloudflare.api.account") };
+}
 
 // 1. Deploy: Worker, Workflows (with the Artifacts push subscription) and the workspace image.
 const configDirectory = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci");
@@ -129,6 +156,50 @@ const receiptIdentities = process.env.EFFECT_CI_RECEIPT_IDENTITIES ??
   [...emails, `service-token:${token.client_id}`].join(",");
 cf(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_IDENTITIES", "--worker", name, "--type", "secret_text", "--text", receiptIdentities]);
 
+
+// 7. Optional: deploy credentials. Prefer an issuer, so each main run gets its
+// own short-lived token. If the issuer cannot be created, fall back to one
+// long-lived Workers Scripts Write token. Rerunning rolls (rotates) either.
+type UserToken = { id: string; name: string; value?: string };
+let deployMode: "issuer" | "token" | undefined;
+if (deployGroups) {
+  const user = cf<{ id: string }>(["user", "get"], { quiet: true });
+  const tokens = cf<ReadonlyArray<UserToken>>(["--profile", tokenProfile, "user", "tokens", "list"]);
+  /** Create a user token by name, or roll the existing one. Returns only its value. */
+  const ensure = (tokenName: string, policies: unknown): string => {
+    const existing = tokens.find(entry => entry.name === tokenName);
+    show(["--profile", tokenProfile, "user", "tokens", ...(existing ? ["roll", existing.id] : ["create", "--name", tokenName])]);
+    const result = existing
+      ? cf<string | { value?: string }>(["--profile", tokenProfile, "user", "tokens", "roll", existing.id], { quiet: true })
+      : cf<UserToken>(["--profile", tokenProfile, "user", "tokens", "create", "--name", tokenName, "--policies", JSON.stringify(policies)], { quiet: true });
+    const value = typeof result === "string" ? result : result?.value;
+    if (!value || /[\r\n]/.test(value)) throw Error(`No value for token ${tokenName}`);
+    return value;
+  };
+  const secret = (key: string, value: string) => {
+    show(["workers", "secrets", "update", key, "--worker", name, "--type", "secret_text", "--text", `<${key}>`]);
+    cf(["workers", "secrets", "update", key, "--worker", name, "--type", "secret_text", "--text", value], { quiet: true });
+  };
+  const remove = (key: string) => { try { cf(["workers", "secrets", "delete", key, "--worker", name], { quiet: true }); } catch { /* absent */ } };
+  let issuerValue: string | undefined;
+  try {
+    issuerValue = ensure(`effect-ci ${name} issuer`, [{ effect: "allow", permission_groups: [{ id: deployGroups.issuer.id }],
+      resources: { [`com.cloudflare.api.user.${user.id}`]: "*" } }]);
+  } catch (error) {
+    console.warn(`Could not create a token issuer (${(error as Error).message.split("\n")[0]}). Falling back to one long-lived Workers Scripts Write token.`);
+  }
+  if (issuerValue) {
+    secret("CLOUDFLARE_TOKEN_ISSUER", issuerValue);
+    remove("CLOUDFLARE_DEPLOY_TOKEN");
+    deployMode = "issuer";
+  } else {
+    secret("CLOUDFLARE_DEPLOY_TOKEN", ensure(`effect-ci ${name} deploy`, [{ effect: "allow", permission_groups: [{ id: deployGroups.workers.id }],
+      resources: { [`com.cloudflare.api.account.${accountId}`]: "*" } }]));
+    remove("CLOUDFLARE_TOKEN_ISSUER");
+    deployMode = "token";
+  }
+}
+
 console.log(`
 Effect CI host ${name} is deployed at ${url}
 Protected by Cloudflare Access app ${accessApp.id} (${organization.auth_domain}); allowed: ${emails.join(", ")}, service token ${tokenName}.
@@ -137,4 +208,5 @@ People:  npm install --global effect-ci
          effect-ci login ${url}
          effect-ci push        # in your app
 Agents:  effect-ci --env-file ${credentials} push
-`);
+${deployMode === "issuer" ? `Deploys: runs on ${profile.deployRefs} get their own 30-minute Workers Scripts Write token as CLOUDFLARE_API_TOKEN, revoked when the run ends.\n`
+  : deployMode === "token" ? `Deploys: runs on ${profile.deployRefs} get the long-lived Workers Scripts Write token "effect-ci ${name} deploy" as CLOUDFLARE_API_TOKEN. Each deploy rolls it.\n` : ""}`);

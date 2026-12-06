@@ -1,0 +1,116 @@
+// Opt-in short-lived Cloudflare deploy credentials for the standalone host.
+//
+// `deploy.ts --deploy-credentials` creates these from the operator's `cf` login:
+// - `CLOUDFLARE_TOKEN_ISSUER`: a user API token that may create API tokens. A run
+//   on an allowed ref (default `refs/heads/main`) then gets a fresh 30-minute
+//   token scoped to Workers Scripts Write on the account. The run revokes every
+//   token it minted when it ends; expiry covers an interrupted run.
+// - Fallback, `CLOUDFLARE_DEPLOY_TOKEN`: a long-lived token scoped to Workers
+//   Scripts Write, passed as-is to runs on allowed refs (rotated by each deploy).
+// The credential reaches only the project workflow's command, as
+// `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, so `cf deploy` works
+// unchanged. Other refs, and hosts without either secret, never receive one.
+
+export interface DeployCredentialsEnvironment {
+  readonly CLOUDFLARE_TOKEN_ISSUER?: string;
+  readonly CLOUDFLARE_DEPLOY_TOKEN?: string;
+  readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
+  /** Space-separated refs that may deploy. Default `refs/heads/main`. */
+  readonly EFFECT_CI_DEPLOY_REFS?: string;
+  /** Comma-separated permission group names. Default `Workers Scripts Write`. */
+  readonly EFFECT_CI_DEPLOY_PERMISSIONS?: string;
+}
+
+type Fetch = typeof fetch;
+const api = "https://api.cloudflare.com/client/v4";
+const ttlMinutes = 30;
+
+const accountKnown = (environment: DeployCredentialsEnvironment) => /^[a-f0-9]{32}$/.test(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID ?? "");
+/** Per-run tokens: there is something to revoke when a run ends. */
+export const deployCredentialsEnabled = (environment: DeployCredentialsEnvironment): boolean =>
+  !!environment.CLOUDFLARE_TOKEN_ISSUER && accountKnown(environment);
+
+export const deployRefs = (environment: DeployCredentialsEnvironment): ReadonlyArray<string> =>
+  (environment.EFFECT_CI_DEPLOY_REFS || "refs/heads/main").split(/\s+/).filter(Boolean);
+
+/** Stable per run, so revocation finds every token a retried step minted. */
+export const runTokenName = (instanceId: string) => `effect-ci run ${instanceId}`.slice(0, 120);
+
+const request = async <T>(fetcher: Fetch, issuer: string, path: string, init: RequestInit = {}): Promise<T> => {
+  const response = await fetcher(`${api}${path}`, {
+    ...init, redirect: "manual", signal: AbortSignal.timeout(15_000),
+    headers: { authorization: `Bearer ${issuer}`, "content-type": "application/json" },
+  });
+  // Never propagate response bodies: token creation responses hold credentials.
+  if (!response.ok) throw Error(`Cloudflare token API ${init.method ?? "GET"} ${path.split("?")[0]!.replace(/[a-f0-9]{32}/g, "…")} failed (${response.status})`);
+  const body = await response.json() as { success?: boolean; result?: T };
+  if (body.success !== true) throw Error("Cloudflare token API request failed");
+  return body.result as T;
+};
+
+const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEnvironment) => {
+  const names = (environment.EFFECT_CI_DEPLOY_PERMISSIONS || "Workers Scripts Write").split(",").map(name => name.trim()).filter(Boolean);
+  return Promise.all(names.map(async name => {
+    const groups = await request<ReadonlyArray<{ id: string; name: string }>>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!,
+      `/user/tokens/permission_groups?name=${encodeURIComponent(name)}`);
+    const group = groups.find(entry => entry.name === name);
+    if (!group) throw Error(`Permission group ${name} not found`);
+    return { id: group.id };
+  }));
+};
+
+/** The project command's environment: the push event, and on an allowed ref with
+ * an issuer, a fresh deploy token. Called by the trusted Workflow only. */
+export const runEnvironment = async (
+  environment: DeployCredentialsEnvironment,
+  run: { readonly instanceId: string; readonly ref?: string },
+  fetcher: Fetch = fetch,
+): Promise<Record<string, string>> => {
+  // `effect-ci push` and Artifacts push events are pushes to a branch. ci.ts
+  // reads them as `CI.WorkflowEvent` (`CI.Condition.event("push")`, `.ref(...)`).
+  const event: Record<string, string> = run.ref?.startsWith("refs/heads/")
+    ? { EFFECT_CI_EVENT: "push", GITHUB_REF: run.ref } : {};
+  if (!accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
+  const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
+  if (!environment.CLOUDFLARE_TOKEN_ISSUER)
+    return environment.CLOUDFLARE_DEPLOY_TOKEN
+      ? { ...event, CLOUDFLARE_API_TOKEN: environment.CLOUDFLARE_DEPLOY_TOKEN, CLOUDFLARE_ACCOUNT_ID: accountId } : event;
+  const token = await request<{ id?: string; value?: string }>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER, `/user/tokens`, {
+    method: "POST",
+    body: JSON.stringify({
+      name: runTokenName(run.instanceId),
+      // The token API rejects fractional seconds.
+      expires_on: new Date(Date.now() + ttlMinutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      policies: [{
+        effect: "allow",
+        permission_groups: await permissionGroups(fetcher, environment),
+        resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+      }],
+    }),
+  });
+  if (!token.id || !token.value || /[\r\n]/.test(token.value)) throw Error("Invalid token response");
+  console.info("[deploy-credentials] issued", { run: run.instanceId, ref: run.ref, token: token.id, ttlMinutes });
+  return { ...event, CLOUDFLARE_API_TOKEN: token.value, CLOUDFLARE_ACCOUNT_ID: accountId };
+};
+
+/** Delete every token minted for this run. Returns how many were revoked. */
+export const revokeRunCredentials = async (
+  environment: DeployCredentialsEnvironment,
+  instanceId: string,
+  fetcher: Fetch = fetch,
+): Promise<number> => {
+  if (!deployCredentialsEnabled(environment)) return 0;
+  const name = runTokenName(instanceId);
+  // Find first, then delete: deleting while paging would shift the pages.
+  const matches: Array<string> = [];
+  for (let page = 1; page <= 20; page++) {
+    const tokens = await request<ReadonlyArray<{ id: string; name: string }>>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!,
+      `/user/tokens?per_page=50&page=${page}`);
+    matches.push(...tokens.filter(entry => entry.name === name).map(entry => entry.id));
+    if (tokens.length < 50) break;
+  }
+  for (const id of matches)
+    await request(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!, `/user/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (matches.length) console.info("[deploy-credentials] revoked", { run: instanceId, revoked: matches.length });
+  return matches.length;
+};

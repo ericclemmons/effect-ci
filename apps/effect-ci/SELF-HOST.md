@@ -3,6 +3,8 @@
 Deploy your own Effect CI host into your Cloudflare account with one command,
 behind Cloudflare Access. Push any project to it from your machine (or from an
 agent) and watch its CI stream back. No GitHub App, no secrets to manage.
+Optionally, [deploy from `main`](#deploy-from-main-with-short-lived-credentials)
+with a short-lived Cloudflare token for each run.
 
 ```sh
 cf auth login
@@ -66,12 +68,27 @@ Set these before `pnpm run deploy`. All are optional.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
-| `EFFECT_CI_INSTANCE_TYPE` | `standard-1` | Container size per run: `lite`, `standard-1` … `standard-4` |
+| `EFFECT_CI_INSTANCE_TYPE` | `standard-2` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
 | `EFFECT_CI_MAX_RUNS` | `2` | Runs (and so containers) at once. Further pushes queue. |
 | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | `EFFECT_CI_DOCKERFILE` | | Your own workspace image, such as `./Dockerfile.workspace`. Needs Docker |
 | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
+
+### Instance size
+
+Each run gets one container. The default, `standard-2` (1 vCPU, 6 GiB memory,
+12 GB disk), is the smallest size that runs the walkthrough starter's lint and
+build. On `standard-1` (½ vCPU, 4 GiB), `vp lint` with the starter's
+`lint.jsPlugins` aborts (exit 134, `oxc_allocator … fixed_size.rs` panic).
+Oxlint's JS-plugin memory pool does not fit in 4 GiB without swap. Without
+`jsPlugins`, lint passes on `standard-1` too.
+
+A container is billed per running second, mostly by memory size, so a
+`standard-2` run costs about 1.5× a `standard-1` run of the same length. See
+[Containers pricing](https://developers.cloudflare.com/containers/pricing/).
+If your projects lint without JS plugins, `EFFECT_CI_INSTANCE_TYPE=standard-1`
+is enough.
 
 ## Push a project
 
@@ -150,6 +167,91 @@ guardrails limit this:
   `CI.check("test", …, { reuse: { agents: false } })`. Agents don't submit evidence
   for them, and the host never reuses an agent's pass, so they always run on the
   host.
+
+## Deploy from main with short-lived credentials
+
+Optional. With deploy credentials on, each run on `main` gets its own Cloudflare
+token for `cf deploy`. The token lasts 30 minutes, can only write Workers in
+this account, and is revoked when the run ends. Runs on other branches get no
+token, and neither does a host without this setting. You never copy a token.
+
+1. Once, authorize a `cf` profile that may manage API tokens. This opens the
+   browser for consent:
+
+   ```sh
+   cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
+   ```
+
+   Your everyday `cf auth login` stays as it is. Its scopes do not include
+   API tokens, so deploy uses this separate profile only for steps 7–8 below.
+   Set `EFFECT_CI_TOKEN_PROFILE` to use another profile name.
+2. Deploy with credentials:
+
+   ```sh
+   pnpm run deploy --deploy-credentials
+   ```
+
+   If the profile is missing or cannot manage tokens, the script stops before
+   changing anything and prints the command above. Otherwise, after the usual
+   steps, it:
+
+   | Step | Command | Creates |
+   | --- | --- | --- |
+   | 7 | `cf --profile effect-ci-tokens user tokens create` (or `roll`) | User API token `effect-ci <worker> issuer` with **API Tokens Write** |
+   | 8 | `cf workers secrets update CLOUDFLARE_TOKEN_ISSUER` | The Worker secret runs mint from |
+
+   Each rerun rolls the issuer, so a redeploy rotates it. Token values are
+   never printed. The tokens belong to your Cloudflare user: if you leave the
+   account, run the deploy again as another member.
+
+   If Cloudflare refuses to create a token that can create tokens, the script
+   falls back to one token, `effect-ci <worker> deploy`, with Workers Scripts
+   Write on the account only. It stores that as `CLOUDFLARE_DEPLOY_TOKEN` and
+   every main run receives it. It is long-lived but narrowly scoped, and each
+   deploy rolls it. The deploy output says which mode it set up.
+3. Gate the deploy in your `.cloudflare/ci/ci.ts`:
+
+   ```ts
+   const deploy = CI.action("deploy", function* () {
+     const workspace = yield* build();
+     const pm = yield* CI.PackageManager.JavaScript(workspace);
+     return function* () {
+       yield* CI.Secret("CLOUDFLARE_API_TOKEN"); // granted only on main
+       return yield* pm.exec("cf deploy");
+     };
+   });
+
+   export default CI.workflow("app", function* () {
+     yield* CI.parallel([lint(), build()]);
+     return yield* CI.when(
+       CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
+       deploy(),
+     );
+   });
+   ```
+
+   Every pushed run sees the push as `CI.WorkflowEvent`: event `push` and
+   `ref` `refs/heads/<branch>`. `effect-ci plan` lists `CLOUDFLARE_API_TOKEN`
+   under the deploy step's secrets. On a host without deploy credentials, the
+   step fails with `Missing required secret: CLOUDFLARE_API_TOKEN`.
+
+How it works: on a run for a deploy ref, the Workflow uses the issuer to create
+a user token named `effect-ci run <run id>`, just before the project's workflow
+command starts. It passes the token to that command only, as `CLOUDFLARE_API_TOKEN`
+and `CLOUDFLARE_ACCOUNT_ID`. Checkout and install never see it. After the run,
+whether it passed or failed, the Workflow step `revoke deploy credentials`
+deletes every token with that name. Output that contains the token value is
+redacted.
+
+| Variable (at deploy) | Default | Meaning |
+| --- | --- | --- |
+| `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
+| `EFFECT_CI_TOKEN_PROFILE` | `effect-ci-tokens` | The `cf` profile that creates the issuer |
+
+Every command in the run's workflow can read the token, including lint and
+build. Only list a ref here if you trust its code to deploy. To turn deploy
+credentials off, delete the Worker secret (`cf workers secrets delete CLOUDFLARE_TOKEN_ISSUER --worker effect-ci`)
+and the token (`cf --profile effect-ci-tokens user tokens list`, then `… delete <id>`).
 
 ## The workspace image
 

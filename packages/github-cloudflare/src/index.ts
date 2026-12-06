@@ -132,7 +132,10 @@ export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.
   }) => Promise<{ ok: true; fileId: string } | { ok: false }>
   /** Trusted display-only total. Unknown runtime steps disable the progress bar. */
   readonly slackProgressSteps?: (parameters: WorkflowParameters) => ReadonlyArray<string>
-  readonly commandEnvironment?: (environment: Environment, parameters: WorkflowParameters) => Promise<Record<string, string>>
+  /** Trusted per-command environment. `run` names the Workflow instance and the
+   * step issuing the command, so a host can scope and later revoke credentials. */
+  readonly commandEnvironment?: (environment: Environment, parameters: WorkflowParameters,
+    run: { readonly instanceId: string; readonly stepId: string }) => Promise<Record<string, string>>
   /** Host policy chooses outbound channels per run, without removing approval credentials. */
   readonly notificationChannels?: (environment: Environment, parameters: WorkflowParameters) => NotificationChannels
   /** Additional host-only destinations; credentials stay in provider closures. */
@@ -253,7 +256,7 @@ export const workflowEntrypoint = <A>(
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       binding,
-      ...(options.commandEnvironment ? { commandEnvironment: () => options.commandEnvironment!(this.env, event.payload) } : {}),
+      ...(options.commandEnvironment ? { commandEnvironment: (stepId: string) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId }) } : {}),
       cache: cache ?? { key: "task-cache", keyFiles: [] },
       ...(options.container ? { container: typeof options.container === "function" ? options.container(this.env) : options.container } : {}),
       repository: event.payload.repository,

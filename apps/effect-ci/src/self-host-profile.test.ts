@@ -32,7 +32,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    instance: "standard-1", maxRuns: 2,
+    instance: "standard-2", maxRuns: 2, deployRefs: "refs/heads/main",
   });
   assert.deepEqual(
     hostProfile({
@@ -44,7 +44,7 @@ test("standalone is the default deployment, with its own configurable identity; 
       EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
     { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
-      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5 },
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, deployRefs: "refs/heads/main" },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
@@ -95,11 +95,12 @@ test("the actual standalone deployment config has no cross-Worker demo dependenc
   assert.equal(config.worker.triggers, undefined);
   assert.deepEqual(config.worker.env, {
     EFFECT_CI_PROJECT_ROOT: { type: "text", value: "apps/web" },
-    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-1" },
+    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-2" },
     EFFECT_CI_CLI_VERSION: { type: "text", value: JSON.parse(readFileSync(new URL("../../../packages/effect-ci/package.json", import.meta.url), "utf8")).version },
     EFFECT_CI_WORKSPACE_IMAGE: { type: "text", value: "cloudflare/debian-trixie" },
     ARTIFACTS: { type: "artifacts", namespace: "acme-ci" },
     EFFECT_CI_ARTIFACTS_NAMESPACE: { type: "text", value: "acme-ci" },
+    EFFECT_CI_DEPLOY_REFS: { type: "text", value: "refs/heads/main" },
   });
   assert.equal(config.containers.length, 1);
   // The Cloudflare-managed image: nothing to build, so `cf deploy` needs no Docker.
