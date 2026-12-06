@@ -85,11 +85,15 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
 2. Add `cf`, the Cloudflare Vite plugin, TypeScript 7.1 and the Effect CI SDK:
 
    ```sh
+   pnpm config set --location=project --json minimumReleaseAgeExclude '["effect-ci"]'
    pnpm add -D --allow-build=workerd cf @cloudflare/vite-plugin@rc typescript@rc effect-ci@latest
    ```
 
    `effect-ci` is the SDK your `.cloudflare/ci/ci.ts` imports from step 9; as a
    dev dependency now, lint and type-checking pass whenever you add that file.
+   It publishes often, so the first command exempts it from pnpm's minimum
+   release age in `pnpm-workspace.yaml`; otherwise pnpm can install an older
+   release, or reject the lockfile on a fresh install.
    `--allow-build=workerd` lets pnpm run the Workers runtime's install script.
    On macOS, Vite+ cannot see what TypeScript 7.0's `tsc` reads
    ([vite-task#587](https://github.com/voidzero-dev/vite-task/issues/587)), so
