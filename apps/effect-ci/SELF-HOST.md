@@ -3,6 +3,8 @@
 Deploy your own Effect CI host into your Cloudflare account with one command,
 behind Cloudflare Access. Push any project to it from your machine (or from an
 agent) and watch its CI stream back. No GitHub App, no secrets to manage.
+Optionally, [deploy from `main`](#deploy-from-main-with-short-lived-credentials)
+with a short-lived Cloudflare token for each run.
 
 ```sh
 cf auth login
@@ -107,6 +109,72 @@ effect-ci --env-file ~/.config/effect-ci/effect-ci.env push --format=json
 The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`. Pushing still needs a `cf` login (or
 `EFFECT_CI_ARTIFACTS_TOKEN`) for the Artifacts write token.
+
+## Deploy from main with short-lived credentials
+
+Optional. With deploy credentials on, each run on `main` gets its own Cloudflare
+token for `cf deploy`. The token lasts 30 minutes, can only write Workers in
+this account, and is revoked when the run ends. Runs on other branches get no
+token, and neither does a host without this setting.
+
+1. Once, in the Cloudflare dashboard, create the token that issues the run
+   tokens: **Manage account → Account API tokens → Create token → Create Custom Token**.
+   Name it `Effect CI token issuer`. Add the permission **Account · Account API Tokens · Edit**
+   and include only this account. Creating it requires Super Administrator (or
+   API token provisioning) access. Copy the token; it is shown once.
+   `cf auth login` cannot create this token: its login has no token scopes.
+2. Deploy with the issuer, without echoing it:
+
+   ```sh
+   read -rs CLOUDFLARE_TOKEN_ISSUER && export CLOUDFLARE_TOKEN_ISSUER
+   pnpm run deploy --deploy-credentials
+   unset CLOUDFLARE_TOKEN_ISSUER
+   ```
+
+   `deploy.ts` first checks that the token can read the account's token
+   permission groups. It then stores the token as the Worker secret
+   `CLOUDFLARE_TOKEN_ISSUER`. The token never appears in the deploy output.
+3. Gate the deploy in your `.cloudflare/ci/ci.ts`:
+
+   ```ts
+   const deploy = CI.action("deploy", function* () {
+     const workspace = yield* build();
+     const pm = yield* CI.PackageManager.JavaScript(workspace);
+     return function* () {
+       yield* CI.Secret("CLOUDFLARE_API_TOKEN"); // granted only on main
+       return yield* pm.exec("cf deploy");
+     };
+   });
+
+   export default CI.workflow("app", function* () {
+     yield* CI.parallel([lint(), build()]);
+     return yield* CI.when(
+       CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
+       deploy(),
+     );
+   });
+   ```
+
+   Every pushed run sees the push as `CI.WorkflowEvent`: event `push` and
+   `ref` `refs/heads/<branch>`. `effect-ci plan` lists `CLOUDFLARE_API_TOKEN`
+   under the deploy step's secrets. On a host without deploy credentials, the
+   step fails with `Missing required secret: CLOUDFLARE_API_TOKEN`.
+
+How it works: on a run for a deploy ref, the Workflow creates an account token
+named `effect-ci run <run id>` just before the project's workflow command starts.
+It passes the token to that command only, as `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`. Checkout and install never see it. After the run,
+whether it passed or failed, the Workflow step `revoke deploy credentials` deletes
+every token with that name. Output that contains the token value is redacted.
+
+| Variable (at deploy) | Default | Meaning |
+| --- | --- | --- |
+| `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
+
+Every command in the run's workflow can read the token, including lint and
+build. Only push a ref listed here if you trust its code to deploy. To turn
+deploy credentials off, run `cf workers secrets delete CLOUDFLARE_TOKEN_ISSUER --worker effect-ci`,
+then delete the issuer token in the dashboard.
 
 ## The workspace image
 
