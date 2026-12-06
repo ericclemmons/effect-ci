@@ -42,6 +42,7 @@ Each example starts with `cd examples/...`. The CLI discovers its workflow there
 [API](../packages/ci/CHECK.md)
 
 - [Reuse](./verification-evidence)
+- [Agent fan-out: agents lint, CI reuses](./agent-fanout)
 
 ## CI.PackageManager
 
