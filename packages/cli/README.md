@@ -3,10 +3,27 @@
 `effect-ci` discovers and runs a project's CI workflow, or dispatches it to a hosted
 Cloudflare CI app. Run `effect-ci --help` for execution and planning commands.
 
+```sh
+npm install -D effect-ci                     # CLI + SDK (import * as CI from "effect-ci")
+npx effect-ci login https://<your-host>      # optional: sign in to your host via Cloudflare Access
+npx effect-ci push                           # push HEAD to Cloudflare Artifacts and follow its run
+```
+
+## Remote host and authentication
+
+The host is the first of: `EFFECT_CI_REMOTE_URL` (shell, `.env`, `.env.local`), a
+private remote profile, the project's OIDC enrollment, and the host saved by
+`effect-ci login` in `~/.config/effect-ci/config.json`. `effect-ci login [url]`
+runs `cf access login` (or `cloudflared access login` when `cf` isn't installed)
+and checks the host. Later commands read the session with `cf access token`.
+Agents skip the browser with an Access service token: set `CF_ACCESS_CLIENT_ID`
+and `CF_ACCESS_CLIENT_SECRET`.
+
 ## Commands
 
 | Command | Result |
 | --- | --- |
+| `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
 | `effect-ci list` | Runnable project goals. |
 | `effect-ci plan test build --format=mermaid` | Dependency graph; no execution. |
 | `effect-ci plan test build --format=dot` | Graphviz DOT graph; no execution. |

@@ -25,8 +25,10 @@ export const resolveRemote = (
   environment: { EFFECT_CI_REMOTE_URL?: string; EFFECT_CI_REMOTE_TOKEN?: string },
   profile?: { url: string; token: string },
   project?: { url?: string },
+  user?: { remoteUrl?: string },
 ) => {
-  const configured = environment.EFFECT_CI_REMOTE_URL || profile?.url || project?.url
+  // Explicit env/.env first; the host remembered by `effect-ci login` last.
+  const configured = environment.EFFECT_CI_REMOTE_URL || profile?.url || project?.url || user?.remoteUrl
   const url = configured ? remoteOrigin(configured) : undefined
   // A different URL must never inherit a machine/project credential.
   const token = environment.EFFECT_CI_REMOTE_TOKEN ||

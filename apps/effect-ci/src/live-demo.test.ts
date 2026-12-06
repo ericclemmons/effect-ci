@@ -23,7 +23,7 @@ test(
     assert.equal(history.versionId, "e3c85657-71cd-4da3-9e7d-cb2b36955155");
     assert.deepEqual(history.params, {
       trigger: "remote",
-      repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
+      repository: "https://github.com/ericclemmons/effect-ci.git",
       revision: "2c8a27600b168655c2fd989e4abb200d60f3ffb8",
     });
     assert.equal(history.output.workflowId, "effect-ci-demo");

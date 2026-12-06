@@ -61,14 +61,14 @@ unknown. Open that Markdown file locally to inspect the footage and transcript.
 It neither uploads media nor edits this README, and it does not certify redaction,
 playback or signed trust. Publish only after those separate reviews.
 
-**Video:** [Local browser recording + original manifest and assertion transcript](https://github.com/ericclemmons/effect-ci-testbed/releases/tag/proof-developer-loop-4ebc193).
+**Video:** [Local browser recording + original manifest and assertion transcript](https://github.com/ericclemmons/effect-ci/releases/tag/proof-developer-loop-4ebc193).
 The WebM shows the actual generated build preview, click and visible assertion;
 it does not show the CLI or a hosted deployment. Footage is unedited and was
 played through to completion and reviewed before publication. It is deliberately
 small: a proof of interaction, not a polished Friday demo recording.
 
 **Measured results:** [Published capture receipt](./published/local-4ebc193.json),
-historical source [`4ebc193`](https://github.com/ericclemmons/effect-ci-testbed/commit/4ebc193aba8b828b87bff44b6328e860583d8dea),
+historical source [`4ebc193`](https://github.com/ericclemmons/effect-ci/commit/4ebc193aba8b828b87bff44b6328e860583d8dea),
 recorded October 13, 2026 — **not a latest-HEAD badge**.
 
 Recorded command's plan (from that same-run manifest, not the full inferred suite):

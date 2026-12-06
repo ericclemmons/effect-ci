@@ -38,7 +38,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
     const enrollments = [{ keyId: trust.keyId, publicKey, repository,
       checks: [{ workflowId: "release-flywheel", stepId: "worker-tests", command, policyDigest: await policyDigest() }] }]
     const checkCache = hostedCheckCache({
-      reader: { repository: "ericclemmons/effect-ci-testbed", request: async (url, init) => {
+      reader: { repository: "ericclemmons/effect-ci", request: async (url, init) => {
         const response = await fetch(url, {
           ...init, headers: { ...init.headers, "user-agent": "effect-ci-release-flywheel" }, redirect: "manual",
         })

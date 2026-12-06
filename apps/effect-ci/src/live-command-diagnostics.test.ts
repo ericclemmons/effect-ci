@@ -16,7 +16,7 @@ test("retained real native lint failure preserves same-attempt stdout/stderr for
   assert.equal(h.status, "errored");
   assert.equal(h.params.revision, "4005974fd8fb85765008428e21a75e6792cc3fca");
   assert.equal(h.params.trigger, "remote");
-  assert.ok(["https://github.com/ericclemmons/effect-ci-testbed", "https://github.com/ericclemmons/effect-ci-testbed.git"].includes(h.params.repository));
+  assert.ok(["https://github.com/ericclemmons/effect-ci", "https://github.com/ericclemmons/effect-ci.git"].includes(h.params.repository));
   const name = 'command:["lint",1]-1';
   const failed = h.steps.find((s: any) => s.name === name);
   assert.ok(failed); assert.equal(failed.success, false); assert.equal(failed.attempts.length, 1);

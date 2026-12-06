@@ -52,8 +52,8 @@ function fixture(failure?: Error, stopFailure?: "reject" | "pending") {
     } catch (error) { entry.error = error; throw error; }
   } };
   const run = () => workflow.run({ instanceId: "fixture", payload: {
-    trigger: "github", repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
-    repositoryName: "ericclemmons/effect-ci-testbed", installationId: 165265172,
+    trigger: "github", repository: "https://github.com/ericclemmons/effect-ci.git",
+    repositoryName: "ericclemmons/effect-ci", installationId: 165265172,
     revision: "a".repeat(40), ref: "refs/heads/main",
   } }, step);
   return { run, stops, allowed, checkpoints, primary, release };

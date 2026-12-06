@@ -46,7 +46,7 @@ test("the same hosted app verifies its OFF-mode proposal independently while ori
     };
     export default{async fetch(request,env,ctx){const p=await request.json();
       if(p.op==='start'){unknown=p.unknown??false;verificationFails=p.verificationFails??false;commands.length=messages.length=github.length=0;message=0;
-        await ctx.exports.ShowcaseCIWorkflow.create({id:p.id,params:{trigger:'github',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',repositoryName:'ericclemmons/effect-ci-testbed',installationId:165265172,
+        await ctx.exports.ShowcaseCIWorkflow.create({id:p.id,params:{trigger:'github',repository:'https://github.com/ericclemmons/effect-ci.git',repositoryName:'ericclemmons/effect-ci',installationId:165265172,
           revision:'a'.repeat(40),ref:'refs/heads/demo/showcase-preview',deliveryId:p.id,summaryCheckId:999}});return Response.json(true)}
       if(p.op==='status')return Response.json(await(await ctx.exports.ShowcaseCIWorkflow.get(p.id)).status());
       if(p.op==='history')return Response.json(await ctx.exports.TrustedDemoChecks.getByName('showcase-trusted-runner-v1').executionHistory('a'.repeat(40)));

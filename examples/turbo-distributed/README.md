@@ -104,9 +104,9 @@ output joins have a cost. This example makes no distributed-speedup claim.
 ## Native graph to runner
 
 Baseline: landed `main` at `b39cd394`
-([PR #424](https://github.com/ericclemmons/effect-ci-testbed/pull/424)).
+([PR #424](https://github.com/ericclemmons/effect-ci/pull/424)).
 The `+` calls are implemented but unlanded in
-[PR #427](https://github.com/ericclemmons/effect-ci-testbed/pull/427).
+[PR #427](https://github.com/ericclemmons/effect-ci/pull/427).
 Tag-to-task selection moves from the recipe bridge into the SDK adapter;
 local snapshot plumbing belongs to the reusable runner package.
 

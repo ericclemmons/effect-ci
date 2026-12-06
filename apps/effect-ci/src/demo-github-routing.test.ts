@@ -34,7 +34,7 @@ function fixture(githubRun = demoGitHubRun, githubPushRun?: typeof showcaseGitHu
     EFFECT_CI_DETAILS_URL: "https://dash.cloudflare.com/account/workers/workflows/effect-ci-github-cloudflare/instance/{id}",
   } as WorkerEnvironment;
   const context = { exports: { DemoCIWorkflow: binding(selected), EffectCIWorkflow: binding(selected), ShowcaseCIWorkflow: binding(showcase) } } as unknown as ExecutionContext;
-  const dispatch = (id: string, repository = "ericclemmons/effect-ci-testbed", branch = "main",
+  const dispatch = (id: string, repository = "ericclemmons/effect-ci", branch = "main",
     installation = 165265172, app = 5089816, valid = true, event = "check_suite") => {
     const identity = {
       installation: { id: installation },

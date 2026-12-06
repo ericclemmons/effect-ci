@@ -68,7 +68,7 @@ waits until `docker info` succeeds before running actions:
 After deploying the Worker:
 
 ```sh
-cf workflows instances create effect-ci-docker-in-docker --body '{"params":{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"FULL_COMMIT_SHA"}}'
+cf workflows instances create effect-ci-docker-in-docker --body '{"params":{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"FULL_COMMIT_SHA"}}'
 ```
 
 Use the Workflow name in your deployed configuration. The local Container

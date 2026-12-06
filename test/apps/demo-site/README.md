@@ -56,7 +56,7 @@ It adds one private Workflow, no binding, secret or public route. Its retained
 at 32/32, with the released revision present and failed preview absent. The new
 256-revision retention policy also has native metadata readback preserving all
 32 old records. Metadata is not publication proof: see
-[publication acceptance and current status](https://github.com/ericclemmons/effect-ci-testbed/pull/311)
+[publication acceptance and current status](https://github.com/ericclemmons/effect-ci/pull/311)
 for the separate source-triggered run and byte verification.
 
 ```sh

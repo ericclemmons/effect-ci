@@ -65,7 +65,7 @@ for (const entry of cases) {
       assert.equal(history.params.revision, revision);
       assert.equal(
         history.params.repository,
-        "https://github.com/ericclemmons/effect-ci-testbed.git",
+        "https://github.com/ericclemmons/effect-ci.git",
       );
       assert.equal(history.output.workflowId, "effect-ci-demo");
       assert.equal(history.output.environment, "cloudflare");

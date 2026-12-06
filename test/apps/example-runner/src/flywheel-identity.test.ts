@@ -4,7 +4,7 @@ import test from "node:test"
 import * as CI from "@effect-ci-testbed/ci"
 import { identifyFlywheel, repository, command, buildBytes, verifyBuild, digest } from "./flywheel-identity.ts"
 import trust from "./flywheel-trust.ts"
-import { verifyEnrolledCheckEvidence } from "../../../../packages/cloudflare/src/check-evidence.ts"
+import { verifyEnrolledCheckEvidence, type HostedCheckIdentity } from "../../../../packages/cloudflare/src/check-evidence.ts"
 
 const revision = "a".repeat(40)
 const request: CI.CheckCacheRequest = { workflowId: "release-flywheel", stepId: "worker-tests", command,
@@ -43,15 +43,24 @@ test("recorded native journey retains a valid exact-input signature, four health
   const record = proof("cf_79311e782345e200e1cda85a4b2eb3719ec810403666f9101c2db82a005f5bfc")
   assert.equal(record.journeyComplete, true)
   assert.equal(record.assertionResult, "passed")
-  const sourceRevision = record.evidence.envelope.identity.revision
-  const expected = await identifyFlywheel({ ...request, event: { type: "push", revision: sourceRevision,
+  const sourceRevision = record.local.revision
+  const liveIdentity = await identifyFlywheel({ ...request, event: { type: "push", revision: sourceRevision,
     source: { kind: "git", repository, revision: sourceRevision } } }, read,
     async () => JSON.stringify(record.local.toolchain), trust.sourceDigest)
-  assert.ok(expected)
+  assert.ok(liveIdentity)
+  // The original repository URL was part of both the signed identity and the v1 policy.
+  const recordedIdentity = {
+    ...liveIdentity,
+    repository: "https://github.com/ericclemmons/effect-ci-testbed",
+    policyDigest: "9cb93cfc27b4ac6d7a178df73423bec3faa6d4ba34f0f0cfb7f00481ccf067b5",
+  }
   const key = await crypto.subtle.importKey("jwk", trust.publicKey, "Ed25519", false, ["verify"])
-  assert.equal(await verifyEnrolledCheckEvidence(JSON.stringify(record.evidence.envelope), expected,
-    [{ keyId: trust.keyId, publicKey: key, repository, checks: [{ workflowId: expected.workflowId,
-      stepId: expected.stepId, command: expected.command, policyDigest: expected.policyDigest }] }]), true)
+  const envelope = JSON.stringify(record.evidence.envelope)
+  const verify = (expected: HostedCheckIdentity) => verifyEnrolledCheckEvidence(envelope, expected,
+    [{ keyId: trust.keyId, publicKey: key, repository: expected.repository, checks: [{ workflowId: expected.workflowId,
+      stepId: expected.stepId, command: expected.command, policyDigest: expected.policyDigest }] }])
+  assert.equal(await verify(liveIdentity), false)
+  assert.equal(await verify(recordedIdentity), true)
   const release = record.release.output.release
   assert.deepEqual(release.promotions, [10, 25, 75, 100])
   for (const phase of release.promotions) {

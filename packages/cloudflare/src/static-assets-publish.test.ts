@@ -49,6 +49,7 @@ async function harness(options: { lost?: string; corrupt?: boolean; foreignBucke
       assert.equal(pending, "version")
       const form = init.body as FormData
       metadata = JSON.parse(await (form.get("metadata") as Blob).text())
+      assert.equal(metadata.annotations["workers/repository_url"], "https://github.com/ericclemmons/effect-ci")
       assert.equal(metadata.assets.jwt, options.cached ? uploadJwt : completionJwt)
       assert.deepEqual(metadata.assets.config, { html_handling: "none", run_worker_first: true })
       assert.deepEqual(metadata.bindings, [{ name: "ASSETS", type: "assets" }])
@@ -123,4 +124,18 @@ test("deployment write acknowledgement is not a full allocation readback", async
   assert.equal(result.deployment, deployment)
   assert.equal(h.calls.filter(c => c.url.endsWith("/deployments") && c.method === "POST").length, 1)
   assert.equal((await verifyStaticAssets(h.journal, revision, () => token, h.transport)).deployment, deployment)
+})
+
+test("separate verification accepts a version published before the repository rename", async () => {
+  const h = await harness()
+  await publishStaticAssets(h.journal, revision, () => token, h.transport)
+  const previousVersion: typeof fetch = async (input, init) => {
+    const response = await h.transport(input, init)
+    if (!String(input).endsWith(`/versions/${version}`)) return response
+    const body = await response.json() as { result: { annotations: Record<string, string> } }
+    body.result.annotations["workers/repository_url"] = "https://github.com/ericclemmons/effect-ci-testbed"
+    return Response.json(body)
+  }
+  const completed = await verifyStaticAssets(h.journal, revision, () => token, previousVersion)
+  assert.equal(completed.deployment, deployment)
 })

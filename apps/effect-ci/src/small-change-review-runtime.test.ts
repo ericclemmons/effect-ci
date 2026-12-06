@@ -14,7 +14,7 @@ test("native SQLite source guard approves non-code diffs, journals once and reco
     import {SmallChangeReviews,withSmallChangeToken} from './small-change-review.ts';
     export {SmallChangeReviews};
     export {SmallChangeReviewWorkflow} from './small-change-review.ts';
-    const head='a'.repeat(40),base='b'.repeat(40),repo='ericclemmons/effect-ci-testbed';
+    const head='a'.repeat(40),base='b'.repeat(40),repo='ericclemmons/effect-ci';
     const checks=[],reviews=[],requests=[];let failReview=false,extraPermissions=false,renamed=false,variant='readme';
     const diff=()=>variant==='mixed'?[{filename:'README.md',status:'modified',additions:1,deletions:1},{filename:'src/index.ts',status:'modified',additions:1,deletions:1}]:
       [{filename:variant==='code'?'src/index.ts':variant==='nested'?'docs/README.md':'README.md',status:variant==='rename'?'renamed':'modified',
@@ -90,7 +90,7 @@ test("native SQLite source guard approves non-code diffs, journals once and reco
     for (const r of observed.requests) {
       assert.equal(r.redirect, "manual");
       assert.doesNotMatch(r.path, /merge|git\/refs|contents|actions/);
-      if (r.path.endsWith("/access_tokens")) assert.deepEqual(r.body, { repositories: ["effect-ci-testbed"],
+      if (r.path.endsWith("/access_tokens")) assert.deepEqual(r.body, { repositories: ["effect-ci"],
         permissions: { contents: "read", checks: "write", pull_requests: "write" } });
     }
     await get("/start");
