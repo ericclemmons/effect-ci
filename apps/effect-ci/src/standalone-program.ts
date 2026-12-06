@@ -1,4 +1,9 @@
 import * as CI from "@effect-ci-testbed/ci";
+import type { TrustedEvidence } from "@effect-ci-testbed/ci/input-evidence-match";
+import * as Effect from "effect/Effect";
+
+// Outside the checkout, so it never changes a traced directory listing.
+const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
 
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
@@ -39,7 +44,8 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in the unprivileged workspace through the same CLI used locally. */
-export function standaloneProgram(root: string, targets: ReadonlyArray<string> = [], workflow?: string, verbose?: 1 | 2, force?: true) {
+export function standaloneProgram(root: string, targets: ReadonlyArray<string> = [], workflow?: string, verbose?: 1 | 2, force?: true,
+  trusted?: () => Promise<ReadonlyArray<TrustedEvidence>>) {
   const relativePath = (value: string) => value.length <= 1024 && /^[a-zA-Z0-9_@./-]+$/.test(value) &&
     value.split("/").every(part => part !== "" && part !== "." && part !== "..");
   if ((root !== "." && !relativePath(root)) || (workflow !== undefined && workflow !== "." && !relativePath(workflow))) {
@@ -82,10 +88,20 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
       goals = ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");
     }
+    // Evidence from receipts this host signed and verified. The CLI reads it once at
+    // startup, before any project module, and reuses a `reuse: true` check only when
+    // this checkout still has every input it names.
+    const evidence = trusted && !force ? yield* Effect.promise(trusted) : [];
+    if (evidence.length) {
+      const body = JSON.stringify(evidence);
+      if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
+      yield* workspace.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true });
+    }
     // Explicit local execution cannot recurse into the host's remote endpoint.
     // Images built from Dockerfile.standalone carry the runtime; others have the
     // published CLI from the self-host's setup command.
     return yield* workspace.exec(["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node effect-ci';",
+      ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       "$r run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),
       // Its stderr logs return in this step's output, in order, on the remote event stream.

@@ -108,6 +108,49 @@ The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`. Pushing still needs a `cf` login (or
 `EFFECT_CI_ARTIFACTS_TOKEN`) for the Artifacts write token.
 
+### Agents run checks, the host reuses them
+
+The host can skip checks your agents already ran. Mark a Vite+ check
+`CI.check(…, { reuse: true })`, then have each agent run it in its own worktree:
+
+```sh
+effect-ci --env-file ~/.config/effect-ci/effect-ci.env run lint
+# [lint] lint: receipt from effect-ci.<subdomain>.workers.dev for service-token:… (evidence fa2ea3990ac3)
+```
+
+1. When the project has its `cloudflare` remote and the host is signed in, a passing
+   check sends what Vite+ traced it reading to the host. That's a SHA-256 for every
+   file it read, its directory listings and env vars.
+2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY`. `deploy.ts` generates that
+   key once, as a Worker secret. The receipt binds the repository, the check, the
+   evidence digest, and the Access identity that sent it.
+3. When main fast-forwards to that tree and you push, the run prints
+   `◆ lint … verified by the receipt for …` instead of running lint. Any changed input
+   makes the check run, and the run prints the first difference.
+
+Reads inside `node_modules` are not compared file by file. The lockfile's digest and
+the package manager version (`packageManager` or `devEngines.packageManager`) stand
+for them. This trusts a frozen-lockfile install of the same lockfile to produce
+equivalent dependencies, so evidence from macOS matches the Linux workspace.
+Agents need to rebase onto main, check, and fast-forward, as in a merge queue. A
+merge commit whose tree no agent checked runs the check. Set `EFFECT_CI_RECEIPTS=0`
+to stop submitting evidence.
+
+A receipt is only as trustworthy as whoever is allowed to submit evidence. An
+allowed agent that claims a pass for code that fails gets the check skipped. Two
+guardrails limit this:
+
+- **Who may submit.** The host issues receipts only to identities in
+  `EFFECT_CI_RECEIPT_IDENTITIES`. `deploy.ts` sets that to the `--email` operators
+  and the agent service token (`service-token:<client id>`). To list others, set
+  the variable when you deploy, as a comma-separated list. Anyone else Access
+  admits gets a 403, and their checks run on the host. Anyone outside Access is
+  always fully checked.
+- **Which checks.** For checks that gate deploys or security, set
+  `CI.check("test", …, { reuse: { agents: false } })`. Agents don't submit evidence
+  for them, and the host never reuses an agent's pass, so they always run on the
+  host.
+
 ## The workspace image
 
 Runs use [`cloudflare/debian-trixie`](https://developers.cloudflare.com/containers/guides/image-management/#use-the-cloudflare-managed-image),

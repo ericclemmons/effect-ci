@@ -9,7 +9,10 @@ import { artifactsCapability, artifactsCheckout, dispatchArtifactsPush, startArt
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 
+import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
+export { CheckReceipts } from "./check-receipts-store.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
 // Worker. Cloudflare Access on the whole Worker is the operator boundary.
@@ -21,7 +24,7 @@ const ci = GitHubCloudflare.worker({
   remoteAuthentication: ["api-token", "cloudflare-access-identity"],
 });
 
-type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & {
+type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & {
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
@@ -50,6 +53,8 @@ export default {
     const forward = async (verified: Request, auth: OidcEnvironment) =>
       projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
+    // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
+    if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
       startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context)), verify);
     return new Response("Not found", { status: 404 });
@@ -74,14 +79,15 @@ const instance = (environment: Environment): InstanceType =>
     ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-1";
 
 export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
-  (environment, parameters) => {
+  (environment, parameters, exports) => {
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
     const targets = parameters.trigger === "remote"
       ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
-    return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force).workflow;
+    return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
+      () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters)).workflow;
   },
   {
     remoteGitHubCheckout: true,
