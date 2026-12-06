@@ -1,0 +1,20 @@
+# Optional: your own workspace image. Deploy with
+#   EFFECT_CI_DOCKERFILE=./Dockerfile.workspace pnpm run deploy
+# Without it, runs use the Cloudflare-managed `cloudflare/debian-trixie` image
+# and nothing is built (no Docker needed).
+#
+# This starts from the same image Cloudflare manages as `cloudflare/debian-trixie`
+# (Node.js 24.20.0 on Debian trixie slim), so runs behave the same. `cf deploy`
+# builds it locally (Docker required) and pushes it to your account's registry.
+FROM node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600
+
+# On each fresh container the host installs, as root, whatever is missing:
+# git, curl, python3, pnpm, Vite+ and the effect-ci CLI. Install them here to
+# start runs faster, and add anything else your project needs:
+#
+# RUN apt-get update \
+#   && apt-get install --yes --no-install-recommends git curl ca-certificates python3 postgresql-client \
+#   && rm -rf /var/lib/apt/lists/*
+#
+# Keep the default user root: the host provisions as root, then runs every
+# project command as `node` (uid 1000).

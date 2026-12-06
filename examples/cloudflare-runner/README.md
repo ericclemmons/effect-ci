@@ -37,4 +37,4 @@ cd examples/cloudflare-runner
 effect-ci run
 ```
 
-For native execution, follow the [host setup](../../apps/effect-ci/SELF-HOST.md).
+For native execution, follow the [host setup](../../apps/effect-ci/DEMO-HOST.md).

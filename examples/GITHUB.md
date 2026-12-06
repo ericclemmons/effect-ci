@@ -27,7 +27,7 @@ public host URL; no stored Effect CI token is required.
 
 The host must advertise the requested goals. Runs use a pushed commit, not
 uncommitted local edits. Adding `--remote` does not install the App or configure
-its program. [Host setup](../apps/effect-ci/SELF-HOST.md).
+its program. [Host setup](../apps/effect-ci/DEMO-HOST.md).
 
 ## Deployment credentials only
 

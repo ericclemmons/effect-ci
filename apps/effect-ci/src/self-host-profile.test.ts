@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hostProfile } from "../host-profile.ts";
-import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { hostProfile, instanceTypes } from "../host-profile.ts";
+import { selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci-testbed/ci";
 import * as Effect from "effect/Effect";
@@ -28,18 +28,29 @@ test("standalone uid/non-login policy cannot restore the old root runner's trans
   assert.notEqual(current, legacy);
 });
 
-test("standalone deployment has its own configurable identity; existing demo defaults stay intact", () => {
-  assert.deepEqual(hostProfile({}), { profile: "demo" });
+test("standalone is the default deployment, with its own configurable identity; demo is explicit", () => {
+  assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
+  assert.deepEqual(hostProfile({}), {
+    profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
+    instance: "standard-1", maxRuns: 2,
+  });
   assert.deepEqual(
     hostProfile({
       EFFECT_CI_PROFILE: "standalone",
       EFFECT_CI_WORKER_NAME: "acme-ci",
       EFFECT_CI_PROJECT_ROOT: "apps/web",
+      EFFECT_CI_INSTANCE_TYPE: "standard-3",
+      EFFECT_CI_MAX_RUNS: "5",
+      EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
-    { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci" },
+    { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5 },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
+    { EFFECT_CI_INSTANCE_TYPE: "huge" },
+    { EFFECT_CI_MAX_RUNS: "0" },
+    { EFFECT_CI_DOCKERFILE: "./Dockerfile.workspace", EFFECT_CI_WORKSPACE_IMAGE: "registry.cloudflare.com/a/b@sha256:" + "0".repeat(64) },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "../other" },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "/workspace" },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_WORKER_NAME: "bad/name" },
@@ -71,22 +82,43 @@ test("the actual standalone deployment config has no cross-Worker demo dependenc
   assert.equal(config.worker.name, "acme-ci");
   assert.equal(config.worker.entrypoint, "./src/standalone-worker.ts");
   assert.deepEqual(Object.keys(config.worker.exports).sort(), [
-    "ArtifactsDeliveries",
+    "ArtifactsPushWorkflow",
     "EffectCIWorkflow",
     "GitCheckoutOutbound",
-    "OidcRepositories",
-    "TokenLease",
     "WorkspaceContainer",
   ]);
+  // Pushes reach the host through its own Workflow event subscription: no queue.
+  assert.deepEqual(config.worker.exports.ArtifactsPushWorkflow.events,
+    [{ type: "cf.artifacts.repo.pushed", filter: { namespace: "acme-ci" } }]);
+  assert.deepEqual(config.worker.exports.EffectCIWorkflow.concurrency, { limit: 2 });
+  assert.equal(config.worker.triggers, undefined);
   assert.deepEqual(config.worker.env, {
     EFFECT_CI_PROJECT_ROOT: { type: "text", value: "apps/web" },
+    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-1" },
+    EFFECT_CI_CLI_VERSION: { type: "text", value: JSON.parse(readFileSync(new URL("../../../packages/effect-ci/package.json", import.meta.url), "utf8")).version },
+    EFFECT_CI_WORKSPACE_IMAGE: { type: "text", value: "cloudflare/debian-trixie" },
     ARTIFACTS: { type: "artifacts", namespace: "acme-ci" },
     EFFECT_CI_ARTIFACTS_NAMESPACE: { type: "text", value: "acme-ci" },
-    EFFECT_CI_ARTIFACTS_QUEUE: { type: "text", value: "acme-ci-artifacts" },
   });
   assert.equal(config.containers.length, 1);
-  assert.deepEqual(Object.keys(config.containers[0].images), ["workspace"]);
-  assert.equal(config.containers[0].images.workspace.dockerfile, "./Dockerfile.standalone");
+  // The Cloudflare-managed image: nothing to build, so `cf deploy` needs no Docker.
+  assert.equal(config.containers[0].images, undefined);
+});
+
+test("the self-host provisions the managed image as root, then runs project commands as node", () => {
+  const options = selfHostContainerOptions(undefined, "0.1.2");
+  assert.match(options.setupCommand, /effect-ci@0\.1\.2/);
+  assert.equal(options.image, "cloudflare/debian-trixie");
+  assert.equal(options.user, "node");
+  assert.match(options.readyCommand, /process\.getuid\(\)!==1000/);
+  for (const tool of ["git", "effect-ci", "pnpm", "vp"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
+  // A BYO Dockerfile is the named image "workspace", provisioned the same way.
+  assert.equal(selfHostContainerOptions("workspace").image, "workspace");
+});
+
+test("the Worker accepts exactly the instance types the deploy profile accepts", () => {
+  const worker = readFileSync(new URL("./standalone-worker.ts", import.meta.url), "utf8");
+  assert.match(worker, new RegExp(`instanceTypes = ${JSON.stringify(instanceTypes).replaceAll(",", ", ").replace(/[[\]]/g, "\\$&")} as const`));
 });
 
 test("standalone selects authored goals in root and nested workspaces without running the default", async () => {
@@ -138,7 +170,7 @@ test("standalone selects authored goals in root and nested workspaces without ru
           commands.push({ cwd: command.workspace.cwd, command: command.command });
           // Only the transport's image-local runtime path changes for this local
           // process proof. The real CLI discovers and imports the project itself.
-          const local = command.command.replace("/opt/effect-ci/src/hosted.ts",
+          const local = command.command.replaceAll("/opt/effect-ci/src/hosted.ts",
             fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url)));
           try {
             const stdout = execFileSync("/bin/sh", ["-c", local], { cwd: command.workspace.cwd,

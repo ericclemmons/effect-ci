@@ -1,5 +1,6 @@
 packages:
   - apps/*
+  - apps/effect-ci/verification/*
   - test/apps/*
   - test/fixtures/*
   - packages/*

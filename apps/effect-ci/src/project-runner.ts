@@ -11,7 +11,7 @@ export function projectSelection(parameters: WorkflowParameters): ProjectSelecti
 }
 
 export async function projectCapabilities(request: Request, response: Response,
-  artifacts?: { readonly namespace: string; readonly queue: string }): Promise<Response> {
+  artifacts?: { readonly namespace: string; readonly queue?: string; readonly events?: "workflow" }): Promise<Response> {
   if (request.method !== "GET" || new URL(request.url).pathname !== "/capabilities" || response.status !== 200) {
     return response;
   }

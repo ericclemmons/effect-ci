@@ -10,7 +10,7 @@ import { readOutputManifest } from "@effect-ci-testbed/cloudflare/output-manifes
 test("the snapshot-site image independently reads binary output without network or root writes", {
   skip: process.env.VERIFY_SNAPSHOT_SITE_IMAGE !== "1", timeout: 60_000,
 }, async () => {
-  const output = new URL("./.cloudflare/output/v0/", import.meta.url)
+  const output = new URL("./.cloudflare/output/v1/", import.meta.url)
   const worker = JSON.parse(readFileSync(new URL("workers/default/worker.config.json", output), "utf8"))
   assert.deepEqual(Object.keys(worker.exports).sort(), ["Site", "SiteWorkflow", "SnapshotDeploymentBaselines", "WorkspaceContainer"])
   assert.deepEqual(Object.keys(worker.env ?? {}), ["SOURCE_ROOT"], "No credentials or external demo services")
