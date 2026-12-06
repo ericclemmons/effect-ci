@@ -168,7 +168,7 @@ if (deployGroups) {
   /** Create a user token by name, or roll the existing one. Returns only its value. */
   const ensure = (tokenName: string, policies: unknown): string => {
     const existing = tokens.find(entry => entry.name === tokenName);
-    show(["--profile", tokenProfile, "user", "tokens", existing ? "roll" : "create", existing ? existing.id : `--name '${tokenName}'`]);
+    show(["--profile", tokenProfile, "user", "tokens", ...(existing ? ["roll", existing.id] : ["create", "--name", tokenName])]);
     const result = existing
       ? cf<string | { value?: string }>(["--profile", tokenProfile, "user", "tokens", "roll", existing.id], { quiet: true })
       : cf<UserToken>(["--profile", tokenProfile, "user", "tokens", "create", "--name", tokenName, "--policies", JSON.stringify(policies)], { quiet: true });
