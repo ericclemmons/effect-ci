@@ -72,7 +72,7 @@ export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unkno
 
 const instance = (environment: Environment): InstanceType =>
   instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
-    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-1";
+    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-2";
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters) => {

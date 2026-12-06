@@ -1,15 +1,19 @@
 // Opt-in short-lived Cloudflare deploy credentials for the standalone host.
 //
-// With `CLOUDFLARE_TOKEN_ISSUER` (an account API token that can create account
-// API tokens) set on the Worker, a run on an allowed ref (default
-// `refs/heads/main`) gets a fresh account token scoped to Workers Scripts Write.
-// The token reaches only the project workflow's command, as `CLOUDFLARE_API_TOKEN`
-// and `CLOUDFLARE_ACCOUNT_ID`, so `cf deploy` works unchanged. The run revokes
-// every token it minted when it ends; expiry covers an interrupted run.
-// Other refs, and hosts without an issuer, never receive a credential.
+// `deploy.ts --deploy-credentials` creates these from the operator's `cf` login:
+// - `CLOUDFLARE_TOKEN_ISSUER`: a user API token that may create API tokens. A run
+//   on an allowed ref (default `refs/heads/main`) then gets a fresh 30-minute
+//   token scoped to Workers Scripts Write on the account. The run revokes every
+//   token it minted when it ends; expiry covers an interrupted run.
+// - Fallback, `CLOUDFLARE_DEPLOY_TOKEN`: a long-lived token scoped to Workers
+//   Scripts Write, passed as-is to runs on allowed refs (rotated by each deploy).
+// The credential reaches only the project workflow's command, as
+// `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, so `cf deploy` works
+// unchanged. Other refs, and hosts without either secret, never receive one.
 
 export interface DeployCredentialsEnvironment {
   readonly CLOUDFLARE_TOKEN_ISSUER?: string;
+  readonly CLOUDFLARE_DEPLOY_TOKEN?: string;
   readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
   /** Space-separated refs that may deploy. Default `refs/heads/main`. */
   readonly EFFECT_CI_DEPLOY_REFS?: string;
@@ -21,8 +25,10 @@ type Fetch = typeof fetch;
 const api = "https://api.cloudflare.com/client/v4";
 const ttlMinutes = 30;
 
+const accountKnown = (environment: DeployCredentialsEnvironment) => /^[a-f0-9]{32}$/.test(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID ?? "");
+/** Per-run tokens: there is something to revoke when a run ends. */
 export const deployCredentialsEnabled = (environment: DeployCredentialsEnvironment): boolean =>
-  !!environment.CLOUDFLARE_TOKEN_ISSUER && /^[a-f0-9]{32}$/.test(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID ?? "");
+  !!environment.CLOUDFLARE_TOKEN_ISSUER && accountKnown(environment);
 
 export const deployRefs = (environment: DeployCredentialsEnvironment): ReadonlyArray<string> =>
   (environment.EFFECT_CI_DEPLOY_REFS || "refs/heads/main").split(/\s+/).filter(Boolean);
@@ -46,7 +52,7 @@ const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEn
   const names = (environment.EFFECT_CI_DEPLOY_PERMISSIONS || "Workers Scripts Write").split(",").map(name => name.trim()).filter(Boolean);
   return Promise.all(names.map(async name => {
     const groups = await request<ReadonlyArray<{ id: string; name: string }>>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!,
-      `/accounts/${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}/tokens/permission_groups?name=${encodeURIComponent(name)}`);
+      `/user/tokens/permission_groups?name=${encodeURIComponent(name)}`);
     const group = groups.find(entry => entry.name === name);
     if (!group) throw Error(`Permission group ${name} not found`);
     return { id: group.id };
@@ -64,9 +70,12 @@ export const runEnvironment = async (
   // reads them as `CI.WorkflowEvent` (`CI.Condition.event("push")`, `.ref(...)`).
   const event: Record<string, string> = run.ref?.startsWith("refs/heads/")
     ? { EFFECT_CI_EVENT: "push", GITHUB_REF: run.ref } : {};
-  if (!deployCredentialsEnabled(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
+  if (!accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
   const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
-  const token = await request<{ id?: string; value?: string }>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!, `/accounts/${accountId}/tokens`, {
+  if (!environment.CLOUDFLARE_TOKEN_ISSUER)
+    return environment.CLOUDFLARE_DEPLOY_TOKEN
+      ? { ...event, CLOUDFLARE_API_TOKEN: environment.CLOUDFLARE_DEPLOY_TOKEN, CLOUDFLARE_ACCOUNT_ID: accountId } : event;
+  const token = await request<{ id?: string; value?: string }>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER, `/user/tokens`, {
     method: "POST",
     body: JSON.stringify({
       name: runTokenName(run.instanceId),
@@ -91,18 +100,17 @@ export const revokeRunCredentials = async (
   fetcher: Fetch = fetch,
 ): Promise<number> => {
   if (!deployCredentialsEnabled(environment)) return 0;
-  const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
   const name = runTokenName(instanceId);
   // Find first, then delete: deleting while paging would shift the pages.
   const matches: Array<string> = [];
   for (let page = 1; page <= 20; page++) {
     const tokens = await request<ReadonlyArray<{ id: string; name: string }>>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!,
-      `/accounts/${accountId}/tokens?per_page=50&page=${page}`);
+      `/user/tokens?per_page=50&page=${page}`);
     matches.push(...tokens.filter(entry => entry.name === name).map(entry => entry.id));
     if (tokens.length < 50) break;
   }
   for (const id of matches)
-    await request(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!, `/accounts/${accountId}/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await request(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!, `/user/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (matches.length) console.info("[deploy-credentials] revoked", { run: instanceId, revoked: matches.length });
   return matches.length;
 };

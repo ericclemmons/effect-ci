@@ -73,3 +73,19 @@ test("allowed refs are configurable", async () => {
     { instanceId: "run-2", ref: "refs/heads/main" }, api.fetcher);
   assert.equal(environment.CLOUDFLARE_API_TOKEN, undefined);
 });
+
+test("per-run tokens are user tokens created by the issuer", async () => {
+  const api = fakeApi();
+  await runEnvironment(configured, { instanceId: "run-3", ref: "refs/heads/main" }, api.fetcher);
+  assert.deepEqual(api.calls.map(call => `${call.method} ${call.path.split("?")[0]}`),
+    ["GET /user/tokens/permission_groups", "POST /user/tokens"]);
+});
+
+test("without an issuer, a deploy-only token reaches main runs as-is, and there is nothing to revoke", async () => {
+  const api = fakeApi();
+  const environment = { CLOUDFLARE_DEPLOY_TOKEN: "deploy-secret", EFFECT_CI_DEPLOY_ACCOUNT_ID: account };
+  assert.equal((await runEnvironment(environment, { instanceId: "run-4", ref: "refs/heads/main" }, api.fetcher)).CLOUDFLARE_API_TOKEN, "deploy-secret");
+  assert.equal((await runEnvironment(environment, { instanceId: "run-4", ref: "refs/heads/feat" }, api.fetcher)).CLOUDFLARE_API_TOKEN, undefined);
+  assert.equal(await revokeRunCredentials(environment, "run-4", api.fetcher), 0);
+  assert.equal(api.calls.length, 0);
+});

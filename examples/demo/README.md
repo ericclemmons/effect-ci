@@ -526,7 +526,12 @@ GitHub Actions.
 
 Prerequisite: your host has
 [deploy credentials](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials)
-on (`pnpm run deploy --deploy-credentials`, once).
+on. Authorize the token profile once, then redeploy with credentials:
+
+```sh
+cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
+pnpm run deploy --deploy-credentials   # in apps/effect-ci
+```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.
    It runs `cf deploy` with the token the host grants to that run:

@@ -32,7 +32,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    instance: "standard-1", maxRuns: 2, deployRefs: "refs/heads/main",
+    instance: "standard-2", maxRuns: 2, deployRefs: "refs/heads/main",
   });
   assert.deepEqual(
     hostProfile({
@@ -94,7 +94,7 @@ test("the actual standalone deployment config has no cross-Worker demo dependenc
   assert.equal(config.worker.triggers, undefined);
   assert.deepEqual(config.worker.env, {
     EFFECT_CI_PROJECT_ROOT: { type: "text", value: "apps/web" },
-    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-1" },
+    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-2" },
     EFFECT_CI_CLI_VERSION: { type: "text", value: JSON.parse(readFileSync(new URL("../../../packages/effect-ci/package.json", import.meta.url), "utf8")).version },
     EFFECT_CI_WORKSPACE_IMAGE: { type: "text", value: "cloudflare/debian-trixie" },
     ARTIFACTS: { type: "artifacts", namespace: "acme-ci" },
