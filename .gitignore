@@ -15,3 +15,6 @@ dist/
 .standalone-runtime-build-*/
 .secrets.env
 .env.local
+
+# @tanstack/oracles gap-check scratch
+.oracle-gaps-*/
