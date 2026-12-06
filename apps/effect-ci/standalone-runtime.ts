@@ -39,17 +39,3 @@ export function prepareStandaloneRuntime() {
     catch (error) { if (existsSync(previous)) renameSync(previous, destination); throw error; }
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }
-
-/** Tag of the base image that `Dockerfile.workspace` extends. */
-export const workspaceBase = "effect-ci-workspace-base:local";
-
-/** Build the workspace base image into the local Docker image store, for the
- * platform Cloudflare Containers run. `cf deploy` then builds the extensible
- * workspace Dockerfile `FROM` it. Docker layer caching keeps rebuilds fast. */
-export function buildWorkspaceBase() {
-  const app = fileURLToPath(new URL(".", import.meta.url));
-  const result = spawnSync("docker", ["build", "--platform", "linux/amd64", "--file", "Dockerfile.standalone",
-    "--tag", workspaceBase, "."], { cwd: app, stdio: ["ignore", "inherit", "inherit"] });
-  if (result.error) throw Error(`Docker is required to build the workspace image (${result.error.message}). Start Docker, or set EFFECT_CI_WORKSPACE_IMAGE to a prebuilt image.`);
-  if (result.status !== 0) throw Error("Building the workspace base image failed");
-}

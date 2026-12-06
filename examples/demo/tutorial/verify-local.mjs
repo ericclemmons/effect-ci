@@ -1,7 +1,7 @@
 // Runnable local journey. No GitHub repository, host, deployment, or Slack writes.
 import { execFileSync } from "node:child_process";
 import console from "node:console";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -77,6 +77,36 @@ const changed = run("run", "build", "--local", "--format=text");
 if (!/tsc -b ○ cache miss/.test(changed) || !/vp build ○ cache miss/.test(changed))
   throw new Error("Changed source did not report a cache miss");
 
+// Step 9: an authored workflow caches the same command through workspace.exec, with no script.
+delete manifest.scripts;
+saveManifest();
+mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
+cpSync(
+  fileURLToPath(new URL("ci.exec.ts", import.meta.url)),
+  join(project, ".cloudflare/ci/ci.ts"),
+);
+const authored = (label) => {
+  const output = run("run", "build", "--local", "--format=text", "-v");
+  if (existsSync(join(project, "vite.config.js")))
+    throw new Error(`${label}: the synthesized vite.config.js was left behind`);
+  return output;
+};
+authored("First exec build");
+const execRepeated = authored("Repeated exec build");
+if (!/tsc -b ◉ cache hit/.test(execRepeated) || !/vp build ◉ cache hit/.test(execRepeated))
+  throw new Error("Repeated exec build did not report a cache hit");
+rmSync(join(project, ".cloudflare/output"), { recursive: true });
+const execRestored = authored("Restored exec build");
+if (
+  !/vp build ◉ cache hit/.test(execRestored) ||
+  !existsSync(join(project, ".cloudflare/output/index.html"))
+)
+  throw new Error("An exec cache hit did not restore deleted output");
+writeFileSync(join(project, "src/main.ts"), 'document.title = "Effect CI exec";');
+const execChanged = authored("Changed exec build");
+if (!/tsc -b ○ cache miss: 'src\/main\.ts' modified/.test(execChanged))
+  throw new Error("Changed source did not report an exec cache miss naming src/main.ts");
+
 const proof = {
   project,
   logs: directory,
@@ -85,6 +115,7 @@ const proof = {
   repeatedBuild: "cache hit",
   deletedOutput: "restored",
   changedSource: "cache miss",
+  execBuild: "cache hit, output restored, miss naming src/main.ts, no vite.config.js left",
   notExercised: [
     "React/Worker starter",
     "GitHub repo/PR/checks",

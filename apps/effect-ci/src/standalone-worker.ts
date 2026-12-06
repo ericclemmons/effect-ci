@@ -2,10 +2,12 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { operatorRemote } from "./remote-identity.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
-import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, dispatchArtifactsPush, startArtifactsRun, type ArtifactsEnvironment } from "./artifacts-push.ts";
-import { instanceTypes, type InstanceType } from "../host-profile.ts";
+// Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
+const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
+type InstanceType = (typeof instanceTypes)[number];
 
 import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 
@@ -24,6 +26,10 @@ const ci = GitHubCloudflare.worker({
 
 type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & {
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
+  /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
+  readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
+  /** The published effect-ci CLI version runs install in the workspace. */
+  readonly EFFECT_CI_CLI_VERSION?: string;
 };
 
 const effectCIWorkflow = (context: { readonly exports: unknown }) =>
@@ -88,6 +94,10 @@ export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
     slackCommandOutput: "failed",
-    container: (environment) => ({ ...standaloneContainerOptions, instance: instance(environment as unknown as Environment) }),
+    container: (environment) => ({
+      ...selfHostContainerOptions((environment as unknown as Environment).EFFECT_CI_WORKSPACE_IMAGE || undefined,
+        (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || undefined),
+      instance: instance(environment as unknown as Environment),
+    }),
   },
 );

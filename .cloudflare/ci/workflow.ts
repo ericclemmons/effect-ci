@@ -12,7 +12,7 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", function* () {
   const workspace = yield* checkout();
-  return () => workspace.exec("pnpm install --frozen-lockfile");
+  return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
 }, { timeout: "10 minutes", retries: { limit: 0, delay: "1 second" }, checkpoint: "command" });
 
 export const check = CI.check("check", function* () {
@@ -45,8 +45,8 @@ const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function*
   const workspace = (yield* install()).directory(`apps/${app}`);
   return function* () {
     yield* workspace.exec("pnpm build");
-    yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt");
-    return yield* workspace.exec("./node_modules/.bin/cf deploy --prebuilt");
+    yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt", { cache: false });
+    return yield* workspace.exec("./node_modules/.bin/cf deploy --prebuilt", { cache: false });
   };
   // effect-ci pushes five fresh container images; Cloudflare prepares each one
   // before the Worker upload. A deploy normally takes ~8.5 minutes, but one

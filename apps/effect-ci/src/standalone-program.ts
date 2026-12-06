@@ -5,11 +5,42 @@ import * as Effect from "effect/Effect";
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
 
+/** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
+export const managedImage = "cloudflare/debian-trixie";
+
+/** Root provisioning on each fresh image start (snapshot restores already carry
+ * it). Every step is skipped when the image already has it, so a BYO Dockerfile
+ * can preinstall any of them to start faster. The Effect CI runtime is the
+ * published CLI at this host's version: the same `effect-ci run --local`. */
+export const standaloneSetup = (cliVersion: string) => [
+  "set -eu",
+  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
+    "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
+    "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+  `command -v effect-ci >/dev/null || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
+  "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1",
+  "mkdir -p /workspace && chown node:node /workspace",
+  // The installed vp hands `vp run` to each project's own vite-plus.
+  "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +
+    "su node -s /bin/sh -c 'HOME=/home/node CI=1 VP_VERSION=1.6.0 VP_HOME=/home/node/.vite-plus VP_NODE_MANAGER=no VP_PM_MANAGER=no bash /tmp/install-vp.sh >/dev/null' && " +
+    "rm /tmp/install-vp.sh; fi",
+  "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp",
+].join("\n");
+
 export const standaloneContainerOptions = {
   image: "workspace",
   loginShell: false,
   readyCommand: "/usr/local/bin/node -e 'if(process.getuid()!==1000)process.exit(1)'",
 } as const;
+
+/** The self-host: the managed image (or a BYO image) provisioned at start.
+ * Project commands run as `node` (uid 1000), never as the provisioning root. */
+export const selfHostContainerOptions = (image: string = managedImage, cliVersion = "latest") => ({
+  ...standaloneContainerOptions,
+  image,
+  user: "node",
+  setupCommand: standaloneSetup(cliVersion),
+});
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in the unprivileged workspace through the same CLI used locally. */
@@ -67,9 +98,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       yield* workspace.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true });
     }
     // Explicit local execution cannot recurse into the host's remote endpoint.
-    return yield* workspace.exec([
+    // Images built from Dockerfile.standalone carry the runtime; others have the
+    // published CLI from the self-host's setup command.
+    return yield* workspace.exec(["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node effect-ci';",
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
-      "node /opt/effect-ci/src/hosted.ts run", ...goals,
+      "$r run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),
       // Its stderr logs return in this step's output, in order, on the remote event stream.
       ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []),

@@ -144,6 +144,12 @@ export interface WorkspaceContainerOptions {
   /** Trusted hosts may avoid project-writable login startup files. Default
    * remains the existing login shell for other runners. */
   readonly loginShell?: boolean
+  /** User every workspace command runs as (`ContainerExecOptions.user`). Default: the image's user. */
+  readonly user?: string
+  /** Trusted host provisioning, run as the image's user on each fresh image
+   * start (not on snapshot restores, which already carry its result), before
+   * `readyCommand`. Lets a host use a Cloudflare-managed image with no build. */
+  readonly setupCommand?: string
 }
 
 interface WorkspaceContainerEnvironment {}
@@ -282,8 +288,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * An unresolved mutable name cannot authorize a whole-container cache restore. */
   async getImageIdentity(options: WorkspaceContainerOptions = {}): Promise<string | undefined> {
     const image = options.image ?? defaultImage
+    // A Cloudflare-managed identifier (cloudflare/debian-trixie) is pinned by
+    // Cloudflare and has no named-image entry.
     return this.container().images[image] ||
-      (/^(?:.+@)?sha256:[a-f0-9]{64}$/.test(image) ? image : undefined)
+      (/^(?:.+@)?sha256:[a-f0-9]{64}$/.test(image) || /^cloudflare\/[a-z0-9-]+$/.test(image) ? image : undefined)
   }
 
   private async ensureRunning(options: WorkspaceContainerOptions = {}): Promise<void> {
@@ -324,6 +332,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
       enableInternet: true,
     })
+    if (options.setupCommand) {
+      const setup = await (await container.exec(["/bin/sh", "-c", options.setupCommand])).output()
+      if (setup.exitCode !== 0)
+        throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
+    }
     await this.waitUntilReady(options)
   }
 
@@ -430,7 +443,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const redact = (text: string) => Object.entries(providedEnvironment ?? {}).reduce((result, [name, value]) =>
       /TOKEN|SECRET|PASSWORD/.test(name) && value ? result.replaceAll(value, "[REDACTED]") : result, text)
     const argv = [...this.processCommand(command, cwd, options)]
-    const execOptions = cwd || environment ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}) } : undefined
+    const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
+      ...(options.user ? { user: options.user } : {}) } : undefined
     if (businessCommand && this.captureExecutionResult(options)) {
       if (this.recording) await this.ctx.storage.put(this.recording.key, {
         digest: this.recording.digest, directory: this.recording.directory, started: true,

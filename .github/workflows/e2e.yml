@@ -69,10 +69,8 @@ jobs:
           EFFECT_CI_PROFILE: standalone
           EFFECT_CI_WORKER_NAME: selfhost-ci
         run: pnpm build
-      - name: Verify the actual pnpm image offline
-        env:
-          VERIFY_STANDALONE_IMAGE: '1'
-        run: node --test apps/effect-ci/src/standalone-image.test.ts
+      - name: Verify the standalone host builds no image (it runs the Cloudflare-managed cloudflare/debian-trixie)
+        run: jq -e '.schedulingPolicy == "durable-object" and (has("images") | not)' apps/effect-ci/.cloudflare/output/v1/containers/selfhost-ci-workspace/container.config.json
       - name: Verify the native CI image includes its normal build tools
         run: |
           docker build --file apps/effect-ci/Dockerfile.ci --tag effect-ci-native-ci-image apps/effect-ci

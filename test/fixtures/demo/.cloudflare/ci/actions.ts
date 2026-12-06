@@ -8,7 +8,7 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", function* () {
   const workspace = yield* checkout();
-  return () => workspace.exec("npm ci");
+  return () => workspace.exec("npm ci", { cache: false });
 });
 
 const script = (name: string) =>
@@ -43,7 +43,7 @@ export const build = CI.action("build", function* () {
 export const deploy = CI.action("deploy preview", function* () {
   yield* CI.parallel([test(), build()]);
   const workspace = yield* build();
-  return () => workspace.exec("node .cloudflare/ci/deploy.ts");
+  return () => workspace.exec("node .cloudflare/ci/deploy.ts", { cache: false });
 });
 
 export const syntax = CI.check(

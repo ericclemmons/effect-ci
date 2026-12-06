@@ -8,10 +8,11 @@ export interface StandaloneProfile {
   readonly name: string;
   readonly root: string;
   readonly artifactsNamespace: string;
-  /** Prebuilt image reference. Deploys without local Docker. */
+  /** Digest-pinned image in your account's Cloudflare registry. */
   readonly image?: string;
-  /** The workspace Dockerfile. Defaults to the extensible `Dockerfile.workspace`. */
-  readonly dockerfile: string;
+  /** Opt-in workspace Dockerfile (built locally by `cf deploy`). Without it or
+   * `image`, runs use the Cloudflare-managed `cloudflare/debian-trixie` image. */
+  readonly dockerfile?: string;
   /** Container size for each run. */
   readonly instance: InstanceType;
   /** Maximum concurrently running Workflow runs, which bounds running containers. */
@@ -46,7 +47,9 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const maxRuns = Number(env.EFFECT_CI_MAX_RUNS || "2");
   if (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 100)
     throw Error("EFFECT_CI_MAX_RUNS must be an integer from 1 to 100");
-  const dockerfile = env.EFFECT_CI_DOCKERFILE || "./Dockerfile.workspace";
+  const dockerfile = env.EFFECT_CI_DOCKERFILE;
   const image = env.EFFECT_CI_WORKSPACE_IMAGE;
-  return { profile, name, root, artifactsNamespace, dockerfile, instance, maxRuns, ...(image ? { image } : {}) };
+  if (dockerfile && image) throw Error("Set EFFECT_CI_DOCKERFILE or EFFECT_CI_WORKSPACE_IMAGE, not both");
+  return { profile, name, root, artifactsNamespace, instance, maxRuns,
+    ...(image ? { image } : {}), ...(dockerfile ? { dockerfile } : {}) };
 }
