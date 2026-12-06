@@ -2,6 +2,7 @@ import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
+import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { basename, dirname, join, relative, resolve } from "node:path"
@@ -968,6 +969,21 @@ const projectRoot = (workflowPath: string): string =>
     ? resolve(dirname(workflowPath), "../..")
     : dirname(workflowPath)
 
+/** With a `cloudflare` Artifacts remote and a signed-in host (login or Access service
+ * token), passing `reuse: true` checks are submitted to the host for receipts. */
+const hostReceipts = (root: string): CI.CheckCache | undefined => {
+  if (process.env.EFFECT_CI_RECEIPTS === "0") return undefined
+  const target = artifactsTarget(root, "cloudflare")
+  if (!target) return undefined
+  try {
+    const connection = remoteConnection(root)
+    if (connection.workload || !connection.accessOnly) return undefined
+    return receiptCheckCache({ url: new URL(connection.remoteUrl).origin, repo: target.repo, headers: connection.requestHeaders })
+  } catch {
+    return undefined
+  }
+}
+
 const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
@@ -986,8 +1002,12 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
     ? { request: () => Effect.succeed({ decision }) }
     : undefined
 
+  const checkCache = environmentCheckCache(projectRoot(workflowPath)) ?? hostTrustedCheckCache() ??
+    hostReceipts(projectRoot(workflowPath))
+
   return {
     ...(approval ? { approval } : {}),
+    ...(checkCache ? { checkCache } : {}),
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
     event: {
       type: event ?? "workflow_dispatch",

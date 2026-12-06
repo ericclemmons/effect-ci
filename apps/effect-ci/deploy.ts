@@ -8,12 +8,15 @@
 //   2. cf zero-trust access service-tokens create  (once; secret saved to a private file)
 //   3. cf zero-trust access applications create|update  (worker destination: every hostname)
 //   4. cf workers secrets update EFFECT_CI_ACCESS_AUD   (the Worker only trusts this app)
-//   5. --deploy-credentials: cf user tokens create|roll  (with the `effect-ci-tokens`
+//   5. cf workers secrets update EFFECT_CI_RECEIPT_KEY  (once: the key that signs check receipts)
+//   6. cf workers secrets update EFFECT_CI_RECEIPT_IDENTITIES  (who may submit check evidence)
+//   7. --deploy-credentials: cf user tokens create|roll  (with the `effect-ci-tokens`
 //      cf profile) + cf workers secrets update CLOUDFLARE_TOKEN_ISSUER. Runs on
 //      main then get a 30-minute Workers Scripts Write token for `cf deploy`.
 //      Token values are never printed.
 // The Worker refuses every request that Access did not authenticate.
 import { execFileSync, spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { homedir } from "node:os";
@@ -136,7 +139,25 @@ const accessApp = existing
 // 4. Pin the app: the Worker then trusts only this application's AUD.
 cf(["workers", "secrets", "update", "EFFECT_CI_ACCESS_AUD", "--worker", name, "--type", "secret_text", "--text", accessApp.aud]);
 
-// 5. Optional: deploy credentials. Prefer an issuer, so each main run gets its
+// 5. The receipt key: the host signs receipts for checks agents ran, and reuses a
+// check only for receipts it signed. Generated here once, never printed or saved
+// locally; it exists only as this Worker's secret. Rotating it voids old receipts.
+const secrets = cf<ReadonlyArray<{ name: string }>>(["workers", "secrets", "list", "--worker", name]);
+if (!secrets.some(secret => secret.name === "EFFECT_CI_RECEIPT_KEY")) {
+  const key = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
+  show(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_KEY", "--worker", name, "--type", "secret_text", "--text", "<generated Ed25519 JWK>"]);
+  cf(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_KEY", "--worker", name, "--type", "secret_text", "--text", key], { quiet: true });
+}
+
+// 6. Whose passes the host vouches for: the operators and the agent service token,
+// unless EFFECT_CI_RECEIPT_IDENTITIES lists others. Anyone else Access admits (a
+// broader policy later) can still run CI, but their checks always run on the host.
+const receiptIdentities = process.env.EFFECT_CI_RECEIPT_IDENTITIES ??
+  [...emails, `service-token:${token.client_id}`].join(",");
+cf(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_IDENTITIES", "--worker", name, "--type", "secret_text", "--text", receiptIdentities]);
+
+
+// 7. Optional: deploy credentials. Prefer an issuer, so each main run gets its
 // own short-lived token. If the issuer cannot be created, fall back to one
 // long-lived Workers Scripts Write token. Rerunning rolls (rotates) either.
 type UserToken = { id: string; name: string; value?: string };

@@ -2,28 +2,16 @@ import { execFileSync } from "node:child_process"
 import { createHash, sign, verify } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
-import type { CheckCache, CheckCacheRequest } from "@effect-ci-testbed/ci"
-import { untracedHits } from "@effect-ci-testbed/ci/vite-plus"
+import type { CheckCache, CheckCacheRequest } from "./index.ts"
+import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
-/** What a passing run read, as Vite+ traced it, with content digests Effect CI computes. */
-type PathEvidence =
-  | { readonly type: "file"; readonly sha256: string; readonly mayBeMissing?: true }
-  | { readonly type: "dir"; readonly entries?: ReadonlyArray<string>; readonly mayBeMissing?: true }
-  | { readonly type: "missing" }
+import {
+  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles,
+  type EvidenceFileSystem, type InputEvidence, type LockfileEvidence, type PathEvidence, type SignedInputEvidence,
+} from "./input-evidence-match.ts"
 
-interface InputEvidence {
-  /** The Vite+ workspace root, relative to the check's working directory. */
-  readonly root: string
-  readonly inputs: Readonly<Record<string, PathEvidence>>
-  /** SHA-256 of each env var value the run's cache key includes. */
-  readonly env: Readonly<Record<string, string | null>>
-}
-
-interface SignedInputEvidence {
-  readonly evidence: InputEvidence
-  readonly signature: string
-}
+export * from "./input-evidence-match.ts"
 
 export interface InputEvidenceCheckCacheOptions {
   /** A Git checkout whose notes ref stores the evidence. Push the ref to share it. */
@@ -52,16 +40,14 @@ const git = (cwd: string, args: ReadonlyArray<string>, input?: string): string =
   cwd,
   encoding: "utf8",
   input,
+  // Notes hold every traced file's digest: often several MB, past the 1 MB default.
+  maxBuffer: 256 * 1024 * 1024,
   stdio: ["pipe", "pipe", "ignore"],
 }).trim()
 
 // Notes can annotate any object name. Hashing the key gives a stable, commit-free name.
 const keyObject = (cwd: string, key: string) => git(cwd, ["hash-object", "--stdin"], key)
 
-const canonical = (evidence: InputEvidence) => JSON.stringify(evidence, (_key, value) =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
-    : value)
 
 interface PlanStep {
   readonly plan?: Plan["plan"]
@@ -92,8 +78,33 @@ const leafSteps = (plan: Plan["plan"]): PlanStep[] => Object.values(plan).flatMa
 
 const digestFile = (path: string) => sha256(readFileSync(path))
 
-/** Ask Vite+ what the run it just cached read. Undefined when any step is not cached. */
-const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
+const packageManager = (root: string): string | undefined => {
+  try {
+    const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"))
+    if (typeof manifest.packageManager === "string" && manifest.packageManager) return manifest.packageManager
+    const engine = manifest.devEngines?.packageManager
+    return typeof engine?.name === "string" && typeof engine.version === "string" ? `${engine.name}@${engine.version}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The lockfile that stands for `node_modules`: trust a frozen-lockfile install. */
+const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
+  for (const [path, manager] of Object.entries(lockfiles)) {
+    const absolute = resolve(root, path)
+    if (existsSync(absolute))
+      return { path, sha256: digestFile(absolute), packageManager: packageManager(root) ?? manager }
+  }
+  return undefined
+}
+
+/**
+ * Ask Vite+ what the run it just cached read. Undefined when any step is not cached.
+ * Reads inside `node_modules` are replaced by the lockfile's digest and the package
+ * manager, so evidence from macOS matches a Linux install of the same lockfile.
+ */
+export const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
   const body = execFileSync("sh", ["-c", 'PATH="$PATH:$PWD/node_modules/.bin" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
     cwd,
     encoding: "utf8",
@@ -130,9 +141,11 @@ const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
   }
   const inputs: Record<string, PathEvidence> = {}
   const env: Record<string, string | null> = {}
+  let dependencies = false
   for (const step of steps) {
     const fingerprint = step.cache?.baseline?.fingerprint
     for (const [path, input] of Object.entries(fingerprint?.inputs ?? {})) {
+      if (isInstalledDependency(path)) { dependencies = true; continue }
       const absolute = resolve(plan.workspaceRoot, path)
       if (input.type === "file") {
         // A rebuildable file the run deleted is fine to be missing next time.
@@ -147,49 +160,64 @@ const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
       env[name] = value === undefined ? null : sha256(value)
     }
   }
+  // Without a lockfile, nothing stands for what was installed: no evidence.
+  const lockfile = dependencies ? lockfileEvidence(plan.workspaceRoot) : undefined
+  if (dependencies && !lockfile) return undefined
   // Vite+ reports a resolved root, as macOS /private/var for /var.
-  return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", inputs, env }
+  return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", inputs, env,
+    ...(lockfile ? { lockfile } : {}) }
 }
+
+/** A local checkout as the matcher sees it. */
+export const localEvidenceFileSystem = (root: string): EvidenceFileSystem => ({
+  kind: path => {
+    try {
+      const stat = statSync(resolve(root, path))
+      return stat.isFile() ? "file" : stat.isDirectory() ? "dir" : "other"
+    } catch {
+      return "missing"
+    }
+  },
+  sha256: path => digestFile(resolve(root, path)),
+  entries: path => readdirSync(resolve(root, path)),
+  env: name => process.env[name] === undefined ? null : sha256(process.env[name]!),
+  packageManager: () => packageManager(root),
+})
+
+/** Why the checkout no longer has every input as the passing run read it, if it does not. */
+export const inputEvidenceMismatchAt = (cwd: string, evidence: InputEvidence): string | undefined =>
+  inputEvidenceMismatch(evidence, localEvidenceFileSystem(resolve(cwd, evidence.root)))
 
 /** Whether the workspace still has every input exactly as the passing run read it. */
-const matches = (cwd: string, evidence: InputEvidence): boolean => {
-  const root = resolve(cwd, evidence.root)
-  for (const [path, input] of Object.entries(evidence.inputs)) {
-    const absolute = resolve(root, path)
-    const relativePath = relative(root, absolute)
-    if (relativePath.startsWith("..")) return false
-    const exists = existsSync(absolute)
-    switch (input.type) {
-      case "missing":
-        if (exists) return false
-        break
-      case "file":
-        if (!exists) { if (!input.mayBeMissing) return false; break }
-        if (!statSync(absolute).isFile() || digestFile(absolute) !== input.sha256) return false
-        break
-      case "dir": {
-        if (!exists) { if (!input.mayBeMissing) return false; break }
-        if (!statSync(absolute).isDirectory()) return false
-        if (input.entries) {
-          const entries = readdirSync(absolute).sort()
-          if (entries.join("\0") !== [...input.entries].sort().join("\0")) return false
-        }
-      }
-    }
-  }
-  for (const [name, digest] of Object.entries(evidence.env)) {
-    const value = process.env[name]
-    if ((value === undefined ? null : sha256(value)) !== digest) return false
-  }
-  return true
-}
+export const matchesInputEvidence = (cwd: string, evidence: InputEvidence): boolean =>
+  inputEvidenceMismatchAt(cwd, evidence) === undefined
 
-const readRecords = (options: InputEvidenceCheckCacheOptions, object: string): ReadonlyArray<SignedInputEvidence> => {
+const notesRef = (options: Pick<InputEvidenceCheckCacheOptions, "ref">) => `--ref=${options.ref ?? "effect-ci-inputs"}`
+
+/** The signed records stored for one evidence key, newest first. */
+export const readInputEvidenceRecords = (
+  options: Pick<InputEvidenceCheckCacheOptions, "cwd" | "ref">, key: string,
+): ReadonlyArray<SignedInputEvidence> => {
   try {
-    return JSON.parse(git(options.cwd, ["notes", `--ref=${options.ref ?? "effect-ci-inputs"}`, "show", object]))
+    return JSON.parse(git(options.cwd, ["notes", notesRef(options), "show", keyObject(options.cwd, key)]))
   } catch {
     return []
   }
+}
+
+/** Replace the records for one evidence key. Records go on stdin, never argv: a traced
+ * `node_modules` makes each one hundreds of KB, past Linux's 128 KB per-argument limit
+ * and, after a few records, macOS's 1 MB ARG_MAX. */
+export const writeInputEvidenceRecords = (
+  options: Pick<InputEvidenceCheckCacheOptions, "cwd" | "ref">, key: string, records: ReadonlyArray<SignedInputEvidence>,
+): void => {
+  // A notes commit needs a committer. CI runners often have none configured.
+  const identity = (() => {
+    try { git(options.cwd, ["var", "GIT_COMMITTER_IDENT"]); return [] }
+    catch { return ["-c", "user.name=Effect CI", "-c", "user.email=effect-ci@localhost"] }
+  })()
+  git(options.cwd, [...identity, "notes", notesRef(options), "add", "--force", "--file", "-", keyObject(options.cwd, key)],
+    JSON.stringify(records))
 }
 
 /**
@@ -200,10 +228,9 @@ const readRecords = (options: InputEvidenceCheckCacheOptions, object: string): R
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
   lookup: (request) => Effect.sync(() => {
     if (request.policy.scope !== "inputs" || !request.trace || request.workspace.kind !== "local") return false
-    const object = keyObject(options.cwd, inputEvidenceKey(request))
-    return readRecords(options, object).some(({ evidence, signature }) =>
+    return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>
       verify(null, Buffer.from(canonical(evidence)), options.publicKey, Buffer.from(signature, "base64url")) &&
-      matches(request.workspace.cwd, evidence))
+      matchesInputEvidence(request.workspace.cwd, evidence))
   }),
   record: (request) => Effect.sync(() => {
     if (request.policy.scope !== "inputs" || !request.trace || !options.privateKey ||
@@ -211,12 +238,10 @@ export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions)
     const evidence = traceRun(request.workspace.cwd, request.trace.task)
     if (!evidence) return
     const signature = Buffer.from(sign(null, Buffer.from(canonical(evidence)), options.privateKey)).toString("base64url")
-    const object = keyObject(options.cwd, inputEvidenceKey(request))
-    const records = [
+    const key = inputEvidenceKey(request)
+    writeInputEvidenceRecords(options, key, [
       { evidence, signature },
-      ...readRecords(options, object).filter(record => canonical(record.evidence) !== canonical(evidence)),
-    ].slice(0, maximumRecords)
-    git(options.cwd, ["notes", `--ref=${options.ref ?? "effect-ci-inputs"}`, "add", "--force",
-      "--message", JSON.stringify(records), object])
+      ...readInputEvidenceRecords(options, key).filter(record => canonical(record.evidence) !== canonical(evidence)),
+    ].slice(0, maximumRecords))
   }),
 })

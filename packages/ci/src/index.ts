@@ -50,9 +50,19 @@ export type StepOptions = WorkflowStepConfig
  */
 export type CheckReuseScope = "commit" | "inputs"
 
+export interface CheckReuse {
+  readonly scope?: CheckReuseScope
+  /**
+   * `false`: never reuse a pass an agent reported (a host receipt for an agent's run).
+   * Use it for checks that gate deploys or security: they always run on the host.
+   * Agents do not submit evidence for them.
+   */
+  readonly agents?: false
+}
+
 export interface CheckOptions extends StepOptions {
   /** Allow a trusted runner to reuse this side-effect-free check. `true` reuses by inputs. */
-  readonly reuse?: true | { readonly scope?: CheckReuseScope }
+  readonly reuse?: true | CheckReuse
 }
 
 /** How a tool can report what a command read. Vite+ traces the files a task reads with fspy. */
@@ -1489,7 +1499,7 @@ export interface CommandExecutor {
 export interface CheckCacheRequest {
   readonly command: string
   readonly event: WorkflowEventShape
-  readonly policy: { readonly scope: CheckReuseScope }
+  readonly policy: { readonly scope: CheckReuseScope; readonly agents?: false }
   readonly stepId: string
   /** What the command reports about its reads, when a tool traces them. */
   readonly trace?: CommandTrace
@@ -2529,7 +2539,8 @@ const makeRuntime = (
           : Effect.void
 
         const reuse = definitions.get(stepId)?.options.reuse
-        const policy = reuse && { scope: reuse === true ? "inputs" as const : reuse.scope ?? "inputs" }
+        const policy = reuse && { scope: reuse === true ? "inputs" as const : reuse.scope ?? "inputs",
+          ...(reuse !== true && reuse.agents === false ? { agents: false as const } : {}) }
         const checkCacheRequest = policy && !execOptions?.diagnostic
           ? { command, event, policy, stepId, workflowId, workspace,
             ...(execOptions?.trace ? { trace: execOptions.trace } : {}) }

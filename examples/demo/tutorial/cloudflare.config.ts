@@ -4,7 +4,7 @@ export default defineConfig({
   worker: {
     name: "walkthrough",
     entrypoint: "./worker/index.ts",
-    compatibilityDate: "2026-10-07",
+    compatibilityDate: "2026-11-27",
     workersDev: true,
     assets: { notFoundHandling: "single-page-application" },
   },

@@ -1,8 +1,8 @@
 --- a/.gitignore
 +++ b/.gitignore
-@@ -29,3 +29,9 @@
- !.dev.vars.example
- .env*
+@@ -27,3 +27,9 @@ dist-ssr
+ .env
+ .env.*
  !.env.example
 +
 +# cf build output and local publication

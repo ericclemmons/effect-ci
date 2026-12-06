@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -40,6 +40,10 @@
     "./vite-plus": {
       "types": "./dist/types/vite-plus.d.ts",
       "default": "./dist/vite-plus.js"
+    },
+    "./input-evidence": {
+      "types": "./dist/types/input-evidence.d.ts",
+      "default": "./dist/input-evidence.js"
     },
     "./package.json": "./package.json"
   },
