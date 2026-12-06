@@ -168,9 +168,10 @@ if (deployGroups) {
   /** Create a user token by name, or roll the existing one. Returns only its value. */
   const ensure = (tokenName: string, policies: unknown): string => {
     const existing = tokens.find(entry => entry.name === tokenName);
-    show(["--profile", tokenProfile, "user", "tokens", ...(existing ? ["roll", existing.id] : ["create", "--name", tokenName])]);
+    show(["--profile", tokenProfile, "user", "tokens", ...(existing ? ["roll", existing.id, "--force"] : ["create", "--name", tokenName])]);
     const result = existing
-      ? cf<string | { value?: string }>(["--profile", tokenProfile, "user", "tokens", "roll", existing.id], { quiet: true })
+      // Non-interactive `roll` aborts at its confirmation prompt without --force.
+      ? cf<string | { value?: string }>(["--profile", tokenProfile, "user", "tokens", "roll", existing.id, "--force"], { quiet: true })
       : cf<UserToken>(["--profile", tokenProfile, "user", "tokens", "create", "--name", tokenName, "--policies", JSON.stringify(policies)], { quiet: true });
     const value = typeof result === "string" ? result : result?.value;
     if (!value || /[\r\n]/.test(value)) throw Error(`No value for token ${tokenName}`);
@@ -180,7 +181,15 @@ if (deployGroups) {
     show(["workers", "secrets", "update", key, "--worker", name, "--type", "secret_text", "--text", `<${key}>`]);
     cf(["workers", "secrets", "update", key, "--worker", name, "--type", "secret_text", "--text", value], { quiet: true });
   };
-  const remove = (key: string) => { try { cf(["workers", "secrets", "delete", key, "--worker", name], { quiet: true }); } catch { /* absent */ } };
+  const remove = (key: string) => { try { cf(["workers", "secrets", "delete", key, "--worker", name, "--force"], { quiet: true }); } catch { /* absent */ } };
+  /** Delete the other mode's user token, so switching modes leaves no live credential behind. */
+  const revoke = (tokenName: string) => {
+    for (const entry of tokens.filter(entry => entry.name === tokenName)) {
+      show(["--profile", tokenProfile, "user", "tokens", "delete", entry.id, "--force"]);
+      try { execFileSync("cf", ["--profile", tokenProfile, "user", "tokens", "delete", entry.id, "--force"], { cwd: app, stdio: "ignore" }); }
+      catch { console.warn(`Could not delete user token ${tokenName} (${entry.id}). Delete it yourself.`); }
+    }
+  };
   let issuerValue: string | undefined;
   try {
     issuerValue = ensure(`effect-ci ${name} issuer`, [{ effect: "allow", permission_groups: [{ id: deployGroups.issuer.id }],
@@ -191,11 +200,13 @@ if (deployGroups) {
   if (issuerValue) {
     secret("CLOUDFLARE_TOKEN_ISSUER", issuerValue);
     remove("CLOUDFLARE_DEPLOY_TOKEN");
+    revoke(`effect-ci ${name} deploy`);
     deployMode = "issuer";
   } else {
     secret("CLOUDFLARE_DEPLOY_TOKEN", ensure(`effect-ci ${name} deploy`, [{ effect: "allow", permission_groups: [{ id: deployGroups.workers.id }],
       resources: { [`com.cloudflare.api.account.${accountId}`]: "*" } }]));
     remove("CLOUDFLARE_TOKEN_ISSUER");
+    revoke(`effect-ci ${name} issuer`);
     deployMode = "token";
   }
 }

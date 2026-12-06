@@ -1,6 +1,6 @@
 # Start from a Vite+ React Worker
 
-The finished app from [step 2 of the walkthrough](../demo/README.md#2-create-the-app):
+The finished app from [step 2 of the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#2-create-the-app):
 a Vite+ React starter, a Worker API under `/api/`, `cloudflare.config.ts` instead
 of a Wrangler configuration, and TypeScript 7.1. It lints, type-checks and builds
 clean.
@@ -16,7 +16,7 @@ git add .
 git commit -m "feat: Create the app"
 ```
 
-Then continue the walkthrough at [step 3](../demo/README.md#3-inspect-before-running).
+Then continue the walkthrough at [step 3](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#3-inspect-before-running).
 
 ## What is in it
 
