@@ -36,18 +36,26 @@ const covering = (pattern: string) => {
     (namesDirectories && parents(path).some(parent => Glob.match(glob, parent)))
 }
 
-/** Whether any path counts: covered by a positive pattern (or there is none) and by no `!` pattern. */
-export function pathsMatch(patterns: ReadonlyArray<string>): (paths: ReadonlyArray<string>) => boolean {
+/** Whether one repository path counts: covered by a positive pattern (or there is none) and by no `!` pattern.
+ * Source comparisons and deployments share this meaning. */
+export function pathFilter(patterns: ReadonlyArray<string>): (path: string) => boolean {
   const positives = patterns.filter(p => !p.startsWith("!")).map(covering)
   const exclusions = patterns.filter(p => p.startsWith("!")).map(p => covering(p.slice(1)))
-  return paths => paths.some(path =>
-    (!positives.length || positives.some(covers => covers(path))) && !exclusions.some(covers => covers(path)))
+  return path => (!positives.length || positives.some(covers => covers(path))) && !exclusions.some(covers => covers(path))
 }
 
-/** Literal traversal roots; Effect owns all matching syntax. */
+/** Whether any path counts. */
+export function pathsMatch(patterns: ReadonlyArray<string>): (paths: ReadonlyArray<string>) => boolean {
+  const counts = pathFilter(patterns)
+  return paths => paths.some(counts)
+}
+
+/** Literal traversal roots of the positive patterns (`""`, the whole tree, when there are none). */
 export function pathPrefixes(patterns: ReadonlyArray<string>): ReadonlyArray<string> {
-  return [...new Set(patterns.map(pattern => {
-    const parts = pattern.split("/"), first = parts.findIndex(part => /[?*{\[\\]/.test(part))
+  const positives = patterns.filter(p => !p.startsWith("!"))
+  if (!positives.length) return [""]
+  return [...new Set(positives.map(pattern => {
+    const parts = pattern.replace(/\/$/, "").split("/"), first = parts.findIndex(part => /[?*{\[\\]/.test(part))
 
     return (first < 0 ? parts : parts.slice(0, first)).join("/")
   }))]
