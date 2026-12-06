@@ -59,8 +59,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Re-apply the version on the latest main, so a release that lands mid-run can't conflict.
+          git fetch origin main
+          git checkout --force -B release origin/main
+          (cd packages/effect-ci && npm pkg set version="$VERSION")
           git diff --quiet || git commit -am "chore(release): effect-ci $VERSION"
-          git pull --rebase origin main
           git tag "v$VERSION"
           git push origin HEAD:main "v$VERSION"
           gh release create "v$VERSION" --verify-tag --generate-notes --title "effect-ci $VERSION"
