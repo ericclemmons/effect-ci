@@ -309,6 +309,50 @@ importers:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  apps/effect-ci/verification/native-rerun:
+    dependencies:
+      '@effect-ci-testbed/ci':
+        specifier: workspace:*
+        version: link:../../../../packages/ci
+      '@effect-ci-testbed/cloudflare':
+        specifier: workspace:*
+        version: link:../../../../packages/cloudflare
+    devDependencies:
+      '@cloudflare/vite-plugin':
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261001.1)
+      cf:
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
+      typescript:
+        specifier: 7.1.0-beta
+        version: 7.1.0-beta
+      vite:
+        specifier: ^7.1.12
+        version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  apps/effect-ci/verification/snapshot-site:
+    dependencies:
+      '@effect-ci-testbed/ci':
+        specifier: workspace:*
+        version: link:../../../../packages/ci
+      '@effect-ci-testbed/cloudflare':
+        specifier: workspace:*
+        version: link:../../../../packages/cloudflare
+    devDependencies:
+      '@cloudflare/vite-plugin':
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261001.1)
+      cf:
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
+      typescript:
+        specifier: 7.1.0-beta
+        version: 7.1.0-beta
+      vite:
+        specifier: ^7.1.12
+        version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
+
   apps/github-actions-runner:
     dependencies:
       jose:

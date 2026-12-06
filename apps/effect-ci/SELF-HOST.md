@@ -20,9 +20,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 - A Cloudflare account on the Workers Paid plan (Containers).
 - A [Zero Trust organization](https://one.dash.cloudflare.com) (the free plan is
   enough). The deploy script stops and says so if there is none.
-- Node 24.11+, pnpm, Git and a running [Docker](https://docs.docker.com/get-started/get-docker/).
-  `cf deploy` builds the workspace image locally and pushes it to your account's
-  container registry.
+- Node 24.11+, pnpm and Git. No Docker: runs use the Cloudflare-managed
+  `cloudflare/debian-trixie` image, so `cf deploy` builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
 
   ```sh
@@ -45,7 +44,7 @@ It is safe to rerun: it updates what exists.
 
 | Step | Command | Creates |
 | --- | --- | --- |
-| 1 | `cf deploy` | Worker `effect-ci`, Workflows `effect-ci` and `effect-ci-push`, container application `effect-ci-workspace`, Artifacts namespace `effect-ci` |
+| 1 | `cf deploy` | Worker `effect-ci`, Workflows `effect-ci` and `effect-ci-push`, container application `effect-ci-workspace` (no image to build), Artifacts namespace `effect-ci` |
 | 2 | `cf zero-trust access service-tokens create` | Service token `effect-ci-agents` (first run only) |
 | 3 | `cf zero-trust access applications create` | Access application `effect-ci` covering every hostname of the Worker |
 | 4 | `cf workers secrets update EFFECT_CI_ACCESS_AUD` | Pins the Worker to that Access application |
@@ -70,8 +69,8 @@ Set these before `pnpm run deploy`. All are optional.
 | `EFFECT_CI_INSTANCE_TYPE` | `standard-1` | Container size per run: `lite`, `standard-1` … `standard-4` |
 | `EFFECT_CI_MAX_RUNS` | `2` | Runs (and so containers) at once. Further pushes queue. |
 | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
-| `EFFECT_CI_DOCKERFILE` | `./Dockerfile.workspace` | The workspace image to build |
-| `EFFECT_CI_WORKSPACE_IMAGE` | | A prebuilt image reference instead of a build: no Docker needed |
+| `EFFECT_CI_DOCKERFILE` | | Your own workspace image, such as `./Dockerfile.workspace`. Needs Docker |
+| `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
 
 ## Push a project
@@ -109,27 +108,41 @@ The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`. Pushing still needs a `cf` login (or
 `EFFECT_CI_ARTIFACTS_TOKEN`) for the Artifacts write token.
 
-## Customize the workspace image
+## The workspace image
 
-Runs execute in [`Dockerfile.workspace`](./Dockerfile.workspace "source"). It
-extends a base image with Node.js, pnpm, Git, mise, Vite+ and the Effect CI
-runtime, the same way Cloudflare Sandbox images extend `cloudflare/sandbox`:
+Runs use [`cloudflare/debian-trixie`](https://developers.cloudflare.com/containers/guides/image-management/#use-the-cloudflare-managed-image),
+an image Cloudflare manages: Node.js 24.20.0 on Debian trixie slim. Nothing is
+built or pushed, so deploying needs no Docker.
+
+The first command in each fresh container installs, as root, what the image
+lacks: Git, curl and Python 3 (apt), pnpm, Vite+ and the `effect-ci` CLI at
+the host's version (npm). Every project command then runs as `node` (uid
+1000). This adds about 30 seconds to a cold start. Later runs of the same
+project restore the workspace snapshot, which already holds the tools and the
+Vite+ cache.
+
+### Bring your own image
+
+To preinstall tools (for faster cold starts) or add system packages, build your
+own image. [`Dockerfile.workspace`](./Dockerfile.workspace "source") starts
+`FROM` the same Node.js trixie image Cloudflare manages:
 
 ```dockerfile
-FROM effect-ci-workspace-base:local
+FROM node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600
 
-USER root
 RUN apt-get update \
-  && apt-get install --yes --no-install-recommends postgresql-client \
+  && apt-get install --yes --no-install-recommends git curl ca-certificates python3 postgresql-client \
   && rm -rf /var/lib/apt/lists/*
-USER node
 ```
 
-`cf deploy` builds the base ([`Dockerfile.standalone`](./Dockerfile.standalone "source"))
-locally as `effect-ci-workspace-base:local`, then builds your file `FROM` it and
-pushes the result to your account's registry. Keep the final user `node`: the host
-runs project commands only as uid 1000. To keep your Dockerfile outside this
-repository, set `EFFECT_CI_DOCKERFILE` to its path.
+```sh
+EFFECT_CI_DOCKERFILE=./Dockerfile.workspace pnpm run deploy
+```
+
+`cf deploy` then builds it locally (Docker required) and pushes it to your
+account's registry. Keep the default user `root`: the host provisions as root,
+then runs project commands as `node`. The Dockerfile can live anywhere;
+`EFFECT_CI_DOCKERFILE` is its path.
 
 ## What runs where
 
@@ -138,7 +151,7 @@ repository, set `EFFECT_CI_DOCKERFILE` to its path.
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
 | Workflow `effect-ci` | One run per commit; `EFFECT_CI_MAX_RUNS` at once |
 | Workflow `effect-ci-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run |
-| Container `effect-ci-workspace` | Checks out the commit and runs the project, unprivileged, without host credentials |
+| Container `effect-ci-workspace` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `effect-ci` | Your pushed repositories. The host mints a 10-minute read token per checkout |
 
 ## Remove the host
