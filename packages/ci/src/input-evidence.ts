@@ -211,7 +211,12 @@ export const readInputEvidenceRecords = (
 export const writeInputEvidenceRecords = (
   options: Pick<InputEvidenceCheckCacheOptions, "cwd" | "ref">, key: string, records: ReadonlyArray<SignedInputEvidence>,
 ): void => {
-  git(options.cwd, ["notes", notesRef(options), "add", "--force", "--file", "-", keyObject(options.cwd, key)],
+  // A notes commit needs a committer. CI runners often have none configured.
+  const identity = (() => {
+    try { git(options.cwd, ["var", "GIT_COMMITTER_IDENT"]); return [] }
+    catch { return ["-c", "user.name=Effect CI", "-c", "user.email=effect-ci@localhost"] }
+  })()
+  git(options.cwd, [...identity, "notes", notesRef(options), "add", "--force", "--file", "-", keyObject(options.cwd, key)],
     JSON.stringify(records))
 }
 
