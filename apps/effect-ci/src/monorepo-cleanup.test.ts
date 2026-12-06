@@ -63,8 +63,8 @@ test("failed cleanup preserves the original CI failure and attempts every indepe
   const f = fixture(Error("install deadline"), "reject");
   await assert.rejects(f.run(), error => error === f.primary);
   assert.equal(f.allowed.length, 2);
-  assert.equal(f.stops.length, 10);
-  assert.equal(new Set(f.stops).size, 10);
+  assert.equal(f.stops.length, 11);
+  assert.equal(new Set(f.stops).size, 11);
   assert.ok(f.stops.includes("fixture:step=deploy effect-ci"));
   assert.ok(f.checkpoints.find(entry => entry.name === "monorepo:cleanup")?.error);
 });
@@ -73,8 +73,8 @@ test("a pending provider stop cannot serialize away the remaining cleanup or rep
   const f = fixture(Error("install deadline"), "pending");
   try {
     await assert.rejects(f.run(), error => error === f.primary);
-    assert.equal(f.stops.length, 10);
-    assert.equal(new Set(f.stops).size, 10);
+    assert.equal(f.stops.length, 11);
+    assert.equal(new Set(f.stops).size, 11);
   } finally { f.release(); }
 });
 
@@ -82,11 +82,11 @@ test("cleanup failure after otherwise successful CI remains a failure with no pr
   const f = fixture(undefined, "reject");
   await assert.rejects(f.run(), error => error instanceof Error &&
     /could not stop/.test(error.message) && !error.message.includes("must not escape"));
-  assert.equal(f.stops.length, 10);
+  assert.equal(f.stops.length, 11);
 });
 
 test("successful CI and cleanup preserve the original success result", async () => {
   const f = fixture();
   assert.deepEqual(await f.run(), { success: true });
-  assert.equal(f.stops.length, 10);
+  assert.equal(f.stops.length, 11);
 });
