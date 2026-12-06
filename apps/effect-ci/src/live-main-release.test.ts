@@ -65,7 +65,7 @@ test("normal main merge retains one card and commits the checked Kumo app after 
     const r = JSON.parse(s.output); assert.equal(r.failed, 0); assert.equal(s.attempts.length, 1);
     if (!s.name.includes(":thread-")) assert.equal(r.slackMessageTs, "1792129654.377089");
   }
-  const checkPages = read("gh", "api", "--paginate", "--slurp", `repos/ericclemmons/effect-ci-testbed/commits/${revision}/check-runs?per_page=100`);
+  const checkPages = read("gh", "api", "--paginate", "--slurp", `repos/ericclemmons/effect-ci/commits/${revision}/check-runs?per_page=100`);
   const checks = checkPages.flatMap((page: any) => page.check_runs).filter((c: any) => c.app.id === 5089816 && c.details_url?.endsWith(`/instance/${id}`));
   assert.equal(checks.length, 12); assert.ok(checks.every((c: any) => c.conclusion === "success"));
   const files = JSON.parse(compact('command:["verify build",1]').stdout.trim()).files;

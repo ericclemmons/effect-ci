@@ -39,7 +39,7 @@ test("native runs reuse a signed build snapshot, publish its bytes, and rebuild 
     export default {async fetch(request,env,ctx){
       const url=new URL(request.url),id=url.searchParams.get('id')||'first';
       const revision=url.searchParams.get('revision')||'a'.repeat(40);
-      if(url.pathname==='/start'){await ctx.exports.DemoCIWorkflow.create({id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision}});return Response.json({started:true})}
+      if(url.pathname==='/start'){await ctx.exports.DemoCIWorkflow.create({id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci.git',revision}});return Response.json({started:true})}
       if(url.pathname==='/status')return Response.json(await(await ctx.exports.DemoCIWorkflow.get(id)).status());
       if(url.pathname==='/expire'){snapshots.delete(url.searchParams.get('snapshot'));return Response.json({expired:true})}
       if(url.pathname==='/replay-old'){const evidence=await(await(await ctx.exports.DemoCIWorkflow.get('first')).status()).output.evidence;await ctx.exports.TrustedDemoChecks.getByName('demo-trusted-runner-v1').recordStepResult(evidence.stepResults[0].claim);return Response.json({replayed:true})}

@@ -21,7 +21,7 @@ test("every linked feature has a built page and section", () => {
   assert.ok(homepage.includes('data-nb-sidebar-tree'))
   assert.ok(homepage.includes('aria-label="Filter navigation"'))
   const markdown = readFileSync(resolve(output, "examples/node-npm/index.md"), "utf8")
-  assert.ok(markdown.includes("https://github.com/ericclemmons/effect-ci-testbed/blob/main/examples/node-npm/.cloudflare/ci/actions.ts#L"))
+  assert.ok(markdown.includes("https://github.com/ericclemmons/effect-ci/blob/main/examples/node-npm/.cloudflare/ci/actions.ts#L"))
   assert.ok(markdown.includes("export const install"), "Markdown exports include source snippets")
   assert.ok(markdown.includes("/examples/node-pnpm/"), "Markdown exports resolve documentation links")
   assert.ok(readFileSync(resolve(output, "llms.txt"), "utf8").includes("/examples/llms.txt"))

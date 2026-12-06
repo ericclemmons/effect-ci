@@ -34,8 +34,8 @@ Finish by following the walkthrough against my host.
 2. Clone this repository into your working directory and install its locked dependencies:
 
    ```sh
-   git clone https://github.com/ericclemmons/effect-ci-testbed.git
-   cd effect-ci-testbed
+   git clone https://github.com/ericclemmons/effect-ci.git
+   cd effect-ci
    pnpm install --frozen-lockfile
    ```
 

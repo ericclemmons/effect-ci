@@ -124,7 +124,9 @@ test("remote CLI authenticates dispatch and tails logs; dirty input cannot silen
     const run = (userToken = "", explicit = true, format = "text", projectConfig = false, targets: string[] = explicit ? [] : ["build"], command = "run", fromFile = false) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [bin, command, ...targets, "--remote", `--format=${format}`, ...(fromFile ? ["--env-file", ".env.production"] : []), ...(explicit ? ["--workflow", join(directory, "ci.ts")] : [])], {
         cwd: directory,
-        env: { ...process.env, EFFECT_CI_REMOTE_PROFILE: join(workstationHome, ".config", "effect-ci", "remotes.json"), EFFECT_CI_REMOTE_URL: fromFile ? "http://unused.invalid" : projectConfig ? "" : origin + routePrefix, EFFECT_CI_REMOTE_TOKEN: fromFile ? "stale-token" : projectConfig ? "" : "fixture-api-token", CF_ACCESS_CLIENT_ID: "fixture-access-id", CF_ACCESS_CLIENT_SECRET: "fixture-access-secret", CF_ACCESS_TOKEN: userToken },
+        env: { ...process.env, GITHUB_ACTIONS: "false", EFFECT_CI_OIDC_TOKEN: "",
+          ACTIONS_ID_TOKEN_REQUEST_URL: "", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "",
+          EFFECT_CI_REMOTE_PROFILE: join(workstationHome, ".config", "effect-ci", "remotes.json"), EFFECT_CI_REMOTE_URL: fromFile ? "http://unused.invalid" : projectConfig ? "" : origin + routePrefix, EFFECT_CI_REMOTE_TOKEN: fromFile ? "stale-token" : projectConfig ? "" : "fixture-api-token", CF_ACCESS_CLIENT_ID: "fixture-access-id", CF_ACCESS_CLIENT_SECRET: "fixture-access-secret", CF_ACCESS_TOKEN: userToken },
       })
       let output = ""
       child.stdout.on("data", (chunk) => { output += chunk })

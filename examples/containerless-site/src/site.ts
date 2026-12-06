@@ -84,7 +84,7 @@ export async function checkoutSource(raw: string, fetcher: typeof fetch = fetch)
   const files: Files = {};
   for (const name of SOURCE_FILES) {
     const response = await fetcher(
-      `https://raw.githubusercontent.com/ericclemmons/effect-ci-testbed/${revision}/examples/containerless-site/site/${name}`,
+      `https://raw.githubusercontent.com/ericclemmons/effect-ci/${revision}/examples/containerless-site/site/${name}`,
       { redirect: "manual", signal: AbortSignal.timeout(10_000) },
     );
     if (!response.ok) throw new Error("Pinned source fetch failed");

@@ -64,7 +64,7 @@ References: [upload-session permission](https://developers.cloudflare.com/api/re
 
 ## Closed source and publication policy
 
-Enrolled source is `ericclemmons/effect-ci-testbed`, installation `165265172`,
+Enrolled source is `ericclemmons/effect-ci`, installation `165265172`,
 at a lowercase full 40-character commit. The standalone fixture contains
 exactly `site/index.html`, `site/app.js` and `site/style.css` under this
 directory: regular, non-executable UTF-8 files, no NUL bytes, at most 32 KiB each

@@ -35,7 +35,7 @@ export class HmdReviewWorkflow extends WorkflowEntrypoint<Environment, HmdParame
     const images = host.PrivateSlackImages.getByName(owner)
     const cards = host.PrivateSlackCards.getByName(owner)
     const reviews = host.HmdApprovals.getByName(owner)
-    const card = new RunCard({ instanceId: owner, repository: "ericclemmons/effect-ci-testbed", revision: event.payload.revision,
+    const card = new RunCard({ instanceId: owner, repository: "ericclemmons/effect-ci", revision: event.payload.revision,
       detailsUrl: `https://dash.cloudflare.com/${RELEASE_ACCOUNT}/workers/workflows/effect-ci-hmd-review/instance/${encodeURIComponent(owner)}` })
     const timestamp = event.timestamp.toISOString()
     const workflowId = "Demo release"

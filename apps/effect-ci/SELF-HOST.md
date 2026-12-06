@@ -33,8 +33,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Deploy the host
 
 ```sh
-git clone https://github.com/ericclemmons/effect-ci-testbed.git
-cd effect-ci-testbed
+git clone https://github.com/ericclemmons/effect-ci.git
+cd effect-ci
 pnpm install --frozen-lockfile
 cd apps/effect-ci
 pnpm run deploy

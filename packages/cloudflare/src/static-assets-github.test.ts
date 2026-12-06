@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import test from "node:test"
 import { readStaticAssetsGitHub, readStaticBuildAssetsGitHub } from "./static-assets-github.ts"
 const revision = "a".repeat(40), treeSha = "b".repeat(40)
-const prefix = "https://api.github.com/repos/ericclemmons/effect-ci-testbed/git/"
+const prefix = "https://api.github.com/repos/ericclemmons/effect-ci/git/"
 function fixture(change: (path: string, value: any) => any = (_, value) => value) {
   const blobSha = createHash("sha1").update("blob 5\0hello").digest("hex"), calls: string[] = []
   const transport: typeof fetch = async (input, init) => {

@@ -16,7 +16,7 @@ export function validateSnapshot(snapshot) {
 
 export async function github(path) {
   if (!process.env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN is required to collect readiness checks")
-  const response = await fetch(`https://api.github.com/repos/ericclemmons/effect-ci-testbed/${path}`, {
+  const response = await fetch(`https://api.github.com/repos/ericclemmons/effect-ci/${path}`, {
     headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "User-Agent": "effect-ci-docs" },
     redirect: "error", signal: AbortSignal.timeout(15_000),
   })
@@ -59,7 +59,7 @@ export function cellResult(snapshot, names, app) {
     passing: check?.conclusion === "success",
     failing: ["failure", "timed_out", "action_required", "startup_failure"].includes(check?.conclusion),
     state: check ? `${check.name}: ${check.conclusion ?? "unverified"}` : "missing check",
-    href: check ? `https://github.com/ericclemmons/effect-ci-testbed/runs/${check.id}` :
-      `https://github.com/ericclemmons/effect-ci-testbed/commit/${snapshot.sha}/checks`,
+    href: check ? `https://github.com/ericclemmons/effect-ci/runs/${check.id}` :
+      `https://github.com/ericclemmons/effect-ci/commit/${snapshot.sha}/checks`,
   }
 }

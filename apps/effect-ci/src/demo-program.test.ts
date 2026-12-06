@@ -49,7 +49,7 @@ test("native demo enrollment selects the same package suite as local discovery, 
 
 test("demo enrollment rejects foreign repositories, mutable revisions and unenrolled targets", () => {
   const valid = {
-    repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
+    repository: "https://github.com/ericclemmons/effect-ci.git",
     revision: "a".repeat(40),
   };
   assert.equal(demoRunAllowed(valid), true);
@@ -102,7 +102,7 @@ test("remote test/build goals share preparation and cannot invoke the default pu
   assert.throws(() => makeDemoProgram(undefined, []), /goal/);
   assert.throws(() => makeDemoProgram(undefined, ["test", "test"]), /goal/);
   const input = {
-    repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
+    repository: "https://github.com/ericclemmons/effect-ci.git",
     revision: "a".repeat(40),
   };
   assert.equal(demoRunAllowed({ ...input, targets: ["test", "build"] }), true);

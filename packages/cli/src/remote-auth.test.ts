@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
+import { cachedAccessToken, readAccessToken, readRemoteProfile } from "./remote-auth.ts"
 
 test("private machine profiles select only the exact enrolled repository", () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-profile-"))
@@ -37,4 +37,19 @@ test("cached Access lookup is origin-bound, bounded and never treats failure as 
   assert.equal(cachedAccessToken("https://ci.example", () => "not a JWT"), undefined)
   assert.equal(cachedAccessToken("https://ci.example", () => { throw new Error("private output") }), undefined)
   assert.throws(() => cachedAccessToken("https://user:secret@ci.example", read), /HTTPS/)
+})
+
+test("Access tokens come from cf first, cloudflared only as a fallback", () => {
+  const calls: string[] = []
+  const exec = (available: ReadonlyArray<string>) => (file: string, args: ReadonlyArray<string>) => {
+    calls.push([file, ...args].join(" "))
+    if (!available.includes(file)) throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" })
+    return "Your cloudflared is outdated.\nheader.payload.signature\n"
+  }
+  assert.equal(readAccessToken("https://ci.example", exec(["cf", "cloudflared"])), "header.payload.signature")
+  assert.deepEqual(calls, ["cf access token https://ci.example --quiet"])
+  calls.length = 0
+  assert.equal(readAccessToken("https://ci.example", exec(["cloudflared"])), "header.payload.signature")
+  assert.deepEqual(calls, ["cf access token https://ci.example --quiet", "cloudflared access token --app https://ci.example"])
+  assert.throws(() => readAccessToken("https://ci.example", exec([])), /ENOENT/)
 })

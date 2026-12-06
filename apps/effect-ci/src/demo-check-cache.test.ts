@@ -79,7 +79,7 @@ for (const suite of [false, true])
             revision,
             source: {
               kind: "git",
-              repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
+              repository: "https://github.com/ericclemmons/effect-ci.git",
               revision,
             },
           },

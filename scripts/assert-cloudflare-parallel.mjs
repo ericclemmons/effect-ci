@@ -10,6 +10,8 @@ const deterministic = read("splitting-20261024-1")
 const cold = read("timing-cold-20261024-1")
 const warm = read("timing-warm-20261024-1")
 const source = "98a3452d3ff55dc0980b3331df13b55dacd2655a"
+// These Cloudflare runs were recorded before GitHub renamed the repository.
+const recordedRepository = "https://github.com/ericclemmons/effect-ci-testbed.git"
 const decode = (value) => typeof value === "string" ? JSON.parse(value) : value
 const reports = (run) => run.steps.filter((step) => step.name.startsWith("file:") && step.name.includes('"read"'))
   .map((step) => decode(step.output)).sort((a, b) => a.index - b.index)
@@ -21,7 +23,7 @@ for (const run of [matrix, deterministic, cold, warm]) {
   assert.equal(run.status, "complete", run.id)
   assert.equal(run.success, true, run.id)
   assert.equal(run.params.revision, source, run.id)
-  assert.equal(run.params.repository, "https://github.com/ericclemmons/effect-ci-testbed.git")
+  assert.equal(run.params.repository, recordedRepository, run.id)
   assert.ok(run.steps.every((step) => step.success === true), run.id)
   assert.ok(run.output.nodes.every((node) => node.status === "complete"), run.id)
   assert.ok(commands(run).every((result) => result.exitCode === 0), run.id)

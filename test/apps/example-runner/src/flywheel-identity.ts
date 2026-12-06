@@ -1,7 +1,7 @@
 import type { CheckCacheRequest } from "@effect-ci-testbed/ci"
 import type { HostedCheckIdentity } from "../../../../packages/cloudflare/src/check-evidence.ts"
 
-export const repository = "https://github.com/ericclemmons/effect-ci-testbed"
+export const repository = "https://github.com/ericclemmons/effect-ci"
 export const fixtureRoot = "examples/release-flywheel"
 export const command = "env -i PATH=/usr/local/bin:/usr/bin:/bin node --test worker.test.mjs"
 export const runtimeCommand = "env -i PATH=/usr/local/bin:/usr/bin:/bin node -p 'JSON.stringify({node:process.versions.node,v8:process.versions.v8})'"

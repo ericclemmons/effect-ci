@@ -1,0 +1,99 @@
+import { spawnSync } from "node:child_process"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+import { cachedAccessToken } from "./remote-auth.ts"
+import { remoteOrigin } from "./remote-protocol.ts"
+
+/** Machine-level defaults written by `effect-ci login`; never project code. */
+export const userConfigPath = (): string =>
+  process.env.EFFECT_CI_CONFIG || join(homedir(), ".config", "effect-ci", "config.json")
+
+export const readUserConfig = (path = userConfigPath()): { remoteUrl?: string } => {
+  if (!existsSync(path)) return {}
+  const file = lstatSync(path)
+  if (!file.isFile() || file.isSymbolicLink() || file.size > 8192) throw new Error(`Invalid Effect CI config: ${path}`)
+  const value = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; remoteUrl?: unknown }
+  if (value.version !== 1) throw new Error(`Invalid Effect CI config: ${path}`)
+  return typeof value.remoteUrl === "string" ? { remoteUrl: remoteOrigin(value.remoteUrl) } : {}
+}
+
+export const writeUserConfig = (config: { remoteUrl: string }, path = userConfigPath()): void => {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  writeFileSync(path, JSON.stringify({ version: 1, remoteUrl: remoteOrigin(config.remoteUrl) }, null, 2) + "\n", { mode: 0o600 })
+  chmodSync(path, 0o600)
+}
+
+type Spawn = (file: string, args: ReadonlyArray<string>) => { status: number | null; error?: Error }
+
+const interactive: Spawn = (file, args) => spawnSync(file, args, { stdio: "inherit" })
+
+/** Browser login through `cf access login`; `cloudflared` only when `cf` isn't installed. */
+export const accessLogin = (origin: string, run: Spawn = interactive): "cf" | "cloudflared" => {
+  const cf = run("cf", ["access", "login", origin])
+  if (!cf.error) {
+    if (cf.status === 0) return "cf"
+    throw new Error(`cf access login ${origin} failed`)
+  }
+  const cloudflared = run("cloudflared", ["access", "login", origin])
+  if (!cloudflared.error && cloudflared.status === 0) return "cloudflared"
+  throw new Error(cloudflared.error
+    ? "Install the Cloudflare CLI (npm i -g cf) or cloudflared to sign in to Cloudflare Access"
+    : `cloudflared access login ${origin} failed`)
+}
+
+export interface LoginDependencies {
+  readonly login?: (origin: string) => string
+  readonly token?: (url: string) => string | undefined
+  readonly fetch?: typeof fetch
+  readonly log?: (line: string) => void
+  readonly configPath?: string
+}
+
+/** `effect-ci login [url]`: remember the host, sign in to its Access app, verify. */
+export const runLogin = async (args: ReadonlyArray<string>, deps: LoginDependencies = {}): Promise<void> => {
+  const log = deps.log ?? console.log
+  if (args.includes("--help") || args.includes("-h")) {
+    log(`effect-ci login [url]   Sign in to an Effect CI host protected by Cloudflare Access
+
+The URL defaults to EFFECT_CI_REMOTE_URL (shell, .env, .env.local) or the last login.
+Uses \`cf access login\` (falls back to cloudflared). Agents can skip the browser by
+setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token).`)
+    return
+  }
+  const positional = args.filter(arg => !arg.startsWith("-"))
+  if (positional.length > 1) throw new Error("Use effect-ci login [url]")
+  const configured = positional[0] ?? process.env.EFFECT_CI_REMOTE_URL ?? readUserConfig(deps.configPath).remoteUrl
+  if (!configured) throw new Error("Use effect-ci login https://your-effect-ci-host")
+  const url = remoteOrigin(configured)
+  const origin = new URL(url).origin
+  const service = Boolean(process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET)
+
+  const headers = new Headers()
+  if (service) {
+    headers.set("cf-access-client-id", process.env.CF_ACCESS_CLIENT_ID!)
+    headers.set("cf-access-client-secret", process.env.CF_ACCESS_CLIENT_SECRET!)
+    log(`Using the Access service token from CF_ACCESS_CLIENT_ID for ${origin}`)
+  } else if (new URL(url).protocol === "https:") {
+    const tool = (deps.login ?? accessLogin)(origin)
+    const token = (deps.token ?? cachedAccessToken)(url)
+    if (!token) throw new Error(`Signed in with ${tool}, but no Access token was found for ${origin}`)
+    headers.set("cf-access-token", token)
+  }
+
+  // A non-Access host (API token, local dev) still answers /capabilities or 401s.
+  const response = await (deps.fetch ?? fetch)(new URL("capabilities", url + "/"), {
+    headers, redirect: "manual", signal: AbortSignal.timeout(15_000),
+  }).catch((error: unknown) => {
+    throw new Error(`Could not reach ${origin} (${error instanceof Error ? error.message : String(error)})`)
+  })
+  writeUserConfig({ remoteUrl: url }, deps.configPath)
+  log(`Saved ${url} to ${deps.configPath ?? userConfigPath()}`)
+  if (response.ok) {
+    log(`Signed in to ${origin}. Next: effect-ci push`)
+    return
+  }
+  throw new Error(response.status >= 300 && response.status < 400
+    ? `${origin} redirected to a login page; the Access session or service token was not accepted`
+    : `${origin} answered ${response.status}; check its Access policy${service ? " allows this service token" : ""}`)
+}

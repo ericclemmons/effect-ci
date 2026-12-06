@@ -15,7 +15,7 @@ async function route(request: Request, secret: string, workflow: Pick<Workflow<{
   if (!secret || !await verifyWebhookSignature(secret, body, request.headers.get("x-hub-signature-256")))
     return new Response("Invalid signature", { status: 401 });
   const value = JSON.parse(body), event = request.headers.get("x-github-event");
-  if (value.repository?.full_name !== "ericclemmons/effect-ci-testbed" || value.installation?.id !== 165265172) return;
+  if (value.repository?.full_name !== "ericclemmons/effect-ci" || value.installation?.id !== 165265172) return;
   let numbers: number[];
   if (event === "pull_request") {
     if (!["opened", "reopened", "synchronize", "ready_for_review"].includes(value.action)) return;

@@ -30,7 +30,7 @@ test("native demo Workflow mints and later returns the same receipt without re-e
     }
     export default {async fetch(request,env,ctx){
       const url=new URL(request.url),id=url.searchParams.get('id')||'first';
-      if(url.pathname==='/start'){await ctx.exports.DemoCIWorkflow.create({id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci-testbed.git',revision:'a'.repeat(40),targets:['test']}});return Response.json({started:true})}
+      if(url.pathname==='/start'){await ctx.exports.DemoCIWorkflow.create({id,params:{trigger:'remote',repository:'https://github.com/ericclemmons/effect-ci.git',revision:'a'.repeat(40),targets:['test']}});return Response.json({started:true})}
       if(url.pathname==='/status')return Response.json(await(await ctx.exports.DemoCIWorkflow.get(id)).status());
       return Response.json({commands});
     }};`, resolveDir: new URL(".", import.meta.url).pathname, sourcefile: "receipt-probe.ts", loader: "ts" },

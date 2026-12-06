@@ -33,22 +33,43 @@ export const readRemoteProfile = (repository: string, path = remoteProfilePath()
   return { url: remoteOrigin(entry.url), token: entry.token }
 }
 
-/** cloudflared owns login and token storage; this only reads the existing session.
- * Credentials are never printed or forwarded to this subprocess environment.
- */
-export const cachedAccessToken = (url: string, read = (origin: string): string => {
+const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/
+
+/** Only what `cf`/`cloudflared` need to find the user's Access session. */
+const accessEnvironment = (): NodeJS.ProcessEnv => {
   const allowed = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
-  const env = Object.fromEntries(allowed.filter(key => process.env[key] !== undefined)
-    .map(key => [key, process.env[key]!]))
-  return execFileSync("cloudflared", ["access", "token", "--app", origin], {
-    encoding: "utf8", timeout: 10_000, maxBuffer: 65_536,
-    stdio: ["ignore", "pipe", "pipe"], env,
-  })
-}): string | undefined => {
+  return Object.fromEntries(allowed.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]!]))
+}
+
+/** Prefer the `cf` CLI (`cf access token`); fall back to `cloudflared` when `cf`
+ * is missing or fails. Both read the same Access session store. */
+export const readAccessToken = (origin: string,
+  exec: (file: string, args: ReadonlyArray<string>) => string = (file, args) => execFileSync(file, args, {
+    encoding: "utf8", timeout: 15_000, maxBuffer: 65_536, stdio: ["ignore", "pipe", "pipe"], env: accessEnvironment(),
+  })): string => {
+  const attempts: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+    ["cf", ["access", "token", origin, "--quiet"]],
+    ["cloudflared", ["access", "token", "--app", origin]],
+  ]
+  let failure: unknown
+  for (const [file, args] of attempts) {
+    try {
+      // Tools may print update notices; keep only the token line.
+      const token = exec(file, args).split(/\r?\n/).map(line => line.trim()).find(line => jwt.test(line))
+      if (token) return token
+    } catch (error) { failure = error }
+  }
+  throw failure ?? new Error("No Access token")
+}
+
+/** Reads the existing Access session; never prompts. Credentials are never printed
+ * or forwarded to the subprocess environment.
+ */
+export const cachedAccessToken = (url: string, read: (origin: string) => string = readAccessToken): string | undefined => {
   const origin = new URL(remoteOrigin(url))
   if (origin.protocol !== "https:") return undefined
   try {
     const token = read(origin.origin).trim()
-    return token.length <= 32_768 && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(token) ? token : undefined
+    return token.length <= 32_768 && jwt.test(token) ? token : undefined
   } catch { return undefined }
 }

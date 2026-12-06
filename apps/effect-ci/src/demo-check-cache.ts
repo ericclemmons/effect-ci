@@ -71,7 +71,7 @@ export const demoCheckCache = (
           missReason = reason;
         },
         reader: {
-          repository: "ericclemmons/effect-ci-testbed",
+          repository: "ericclemmons/effect-ci",
           ...(suite ? { notesRef: testNotesRef } : {}),
           // Public, fixed GET endpoints only. Rate limits are misses, never bypass.
           request: async (url, init) => {

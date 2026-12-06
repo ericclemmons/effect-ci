@@ -18,6 +18,7 @@ import { ProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/proj
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/local"
 import { remoteEventUrl, remoteOrigin, remoteRecords } from "./remote-protocol.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
+import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectOidc, readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { remoteCommandDiagnostics, remoteErrorMessage } from "./remote-diagnostics.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
@@ -226,14 +227,14 @@ const streamRemoteEvents = async (
 const remoteConnection = (root: string) => {
   const configuredRepository = gitOptional(root, "config", "--get", "remote.origin.url")
   const profile = configuredRepository ? readRemoteProfile(cloneUrl(configuredRepository)) : undefined
-  const configured = resolveRemote(process.env, profile, readProjectRemote(root))
+  const configured = resolveRemote(process.env, profile, readProjectRemote(root), readUserConfig())
   const remoteUrl = configured.url
 
   if (!remoteUrl) {
     throw new CliFailure(
       "CI_REMOTE_UNAVAILABLE",
       ExitCode.providerUnavailable,
-      "No remote endpoint configured. Set EFFECT_CI_REMOTE_URL in .env.local (or your shell), configure a private remote profile, or export a custom remote runner.",
+      "No remote endpoint configured. Run effect-ci login https://your-effect-ci-host, set EFFECT_CI_REMOTE_URL in .env.local (or your shell), configure a private remote profile, or export a custom remote runner.",
     )
   }
 
@@ -247,13 +248,14 @@ const remoteConnection = (root: string) => {
   if (process.env.GITHUB_ACTIONS === "true" && !configured.token && !hasWorkloadIdentity())
     throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "GitHub Actions remote authentication requires permissions: id-token: write")
   const headers = remoteHeaders(remoteUrl, configured.token)
-  const accessOnly = !configured.token && headers.has("cf-access-token")
+  // An Access session or an Access service token (agents) without an API token.
+  const accessOnly = !configured.token && (headers.has("cf-access-token") || headers.has("cf-access-client-id"))
   if (accessOnly) headers.delete("authorization")
   if (!configured.token && !accessOnly) {
     throw new CliFailure(
       "CI_REMOTE_AUTH_REQUIRED",
       ExitCode.providerUnavailable,
-      `Remote endpoint found, but authentication is missing. For an enrolled Access identity, run cloudflared access login --quiet ${new URL(remoteUrl).origin}, then effect-ci doctor --remote. Other hosts require your private Effect CI API profile. Keep credentials out of project env files; never use a deployment token.`,
+      `Remote endpoint found, but authentication is missing. For an enrolled Access identity, run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor --remote. Other hosts require your private Effect CI API profile. Keep credentials out of project env files; never use a deployment token.`,
     )
   }
 
@@ -277,7 +279,7 @@ const remoteCapabilities = async ({ remoteUrl, accessOnly, workload, requestHead
       await response.body?.cancel().catch(() => {})
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
         workload ? `Workload authentication was rejected. Grant id-token: write and enable this repository with effect-ci oidc. No run was dispatched.`
-          : `Remote authentication needs refreshing. Run cloudflared access login --quiet ${new URL(remoteUrl).origin}, then effect-ci doctor --remote. Other hosts may require their private API profile. No run was dispatched.`)
+          : `Remote authentication needs refreshing. Run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor --remote. Other hosts may require their private API profile. No run was dispatched.`)
     }
     if (response.ok) available = await response.json()
   } catch (error) {
@@ -707,6 +709,7 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
+  effect-ci login [url]             Sign in to your Effect CI host (Cloudflare Access) and remember it
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
@@ -1317,8 +1320,13 @@ export const runCli = async (
       await runPush(args.slice(1), cwd, format === "json" ? "json" : "text")
       return
     }
+    if (args[0] === "login") {
+      await runLogin(args.slice(1))
+      return
+    }
     if (args[0] === "oidc") {
-      await runOidc(args.slice(1), cwd, remoteHeaders(process.env.EFFECT_CI_REMOTE_URL ?? "https://effect-ci-github-cloudflare.eclemmons.workers.dev"))
+      const host = process.env.EFFECT_CI_REMOTE_URL || readUserConfig().remoteUrl
+      await runOidc(args.slice(1), cwd, host ? remoteHeaders(host) : new Headers({ "content-type": "application/json" }), host)
       return
     }
     // A configured hosted suite does not need a local workflow to dispatch Git HEAD.

@@ -71,22 +71,22 @@ test(
       export default {async fetch(request,env,ctx){
         const path=new URL(request.url).pathname;
         if(path==="/start"){
-          await ctx.exports.DemoCIWorkflow.create({id:"demo-filesystem",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci-testbed.git",revision:"a".repeat(40)}});
+          await ctx.exports.DemoCIWorkflow.create({id:"demo-filesystem",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci.git",revision:"a".repeat(40)}});
           return Response.json({started:true});
         }
         if(path==="/missing"){
           missingLock=true;
-          await ctx.exports.DemoCIWorkflow.create({id:"demo-missing-lock",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci-testbed.git",revision:"a".repeat(40)}});
+          await ctx.exports.DemoCIWorkflow.create({id:"demo-missing-lock",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci.git",revision:"a".repeat(40)}});
           return Response.json({started:true});
         }
         if(path==="/prepare-failure"){
           missingLock=false;prepareFailure=true;
-          await ctx.exports.PrepareFailureWorkflow.create({id:"demo-prepare-failure",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci-testbed.git",revision:"a".repeat(40)}});
+          await ctx.exports.PrepareFailureWorkflow.create({id:"demo-prepare-failure",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci.git",revision:"a".repeat(40)}});
           return Response.json({started:true});
         }
         if(path==="/publication-failure"){
           missingLock=false;publicationFailure=true;
-          await ctx.exports.DemoCIWorkflow.create({id:"demo-publication-failure",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci-testbed.git",revision:"a".repeat(40)}});
+          await ctx.exports.DemoCIWorkflow.create({id:"demo-publication-failure",params:{trigger:"remote",repository:"https://github.com/ericclemmons/effect-ci.git",revision:"a".repeat(40)}});
           return Response.json({started:true});
         }
         if(path==="/status"){const prepare=new URL(request.url).searchParams.has('prepare');return Response.json(await (await (prepare?ctx.exports.PrepareFailureWorkflow:ctx.exports.DemoCIWorkflow).get(new URL(request.url).searchParams.has("publication")?"demo-publication-failure":prepare?"demo-prepare-failure":new URL(request.url).searchParams.has("missing")?"demo-missing-lock":"demo-filesystem")).status());}

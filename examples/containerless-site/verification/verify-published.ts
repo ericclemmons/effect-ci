@@ -34,7 +34,7 @@ const assets = [
     "c8d9fef5fd7fa5676da37da963420dc06c9c58fc11e67a7df76078d723448bdf",
   ],
 ] as const;
-const api = "https://api.github.com/repos/ericclemmons/effect-ci-testbed";
+const api = "https://api.github.com/repos/ericclemmons/effect-ci";
 const response = await fetch(`${api}/releases/tags/${tag}`, {
   headers: { accept: "application/vnd.github+json" },
   signal: AbortSignal.timeout(10_000),
@@ -66,7 +66,7 @@ for (const [name, id, size, sha] of assets) {
   assert.equal(meta.digest, `sha256:${sha}`);
   assert.equal(meta.state, "uploaded");
   const asset = await fetch(
-    `https://github.com/ericclemmons/effect-ci-testbed/releases/download/${tag}/${name}`,
+    `https://github.com/ericclemmons/effect-ci/releases/download/${tag}/${name}`,
     { signal: AbortSignal.timeout(20_000) },
   );
   assert.equal(asset.status, 200);
