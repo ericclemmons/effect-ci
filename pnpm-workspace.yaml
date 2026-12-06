@@ -4,6 +4,8 @@ packages:
   - test/fixtures/*
   - packages/*
   - examples/*
+  # A standalone starter scaffolded with tiged; it keeps its own lockfile.
+  - "!examples/vite-react-cloudflare"
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
 

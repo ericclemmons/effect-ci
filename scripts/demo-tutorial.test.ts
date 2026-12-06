@@ -13,8 +13,11 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   // Install into this copy's own real node_modules. pnpm deliberately refuses
   // a symlinked hoist directory; no app source or install state is inherited.
   mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
-  cpSync(join(root, "tutorial/workflow.ts"), join(root, ".cloudflare/ci/workflow.ts"));
-  cpSync(join(root, "tutorial/program.ts"), join(root, ".cloudflare/ci/program.ts"));
+  // The fixture is shared with the hosted showcase, which imports the SDK
+  // from the workspace. A standalone tutorial imports the published package.
+  for (const file of ["workflow.ts", "program.ts"])
+    writeFileSync(join(root, ".cloudflare/ci", file), readFileSync(join(root, "tutorial", file), "utf8")
+      .replaceAll('"@effect-ci-testbed/ci', '"effect-ci'));
   // This is a NEW independent Git repository, not the checkout which launched
   // the test. An inherited GITHUB_SHA would correctly make its local diff
   // unknown/stale and run lint. Do not import the parent's source identity,
@@ -36,7 +39,10 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   };
   run("pnpm", ["install", "--prefer-offline"]);
   run("pnpm", ["check"]);
-  run("pnpm", ["link", resolve("packages/cli"), resolve("packages/ci")]);
+  // Use the published CLI and SDK, as the walkthrough does, at the version
+  // this checkout releases. No link back into the monorepo's sources.
+  const { version } = JSON.parse(readFileSync(resolve("packages/effect-ci/package.json"), "utf8"));
+  run("pnpm", ["add", "-D", `effect-ci@${version}`]);
   run("git", ["init", "--initial-branch=main"]);
   run("git", ["config", "user.name", "Local tutorial test"]);
   run("git", ["config", "user.email", "tutorial@example.invalid"]);
