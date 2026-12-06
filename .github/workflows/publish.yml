@@ -10,6 +10,16 @@ on:
       - packages/cli/src/**
       - packages/ci/src/**
       - packages/cloudflare-dynamic-worker/src/**
+      # The self-host Worker bundled into the package for `effect-ci setup` (packages/effect-ci/build.ts).
+      - apps/effect-ci/src/**
+      - apps/effect-ci/cloudflare.config.ts
+      - apps/effect-ci/host-profile.ts
+      - apps/effect-ci/vite.config.ts
+      - apps/effect-ci/package.json
+      - packages/cloudflare/src/**
+      - packages/cloudflare-oidc/src/**
+      - packages/github/src/**
+      - packages/github-cloudflare/src/**
       - .github/workflows/publish.yml
   workflow_dispatch:
 permissions:
@@ -31,7 +41,7 @@ jobs:
       # Trusted publishing needs npm 11.5.1 or later.
       - run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
-      # The packages bundled into effect-ci; `effect-ci check` builds dist and verifies the package layout.
+      # The packages bundled into effect-ci; `effect-ci check` builds dist and the host bundle, and verifies the package layout.
       - run: pnpm --filter effect-ci --filter @effect-ci-testbed/cli --filter @effect-ci-testbed/ci --filter @effect-ci-testbed/cloudflare-dynamic-worker check
       - run: pnpm --filter @effect-ci-testbed/cli test
       - name: Pick the version

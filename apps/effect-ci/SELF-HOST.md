@@ -8,7 +8,13 @@ with a short-lived Cloudflare token for each run.
 
 ```sh
 cf auth login
-pnpm run deploy            # in apps/effect-ci
+pnpx effect-ci setup
+```
+
+That deploys the host from npm: no clone, no build, no Docker. It prints the
+next commands:
+
+```sh
 effect-ci login https://effect-ci.<subdomain>.workers.dev
 effect-ci push             # in your app
 ```
@@ -23,7 +29,7 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 - A [Zero Trust organization](https://one.dash.cloudflare.com) (the free plan is
   enough). The deploy script stops and says so if there is none.
 - Node 24.11+, pnpm and Git. No Docker: runs use the Cloudflare-managed
-  `cloudflare/debian-trixie` image, so `cf deploy` builds and pushes no image.
+  `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
 
   ```sh
@@ -34,46 +40,53 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Deploy the host
 
 ```sh
-git clone https://github.com/ericclemmons/effect-ci.git
-cd effect-ci
-pnpm install --frozen-lockfile
-cd apps/effect-ci
-pnpm run deploy
+pnpx effect-ci setup                         # Worker effect-ci
+pnpx effect-ci setup --name effect-ci-team   # or pick the name
 ```
 
-[`deploy.ts`](./deploy.ts "source") runs these `cf` commands and prints each one.
-It is safe to rerun: it updates what exists.
+The npm package carries the host's prebuilt Worker. [`setup`](../../packages/cli/src/setup.ts "source")
+writes its configuration for your settings and runs these `cf` commands,
+printing each one (to stderr). It is safe to rerun with the same name: it
+updates what exists. A coding agent gets one JSON result on stdout
+(`--format=json` asks for it explicitly); token values are never printed.
 
 | Step | Command | Creates |
 | --- | --- | --- |
-| 1 | `cf deploy` | Worker `effect-ci`, Workflows `effect-ci` and `effect-ci-push`, container application `effect-ci-workspace` (no image to build), Artifacts namespace `effect-ci` |
-| 2 | `cf zero-trust access service-tokens create` | Service token `effect-ci-agents` (first run only) |
-| 3 | `cf zero-trust access applications create` | Access application `effect-ci` covering every hostname of the Worker |
+| 1 | `cf deploy --prebuilt` | Worker `<worker>`, Workflows `<worker>` and `<worker>-push`, container application `<worker>-workspace` (no image to build), Artifacts namespace `<worker>` |
+| 2 | `cf zero-trust access service-tokens create` | Service token `<worker>-agents` (first run only) |
+| 3 | `cf zero-trust access applications create` | Access application `<worker>` covering every hostname of the Worker |
 | 4 | `cf workers secrets update EFFECT_CI_ACCESS_AUD` | Pins the Worker to that Access application |
 
 The Access application allows your `cf auth whoami` email (repeat `--email` to
-allow others: `pnpm run deploy --email you@example.com --email teammate@example.com`)
+allow others: `pnpx effect-ci setup --email you@example.com --email teammate@example.com`)
 and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
 application closes the host rather than opening it.
 
 The service token's client ID and secret are written once to
-`~/.config/effect-ci/effect-ci.env` (mode 600). They are never printed.
+`~/.config/effect-ci/<worker>.env` (mode 600). They are never printed.
+
+Working on Effect CI itself? `pnpm run deploy` in `apps/effect-ci` of a clone
+runs the same steps ([`deploy.ts`](./deploy.ts "source")), but builds the Worker
+from source, so your changes and `EFFECT_CI_DOCKERFILE` apply.
 
 ### Settings
 
-Set these before `pnpm run deploy`. All are optional.
+All optional. Flags win over the environment. `pnpx effect-ci setup --help`
+lists them.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
-| `EFFECT_CI_INSTANCE_TYPE` | `standard-2` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
-| `EFFECT_CI_MAX_RUNS` | `2` | Runs (and so containers) at once. Further pushes queue. |
-| `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
-| `EFFECT_CI_DOCKERFILE` | | Your own workspace image, such as `./Dockerfile.workspace`. Needs Docker |
-| `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
-| `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
+| Flag | Variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
+| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-2` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
+| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `2` | Runs (and so containers) at once. Further pushes queue. |
+| `--email` | | your `cf` login | Who may sign in (repeat it) |
+| `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
+| `--deploy-credentials`, `--no-deploy-credentials` | | on when the `effect-ci-tokens` profile exists | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
+| | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
+| | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
+| | `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
 
 ### Instance size
 
@@ -93,7 +106,7 @@ is enough.
 ## Push a project
 
 ```sh
-npm install --global effect-ci
+pnpm add --global effect-ci@latest   # or: npm install --global effect-ci
 effect-ci login https://effect-ci.<subdomain>.workers.dev
 cd ~/my-app
 effect-ci push
@@ -118,7 +131,7 @@ git -c http.extraHeader="Authorization: Bearer $(cf artifacts namespaces tokens 
 Use the service token instead of a browser login:
 
 ```sh
-effect-ci --env-file ~/.config/effect-ci/effect-ci.env push --format=json
+effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
@@ -142,14 +155,14 @@ export const lint = CI.check("lint", function* () {
 Then have each agent run it in its own clean worktree:
 
 ```sh
-effect-ci --env-file ~/.config/effect-ci/effect-ci.env run lint
+effect-ci --env-file ~/.config/effect-ci/<worker>.env run lint
 # [lint] lint: receipt from effect-ci.<subdomain>.workers.dev for service-token:… (evidence fa2ea3990ac3)
 ```
 
 1. When the project has its `cloudflare` remote and the host is signed in, a passing
    check sends what Vite+ traced it reading to the host. That's a SHA-256 for every
    file it read, its directory listings and env vars.
-2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY`. `deploy.ts` generates that
+2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY`. Setup generates that
    key once, as a Worker secret. The receipt binds the repository, the check, the
    evidence digest, and the Access identity that sent it.
 3. When main fast-forwards to that tree and you push, the run prints
@@ -174,7 +187,7 @@ allowed agent that claims a pass for code that fails gets the check skipped. Two
 guardrails limit this:
 
 - **Who may submit.** The host issues receipts only to identities in
-  `EFFECT_CI_RECEIPT_IDENTITIES`. `deploy.ts` sets that to the `--email` operators
+  `EFFECT_CI_RECEIPT_IDENTITIES`. Setup sets that to the `--email` operators
   and the agent service token (`service-token:<client id>`). To list others, set
   the variable when you deploy, as a comma-separated list. Anyone else Access
   admits gets a 403, and their checks run on the host. Anyone outside Access is
@@ -199,17 +212,20 @@ token, and neither does a host without this setting. You never copy a token.
    ```
 
    Your everyday `cf auth login` stays as it is. Its scopes do not include
-   API tokens, so deploy uses this separate profile only for steps 7–8 below.
+   API tokens, so setup uses this separate profile only for steps 7–8 below.
    Set `EFFECT_CI_TOKEN_PROFILE` to use another profile name.
-2. Deploy with credentials:
+2. Run setup again:
 
    ```sh
-   pnpm run deploy --deploy-credentials
+   pnpx effect-ci setup
    ```
 
-   If the profile is missing or cannot manage tokens, the script stops before
-   changing anything and prints the command above. Otherwise, after the usual
-   steps, it:
+   Setup turns deploy credentials on whenever this profile exists. Without it,
+   setup still deploys the host and prints the `cf auth create` command above;
+   setup never opens a browser by itself. `--deploy-credentials` makes them
+   required (setup stops before changing anything when the profile is missing
+   or cannot manage tokens), and `--no-deploy-credentials` skips them. With the
+   profile, after the usual steps, setup:
 
    | Step | Command | Creates |
    | --- | --- | --- |
@@ -218,13 +234,13 @@ token, and neither does a host without this setting. You never copy a token.
 
    Each rerun rolls the issuer, so a redeploy rotates it. Token values are
    never printed. The tokens belong to your Cloudflare user: if you leave the
-   account, run the deploy again as another member.
+   account, run setup again as another member.
 
    If Cloudflare refuses to create a token that can create tokens, the script
    falls back to one token, `effect-ci <worker> deploy`, with Workers Scripts
    Write on the account only. It stores that as `CLOUDFLARE_DEPLOY_TOKEN` and
    every main run receives it. It is long-lived but narrowly scoped, and each
-   deploy rolls it. The deploy output says which mode it set up.
+   setup rolls it. The setup output says which mode it set up.
 3. Gate the deploy in your `.cloudflare/ci/ci.ts`:
 
    ```ts
@@ -259,21 +275,22 @@ whether it passed or failed, the Workflow step `revoke deploy credentials`
 deletes every token with that name. Output that contains the token value is
 redacted.
 
-| Variable (at deploy) | Default | Meaning |
+| Variable (at setup) | Default | Meaning |
 | --- | --- | --- |
 | `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
 | `EFFECT_CI_TOKEN_PROFILE` | `effect-ci-tokens` | The `cf` profile that creates the issuer |
 
 Every command in the run's workflow can read the token, including lint and
 build. Only list a ref here if you trust its code to deploy. To turn deploy
-credentials off, delete the Worker secret (`cf workers secrets delete CLOUDFLARE_TOKEN_ISSUER --worker effect-ci`)
-and the token (`cf --profile effect-ci-tokens user tokens list`, then `… delete <id>`).
+credentials off, delete the Worker secret (`cf workers secrets delete CLOUDFLARE_TOKEN_ISSUER --worker <worker> --force`)
+and the token `effect-ci <worker> issuer` (`cf --profile effect-ci-tokens user tokens list`, then `… delete <id> --force`).
+Rerun setup with `--no-deploy-credentials` so it does not turn them back on.
 
 ## The workspace image
 
 Runs use [`cloudflare/debian-trixie`](https://developers.cloudflare.com/containers/guides/image-management/#use-the-cloudflare-managed-image),
 an image Cloudflare manages: Node.js 24.20.0 on Debian trixie slim. Nothing is
-built or pushed, so deploying needs no Docker.
+built or pushed, so setup needs no Docker.
 
 The first command in each fresh container installs, as root, what the image
 lacks: Git, curl and Python 3 (apt), pnpm, Vite+ and the `effect-ci` CLI at
@@ -296,12 +313,18 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 ```
 
+Push it to your account's registry, then point setup at its digest:
+
 ```sh
-EFFECT_CI_DOCKERFILE=./Dockerfile.workspace pnpm run deploy
+pnpx effect-ci setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
 ```
 
-`cf deploy` then builds it locally (Docker required) and pushes it to your
-account's registry. Keep the default user `root`: the host provisions as root,
+Or, from a clone, let `cf deploy` build it (Docker required) and push it:
+
+```sh
+EFFECT_CI_DOCKERFILE=./Dockerfile.workspace pnpm run deploy   # in apps/effect-ci
+```
+ Keep the default user `root`: the host provisions as root,
 then runs project commands as `node`. The Dockerfile can live anywhere;
 `EFFECT_CI_DOCKERFILE` is its path.
 
@@ -310,25 +333,50 @@ then runs project commands as `node`. The Dockerfile can live anywhere;
 | Piece | Purpose |
 | --- | --- |
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
-| Workflow `effect-ci` | One run per commit; `EFFECT_CI_MAX_RUNS` at once |
-| Workflow `effect-ci-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run |
-| Container `effect-ci-workspace` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
-| Artifacts namespace `effect-ci` | Your pushed repositories. The host mints a 10-minute read token per checkout |
+| Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once |
+| Workflow `<worker>-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run |
+| Container `<worker>-workspace` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
+| Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
 
 ## Remove the host
 
 ```sh
-cf zero-trust access applications list --name effect-ci --exact   # note the id
-cf zero-trust access applications delete <app-id>
-cf zero-trust access service-tokens list --name effect-ci-agents   # note the id
-cf zero-trust access service-tokens delete <token-id>
-cf workers delete effect-ci
-cf --profile effect-ci-tokens user tokens list                     # with --deploy-credentials: note the issuer's id
-cf --profile effect-ci-tokens user tokens delete <token-id>
+pnpx effect-ci setup --remove                 # or: --remove --name <worker>
 ```
 
-Deleting the Worker also removes its Workflows and container application.
-Artifacts repositories stay until you delete them with `cf artifacts namespaces repos delete`.
+It deletes, in this order, and lists each one as deleted or not found:
+
+1. Workflows `<worker>` and `<worker>-push`, and the container application
+   `<worker>-workspace`. Deleting a Worker does not delete these.
+2. Worker `<worker>`.
+3. Access application `<worker>` and service token `<worker>-agents`.
+4. With the `effect-ci-tokens` profile: API tokens `effect-ci <worker> issuer`
+   (or `effect-ci <worker> deploy`), and expired `effect-ci run …` tokens a
+   crashed run left behind.
+5. Every Artifacts repository in namespace `<worker>` (your pushed code; your
+   local clones keep it), then the namespace.
+6. `~/.config/effect-ci/<worker>.env`.
+
+Workers your projects deployed are yours; delete them with `cf workers delete <name> --force`.
+By hand, every `cf` delete needs `--force` when it runs without a terminal:
+
+```sh
+cf workflows delete <worker> --force
+cf workflows delete <worker>-push --force
+cf containers applications list --name <worker>-workspace           # note the id
+cf containers applications delete <application-id> --force
+cf workers delete <worker> --force
+cf zero-trust access applications list --name <worker> --exact      # note the id
+cf zero-trust access applications delete <app-id> --force
+cf zero-trust access service-tokens list --name <worker>-agents     # note the id
+cf zero-trust access service-tokens delete <token-id> --force
+cf --profile effect-ci-tokens user tokens list                      # "effect-ci <worker> issuer", leftover "effect-ci run …"
+cf --profile effect-ci-tokens user tokens delete <token-id> --force
+cf artifacts namespaces repos list --namespace <worker>
+cf artifacts namespaces repos delete <repo> --namespace <worker> --force
+cf artifacts namespaces delete <worker> --force
+rm ~/.config/effect-ci/<worker>.env
+```
 
 ## The complete demo host
 

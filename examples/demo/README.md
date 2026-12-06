@@ -302,8 +302,15 @@ Cached scripts run with a clean environment: common variables such as `PATH`,
 
 ## 7. Run on your own host
 
-Prerequisite: [your own host](../../apps/effect-ci/SELF-HOST.md) (one
-`pnpm run deploy`).
+Prerequisite: [your own host](../../apps/effect-ci/SELF-HOST.md). With a
+Cloudflare account on the Workers Paid plan, deploy one from npm:
+
+```sh
+cf auth login
+pnpx effect-ci setup
+```
+
+It prints the host's URL. Remove it later with `pnpx effect-ci setup --remove`.
 
 1. Sign in once, then push the committed app:
 
@@ -567,11 +574,12 @@ GitHub Actions.
 
 Prerequisite: your host has
 [deploy credentials](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials)
-on. Authorize the token profile once, then redeploy with credentials:
+on. Authorize the token profile once, then rerun setup; it turns deploy
+credentials on whenever the profile exists:
 
 ```sh
 cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-pnpm run deploy --deploy-credentials   # in apps/effect-ci
+pnpx effect-ci setup
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.

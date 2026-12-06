@@ -18,6 +18,21 @@ git commit -m "feat: Create the app"
 
 Then continue the walkthrough at [step 3](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#3-inspect-before-running).
 
+## Run its CI on your own host
+
+Deploy an Effect CI host to your Cloudflare account (no clone, no Docker), then
+push the app to it:
+
+```sh
+cf auth login
+pnpx effect-ci setup           # prints the host URL
+effect-ci login https://effect-ci.<subdomain>.workers.dev
+effect-ci push                 # lint and build run in a container on your host
+```
+
+To deploy from `main`, see [step 11](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#on-your-own-host).
+`pnpx effect-ci setup --remove` deletes the host.
+
 ## What is in it
 
 - [`cloudflare.config.ts`](./cloudflare.config.ts) declares the Worker entrypoint

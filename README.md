@@ -33,8 +33,20 @@ npx effect-ci run build
 ```
 
 Workflows import the SDK from the same package: `import * as CI from "effect-ci"`.
-To run on your own host, `npx effect-ci login https://<your-host>` signs in
-through Cloudflare Access ([self-hosting](./apps/effect-ci/SELF-HOST.md)).
+
+## Run CI on your own Cloudflare host
+
+One command deploys a host to your Cloudflare account, behind Cloudflare Access
+([self-hosting](./apps/effect-ci/SELF-HOST.md)). No clone, no Docker:
+
+```sh
+cf auth login
+pnpx effect-ci setup           # prints the host URL and the next commands
+effect-ci login https://effect-ci.<subdomain>.workers.dev
+effect-ci push                 # in your app's Git repository
+```
+
+`pnpx effect-ci setup --remove` deletes it again.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):

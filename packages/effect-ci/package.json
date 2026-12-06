@@ -49,6 +49,7 @@
   },
   "files": [
     "dist",
+    "host",
     "README.md"
   ],
   "publishConfig": {
