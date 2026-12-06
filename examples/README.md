@@ -51,6 +51,7 @@ add Effect CI to [an existing app](./zero-config).
 [API](../packages/ci/CHECK.md)
 
 - [Reuse](./verification-evidence)
+- [Agent fan-out: agents lint, CI reuses](./agent-fanout)
 
 ## CI.PackageManager
 
