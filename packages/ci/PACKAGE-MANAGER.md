@@ -42,8 +42,8 @@ and writes. The CLI does this for local workspaces. Elsewhere, `run` uses the
 detected manager, and `vitePlus` is `false`.
 
 `CI.PackageManager.VitePlus(workspace)` always runs through Vite+, so `run` also
-covers `vite.config.ts` tasks. It uses the global `vp`, or the project's own from
-`node_modules/.bin`. Pass `{ cache: false }` to leave script caching to the Vite+
+covers `vite.config.ts` tasks. It uses the project's own `vp` from
+`node_modules/.bin`, or the global one. Pass `{ cache: false }` to leave script caching to the Vite+
 config.
 
 [Run a Vite+ task](../../examples/vite-plus-cache/.cloudflare/ci/actions.ts#symbol=build "source")

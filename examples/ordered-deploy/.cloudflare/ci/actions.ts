@@ -30,6 +30,7 @@ const deployBackend = CI.action("deploy backend", () => function* () {
 
   return yield* workspace.exec(
     "cd apps/backend && npx cf deploy --prebuilt --mode production --dry-run",
+    { cache: false },
   )
 })
 
@@ -38,6 +39,7 @@ const deployFrontend = CI.action("deploy frontend", () => function* () {
 
   return yield* workspace.exec(
     "cd apps/frontend && npx cf deploy --prebuilt --mode production --dry-run",
+    { cache: false },
   )
 })
 
