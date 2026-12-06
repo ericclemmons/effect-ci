@@ -19,7 +19,10 @@ an explicit `{ base, head?, mergeBase? }` can override it.
 
 `source.changes(comparison?)` returns either known paths and comparison revisions,
 or an unknown result with a reason. Use it when diagnostics or a custom decision
-need more than a boolean. Planning returns an unknown comparison.
+need more than a boolean. Planning returns an unknown comparison. A list of
+3,000 or more paths is unknown: GitHub caps a comparison at 3,000 files, so a
+list that long may be missing changes. A Git checkout with modified, staged,
+deleted or untracked files is unknown too.
 
 [Inspect the comparison](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=compare "source")
 

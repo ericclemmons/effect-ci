@@ -43,10 +43,10 @@ await build({
 execFileSync(process.execPath, [join(here, "node_modules", "typescript", "bin", "tsc"), "-p", join(sdk, "..", "tsconfig.json"),
   "--noEmit", "false", "--declaration", "--emitDeclarationOnly", "--rewriteRelativeImportExtensions",
   "--rootDir", sdk, "--outDir", join(dist, "types")], { stdio: "inherit" })
-// Declarations: published `.js` specifiers, no test declarations.
+// Declarations: published `.js` specifiers, no test or oracle declarations.
 const types = join(dist, "types")
 for (const name of readdirSync(types)) {
   const path = join(types, name)
-  if (name.endsWith(".test.d.ts")) rmSync(path)
+  if (name.endsWith(".test.d.ts") || name.endsWith(".oracle.d.ts")) rmSync(path)
   else writeFileSync(path, readFileSync(path, "utf8").replace(/(from\s+|import\()"(\.{1,2}\/[^"]+)\.ts"/g, '$1"$2.js"'))
 }

@@ -18,7 +18,8 @@ import { makeSourceQueries, type SourceComparison, type SourceChanges, type Sour
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { cacheLog, commandTaskName, packageScript, synthesizedConfig, synthesizedConfigMarker, untracedHits } from "./vite-plus.ts"
-export type { SourceComparison, SourceChanges, SourceQueries } from "./source-changes.ts"
+export { SourceComparison, SourceChanges } from "./source-changes.ts"
+export type { SourceQueries } from "./source-changes.ts"
 export { makeRuntimeObservers, type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export { boundedCommandOutput, commandDiagnosticLimit, encodeCommandDiagnostics, decodeCommandDiagnostics, type CommandDiagnostics } from "./command-diagnostics.ts"
 
