@@ -62,11 +62,30 @@ test(
       assert.equal(capabilities.protocol, "effect-ci-remote-v1");
       assert.deepEqual(capabilities.targets, []);
       assert.equal(capabilities.targetDiscovery, "project");
-      assert.deepEqual(capabilities.authentication, ["api-token", "cloudflare-access-identity", "github-oidc", "hosted-workload"]);
+      assert.deepEqual(capabilities.authentication, ["api-token", "cloudflare-access-identity"]);
+      assert.deepEqual(capabilities.artifacts, undefined, "no Artifacts binding, no push target");
       assert.equal((await request("/demo/capabilities", authenticated)).status, 404);
-      assert.equal((await request("/webhooks/github", { method: "POST", body: "{}" })).status, 401);
+      // No GitHub App, OIDC enrollment or deploy-token broker on a standalone host.
+      for (const path of ["/webhooks/github", "/api/oidc/repositories", "/oidc/repositories", "/token"])
+        assert.equal((await request(path, { ...authenticated, method: "POST", body: "{}" })).status, 404, path);
     } finally {
       await runtime.dispose();
+    }
+    // Without Cloudflare Access in front (ctx.access) and without an explicitly
+    // configured API token, the host serves nothing.
+    const open = new Miniflare({
+      workers: [{ config: { name: "acme-open", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+        manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: code } } },
+        exports: { EffectCIWorkflow: { type: "workflow", name: "acme-open-workflow" } } } }],
+    });
+    try {
+      for (const path of ["/capabilities", "/runs", "/artifacts/runs", "/"]) {
+        const response = await open.dispatchFetch("https://acme.invalid" + path);
+        assert.equal(response.status, 401, path);
+        assert.match(await response.text(), /Cloudflare Access is required/);
+      }
+    } finally {
+      await open.dispose();
     }
   },
 );

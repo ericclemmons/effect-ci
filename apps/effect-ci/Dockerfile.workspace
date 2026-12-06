@@ -1,0 +1,19 @@
+# The image your project's CI runs in. Extend it like any Dockerfile: add
+# system packages, toolchains or browsers below, then redeploy.
+#
+# The base (Dockerfile.standalone) carries Node.js, pnpm, Git, mise, Vite+ and
+# the Effect CI runtime. `cf deploy` builds it locally first and tags it
+# `effect-ci-workspace-base:local`, then builds this file and pushes the result
+# to your account's container registry.
+FROM effect-ci-workspace-base:local
+
+# Examples:
+#
+# USER root
+# RUN apt-get update \
+#   && apt-get install --yes --no-install-recommends postgresql-client \
+#   && rm -rf /var/lib/apt/lists/*
+# USER node
+#
+# Keep the final user `node` (uid 1000): the host refuses to run project
+# commands as any other user.

@@ -4,13 +4,13 @@ import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/gi
 export interface ArtifactsEnvironment {
   readonly ARTIFACTS?: Artifacts;
   readonly EFFECT_CI_ARTIFACTS_NAMESPACE?: string;
-  readonly EFFECT_CI_ARTIFACTS_QUEUE?: string;
 }
 
-/** Where `effect-ci push` creates repositories and subscribes their pushes. */
+/** Where `effect-ci push` creates repositories. The host's own Workflow event
+ * subscription covers every repository in the namespace: no per-repo setup. */
 export const artifactsCapability = (environment: ArtifactsEnvironment) =>
-  environment.ARTIFACTS && environment.EFFECT_CI_ARTIFACTS_NAMESPACE && environment.EFFECT_CI_ARTIFACTS_QUEUE
-    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, queue: environment.EFFECT_CI_ARTIFACTS_QUEUE } : undefined;
+  environment.ARTIFACTS && environment.EFFECT_CI_ARTIFACTS_NAMESPACE
+    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, events: "workflow" as const } : undefined;
 
 interface PushedEvent {
   readonly type: "cf.artifacts.repo.pushed";
@@ -33,7 +33,8 @@ const pushedEvent = (body: unknown): PushedEvent | undefined => {
 };
 
 /** Same commit, same run: redelivered events and pushes to several branches
- * reuse one Workflow instance. `effect-ci push` derives the same ID. */
+ * reuse one Workflow instance. `effect-ci push` derives the same ID, so a CLI
+ * start and the push event's dispatch never run the same commit twice. */
 export const artifactsRunId = (repo: string, revision: string): string =>
   `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`;
 
@@ -60,31 +61,23 @@ const startRun = async (
   }
 };
 
-/** Queue consumer for Artifacts `pushed` event subscriptions. Only the bound
- * namespace is accepted: events from other namespaces are acknowledged and dropped.
- * `effect-ci push` usually starts the same run first; the event is then a no-op. */
-export async function startArtifactsRuns(
-  batch: MessageBatch,
+/** Workflow `events` delivery: the dispatcher instance Artifacts starts for each
+ * push maps the event to the commit's run. Returns the run ID, or why it was skipped. */
+export async function dispatchArtifactsPush(
+  body: unknown,
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
-): Promise<void> {
-  for (const message of batch.messages) {
-    let event: PushedEvent | undefined;
-    try { event = pushedEvent(message.body); } catch { event = undefined; }
-    if (!event || event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE ||
-        event.payload.ref.startsWith("refs/effect-ci/")) {
-      message.ack();
-      continue;
-    }
-    const repository = artifactsRemote(event.metadata.accountId, event.source.namespace, event.source.repoName);
-    if (!artifactsCheckoutRepository(repository)) {
-      message.ack();
-      continue;
-    }
-    const result = await startRun(workflow, repository, event.source.repoName, event.payload.ref, event.payload.after);
-    if ("retry" in result) message.retry();
-    else message.ack();
-  }
+): Promise<{ readonly instanceId: string; readonly started: boolean } | { readonly skipped: string }> {
+  let event: PushedEvent | undefined;
+  try { event = pushedEvent(body); } catch { event = undefined; }
+  if (!event) return { skipped: "not a push to a branch commit" };
+  if (event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return { skipped: "another namespace" };
+  if (event.payload.ref.startsWith("refs/effect-ci/")) return { skipped: "internal ref" };
+  const repository = artifactsRemote(event.metadata.accountId, event.source.namespace, event.source.repoName);
+  if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
+  const result = await startRun(workflow, repository, event.source.repoName, event.payload.ref, event.payload.after);
+  if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
+  return { instanceId: artifactsRunId(event.source.repoName, event.payload.after), started: result.started };
 }
 
 /** `POST /artifacts/runs` `{ repo, ref, revision }`: `effect-ci push` starts its

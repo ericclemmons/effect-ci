@@ -265,15 +265,66 @@ Cached scripts run with a clean environment: common variables such as `PATH`,
 
 <a id="6-run-on-a-host"></a>
 
-## 7. Enroll OIDC and run on a host
+## 7. Run on your own host
 
-Prerequisite: the host's GitHub App is installed on `walkthrough`, and your
-account can sign in through its Access policy.
+Prerequisite: [your own host](../../apps/effect-ci/SELF-HOST.md) (one
+`pnpm run deploy`), and the `effect-ci` CLI from npm (see that guide while the
+npm package and `effect-ci login` are pending).
 
-1. Enroll with the current host:
+1. Sign in once, then push the committed app:
 
    ```sh
-   export EFFECT_CI_REMOTE_URL=https://effect-ci-github-cloudflare.eclemmons.workers.dev
+   effect-ci login https://effect-ci.<subdomain>.workers.dev
+   ```
+
+   ```console frame="terminal"
+   $ effect-ci push
+   Created Artifacts repository effect-ci/walkthrough
+   Added Git remote cloudflare → https://<account>.artifacts.cloudflare.net/git/effect-ci/walkthrough.git
+   Waiting for the run of <commit> on https://effect-ci.<subdomain>.workers.dev/…
+   Remote Workflow artifacts-walkthrough-<commit>
+   …
+   ✓ Workflow completed
+   ```
+
+2. Commit a change and push again to check cache reuse:
+
+   ```console frame="terminal"
+   $ git commit --allow-empty -m "chore: Run again"
+   $ effect-ci push
+   Remote Workflow artifacts-walkthrough-<next-commit>
+   …
+   $ vp build ◉ cache hit, replaying
+   …
+   ✓ Workflow completed
+   ```
+
+   A cold host can report a cache miss. Pushing the same commit again does not
+   start a second run.
+
+3. Edit the API response without committing. Bypass remote execution:
+
+   ```console frame="terminal"
+   $ effect-ci run build --local
+   …
+   CI execution summary: walkthrough/build
+   Environment: development
+   …
+   ✓ build depends on install
+   ```
+
+- [ ] The pushed commit runs on your host and streams back.
+- [ ] Uncommitted edits build locally with `--local`.
+
+## 8. Open a PR with checks
+
+GitHub checks need the [demo host](../../apps/effect-ci/DEMO-HOST.md): its GitHub
+App installed on `walkthrough`, and your account allowed by its Access policy.
+
+1. Enroll the repository for GitHub OIDC with that host:
+
+   ```sh
+   export EFFECT_CI_REMOTE_URL=https://<demo-host>.workers.dev
    cloudflared access login --quiet "$EFFECT_CI_REMOTE_URL"
    ```
 
@@ -288,50 +339,11 @@ account can sign in through its Access policy.
    git push
    ```
 
-   ```console frame="terminal"
-   $ effect-ci doctor --remote
-   Remote access ready. … No workflow started.
-   ```
-
-2. Run twice to check remote execution and cache reuse:
-
-   ```console frame="terminal"
-   $ effect-ci run build
-   Remote Workflow <first-run-id>
-   …
-   ✓ Workflow completed
-
-   $ effect-ci run build
-   Remote Workflow <second-run-id>
-   …
-   $ vp build ◉ cache hit, replaying
-   …
-   ✓ Workflow completed
-   ```
-
-   A cold host can report a cache miss.
-
-3. Edit the API response without committing. Bypass remote execution:
-
-   ```console frame="terminal"
-   $ effect-ci run build --local
-   …
-   CI execution summary: walkthrough/build
-   Environment: development
-   …
-   ✓ build depends on install
-   ```
-
-- [ ] The pushed build runs remotely; the second run reports its cache result.
-- [ ] Uncommitted edits build locally with `--local`.
-
-## 8. Open a PR with checks
-
-1. Create `.github/workflows/checks.yml`:
+2. Create `.github/workflows/checks.yml`:
 
    [`.github/workflows/checks.yml`](./tutorial/checks.example.yml "source")
 
-2. Open the PR:
+3. Open the PR:
 
    ```sh
    git switch -c feat/github-checks
@@ -341,7 +353,7 @@ account can sign in through its Access policy.
    gh pr create --title "ci: Run the build on Cloudflare"
    ```
 
-3. After the check finishes, inspect its result:
+4. After the check finishes, inspect its result:
 
    ```console frame="terminal"
    $ gh pr checks

@@ -28,18 +28,28 @@ test("standalone uid/non-login policy cannot restore the old root runner's trans
   assert.notEqual(current, legacy);
 });
 
-test("standalone deployment has its own configurable identity; existing demo defaults stay intact", () => {
-  assert.deepEqual(hostProfile({}), { profile: "demo" });
+test("standalone is the default deployment, with its own configurable identity; demo is explicit", () => {
+  assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
+  assert.deepEqual(hostProfile({}), {
+    profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
+    dockerfile: "./Dockerfile.workspace", instance: "standard-1", maxRuns: 2,
+  });
   assert.deepEqual(
     hostProfile({
       EFFECT_CI_PROFILE: "standalone",
       EFFECT_CI_WORKER_NAME: "acme-ci",
       EFFECT_CI_PROJECT_ROOT: "apps/web",
+      EFFECT_CI_INSTANCE_TYPE: "standard-3",
+      EFFECT_CI_MAX_RUNS: "5",
+      EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
-    { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci" },
+    { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5 },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
+    { EFFECT_CI_INSTANCE_TYPE: "huge" },
+    { EFFECT_CI_MAX_RUNS: "0" },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "../other" },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "/workspace" },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_WORKER_NAME: "bad/name" },
@@ -71,22 +81,25 @@ test("the actual standalone deployment config has no cross-Worker demo dependenc
   assert.equal(config.worker.name, "acme-ci");
   assert.equal(config.worker.entrypoint, "./src/standalone-worker.ts");
   assert.deepEqual(Object.keys(config.worker.exports).sort(), [
-    "ArtifactsDeliveries",
+    "ArtifactsPushWorkflow",
     "EffectCIWorkflow",
     "GitCheckoutOutbound",
-    "OidcRepositories",
-    "TokenLease",
     "WorkspaceContainer",
   ]);
+  // Pushes reach the host through its own Workflow event subscription: no queue.
+  assert.deepEqual(config.worker.exports.ArtifactsPushWorkflow.events,
+    [{ type: "cf.artifacts.repo.pushed", filter: { namespace: "acme-ci" } }]);
+  assert.deepEqual(config.worker.exports.EffectCIWorkflow.concurrency, { limit: 2 });
+  assert.equal(config.worker.triggers, undefined);
   assert.deepEqual(config.worker.env, {
     EFFECT_CI_PROJECT_ROOT: { type: "text", value: "apps/web" },
+    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-1" },
     ARTIFACTS: { type: "artifacts", namespace: "acme-ci" },
     EFFECT_CI_ARTIFACTS_NAMESPACE: { type: "text", value: "acme-ci" },
-    EFFECT_CI_ARTIFACTS_QUEUE: { type: "text", value: "acme-ci-artifacts" },
   });
   assert.equal(config.containers.length, 1);
   assert.deepEqual(Object.keys(config.containers[0].images), ["workspace"]);
-  assert.equal(config.containers[0].images.workspace.dockerfile, "./Dockerfile.standalone");
+  assert.equal(config.containers[0].images.workspace.dockerfile, "./Dockerfile.workspace");
 });
 
 test("standalone selects authored goals in root and nested workspaces without running the default", async () => {

@@ -1,45 +1,71 @@
-import { oidc, repositoryRegistry, commandEnvironment } from "./oidc.ts";
-import { operatorRemote, workloadRemote, enrollWorkload } from "./remote-identity.ts";
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { operatorRemote } from "./remote-identity.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
-export { TokenLease, OidcRepositories } from "./oidc.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
 import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, startArtifactsRun, startArtifactsRuns, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, dispatchArtifactsPush, startArtifactsRun, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { instanceTypes, type InstanceType } from "../host-profile.ts";
 
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 
-// No demo enrollment, Slack destination, release/repair binding or external
-// Worker is imported. The installed App and API token establish the host boundary.
+// Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
+// Worker. Cloudflare Access on the whole Worker is the operator boundary.
 const ci = GitHubCloudflare.worker({
   // The whole project workflow is discoverable inside the workspace. Do not
   // advertise a guessed fixed target list before reading an authored workflow.
   remoteTargetDiscovery: "project",
   remoteResult: true,
-  remoteAuthentication: ["api-token", "cloudflare-access-identity", "github-oidc", "hosted-workload"],
+  remoteAuthentication: ["api-token", "cloudflare-access-identity"],
 });
 
-const effectCIWorkflow = (context: ExecutionContext) =>
-  (context.exports as unknown as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
+type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & {
+  readonly EFFECT_CI_INSTANCE_TYPE?: string;
+};
+
+const effectCIWorkflow = (context: { readonly exports: unknown }) =>
+  (context.exports as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
+
+/** Access authenticated this invocation (browser login or service token) for an
+ * Access application covering this Worker. `EFFECT_CI_ACCESS_AUD`, when set,
+ * pins that application. */
+export const accessAuthenticated = (context: ExecutionContext, environment: OidcEnvironment): boolean =>
+  context.access !== undefined && (!environment.EFFECT_CI_ACCESS_AUD || context.access.aud === environment.EFFECT_CI_ACCESS_AUD);
 
 export default {
-  async fetch(request: Request, environment: GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment, context: ExecutionContext) {
+  async fetch(request: Request, environment: Environment, context: ExecutionContext) {
+    // Fail closed: without Access in front (or an explicitly configured API
+    // token), this host serves nothing, rather than an open CI endpoint.
+    const access = accessAuthenticated(context, environment);
+    if (!access && !environment.EFFECT_CI_API_TOKEN)
+      return new Response("Cloudflare Access is required. Run the deploy script, which protects this Worker.", { status: 401 });
     const path = new URL(request.url).pathname;
+    const verify = async () => access;
     const forward = async (verified: Request, auth: OidcEnvironment) =>
       projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
-    if (path === "/api/oidc/repositories" && request.method === "POST") return enrollWorkload(request, environment, repositoryRegistry(context));
-    if (path.startsWith("/api/")) return workloadRemote(request, environment, repositoryRegistry(context), forward);
-    if (path === "/oidc/repositories") return operatorRemote(request, environment, (verified, auth) => oidc(verified, { ...environment, ...auth }, context));
-    if (["/token", "/revoke"].includes(path)) return oidc(request, environment, context);
-    if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward);
+    if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
-      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context)));
-    return ci.fetch(request, environment, context);
-  },
-  async queue(batch: MessageBatch, environment: ArtifactsEnvironment, context: ExecutionContext) {
-    await startArtifactsRuns(batch, environment, effectCIWorkflow(context));
+      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context)), verify);
+    return new Response("Not found", { status: 404 });
   },
 };
+
+/** Started by the Workflow event subscription for every push to the host's
+ * namespace. Starts the pushed commit's run under its deterministic ID, so a run
+ * `effect-ci push` already started is not started again. */
+export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unknown> {
+  override async run(event: Readonly<WorkflowEvent<unknown>>, step: WorkflowStep) {
+    return step.do("start run", async () => {
+      const result = await dispatchArtifactsPush(event.payload, this.env, effectCIWorkflow(this.ctx));
+      console.info("[artifacts-push]", result);
+      return result;
+    });
+  }
+}
+
+const instance = (environment: Environment): InstanceType =>
+  instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
+    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-1";
 
 export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters) => {
@@ -54,9 +80,8 @@ export const EffectCIWorkflow = GitHubCloudflare.workflowEntrypoint(
   {
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
-    commandEnvironment,
     slackLayout: "status-thread",
     slackCommandOutput: "failed",
-    container: standaloneContainerOptions,
+    container: (environment) => ({ ...standaloneContainerOptions, instance: instance(environment as unknown as Environment) }),
   },
 );

@@ -40,10 +40,11 @@ const cf = (...args: ReadonlyArray<string>): unknown =>
   JSON.parse(execFileSync("cf", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))
 
 /** First push: create the repository in the host's namespace, subscribe its
- * pushes to the host's queue, and add the `cloudflare` remote. Uses the
- * caller's own `cf` login; the host never receives account credentials. */
+ * pushes to the host's queue (hosts without a Workflow event subscription), and
+ * add the `cloudflare` remote. Uses the caller's own `cf` login; the host never
+ * receives account credentials. */
 export const setupArtifactsRemote = (root: string, name: string, repo: string,
-  host: { readonly namespace: string; readonly queue: string }, branch: string, log: (line: string) => void,
+  host: { readonly namespace: string; readonly queue?: string }, branch: string, log: (line: string) => void,
 ): ArtifactsTarget => {
   let remote: string
   try {
@@ -52,6 +53,16 @@ export const setupArtifactsRemote = (root: string, name: string, repo: string,
     remote = (cf("artifacts", "namespaces", "repos", "create", host.namespace, "--name", repo, "--default-branch", branch) as { remote: string }).remote
     log(`Created Artifacts repository ${host.namespace}/${repo}`)
   }
+  if (host.queue) subscribeToQueue(host.namespace, host.queue, repo, log)
+  execFileSync("git", ["remote", "add", name, remote], { cwd: root })
+  log(`Added Git remote ${name} → ${remote}`)
+  const match = artifactsRemote.exec(remote)
+  if (!match) throw new Error("Artifacts returned an unexpected remote URL")
+  return { remote, namespace: match[1]!, repo: match[2]! }
+}
+
+const subscribeToQueue = (namespace: string, queueName: string, repo: string, log: (line: string) => void) => {
+  const host = { namespace, queue: queueName }
   const queue = (cf("queues", "list") as ReadonlyArray<{ queue_id: string; queue_name: string }>)
     .find(entry => entry.queue_name === host.queue)
   if (!queue) throw new Error(`Queue ${host.queue} not found; deploy the host first`)
@@ -67,11 +78,6 @@ export const setupArtifactsRemote = (root: string, name: string, repo: string,
     }))
     log(`Subscribed ${host.namespace}/${repo} pushes to ${host.queue}`)
   }
-  execFileSync("git", ["remote", "add", name, remote], { cwd: root })
-  log(`Added Git remote ${name} → ${remote}`)
-  const match = artifactsRemote.exec(remote)
-  if (!match) throw new Error("Artifacts returned an unexpected remote URL")
-  return { remote, namespace: match[1]!, repo: match[2]! }
 }
 
 /** Push without putting the token in argv, the remote URL or Git config files. */

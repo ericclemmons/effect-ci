@@ -12,6 +12,7 @@
 | ✅ Existing package scripts | [Run without a workflow](./examples/zero-config) |
 | ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#3-inspect-before-running) |
 | ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#6-run-on-a-host) |
+| ✅ Self-host in your Cloudflare account | [One command, behind Access](./apps/effect-ci/SELF-HOST.md) |
 | ✅ Task caching | [Vite+](./examples/vite-plus-cache) · [Turborepo](./examples/turborepo-cache) |
 | ✅ Signed check reuse | [Reuse verified checks](./examples/verification-evidence) |
 | ✅ Shared prerequisites and parallel work | [Exported actions](./examples/exported-actions) · [Isolated fan-out](./examples/snapshot-fanout) |
@@ -35,7 +36,7 @@ effect-ci --help
 
 ## Guides
 
-[GitHub](./examples/GITHUB.md) · [Self-hosting](./apps/effect-ci/SELF-HOST.md) ·
+[GitHub](./examples/GITHUB.md) · [Self-hosting](./apps/effect-ci/SELF-HOST.md) · [Demo host](./apps/effect-ci/DEMO-HOST.md) ·
 [Ecosystem](./examples/ECOSYSTEM.md) · [Execution evidence](./examples/COVERAGE.md)
 
 ## Reference

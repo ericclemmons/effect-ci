@@ -1,8 +1,8 @@
-import { defineConfig, defineContainer, exports, bindings, triggers } from "cf/config";
+import { defineConfig, defineContainer, exports, bindings } from "cf/config";
 import { hostProfile } from "./host-profile.ts";
 
-// cf/config does not yet expose Access resources. SELF-HOST.md has the
-// accompanying Access application and policy commands.
+// cf/config does not yet expose Access resources. deploy.ts (standalone) and
+// DEMO-HOST.md (demo) have the accompanying Access application commands.
 
 const name = "effect-ci-github-cloudflare";
 
@@ -87,7 +87,7 @@ const demo = defineConfig({
         exportName: "RecordedProposalEvidence",
       }),
       RELEASE_MANAGER: bindings.worker({ worker: "effect-ci-release-manager" }),
-      ANALYTICS_SQL: bindings.analytics(),
+      ANALYTICS_SQL: bindings.analyticsSql(),
     },
   },
   containers: [workspace],
@@ -96,32 +96,36 @@ const demo = defineConfig({
 const profile = hostProfile(process.env);
 const standaloneWorkspace = profile.profile === "standalone" ? defineContainer({
   name: `${profile.name}-workspace`, schedulingPolicy: "durable-object",
-  // A prebuilt image deploys without local Docker.
-  images: { workspace: profile.image ? { reference: profile.image } : { dockerfile: "./Dockerfile.standalone" } },
+  // A prebuilt image deploys without local Docker. Otherwise `cf deploy` builds
+  // the workspace Dockerfile locally and pushes it to your account's registry.
+  images: { workspace: profile.image ? { reference: profile.image } : { dockerfile: profile.dockerfile } },
 }) : undefined;
 
+// Artifacts-only self-host: one Worker, the run Workflow, a push dispatcher and
+// the workspace container. Cloudflare Access protects the whole Worker.
 export default profile.profile === "demo" ? demo : defineConfig({
   worker: {
     name: profile.name, entrypoint: "./src/standalone-worker.ts",
     compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     observability: { enabled: true, headSamplingRate: 1, redactQueryString: true },
     exports: {
-      TokenLease: exports.durableObject({ storage: "sqlite" }),
-      OidcRepositories: exports.durableObject({ storage: "sqlite" }),
-      // Held `effect-ci push` probe receipts (one-hour TTL). Remove this tombstone once deployed hosts drop it.
-      ArtifactsDeliveries: exports.durableObject({ state: "deleted" }),
       GitCheckoutOutbound: exports.worker(),
       WorkspaceContainer: exports.durableObject({ storage: "sqlite", container: standaloneWorkspace! }),
-      EffectCIWorkflow: exports.workflow({ name: profile.name }),
+      // Each run holds one container, so this also caps running containers.
+      EffectCIWorkflow: exports.workflow({ name: profile.name, concurrency: { limit: profile.maxRuns } }),
+      // Every push to a repository in the host's namespace starts this
+      // dispatcher, which starts (at most once) the run for the pushed commit.
+      ArtifactsPushWorkflow: exports.workflow({
+        name: `${profile.name}-push`,
+        events: [{ type: "cf.artifacts.repo.pushed", filter: { namespace: profile.artifactsNamespace } }],
+      }),
     },
     env: {
       EFFECT_CI_PROJECT_ROOT: bindings.text(profile.root),
+      EFFECT_CI_INSTANCE_TYPE: bindings.text(profile.instance),
       ARTIFACTS: bindings.artifacts({ namespace: profile.artifactsNamespace }),
       EFFECT_CI_ARTIFACTS_NAMESPACE: bindings.text(profile.artifactsNamespace),
-      EFFECT_CI_ARTIFACTS_QUEUE: bindings.text(`${profile.name}-artifacts`),
     },
-    // Artifacts `pushed` event subscriptions deliver here. Start each run without batching delay.
-    triggers: [triggers.queue({ name: `${profile.name}-artifacts`, maxBatchTimeout: 0 })],
   },
   containers: [standaloneWorkspace!],
 });

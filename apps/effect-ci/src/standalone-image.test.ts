@@ -15,16 +15,14 @@ test(
   },
   () => {
     const app = fileURLToPath(new URL("..", import.meta.url));
-    const output = join(app, ".cloudflare/output/v0");
+    const output = join(app, ".cloudflare/output/v1");
     const config = JSON.parse(
       readFileSync(join(output, "workers/default/worker.config.json"), "utf8"),
     );
     assert.deepEqual(Object.keys(config.exports).sort(), [
-      "ArtifactsDeliveries",
+      "ArtifactsPushWorkflow",
       "EffectCIWorkflow",
       "GitCheckoutOutbound",
-      "OidcRepositories",
-      "TokenLease",
       "WorkspaceContainer",
     ]);
     const name = config.exports.WorkspaceContainer.container;

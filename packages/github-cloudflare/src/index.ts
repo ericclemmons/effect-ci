@@ -74,7 +74,10 @@ export interface HostFailure extends Omit<HostFinalization<never>, "value" | "pu
   readonly report: CI.RuntimeEventHandler
 }
 
-export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache"> {
+export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache" | "container"> {
+  /** Workspace container options. A function selects them from the host's
+   * deployment-time environment, such as a configured instance type. */
+  readonly container?: Cloudflare.WorkspaceContainerOptions | ((environment: Environment) => Cloudflare.WorkspaceContainerOptions)
   /** Workspace cache transport. A function selects it from trusted run
    * parameters, like `root`; `undefined` keeps the default task cache. */
   readonly cache?: CI.WorkspaceCachePolicy | false |
@@ -252,7 +255,7 @@ export const workflowEntrypoint = <A>(
       binding,
       ...(options.commandEnvironment ? { commandEnvironment: () => options.commandEnvironment!(this.env, event.payload) } : {}),
       cache: cache ?? { key: "task-cache", keyFiles: [] },
-      ...(options.container ? { container: options.container } : {}),
+      ...(options.container ? { container: typeof options.container === "function" ? options.container(this.env) : options.container } : {}),
       repository: event.payload.repository,
       ...(root ? { root } : {}),
       ...(options.reuseWorkspace === undefined
