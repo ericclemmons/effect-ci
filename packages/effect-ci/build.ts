@@ -2,7 +2,7 @@
 // dependencies stay external, and the SDK lives in one shared chunk so a
 // project's `import * as CI from "effect-ci"` is the instance the CLI runs.
 import { execFileSync } from "node:child_process"
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, type Plugin } from "esbuild"
@@ -50,3 +50,16 @@ for (const name of readdirSync(types)) {
   if (name.endsWith(".test.d.ts")) rmSync(path)
   else writeFileSync(path, readFileSync(path, "utf8").replace(/(from\s+|import\()"(\.{1,2}\/[^"]+)\.ts"/g, '$1"$2.js"'))
 }
+
+// The self-hosted CI host for `effect-ci setup`: apps/effect-ci's Worker, built
+// once with `cf build` and shipped as a Build Output template. Setup rewrites only
+// its names and text bindings (packages/cli/src/setup.ts renderBuildOutput).
+const app = join(packages, "..", "apps", "effect-ci")
+const host = join(here, "host")
+const hostEnv: NodeJS.ProcessEnv = { ...process.env, EFFECT_CI_PROFILE: "standalone", EFFECT_CI_WORKER_NAME: "effect-ci" }
+for (const key of ["CLOUDFLARE_ACCOUNT_ID", "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_INSTANCE_TYPE",
+  "EFFECT_CI_MAX_RUNS", "EFFECT_CI_DEPLOY_REFS", "EFFECT_CI_DOCKERFILE", "EFFECT_CI_WORKSPACE_IMAGE"]) delete hostEnv[key]
+rmSync(join(app, ".cloudflare", "output"), { recursive: true, force: true })
+execFileSync(join(app, "node_modules", ".bin", "cf"), ["build"], { cwd: app, env: hostEnv, stdio: ["ignore", "ignore", "inherit"] })
+rmSync(host, { recursive: true, force: true })
+cpSync(join(app, ".cloudflare", "output", "v1"), host, { recursive: true, filter: source => !source.endsWith(".map") })

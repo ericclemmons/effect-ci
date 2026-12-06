@@ -46,3 +46,40 @@ test("the built CLI starts and lists login", () => {
     { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
   assert.match(output, /effect-ci login \[url\]/)
 })
+
+test("setup renders the same Build Output that cf build makes for those settings", async () => {
+  const { hostProfile } = await import("../../apps/effect-ci/host-profile.ts")
+  const { renderBuildOutput } = await import("../cli/src/setup.ts")
+  const { mkdtempSync, rmSync, cpSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const app = join(root, "..", "..", "apps", "effect-ci")
+  const settings = { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_WORKER_NAME: "effect-ci-render-test", EFFECT_CI_INSTANCE_TYPE: "standard-3",
+    EFFECT_CI_MAX_RUNS: "5", EFFECT_CI_WORKSPACE_IMAGE: "registry.cloudflare.com/0123/workspace@sha256:abc", CLOUDFLARE_ACCOUNT_ID: "0123" }
+  const profile = hostProfile(settings)
+  assert.equal(profile.profile, "standalone")
+  if (profile.profile !== "standalone") return
+  const scratch = mkdtempSync(join(tmpdir(), "effect-ci-render-"))
+  try {
+    renderBuildOutput(join(root, "host"), join(scratch, "rendered"), profile, { cliVersion: manifest.version, accountId: "0123" })
+    // Build into a copy of the output directory so the packaged template stays put.
+    const saved = join(scratch, "saved")
+    cpSync(join(app, ".cloudflare", "output"), saved, { recursive: true })
+    execFileSync(join(app, "node_modules", ".bin", "cf"), ["build"], { cwd: app, env: { ...process.env, ...settings }, stdio: "ignore" })
+    const built = join(app, ".cloudflare", "output", "v1")
+    const read = (base: string) => Object.fromEntries(files(base).filter(file => !file.endsWith(".map"))
+      .map(file => [file.slice(base.length), file.endsWith(".json") ? JSON.parse(readFileSync(file, "utf8")) : readFileSync(file, "utf8")]))
+    const expected = read(built)
+    // The CLI version comes from the installed package, not the source tree.
+    expected["/workers/default/worker.config.json"].env.EFFECT_CI_CLI_VERSION.value = manifest.version
+    assert.deepEqual(read(join(scratch, "rendered")), expected)
+    rmSync(join(app, ".cloudflare", "output"), { recursive: true, force: true })
+    cpSync(saved, join(app, ".cloudflare", "output"), { recursive: true })
+  } finally { rmSync(scratch, { recursive: true, force: true }) }
+})
+
+test("the built CLI documents setup", () => {
+  const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "setup", "--help"],
+    { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
+  assert.match(output, /effect-ci setup --remove/)
+  assert.match(output, /cf auth login/)
+})
