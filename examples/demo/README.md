@@ -37,9 +37,12 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
 1. Install the CLI from npm:
 
    ```sh
-   pnpm add -g effect-ci     # or: npm install -g effect-ci
+   pnpm add -g effect-ci@latest     # or: npm install -g effect-ci
    gh auth login
    ```
+
+   Ask for `@latest`. pnpm skips releases newer than its minimum release age,
+   so a bare `effect-ci` can resolve to an older version.
 
 2. Confirm the CLI is on your path:
 
@@ -401,7 +404,7 @@ This job uses push events; fork PR events are not enrolled.
 1. Add the SDK, which ships in the same `effect-ci` package as the CLI:
 
    ```console frame="terminal"
-   $ pnpm add -D effect-ci
+   $ pnpm add -D effect-ci@latest
    …
 
    $ node -p "require.resolve('effect-ci')"
@@ -572,7 +575,11 @@ pnpm run deploy --deploy-credentials   # in apps/effect-ci
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.
-   It runs `cf deploy` with the token the host grants to that run:
+   It runs `cf deploy` with the token the host grants to that run. It uses `lint`
+   from [step 13](#13-lint-while-you-build) and `CI.when` from
+   [step 14](#14-publish-only-from-main); if your `ci.ts` already has the local
+   publication's `deploy`, replace it. `cf deploy` deploys the Worker that
+   `cloudflare.config.ts` names:
 
    ```ts
    const deploy = CI.action("deploy", function* () {

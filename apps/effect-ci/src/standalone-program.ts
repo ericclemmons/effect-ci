@@ -81,9 +81,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const run = CI.action("project workflow", () => function* () {
     const workspace = yield* install();
     // A push without an authored workflow runs the project's usual CI scripts.
+    // `effect-ci run <script>` leaves an empty ci.ts discovery marker, which is
+    // easy to commit; it authors nothing, so it still means "the usual scripts".
+    const authored = (text: string | null | undefined) => typeof text === "string" && text.trim() !== "";
     let goals = targets;
-    if (!goals.length && !workflow && (yield* workspace.readFile(".cloudflare/ci/workflow.ts")) === undefined &&
-        (yield* workspace.readFile(".cloudflare/ci/ci.ts")) === undefined) {
+    if (!goals.length && !workflow && !authored(yield* workspace.readFile(".cloudflare/ci/workflow.ts")) &&
+        !authored(yield* workspace.readFile(".cloudflare/ci/ci.ts"))) {
       const manifest = yield* workspace.readFile("package.json");
       const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
       goals = ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");

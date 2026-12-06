@@ -205,6 +205,28 @@ test("standalone selects authored goals in root and nested workspaces without ru
   } finally { rmSync(repository, { recursive: true, force: true }); }
 });
 
+test("standalone treats a committed empty ci.ts marker as the usual CI scripts", async () => {
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-marker-"));
+  try {
+    mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
+    writeFileSync(join(project, ".cloudflare/ci/ci.ts"), "");
+    writeFileSync(join(project, "package.json"), JSON.stringify({ packageManager: "pnpm@12.8.1", scripts: { dev: "vp dev", lint: "vp lint", build: "vp build" } }));
+    const commands: string[] = [];
+    await CI.runPromise(standaloneProgram(".").workflow, {
+      output: "silent",
+      ci: true,
+      source: { checkout: () => Effect.succeed(CI.Workspace.local(project)) },
+      workspaceFileSystem: {
+        readFile: (workspace, path) =>
+          Effect.sync(() => { try { return readFileSync(join(workspace.cwd, path), "utf8"); } catch { return undefined; } }),
+        exists: (workspace, path) => Effect.sync(() => existsSync(join(workspace.cwd, path))),
+      },
+      executor: { execute: (command) => Effect.sync(() => { commands.push(command.command); return { exitCode: 0, stdout: "", stderr: "" }; }) },
+    });
+    assert.ok(commands.some(command => command.includes("$r run lint build --local")), commands.join("\n"));
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {
   for (const targets of [["--help"], ["notes; echo unsafe"], ["notes", "notes"], Array(17).fill("notes")]) {
     assert.throws(() => standaloneProgram(".", targets), /Invalid project goals/);

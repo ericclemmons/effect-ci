@@ -127,8 +127,19 @@ The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
 
 ### Agents run checks, the host reuses them
 
-The host can skip checks your agents already ran. Mark a Vite+ check
-`CI.check(…, { reuse: true })`, then have each agent run it in its own worktree:
+The host can skip checks your agents already ran. Mark a check
+`CI.check(…, { reuse: true })` and run it as a Vite+ task, so Vite+ traces what
+it reads. `workspace.exec("vp lint")` is not traced and gets no receipt:
+
+```ts
+export const lint = CI.check("lint", function* () {
+  const workspace = yield* install();
+  const vp = yield* CI.PackageManager.VitePlus(workspace);
+  return () => vp.run("lint"); // the package.json "lint" script
+}, { reuse: true });
+```
+
+Then have each agent run it in its own clean worktree:
 
 ```sh
 effect-ci --env-file ~/.config/effect-ci/effect-ci.env run lint
@@ -144,6 +155,11 @@ effect-ci --env-file ~/.config/effect-ci/effect-ci.env run lint
 3. When main fast-forwards to that tree and you push, the run prints
    `◆ lint … verified by the receipt for …` instead of running lint. Any changed input
    makes the check run, and the run prints the first difference.
+
+Directory listings are compared too. A checkout with ignored build output, such
+as `.cloudflare/output` from an earlier `vp build`, lists entries the host's
+fresh checkout does not, so its receipt never matches
+(`.cloudflare entries changed`). Lint from a worktree that has not built.
 
 Reads inside `node_modules` are not compared file by file. The lockfile's digest and
 the package manager version (`packageManager` or `devEngines.packageManager`) stand
@@ -307,6 +323,8 @@ cf zero-trust access applications delete <app-id>
 cf zero-trust access service-tokens list --name effect-ci-agents   # note the id
 cf zero-trust access service-tokens delete <token-id>
 cf workers delete effect-ci
+cf --profile effect-ci-tokens user tokens list                     # with --deploy-credentials: note the issuer's id
+cf --profile effect-ci-tokens user tokens delete <token-id>
 ```
 
 Deleting the Worker also removes its Workflows and container application.

@@ -27,7 +27,7 @@
 Node 24.11+ or 26+ and Git. In any project:
 
 ```sh
-npm install -D effect-ci      # or: pnpm add -D effect-ci
+npm install -D effect-ci      # or: pnpm add -D effect-ci@latest
 npx effect-ci list            # package.json scripts and Vite+ tasks become actions
 npx effect-ci run build
 ```
