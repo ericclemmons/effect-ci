@@ -63,6 +63,11 @@ EFFECT_CI_CHECK_PUBLIC_KEY="$(cat public.pem)" \
   effect-ci run --workflow examples/verification-evidence/.cloudflare/ci/inputs.ts
 ```
 
+You don't need the `local` export for this. When `EFFECT_CI_CHECK_PUBLIC_KEY` is
+set, `effect-ci run` wires input evidence itself, keyed to the project's Git
+repository. Each key is a PEM or a path to one. A `checkCache` from your own
+`local` export takes precedence. In code, import it from `effect-ci/input-evidence`.
+
 The [test](./.cloudflare/ci/tests/input-evidence.test.ts) squashes a docs edit
 into a new commit, then reuses the pass in a fresh clone. Changing `app/index.js`
 runs the check again.
@@ -76,7 +81,7 @@ Limits:
   use TypeScript 7.1 (`typescript@rc` until it is stable).
 - Local checkouts only. Commands without a Vite+ trace always run.
 
-[Input evidence](../../packages/github/src/input-evidence.ts#symbol=inputEvidenceCheckCache "source")
+[Input evidence](../../packages/ci/src/input-evidence.ts#symbol=inputEvidenceCheckCache "source")
 
 ## Compare with GitHub Actions
 

@@ -41,6 +41,10 @@
       "types": "./dist/types/vite-plus.d.ts",
       "default": "./dist/vite-plus.js"
     },
+    "./input-evidence": {
+      "types": "./dist/types/input-evidence.d.ts",
+      "default": "./dist/input-evidence.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

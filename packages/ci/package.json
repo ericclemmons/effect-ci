@@ -14,7 +14,8 @@
     "./source-changes": "./src/source-changes.ts",
     "./task-cache": "./src/task-cache.ts",
     "./paths": "./src/paths.ts",
-    "./vite-plus": "./src/vite-plus.ts"
+    "./vite-plus": "./src/vite-plus.ts",
+    "./input-evidence": "./src/input-evidence.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

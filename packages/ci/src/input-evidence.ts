@@ -2,17 +2,17 @@ import { execFileSync } from "node:child_process"
 import { createHash, sign, verify } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
-import type { CheckCache, CheckCacheRequest } from "@effect-ci-testbed/ci"
-import { untracedHits } from "@effect-ci-testbed/ci/vite-plus"
+import type { CheckCache, CheckCacheRequest } from "./index.ts"
+import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
 /** What a passing run read, as Vite+ traced it, with content digests Effect CI computes. */
-type PathEvidence =
+export type PathEvidence =
   | { readonly type: "file"; readonly sha256: string; readonly mayBeMissing?: true }
   | { readonly type: "dir"; readonly entries?: ReadonlyArray<string>; readonly mayBeMissing?: true }
   | { readonly type: "missing" }
 
-interface InputEvidence {
+export interface InputEvidence {
   /** The Vite+ workspace root, relative to the check's working directory. */
   readonly root: string
   readonly inputs: Readonly<Record<string, PathEvidence>>
@@ -20,7 +20,7 @@ interface InputEvidence {
   readonly env: Readonly<Record<string, string | null>>
 }
 
-interface SignedInputEvidence {
+export interface SignedInputEvidence {
   readonly evidence: InputEvidence
   readonly signature: string
 }
@@ -52,13 +52,15 @@ const git = (cwd: string, args: ReadonlyArray<string>, input?: string): string =
   cwd,
   encoding: "utf8",
   input,
+  // Notes hold every traced file's digest: often several MB, past the 1 MB default.
+  maxBuffer: 256 * 1024 * 1024,
   stdio: ["pipe", "pipe", "ignore"],
 }).trim()
 
 // Notes can annotate any object name. Hashing the key gives a stable, commit-free name.
 const keyObject = (cwd: string, key: string) => git(cwd, ["hash-object", "--stdin"], key)
 
-const canonical = (evidence: InputEvidence) => JSON.stringify(evidence, (_key, value) =>
+export const canonical = (evidence: InputEvidence) => JSON.stringify(evidence, (_key, value) =>
   value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
     : value)
@@ -152,7 +154,7 @@ const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
 }
 
 /** Whether the workspace still has every input exactly as the passing run read it. */
-const matches = (cwd: string, evidence: InputEvidence): boolean => {
+export const matchesInputEvidence = (cwd: string, evidence: InputEvidence): boolean => {
   const root = resolve(cwd, evidence.root)
   for (const [path, input] of Object.entries(evidence.inputs)) {
     const absolute = resolve(root, path)
@@ -171,7 +173,8 @@ const matches = (cwd: string, evidence: InputEvidence): boolean => {
         if (!exists) { if (!input.mayBeMissing) return false; break }
         if (!statSync(absolute).isDirectory()) return false
         if (input.entries) {
-          const entries = readdirSync(absolute).sort()
+          // Vite+ never lists .git in a traced directory (a worktree's .git is a file).
+          const entries = readdirSync(absolute).filter(entry => entry !== ".git").sort()
           if (entries.join("\0") !== [...input.entries].sort().join("\0")) return false
         }
       }
@@ -184,12 +187,32 @@ const matches = (cwd: string, evidence: InputEvidence): boolean => {
   return true
 }
 
-const readRecords = (options: InputEvidenceCheckCacheOptions, object: string): ReadonlyArray<SignedInputEvidence> => {
+const notesRef = (options: Pick<InputEvidenceCheckCacheOptions, "ref">) => `--ref=${options.ref ?? "effect-ci-inputs"}`
+
+/** The signed records stored for one evidence key, newest first. */
+export const readInputEvidenceRecords = (
+  options: Pick<InputEvidenceCheckCacheOptions, "cwd" | "ref">, key: string,
+): ReadonlyArray<SignedInputEvidence> => {
   try {
-    return JSON.parse(git(options.cwd, ["notes", `--ref=${options.ref ?? "effect-ci-inputs"}`, "show", object]))
+    return JSON.parse(git(options.cwd, ["notes", notesRef(options), "show", keyObject(options.cwd, key)]))
   } catch {
     return []
   }
+}
+
+/** Replace the records for one evidence key. Records go on stdin, never argv: a traced
+ * `node_modules` makes each one hundreds of KB, past Linux's 128 KB per-argument limit
+ * and, after a few records, macOS's 1 MB ARG_MAX. */
+export const writeInputEvidenceRecords = (
+  options: Pick<InputEvidenceCheckCacheOptions, "cwd" | "ref">, key: string, records: ReadonlyArray<SignedInputEvidence>,
+): void => {
+  // A notes commit needs a committer. CI runners often have none configured.
+  const identity = (() => {
+    try { git(options.cwd, ["var", "GIT_COMMITTER_IDENT"]); return [] }
+    catch { return ["-c", "user.name=Effect CI", "-c", "user.email=effect-ci@localhost"] }
+  })()
+  git(options.cwd, [...identity, "notes", notesRef(options), "add", "--force", "--file", "-", keyObject(options.cwd, key)],
+    JSON.stringify(records))
 }
 
 /**
@@ -200,10 +223,9 @@ const readRecords = (options: InputEvidenceCheckCacheOptions, object: string): R
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
   lookup: (request) => Effect.sync(() => {
     if (request.policy.scope !== "inputs" || !request.trace || request.workspace.kind !== "local") return false
-    const object = keyObject(options.cwd, inputEvidenceKey(request))
-    return readRecords(options, object).some(({ evidence, signature }) =>
+    return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>
       verify(null, Buffer.from(canonical(evidence)), options.publicKey, Buffer.from(signature, "base64url")) &&
-      matches(request.workspace.cwd, evidence))
+      matchesInputEvidence(request.workspace.cwd, evidence))
   }),
   record: (request) => Effect.sync(() => {
     if (request.policy.scope !== "inputs" || !request.trace || !options.privateKey ||
@@ -211,12 +233,10 @@ export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions)
     const evidence = traceRun(request.workspace.cwd, request.trace.task)
     if (!evidence) return
     const signature = Buffer.from(sign(null, Buffer.from(canonical(evidence)), options.privateKey)).toString("base64url")
-    const object = keyObject(options.cwd, inputEvidenceKey(request))
-    const records = [
+    const key = inputEvidenceKey(request)
+    writeInputEvidenceRecords(options, key, [
       { evidence, signature },
-      ...readRecords(options, object).filter(record => canonical(record.evidence) !== canonical(evidence)),
-    ].slice(0, maximumRecords)
-    git(options.cwd, ["notes", `--ref=${options.ref ?? "effect-ci-inputs"}`, "add", "--force",
-      "--message", JSON.stringify(records), object])
+      ...readInputEvidenceRecords(options, key).filter(record => canonical(record.evidence) !== canonical(evidence)),
+    ].slice(0, maximumRecords))
   }),
 })

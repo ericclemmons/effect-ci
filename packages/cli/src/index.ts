@@ -2,6 +2,7 @@ import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
+import { environmentCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { basename, dirname, join, relative, resolve } from "node:path"
@@ -986,8 +987,11 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
     ? { request: () => Effect.succeed({ decision }) }
     : undefined
 
+  const checkCache = environmentCheckCache(projectRoot(workflowPath))
+
   return {
     ...(approval ? { approval } : {}),
+    ...(checkCache ? { checkCache } : {}),
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
     event: {
       type: event ?? "workflow_dispatch",
