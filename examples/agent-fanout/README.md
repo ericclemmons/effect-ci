@@ -24,16 +24,17 @@ note 6f95cf10 record 0: 3448 inputs, MATCH
 ## Run it
 
 Needs: macOS or Linux, Node 24+, pnpm, Vite+ (`vp`) and openssl. `setup.sh`
-adds `effect-ci@^0.1.2` to the app, and the scripts run that copy. Before 0.1.2
-is on npm, pass a packed build: `EFFECT_CI_PACKAGE=/path/effect-ci-*.tgz ./demo.sh 3`.
+adds `effect-ci@^0.1.3` from npm to the app, and the scripts run that copy. To
+try an unreleased build, set the optional override
+`EFFECT_CI_PACKAGE=/path/effect-ci-*.tgz` (from `pnpm --filter effect-ci pack`).
 
 ```sh
 ./examples/agent-fanout/demo.sh 10 queue     # merge-queue agents: CI reuses
 ./examples/agent-fanout/demo.sh 10 octopus   # parallel agents, one merge: CI re-runs
 ```
 
-`demo.sh` copies `examples/vite-react-cloudflare` (the walkthrough starter, from
-PR #493 until it merges) to a temp dir, runs `setup.sh` then `fanout.sh`, and
+`demo.sh` copies `examples/vite-react-cloudflare` (the walkthrough starter) to a
+temp dir, runs `setup.sh` then `fanout.sh`, and
 deletes the temp dir. Set `KEEP=1` to keep it. To use your own app, run
 `setup.sh <app>` and then `fanout.sh <app> [N] [mode]`.
 
@@ -60,7 +61,7 @@ Evidence matches only if **every** file the check read is byte-identical. For
 - Squash merges and rebases that produce the same files still reuse. Commit
   evidence (`gitNotesCheckCache`) does not.
 
-## Bugs this demo found (fixed in `effect-ci` 0.1.2, #499)
+## Bugs this demo found (fixed in `effect-ci` 0.1.3, #499)
 
 1. **`.git` in directory listings.** Vite+ leaves `.git` out of a traced
    directory listing, but `matches()` compared it against raw `readdirSync`. Any
