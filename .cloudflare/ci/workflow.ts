@@ -25,10 +25,10 @@ export const test = CI.check("test", function* () {
   return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts");
 }, { timeout: "30 minutes", checkpoint: "command" });
 
-// Oracle tests: laws for source.changed() and the Git query, run against real Git. See AGENTS.md.
+// Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 export const oracles = CI.check("oracles", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("pnpm --filter @effect-ci-testbed/ci test:oracles");
+  return () => workspace.exec("pnpm -r --if-present test:oracles");
 }, { timeout: "10 minutes", checkpoint: "command" });
 
 export const build = CI.action("build", function* () {
