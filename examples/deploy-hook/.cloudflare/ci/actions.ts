@@ -24,5 +24,6 @@ export const deploy = CI.action("deploy", () => function* () {
 
   return yield* workspace.exec(
     "npx cf deploy --prebuilt --mode production --dry-run",
+    { cache: false },
   )
 })

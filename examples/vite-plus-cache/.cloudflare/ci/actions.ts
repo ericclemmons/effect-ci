@@ -11,6 +11,7 @@ export const install = CI.action("install", () => function* () {
 
   return yield* workspace.exec(
     "npm --prefix app install --ignore-scripts --no-audit --no-fund",
+    { cache: false },
   )
 })
 

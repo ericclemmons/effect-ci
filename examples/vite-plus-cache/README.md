@@ -91,16 +91,18 @@ applies to remote runs.
 Effect CI already caches every package script with `vp run --cache`, with or
 without a workflow: `PackageManager.JavaScript(workspace).run(script)` uses it
 wherever `vp` is installed.
-See [zero-config](../zero-config). Effect CI does not cache arbitrary `workspace.exec` commands. To cache them, ask
-your coding agent:
+See [zero-config](../zero-config).
 
-```text
-Move the build, lint and test commands this workflow runs with workspace.exec or
-package.json scripts into Vite+ tasks in vite.config.ts. Run them with
-CI.PackageManager.VitePlus(workspace).run(task). Leave deploy
-and publish steps as they are. Then run `effect-ci run -v` twice and check that the
-second run reports each task as cached.
-```
+`workspace.exec` caches any other command the same way, such as
+`workspace.exec("tsc -b && vp build")`. For the length of the command, Effect CI
+adds a `vite.config.js` that declares it as a Vite+ task and imports the
+project's own config, then deletes it. Changes to `CLOUDFLARE_*`, `NODE_ENV` and
+`VITE_*` variables miss the cache; other variables still reach the command.
+Pass `{ cache: false }` for installs, deploys and pushes, as the install action
+here does. A project with its own `vite.config.js` keeps full control: its
+commands run uncached.
+
+[ExecOptions.cache](../../packages/ci/src/index.ts#symbol=ExecOptions "source")
 
 [Automatic data tracking](https://viteplus.dev/guide/automatic-data-tracking)
 owns input/output discovery. Cache-enabled tasks track file reads and writes;
