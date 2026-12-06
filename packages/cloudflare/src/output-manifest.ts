@@ -1,5 +1,4 @@
-import * as Glob from "effect/Glob"
-import { pathPatterns, pathPrefixes } from "@effect-ci-testbed/ci/paths"
+import { pathFilter, pathPatterns, pathPrefixes } from "@effect-ci-testbed/ci/paths"
 
 export interface OutputFile {
   readonly path: string
@@ -53,7 +52,7 @@ print(json.dumps(candidates if selected is None else {'version':1,'patterns':spe
 export async function readOutputManifest(input: ReadonlyArray<string>, run: (command: string[]) => Promise<{
   readonly stdout: string; readonly exitCode: number
 }>): Promise<OutputManifest> {
-  const patterns = pathPatterns(input), matchers = patterns.map(pattern => Glob.make(pattern, { dot: true }))
+  const patterns = pathPatterns(input), covered = pathFilter(patterns)
   const prefixes = pathPrefixes(patterns)
   const command = (paths: ReadonlyArray<string> | null) => ["/usr/bin/python3", "-I", "-c", inspect,
     JSON.stringify({ patterns, prefixes, paths })]
@@ -64,7 +63,7 @@ export async function readOutputManifest(input: ReadonlyArray<string>, run: (com
 
   if (!Array.isArray(candidates) || candidates.length > 10_000 || candidates.some(path =>
     typeof path !== "string" || !relativePath(path))) throw Error("Invalid output paths")
-  const paths = [...new Set(candidates as string[])].filter(path => matchers.some(matcher => Glob.match(matcher, path))).sort()
+  const paths = [...new Set(candidates as string[])].filter(covered).sort()
   const result = await run(command(paths))
 
   if (result.exitCode !== 0) throw Error("Snapshot output inspection failed")
@@ -80,7 +79,7 @@ const relativePath = (path: string) => !!path && path.length <= 4096 &&
 
 export function parseOutputManifest(text: string, input: ReadonlyArray<string>): OutputManifest {
   if (text.length > 1_048_576) throw Error("Output manifest limit exceeded")
-  const patterns = pathPatterns(input), matchers = patterns.map(pattern => Glob.make(pattern, { dot: true }))
+  const patterns = pathPatterns(input), listed = pathFilter(patterns)
   const value = JSON.parse(text)
   if (!value || Object.keys(value).sort().join() !== "files,patterns,version" || value.version !== 1 ||
     JSON.stringify(value.patterns) !== JSON.stringify(patterns) || !Array.isArray(value.files) || value.files.length > 1000)
@@ -89,7 +88,7 @@ export function parseOutputManifest(text: string, input: ReadonlyArray<string>):
   let size = 0
   for (const file of value.files) {
     if (!file || Object.keys(file).sort().join() !== "executable,path,sha256,size" || typeof file.path !== "string" ||
-      !relativePath(file.path) || !matchers.some(matcher => Glob.match(matcher, file.path)) || seen.has(file.path) ||
+      !relativePath(file.path) || !listed(file.path) || seen.has(file.path) ||
       !Number.isSafeInteger(file.size) || file.size < 0 || !/^[a-f0-9]{64}$/.test(file.sha256) || typeof file.executable !== "boolean")
       throw Error("Invalid output manifest file")
     size += file.size
