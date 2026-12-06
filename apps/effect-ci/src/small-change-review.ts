@@ -12,7 +12,7 @@ import type { RunnerCheckReceipt } from "@effect-ci-testbed/cloudflare/runner-ch
 import type { HostedCheckIdentity } from "@effect-ci-testbed/cloudflare/check-evidence";
 import type { RunnerStepIdentity, RunnerWorkspaceResult } from "@effect-ci-testbed/cloudflare/runner-step-result";
 
-const repository = "ericclemmons/effect-ci-testbed";
+const repository = "ericclemmons/effect-ci";
 const appId = 5089816, botId = 334321206, installation = 165265172;
 interface Environment { GITHUB_APP_ID: string; GITHUB_PRIVATE_KEY: string; VERSION_METADATA?: { id: string } }
 
@@ -22,7 +22,7 @@ export async function reviewApi(url: string, token: string, method = "GET", body
   try {
     response = await fetcher(url, { method, redirect: "manual", signal: AbortSignal.timeout(10_000),
       headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`,
-        "content-type": "application/json", "user-agent": "effect-ci-testbed", "x-github-api-version": "2026-03-10" },
+        "content-type": "application/json", "user-agent": "effect-ci", "x-github-api-version": "2026-03-10" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   } catch { throw Error("PR review API transport unavailable; reconcile writes before retrying"); }
   if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw Error(`PR review API rejected (${response.status})`); }
@@ -49,7 +49,7 @@ export async function withSmallChangeToken<T>(env: Environment, operation: (requ
   const jwt = await createAppJwt({ appId: env.GITHUB_APP_ID, privateKey: env.GITHUB_PRIVATE_KEY });
   const permissions = { contents: "read", checks: "write", pull_requests: "write" };
   const minted = await reviewApi(`https://api.github.com/app/installations/${installation}/access_tokens`, jwt, "POST",
-    { repositories: ["effect-ci-testbed"], permissions }, fetcher);
+    { repositories: ["effect-ci"], permissions }, fetcher);
   if (typeof minted?.token !== "string" || !minted.token || minted.token.length > 1024) throw Error("Small-change token unavailable");
   try {
     if (!minted.permissions || Object.entries(permissions).some(([key, value]) => minted.permissions[key] !== value) ||

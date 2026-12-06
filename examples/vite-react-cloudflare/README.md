@@ -8,7 +8,7 @@ clean.
 ## Scaffold it
 
 ```sh
-npx tiged ericclemmons/effect-ci-testbed/examples/vite-react-cloudflare my-app
+npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
 cd my-app
 pnpm install
 git init --initial-branch=main

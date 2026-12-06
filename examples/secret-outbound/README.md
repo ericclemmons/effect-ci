@@ -53,7 +53,7 @@ This Worker serves the same host classes under `wrangler dev`:
 
 ```sh
 pnpm --filter effect-ci-secret-outbound-fixture dev
-pnpm --filter effect-ci-secret-outbound-fixture exec wrangler workflows trigger effect-ci-secret-outbound '{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"main"}' --local
+pnpm --filter effect-ci-secret-outbound-fixture exec wrangler workflows trigger effect-ci-secret-outbound '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"main"}' --local
 ```
 
 The local Container runtime intercepts `credential.ci` too, so the request is
@@ -64,7 +64,7 @@ authenticated without the credential entering the container.
 After configuring the [example host](../../test/apps/example-runner):
 
 ```sh
-cf workflows instances create effect-ci-example-secret-outbound --body '{"instance_id":"secret-outbound-1","params":{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"FULL_COMMIT_SHA"}}'
+cf workflows instances create effect-ci-example-secret-outbound --body '{"instance_id":"secret-outbound-1","params":{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"FULL_COMMIT_SHA"}}'
 ```
 
 ## Limits

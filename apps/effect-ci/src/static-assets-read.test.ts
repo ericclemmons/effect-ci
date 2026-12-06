@@ -11,7 +11,7 @@ function harness(options: { revokeFailure?: boolean; readFailure?: boolean; perm
   const transport: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.endsWith("/access_tokens")) {
-      assert.deepEqual(JSON.parse(String(init?.body)), { repositories: ["effect-ci-testbed"], permissions: { contents: "read" } });
+      assert.deepEqual(JSON.parse(String(init?.body)), { repositories: ["effect-ci"], permissions: { contents: "read" } });
       state.minted++;
       return Response.json({ token: "private.fixture.token", permissions: options.permissions ?? { contents: "read", metadata: "read" } });
     }

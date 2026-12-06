@@ -58,7 +58,7 @@ export async function nativeEvidence(id: string) {
   // Independent immutable GitHub reads, not just agreement between stored outputs.
   for (const name of SOURCE_FILES) {
     const response = await fetch(
-      `https://raw.githubusercontent.com/ericclemmons/effect-ci-testbed/${REVISION}/examples/containerless-site/site/${name}`,
+      `https://raw.githubusercontent.com/ericclemmons/effect-ci/${REVISION}/examples/containerless-site/site/${name}`,
       { redirect: "manual", signal: AbortSignal.timeout(10_000) },
     );
     assert.equal(response.status, 200);

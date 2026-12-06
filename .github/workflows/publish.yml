@@ -1,0 +1,66 @@
+# Every push to main that changes the published code publishes the next patch version of effect-ci.
+# To release a minor or major, set that version in packages/effect-ci/package.json.
+# npm trusts this file by name (trusted publishing), so keep it called publish.yml.
+name: Publish
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/effect-ci/**
+      - packages/cli/src/**
+      - packages/ci/src/**
+      - packages/cloudflare-dynamic-worker/src/**
+      - .github/workflows/publish.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+  id-token: write
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+      - run: pnpm install --frozen-lockfile
+      # The packages bundled into effect-ci; `effect-ci check` builds dist and verifies the package layout.
+      - run: pnpm --filter effect-ci --filter @effect-ci-testbed/cli --filter @effect-ci-testbed/ci --filter @effect-ci-testbed/cloudflare-dynamic-worker check
+      - run: pnpm --filter @effect-ci-testbed/cli test
+      - name: Pick the version
+        id: version
+        working-directory: packages/effect-ci
+        run: |
+          latest=$(npm view effect-ci version 2>/dev/null || echo 0.0.0)
+          current=$(node -p 'require("./package.json").version')
+          # Keep a version set by hand if it's newer than npm's; otherwise bump npm's patch.
+          if [ "$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)" != "$latest" ]; then
+            next=$current
+          else
+            next=$(node -p "const [a, b, c] = '$latest'.split('.').map(Number); [a, b, c + 1].join('.')")
+          fi
+          npm pkg set version="$next"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+      # pnpm pack runs prepack (dist build) and rewrites workspace: specifiers; npm publish does the OIDC exchange.
+      - run: pnpm --filter effect-ci pack --pack-destination "$RUNNER_TEMP"
+      - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public
+      # Pushes made with GITHUB_TOKEN don't start workflows, so this commit doesn't publish again.
+      - name: Commit, tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet || git commit -am "chore(release): effect-ci $VERSION"
+          git pull --rebase origin main
+          git tag "v$VERSION"
+          git push origin HEAD:main "v$VERSION"
+          gh release create "v$VERSION" --verify-tag --generate-notes --title "effect-ci $VERSION"

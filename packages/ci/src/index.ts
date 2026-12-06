@@ -322,7 +322,8 @@ interface RuntimeNode {
   status: PlanNode["status"]
 }
 
-interface RuntimeShape {
+/** @internal Runtime service shape; exported only so declarations can name it. */
+export interface RuntimeShape {
   readonly definitions: Map<string, StepDefinition>
   readonly ci: boolean
   readonly workflowId: string

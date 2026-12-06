@@ -5,7 +5,7 @@ import { ShowcaseRevision, ShowcaseVersion } from "./showcase-protocol.ts";
 import { demoTrustedNodeBase } from "./demo-runner-policy.ts";
 import { showcaseProcessPrefix, showcaseReadyCommand } from "./showcase-process-policy.ts";
 
-export const showcaseRepository = "https://github.com/ericclemmons/effect-ci-testbed";
+export const showcaseRepository = "https://github.com/ericclemmons/effect-ci";
 export const showcaseRoot = "/workspace/repository/examples/demo";
 export const showcaseAuthorityName = "showcase-trusted-runner-v1";
 

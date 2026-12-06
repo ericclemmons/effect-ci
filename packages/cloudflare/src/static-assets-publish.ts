@@ -62,10 +62,14 @@ async function latest(request: ReturnType<typeof api>) {
   if (!Array.isArray(value.deployments) || value.deployments.length !== 1) throw Error("Static deployment readback unavailable")
   return allocation(value.deployments[0])
 }
-async function checkVersion(request: ReturnType<typeof api>, prepared: Prepared, version: string, moduleDigest: string) {
+const repositoryUrl = "https://github.com/ericclemmons/effect-ci"
+const previousRepositoryUrl = "https://github.com/ericclemmons/effect-ci-testbed"
+
+async function checkVersion(request: ReturnType<typeof api>, prepared: Prepared, version: string, moduleDigest: string, allowPreviousRepository = false) {
   const { value } = await request(`${script}/versions/${version}`)
+  const repository = value.annotations?.["workers/repository_url"]
   if (value.id !== version || value.annotations?.["workers/commit_sha"] !== prepared.revision ||
-    value.annotations?.["workers/repository_url"] !== "https://github.com/ericclemmons/effect-ci-testbed" ||
+    (repository !== repositoryUrl && !(allowPreviousRepository && repository === previousRepositoryUrl)) ||
     value.annotations?.["workers/message"] !== message(prepared, moduleDigest)) throw Error("Static version identity mismatch")
   const bindings = value.resources?.bindings
   if (!Array.isArray(bindings) || bindings.length !== 1 || bindings[0]?.name !== "ASSETS" || bindings[0]?.type !== "assets") throw Error("Static version binding mismatch")
@@ -110,7 +114,7 @@ export async function publishStaticAssets(journal: Journal, revision: string, to
   const form = new FormData()
   form.set("metadata", new Blob([JSON.stringify({ main_module: "index.js", compatibility_date: "2026-10-07",
     bindings: [{ name: "ASSETS", type: "assets" }], assets: { jwt: completion, config: { html_handling: "none", run_worker_first: true } },
-    annotations: { "workers/commit_sha": revision, "workers/repository_url": "https://github.com/ericclemmons/effect-ci-testbed", "workers/message": message(prepared, moduleDigest) } })], { type: "application/json" }), "metadata.json")
+    annotations: { "workers/commit_sha": revision, "workers/repository_url": repositoryUrl, "workers/message": message(prepared, moduleDigest) } })], { type: "application/json" }), "metadata.json")
   form.set("index.js", new Blob([module], { type: "application/javascript+module" }), "index.js")
   await journal.intent(revision, "version")
   const version = (await request(`${script}/versions`, "POST", form)).value.id
@@ -136,7 +140,8 @@ export async function verifyStaticAssets(journal: Journal, revision: string, tok
   const record = await journal.inspect(revision)
   if (!record || record.pending || !uuid(record.steps.version) || !uuid(record.steps.deployment)) throw Error("Static publication requires reconciliation")
   const version = record.steps.version, deployment = record.steps.deployment, request = api(token, transport)
-  await checkVersion(request, prepared, version, await sha(staticAssetsModule(prepared)))
+  // The version annotation is immutable for deployments published before the rename.
+  await checkVersion(request, prepared, version, await sha(staticAssetsModule(prepared)), true)
   const current = allocation(await latest(request), version)
   if (current.id !== deployment || current.annotations?.["workers/message"] !== `effect-ci-static:${revision}:${prepared.assetDigest}`) throw Error("Static current deployment mismatch")
   for (const asset of prepared.assets) {

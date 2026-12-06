@@ -4,11 +4,11 @@ import * as CI from "@effect-ci-testbed/ci"
 import { readSourceManifest } from "./source-manifest.ts"
 
 const revision = "a".repeat(40)
-const repository = "https://github.com/ericclemmons/effect-ci-testbed.git"
+const repository = "https://github.com/ericclemmons/effect-ci.git"
 
 test("hosted inference pins discovery to the requested source and shares the CLI graph", async () => {
   const manifest = await readSourceManifest({ repository, revision }, "examples/zero-config", async (url, options) => {
-    assert.equal(url, `https://raw.githubusercontent.com/ericclemmons/effect-ci-testbed/${revision}/examples/zero-config/package.json`)
+    assert.equal(url, `https://raw.githubusercontent.com/ericclemmons/effect-ci/${revision}/examples/zero-config/package.json`)
     assert.equal(options?.redirect, "manual")
     return Response.json({ name: "fixture", scripts: { lint: "node --check src.js", build: "node build.js", deploy: "node deploy.js" } })
   })

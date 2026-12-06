@@ -35,7 +35,7 @@ actions:
 After deploying the [example host](../../test/apps/example-runner):
 
 ```sh
-cf workflows instances create effect-ci-example-python-toolchain --body '{"instance_id":"python-build-1","params":{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"FULL_COMMIT_SHA"}}'
+cf workflows instances create effect-ci-example-python-toolchain --body '{"instance_id":"python-build-1","params":{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"FULL_COMMIT_SHA"}}'
 ```
 
 The result is a wheel and source archive. Local command execution needs a

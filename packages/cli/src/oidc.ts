@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 import { remoteOrigin } from "./remote-protocol.ts"
+import { readAccessToken } from "./remote-auth.ts"
 
 interface Configuration { issuer: string; repository: string }
 
@@ -13,7 +14,7 @@ const repositoryName = (remote: string): string => {
   return match[1]!
 }
 
-export const runOidc = async (args: string[], cwd: string, headers: Headers): Promise<void> => {
+export const runOidc = async (args: string[], cwd: string, headers: Headers, host?: string): Promise<void> => {
   const separator = args.indexOf("--")
   const command = separator < 0 ? [] : args.slice(separator + 1)
   const { values } = parseArgs({ args: separator < 0 ? args : args.slice(0, separator), options: {
@@ -27,7 +28,7 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers): Pr
   const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" }).trim()
   const path = join(root, ".cloudflare", "ci", "oidc.json")
   const saved = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Configuration : undefined
-  const configured = values.service ?? process.env.EFFECT_CI_REMOTE_URL ?? saved?.issuer
+  const configured = values.service ?? (process.env.EFFECT_CI_REMOTE_URL || host) ?? saved?.issuer
   if (!configured) throw new Error(`Set EFFECT_CI_REMOTE_URL or use effect-ci oidc --service https://your-ci-host`)
   const issuer = remoteOrigin(configured)
   if (new URL(issuer).pathname !== "/") throw new Error("OIDC service must be an HTTPS origin without a path")
@@ -38,9 +39,8 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers): Pr
     if (!workload && process.env.GITHUB_ACTIONS === "true") throw new Error("GitHub Actions OIDC requires permissions: id-token: write")
     if (!workload && !headers.has("cf-access-token") && !headers.has("cf-access-client-id")) {
       try {
-        const token = execFileSync("cloudflared", ["access", "token", "--app", issuer], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] }).trim()
-        if (token) headers.set("cf-access-token", token)
-      } catch { throw new Error("Sign into Cloudflare Access with cloudflared access login, or set CF_ACCESS_TOKEN / CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET") }
+        headers.set("cf-access-token", readAccessToken(issuer))
+      } catch { throw new Error(`Sign into Cloudflare Access with effect-ci login ${issuer}, or set CF_ACCESS_TOKEN / CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET`) }
     }
     const response = await fetch(`${issuer}${workload ? "/api" : ""}/oidc/repositories`, {
       method: "POST", headers: workload ? await workloadHeaders(issuer) : headers, redirect: "manual", signal: AbortSignal.timeout(30_000), body: JSON.stringify({ repository }),

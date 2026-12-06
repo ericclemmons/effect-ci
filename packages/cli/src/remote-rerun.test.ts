@@ -34,7 +34,9 @@ test("CLI negotiates explicit compute reruns before dispatch and never silently 
     const address = server.address(); assert.ok(address && typeof address !== "string");
     const run = (args: string[]) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), ...args, "--format=json", "--workflow", join(directory, "ci.ts")], {
-        cwd: directory, env: { ...process.env, EFFECT_CI_REMOTE_URL: `http://127.0.0.1:${address.port}`, EFFECT_CI_REMOTE_TOKEN: "fixture-token",
+        cwd: directory, env: { ...process.env, GITHUB_ACTIONS: "false", EFFECT_CI_OIDC_TOKEN: "",
+          ACTIONS_ID_TOKEN_REQUEST_URL: "", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "",
+          EFFECT_CI_REMOTE_URL: `http://127.0.0.1:${address.port}`, EFFECT_CI_REMOTE_TOKEN: "fixture-token",
           EFFECT_CI_REMOTE_PROFILE: join(directory, "no-profile.json"), CF_ACCESS_TOKEN: "", CF_ACCESS_CLIENT_ID: "", CF_ACCESS_CLIENT_SECRET: "" },
       });
       let output = ""; child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { output += chunk; });

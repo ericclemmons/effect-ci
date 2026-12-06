@@ -160,7 +160,7 @@ still required by issue #141. Do not replay a release to refresh old documentati
 ### Separate health-mediated approval lab
 
 The [release-manager test host](../../test/apps/release-manager/README.md) and
-[historical lab notebook](https://github.com/ericclemmons/effect-ci-testbed/blob/1fbbfaeaef45a265105a42eeb3078865fe620944/apps/effect-ci/README.md#separate-health-mediated-approval-lab)
+[historical lab notebook](https://github.com/ericclemmons/effect-ci/blob/1fbbfaeaef45a265105a42eeb3078865fe620944/apps/effect-ci/README.md#separate-health-mediated-approval-lab)
 retain the experimental sampling and rollback work. They are not required for CI/CD
 or started by ordinary pushes. Old dispatch/reset commands are history, not demo setup.
 
@@ -175,7 +175,7 @@ step and retry context. [Checkpoint handling](../../packages/cloudflare/src/acti
 distinguishes an uncertain acknowledgement from an unapplied operation.
 
 The [legacy fixture](../../test/fixtures/demo/README.md) and
-[original host notebook](https://github.com/ericclemmons/effect-ci-testbed/blob/1fbbfaeaef45a265105a42eeb3078865fe620944/apps/effect-ci/README.md)
+[original host notebook](https://github.com/ericclemmons/effect-ci/blob/1fbbfaeaef45a265105a42eeb3078865fe620944/apps/effect-ci/README.md)
 retain earlier instance IDs, failures and proofs. They are not installation steps.
 
 

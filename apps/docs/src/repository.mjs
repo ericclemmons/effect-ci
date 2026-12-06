@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { parse } from "@babel/parser"
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url))
-export const repository = "https://github.com/ericclemmons/effect-ci-testbed"
+export const repository = "https://github.com/ericclemmons/effect-ci"
 export const patterns = [
   "README.md", "examples/*.md", "examples/*/README.md",
   "examples/*/*.md", "apps/*/*.md",

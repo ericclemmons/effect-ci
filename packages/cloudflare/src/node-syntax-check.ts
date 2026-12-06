@@ -1,6 +1,6 @@
 import { hostedCheckBytes, type HostedCheckIdentity } from "./check-evidence.ts";
 
-export const syntaxRepository = "https://github.com/ericclemmons/effect-ci-testbed";
+export const syntaxRepository = "https://github.com/ericclemmons/effect-ci";
 export const syntaxWorkflow = "effect-ci-demo";
 export const syntaxKeyId = "demo-node-syntax-v1";
 export const syntaxImage =

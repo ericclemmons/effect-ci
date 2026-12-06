@@ -23,7 +23,7 @@
 +          cache: pnpm
 +          cache-dependency-path: pnpm-lock.yaml
 +      - run: pnpm install --frozen-lockfile
-+      - uses: ericclemmons/effect-ci-testbed/.github/actions/cloudflare-auth@main
++      - uses: ericclemmons/effect-ci/.github/actions/cloudflare-auth@main
 +        with:
 +          enroll: "true"
 +          worker: walkthrough

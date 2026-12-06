@@ -49,7 +49,7 @@ test("normal main releases the CSP-compatible Kumo build, with live phase status
   assert.equal(h.output.nodes.length, 11); assert.ok(h.output.nodes.every((n: any) => n.status === "complete"));
   const commands = h.steps.filter((s: any) => s.name.startsWith("command:")); assert.equal(commands.length, 9);
   assert.ok(commands.every((s: any) => s.success && s.attempts.length === 1 && s.config.retries.limit === 0));
-  const pages = read("gh", "api", "--paginate", "--slurp", `repos/ericclemmons/effect-ci-testbed/commits/${revision}/check-runs?per_page=100`);
+  const pages = read("gh", "api", "--paginate", "--slurp", `repos/ericclemmons/effect-ci/commits/${revision}/check-runs?per_page=100`);
   const checks = pages.flatMap((p: any) => p.check_runs).filter((c: any) => c.app.id === 5089816 && c.details_url?.endsWith(`/instance/${id}`));
   assert.equal(checks.length, 12); assert.ok(checks.every((c: any) => c.conclusion === "success"));
   const files = JSON.parse(compact('command:["verify build",1]').stdout.trim()).files;

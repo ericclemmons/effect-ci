@@ -14,7 +14,7 @@ import { testCommand } from "../../../../packages/cloudflare/src/demo-test-check
 
 const app = fileURLToPath(new URL("../../../../apps/effect-ci", import.meta.url));
 const cf = process.env.CF_BIN ?? `${app}/node_modules/.bin/cf`;
-const repo = "ericclemmons/effect-ci-testbed";
+const repo = "ericclemmons/effect-ci";
 const hostVersion = "55ff142f-752c-41da-82a4-7f7e7c6fd17b";
 // Issuer key pinned through the independently verified host, not receipt input.
 const publicKey = {

@@ -1,4 +1,4 @@
-export const repository = "https://github.com/ericclemmons/effect-ci-testbed";
+export const repository = "https://github.com/ericclemmons/effect-ci";
 export const sourceRoot = "examples/dependency-aware-reruns/verification/fixture";
 export const original = "9035c3ea82466202d535f3544c2dcb314eb5b99e";
 export const changed = "2e1ce575388c64fd0f60a94c012a85d7362f42c0";
@@ -15,7 +15,7 @@ export async function publicSource(revision: string, request: typeof fetch = fet
   if (!Object.hasOwn(objects, revision)) throw Error("Unapproved fixture source revision");
   const files = [];
   for (const [name, expected] of Object.entries(objects[revision]!)) {
-    const response = await request(`https://raw.githubusercontent.com/ericclemmons/effect-ci-testbed/${revision}/${sourceRoot}/${name}`, {
+    const response = await request(`https://raw.githubusercontent.com/ericclemmons/effect-ci/${revision}/${sourceRoot}/${name}`, {
       redirect: "manual", signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok || !response.body) throw Error("Public fixture source unavailable");

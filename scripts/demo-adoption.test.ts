@@ -76,7 +76,7 @@ test(
       mkdirSync(join(directory, ".github/workflows"), { recursive: true });
       writeFileSync(
         join(directory, ".github/workflows/github.yml"),
-        "name: Adopted CI\non: [push]\npermissions:\n  contents: read\n  checks: write\njobs:\n  ci:\n    uses: ericclemmons/effect-ci-testbed/.github/workflows/effect-ci.yml@main\n    with:\n      workflow: test/fixtures/demo\n    secrets: inherit\n",
+        "name: Adopted CI\non: [push]\npermissions:\n  contents: read\n  checks: write\njobs:\n  ci:\n    uses: ericclemmons/effect-ci/.github/workflows/effect-ci.yml@main\n    with:\n      workflow: test/fixtures/demo\n    secrets: inherit\n",
       );
       // Rehearsals intentionally change this; no original message assertion.
       writeFileSync(

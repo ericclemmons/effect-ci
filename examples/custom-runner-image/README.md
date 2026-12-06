@@ -44,7 +44,7 @@ With Docker and an authorized Cloudflare account:
 
 ```sh
 pnpm --filter @effect-ci-testbed/example-runner exec cf deploy
-cf workflows instances create effect-ci-example-custom-runner-image --body '{"instance_id":"custom-image-1","params":{"repository":"https://github.com/ericclemmons/effect-ci-testbed.git","revision":"FULL_COMMIT_SHA"}}'
+cf workflows instances create effect-ci-example-custom-runner-image --body '{"instance_id":"custom-image-1","params":{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"FULL_COMMIT_SHA"}}'
 ```
 
 Choose your own resource names before deploying into another account.

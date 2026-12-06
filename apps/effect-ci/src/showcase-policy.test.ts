@@ -3,8 +3,8 @@ import test from "node:test";
 import { showcaseGitHubAllowed, showcaseProductionAllowed, showcaseReleaseRef, showcasePreviewRef, showcaseRunAllowed, showcaseSelection, showcaseRouteAllowed } from "./showcase-policy.ts";
 
 test("only the explicit signed owned release branch can reach showcase rollout", () => {
-  const input = { trigger: "github", repository: "https://github.com/ericclemmons/effect-ci-testbed.git",
-    repositoryName: "ericclemmons/effect-ci-testbed", installationId: 165265172,
+  const input = { trigger: "github", repository: "https://github.com/ericclemmons/effect-ci.git",
+    repositoryName: "ericclemmons/effect-ci", installationId: 165265172,
     revision: "a".repeat(40), ref: showcaseReleaseRef };
   assert.equal(showcaseGitHubAllowed(input), true);
   assert.equal(showcaseProductionAllowed(input), true);

@@ -12,7 +12,7 @@ work, decisions and recovery.
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
 ```ts
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "effect-ci"
 import * as actions from "./actions.ts"
 
 export { test, build } from "./actions.ts"

@@ -31,27 +31,21 @@ the [source providers recipe](../source-providers) swaps `CI.Source`.
 
 ## 1. Make the CLI available
 
-Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`,
-`cloudflared`, and `beautiful-mermaid`.
+Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
+`beautiful-mermaid`.
 
-1. Clone the prototype in your projects directory:
+1. Install the CLI from npm:
 
    ```sh
-   git clone https://github.com/ericclemmons/effect-ci-testbed.git
-   cd effect-ci-testbed
-   pnpm install
-   export PATH="$PWD/node_modules/.bin:$PATH"
+   pnpm add -g effect-ci     # or: npm install -g effect-ci
    gh auth login
    ```
 
-2. Confirm the CLI is on your path, then return to your projects directory in
-   this shell:
+2. Confirm the CLI is on your path:
 
    ```console frame="terminal"
-   $ command -v effect-ci
-   <source-directory>/node_modules/.bin/effect-ci
-
-   $ cd ..
+   $ effect-ci --help
+   Effect CI: …
    ```
 
 - [ ] The CLI is available in this shell.
@@ -63,7 +57,7 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`,
 > continue at [step 3](#3-inspect-before-running):
 >
 > ```sh
-> npx tiged ericclemmons/effect-ci-testbed/examples/vite-react-cloudflare walkthrough
+> npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare walkthrough
 > cd walkthrough
 > pnpm install
 > git init --initial-branch=main
@@ -312,7 +306,7 @@ account can sign in through its Access policy.
 
    ```sh
    export EFFECT_CI_REMOTE_URL=https://effect-ci-github-cloudflare.eclemmons.workers.dev
-   cloudflared access login --quiet "$EFFECT_CI_REMOTE_URL"
+   effect-ci login "$EFFECT_CI_REMOTE_URL"
    ```
 
    ```console frame="terminal"
@@ -393,14 +387,14 @@ This job uses push events; fork PR events are not enrolled.
 
 ## 9. Own the workflow
 
-1. Link the SDK from the source clone beside `walkthrough`:
+1. Add the SDK, which ships in the same `effect-ci` package as the CLI:
 
    ```console frame="terminal"
-   $ pnpm link ../effect-ci-testbed/packages/ci
+   $ pnpm add -D effect-ci
    …
 
-   $ node -p "require.resolve('@effect-ci-testbed/ci')"
-   <source-directory>/packages/ci/src/index.ts
+   $ node -p "require.resolve('effect-ci')"
+   <walkthrough>/node_modules/effect-ci/dist/index.js
    ```
 
 2. Add a Node TypeScript scope for the workflow:
