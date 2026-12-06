@@ -70,9 +70,12 @@ discovered projects and through `PackageManager.JavaScript(workspace).run(name)`
 Vite+ traces the files a script reads and writes, so it is cached without input
 or output lists. A deploy whose build output is unchanged is skipped too. To opt
 a script out, define it as a Vite+ task with `cache: false` in `vite.config.ts`, or pass `--force`. Cached scripts get a clean environment:
-`PATH`, `HOME`, `CI`, `*_TOKEN` and similar pass through. Effect CI runs a script
-uncached when its cached run read no project files, because Vite+ could not trace it,
-as with TypeScript 7.0's `tsc` on macOS. TypeScript 7.1 is traced.
+`PATH`, `HOME`, `CI`, `*_TOKEN` and similar pass through. When a cached run read no
+project files, because Vite+ could not trace it (TypeScript 7.0's `tsc` on macOS),
+Effect CI runs the script without the cache, so a hit can't hide changes, and warns.
+Once the tool is traced, as TypeScript 7.1 is, run `vp cache clean` once so the
+script is cached again: Vite+ can't drop a single task's cached run.
+The project's own `vp` in `node_modules/.bin` runs before a global one.
 Without `vp`, and in runner workspaces, scripts run with the package manager.
 Installs always use the detected package manager: run from a nested project,
 `vp` can select the enclosing monorepo's manager instead of the project's lockfile.

@@ -367,8 +367,9 @@ This job uses push events; fork PR events are not enrolled.
 
    [`.cloudflare/ci/ci.ts`](./tutorial/ci.exec.ts "source")
 
-   An authored workflow runs exactly the commands you write. `vp run --cache`
-   keeps the build cached.
+   An authored workflow runs exactly the commands you write. With Vite+, each
+   `workspace.exec` command is cached like a Vite+ task, so `tsc -b && vp build`
+   stays cached. The install opts out with `{ cache: false }`, as deploys should.
 
 4. Inspect your graph, then run its default goal:
 
