@@ -12,10 +12,11 @@ export const artifactsCapability = (environment: ArtifactsEnvironment) =>
   environment.ARTIFACTS && environment.EFFECT_CI_ARTIFACTS_NAMESPACE
     ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, events: "workflow" as const } : undefined;
 
+/** Workflow `events` deliver this without the queue envelope's `metadata`
+ * (no account ID), so the remote URL comes from the Artifacts binding. */
 interface PushedEvent {
   readonly type: "cf.artifacts.repo.pushed";
   readonly source: { readonly namespace: string; readonly repoName: string };
-  readonly metadata: { readonly accountId: string };
   readonly payload: { readonly ref: string; readonly after: string };
 }
 
@@ -25,9 +26,9 @@ const zero = "0".repeat(40);
 const pushedEvent = (body: unknown): PushedEvent | undefined => {
   const event = (typeof body === "string" ? JSON.parse(body) : body) as Partial<PushedEvent> | undefined;
   if (event?.type !== "cf.artifacts.repo.pushed") return undefined;
-  const { source, metadata, payload } = event;
+  const { source, payload } = event;
   if (typeof source?.namespace !== "string" || typeof source.repoName !== "string" ||
-      typeof metadata?.accountId !== "string" || typeof payload?.ref !== "string" ||
+      typeof payload?.ref !== "string" ||
       typeof payload.after !== "string" || !sha.test(payload.after) || payload.after === zero) return undefined;
   return event as PushedEvent;
 };
@@ -38,8 +39,18 @@ const pushedEvent = (body: unknown): PushedEvent | undefined => {
 export const artifactsRunId = (repo: string, revision: string): string =>
   `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`;
 
-export const artifactsRemote = (accountId: string, namespace: string, repo: string): string =>
-  `https://${accountId}.artifacts.cloudflare.net/git/${namespace}/${repo}.git`;
+/** The repository's remote and the commit at `ref`, read through the binding.
+ * `log` is asked for the full ref, then the branch name. */
+const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
+  using artifacts = await binding.get(repo);
+  const remote = (await artifacts.info()).remote;
+  let head: string | undefined;
+  for (const candidate of [ref, ref.replace(/^refs\/heads\//, "")]) {
+    head = await artifacts.log({ ref: candidate, limit: 1 }).then(commits => commits[0]?.hash, () => undefined);
+    if (head) break;
+  }
+  return { remote, head };
+};
 
 type RunStart = { readonly started: boolean } | { readonly retry: true };
 
@@ -73,7 +84,8 @@ export async function dispatchArtifactsPush(
   if (!event) return { skipped: "not a push to a branch commit" };
   if (event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return { skipped: "another namespace" };
   if (event.payload.ref.startsWith("refs/effect-ci/")) return { skipped: "internal ref" };
-  const repository = artifactsRemote(event.metadata.accountId, event.source.namespace, event.source.repoName);
+  if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
+  const { remote: repository } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
   if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
   const result = await startRun(workflow, repository, event.source.repoName, event.payload.ref, event.payload.after);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
@@ -102,13 +114,11 @@ export async function startArtifactsRun(
   let repository: string;
   let head: string | undefined;
   try {
-    using artifacts = await environment.ARTIFACTS.get(repo);
-    repository = (await artifacts.info()).remote;
-    [head] = (await artifacts.log({ ref, limit: 1 })).map(commit => commit.hash);
+    ({ remote: repository, head } = await repositoryAt(environment.ARTIFACTS, repo, ref));
   } catch {
     return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
   }
-  if (head !== revision) return new Response(`${ref} is not at ${revision}`, { status: 409 });
+  if (head !== revision) return new Response(`${ref} is at ${head ?? "no commit"}, not ${revision}`, { status: 409 });
   if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
   const result = await startRun(workflow, repository, repo, ref, revision);
   if ("retry" in result) return new Response("Could not start the run; try again", { status: 503 });

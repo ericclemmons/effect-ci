@@ -76,11 +76,6 @@ Set these before `pnpm run deploy`. All are optional.
 
 ## Push a project
 
-> The npm-installed `effect-ci` CLI and `effect-ci login` ship separately. Until
-> then, use this repository's CLI: `export PATH="$PWD/node_modules/.bin:$PATH"`
-> from the repository root, and put `EFFECT_CI_REMOTE_URL=<host>` in your app's
-> `.env.local` with `cloudflared access login <host>` instead of `effect-ci login`.
-
 ```sh
 npm install --global effect-ci
 effect-ci login https://effect-ci.<subdomain>.workers.dev
@@ -99,7 +94,7 @@ starts the commit's run unless one already exists. Runs are named
 commit twice. Plain Git needs a short-lived write token:
 
 ```sh
-git -c http.extraHeader="Authorization: Bearer $(cf artifacts namespaces tokens create effect-ci --repo my-app --scope write --ttl 600 | jq -r .plaintext)" push cloudflare
+git -c http.extraHeader="Authorization: Bearer $(cf artifacts namespaces tokens create effect-ci --repo my-app --scope write --ttl 600 | jq -r .plaintext)" push cloudflare main
 ```
 
 ### Agents and CI

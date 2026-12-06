@@ -83,7 +83,7 @@ After the push the CLI asks the host to start the run (`POST /artifacts/runs`); 
 host checks that the branch points at that commit. Independently, the host's
 `ArtifactsPushWorkflow` is subscribed to `cf.artifacts.repo.pushed` events for the
 whole namespace (Workflow `events` in [`cloudflare.config.ts`](./cloudflare.config.ts "source")),
-so a plain `git push cloudflare` starts a run too, with no per-repository subscription.
+so a plain `git push cloudflare main` starts a run too, with no per-repository subscription.
 Each pushed commit starts one run (`artifacts-<repo>-<sha>`): whichever of the CLI
 and the push event comes second finds the run and does nothing. The host mints a
 10-minute read token for checkout and revokes it afterwards. `effect-ci push`

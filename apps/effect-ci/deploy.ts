@@ -113,7 +113,8 @@ console.log(`
 Effect CI host ${name} is deployed at ${url}
 Protected by Cloudflare Access app ${accessApp.id} (${organization.auth_domain}); allowed: ${emails.join(", ")}, service token ${tokenName}.
 
-People:  cloudflared access login ${url}
-         echo EFFECT_CI_REMOTE_URL=${url} >> .env.local && effect-ci push
+People:  npm install --global effect-ci
+         effect-ci login ${url}
+         effect-ci push        # in your app
 Agents:  effect-ci --env-file ${credentials} push
 `);
