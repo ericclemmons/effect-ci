@@ -170,7 +170,7 @@ test("standalone selects authored goals in root and nested workspaces without ru
           commands.push({ cwd: command.workspace.cwd, command: command.command });
           // Only the transport's image-local runtime path changes for this local
           // process proof. The real CLI discovers and imports the project itself.
-          const local = command.command.replace("/opt/effect-ci/src/hosted.ts",
+          const local = command.command.replaceAll("/opt/effect-ci/src/hosted.ts",
             fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url)));
           try {
             const stdout = execFileSync("/bin/sh", ["-c", local], { cwd: command.workspace.cwd,
