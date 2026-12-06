@@ -1286,7 +1286,7 @@ importers:
         version: 7.1.1-rc
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3))
 
   packages/cli:
     dependencies:
@@ -1303,12 +1303,21 @@ importers:
         specifier: 4.1.2
         version: 4.1.2
     devDependencies:
+      '@tanstack/oracles':
+        specifier: ^0.0.1
+        version: 0.0.1(fast-check@4.11.0)(vitest@4.1.12)
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3))
 
   packages/cloudflare:
     dependencies:
@@ -1322,12 +1331,21 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
+      '@tanstack/oracles':
+        specifier: ^0.0.1
+        version: 0.0.1(fast-check@4.11.0)(vitest@4.1.12)
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3))
 
   packages/cloudflare-dynamic-worker:
     dependencies:
@@ -10712,7 +10730,7 @@ snapshots:
     dependencies:
       fast-check: 4.11.0
       typescript-for-tanstack-oracles: typescript@5.9.3
-      vitest: 4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      vitest: 4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3))
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -11127,7 +11145,7 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.2.0
 
-  '@vitest/mocker@4.1.12(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))':
+  '@vitest/mocker@4.1.12(vite@8.3.5(@types/node@26.6.3))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
@@ -14785,10 +14803,10 @@ snapshots:
     optionalDependencies:
       vite: 8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  vitest@4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)):
+  vitest@4.1.12(@types/node@26.6.3)(vite@8.3.5(@types/node@26.6.3)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      '@vitest/mocker': 4.1.12(vite@8.3.5(@types/node@26.6.3))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
