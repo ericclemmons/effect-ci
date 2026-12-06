@@ -149,6 +149,19 @@ function snippet(url, from) {
 }
 
 /** Standard Markdown source links stay clickable on GitHub and expand on the site. */
+// GitHub renders `> [!IMPORTANT]` blockquotes as callouts. Keep the same source
+// readable on the docs site by turning the marker into a bold label.
+const alerts = { NOTE: "Note", TIP: "Tip", IMPORTANT: "Important", WARNING: "Warning", CAUTION: "Caution" }
+export function alert(blockquote) {
+  const [paragraph] = blockquote.children
+  const [first] = paragraph?.type === "paragraph" ? paragraph.children : []
+  const match = first?.type === "text" && first.value.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n)?/)
+  if (!match) return
+  const rest = first.value.slice(match[0].length)
+  const label = { type: "strong", children: [{ type: "text", value: `${alerts[match[1]]}:` }] }
+  paragraph.children.splice(0, 1, label, ...(rest || paragraph.children.length > 1 ? [{ type: "text", value: ` ${rest}` }] : []))
+}
+
 export function repositoryMarkdown() {
   const docs = new Map(pages().map((page) => [page.path, page.id]))
   return (tree, file) => {
@@ -176,6 +189,7 @@ export function repositoryMarkdown() {
           const block = { type: "code", lang: code.language, meta: `title="${(filename ?? code.path).replaceAll('"', '&quot;')}" ${meta}`.trim(), value: code.value }
           return filename ? [block] : [child, block]
         }
+        if (child.type === "blockquote") alert(child)
         if (child.type === "link" || child.type === "image") child.url = rewrite(child.url, child.type === "image")
         if (child.type === "html") child.value = child.value.replace(/\b(src|href)="([^"]+)"/g, (_, attribute, url) => `${attribute}="${rewrite(url, attribute === "src")}"`)
         if (child.type === "code" && child.lang === "mermaid") {
