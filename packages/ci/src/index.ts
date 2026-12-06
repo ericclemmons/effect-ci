@@ -981,22 +981,16 @@ const vitePlusRun = (
     ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
   })
   if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
-  // Vite+ 1.8 can't trace some commands, and fails before running them:
-  // - on macOS, a cached `vp run` or `vpr` started inside a traced task can't spawn its own task.
-  //   The rerun's nested run still caches, and only the work before it repeats.
-  // - on Linux, an executable script without a shebang, such as the `pnpm` that
-  //   `npm install --global pnpm --ignore-scripts` leaves, fails fspy's injection.
-  // Rerun the command untraced and uncached.
+  // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
+  // (Vite+ 1.8). Rerun the command untraced: the nested run still caches, and only the work
+  // before it repeats.
   return yield* run(noCache, traced).pipe(Effect.catch(error =>
-    error instanceof CommandError && untraceableSpawn.test(`${error.output?.stdout}${error.output?.stderr}`)
-      ? Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace this command (a nested cached \`vp run\`, ` +
-        "or an executable without a shebang), so running it without the cache")
+    error instanceof CommandError && /Failed to spawn process: underlying os error: Invalid argument/
+      .test(`${error.output?.stdout}${error.output?.stderr}`)
+      ? Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
         .pipe(Effect.andThen(run(" --no-cache", false)))
       : Effect.fail(error)))
 })
-
-const untraceableSpawn =
-  /Failed to spawn process: (?:underlying os error: Invalid argument|failed to prepare the command for injection)/
 
 // One synthesized config per directory at a time: parallel steps in a directory take turns.
 const synthesizedConfigLocks = new Map<string, Semaphore.Semaphore>()
