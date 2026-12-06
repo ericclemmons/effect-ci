@@ -132,6 +132,10 @@ export default profile.profile === "demo" ? demo : defineConfig({
       EFFECT_CI_WORKSPACE_IMAGE: bindings.text(profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie"),
       ARTIFACTS: bindings.artifacts({ namespace: profile.artifactsNamespace }),
       EFFECT_CI_ARTIFACTS_NAMESPACE: bindings.text(profile.artifactsNamespace),
+      // Opt-in deploy credentials (deploy.ts --deploy-credentials sets the
+      // CLOUDFLARE_TOKEN_ISSUER secret). Runs on these refs get a short-lived token.
+      EFFECT_CI_DEPLOY_REFS: bindings.text(profile.deployRefs),
+      ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: bindings.text(process.env.CLOUDFLARE_ACCOUNT_ID) } : {}),
     },
   },
   containers: [standaloneWorkspace!],

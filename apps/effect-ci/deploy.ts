@@ -8,6 +8,9 @@
 //   2. cf zero-trust access service-tokens create  (once; secret saved to a private file)
 //   3. cf zero-trust access applications create|update  (worker destination: every hostname)
 //   4. cf workers secrets update EFFECT_CI_ACCESS_AUD   (the Worker only trusts this app)
+//   5. --deploy-credentials: cf workers secrets update CLOUDFLARE_TOKEN_ISSUER
+//      (from your environment, never printed; runs on main then get a
+//      short-lived Workers Scripts Write token for `cf deploy`)
 // The Worker refuses every request that Access did not authenticate.
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,7 +22,9 @@ import { parseArgs } from "node:util";
 import { hostProfile } from "./host-profile.ts";
 
 const app = fileURLToPath(new URL(".", import.meta.url));
-const { values } = parseArgs({ options: { email: { type: "string", multiple: true }, "skip-deploy": { type: "boolean" } } });
+const { values } = parseArgs({ options: {
+  email: { type: "string", multiple: true }, "skip-deploy": { type: "boolean" }, "deploy-credentials": { type: "boolean" },
+} });
 const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: process.env.EFFECT_CI_PROFILE || "standalone" });
 if (profile.profile !== "standalone") throw Error("deploy.ts deploys the standalone host. Use `pnpm run deploy:demo` for the demo host.");
 const { name } = profile;
@@ -46,6 +51,23 @@ let organization: { auth_domain?: string } | undefined;
 try { organization = cf(["zero-trust", "organization", "get"], { quiet: true }); } catch { organization = undefined; }
 if (!organization?.auth_domain)
   throw Error("Cloudflare Access needs a Zero Trust organization. Create one (free) at https://one.dash.cloudflare.com, then rerun.");
+
+// Opt-in deploy credentials: check the issuer token before changing anything.
+const issuer = values["deploy-credentials"] ? process.env.CLOUDFLARE_TOKEN_ISSUER : undefined;
+if (values["deploy-credentials"]) {
+  if (!issuer) throw Error([
+    "--deploy-credentials needs an account API token that can create API tokens, in CLOUDFLARE_TOKEN_ISSUER.",
+    "Create it once in the dashboard: Manage account → Account API tokens → Create token → Custom token,",
+    "permission Account · Account API Tokens · Edit, this account only. Then, without echoing it:",
+    "  read -rs CLOUDFLARE_TOKEN_ISSUER && export CLOUDFLARE_TOKEN_ISSUER && pnpm run deploy --deploy-credentials",
+  ].join("\n"));
+  const check = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/tokens/permission_groups?name=Workers%20Scripts%20Write`, {
+    headers: { authorization: `Bearer ${issuer}` }, signal: AbortSignal.timeout(15_000),
+  });
+  const groups = check.ok ? (await check.json() as { result?: ReadonlyArray<{ name: string }> }).result ?? [] : [];
+  if (!groups.some(group => group.name === "Workers Scripts Write"))
+    throw Error(`CLOUDFLARE_TOKEN_ISSUER cannot read this account's token permission groups (${check.status}). It needs Account API Tokens · Edit on account ${accountId}.`);
+}
 
 // 1. Deploy: Worker, Workflows (with the Artifacts push subscription) and the workspace image.
 const configDirectory = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci");
@@ -109,6 +131,12 @@ const accessApp = existing
 // 4. Pin the app: the Worker then trusts only this application's AUD.
 cf(["workers", "secrets", "update", "EFFECT_CI_ACCESS_AUD", "--worker", name, "--type", "secret_text", "--text", accessApp.aud]);
 
+// 5. Optional: the issuer that mints each main run's short-lived deploy token.
+if (issuer) {
+  show(["workers", "secrets", "update", "CLOUDFLARE_TOKEN_ISSUER", "--worker", name, "--type", "secret_text", "--text", "<CLOUDFLARE_TOKEN_ISSUER>"]);
+  cf(["workers", "secrets", "update", "CLOUDFLARE_TOKEN_ISSUER", "--worker", name, "--type", "secret_text", "--text", issuer], { quiet: true });
+}
+
 console.log(`
 Effect CI host ${name} is deployed at ${url}
 Protected by Cloudflare Access app ${accessApp.id} (${organization.auth_domain}); allowed: ${emails.join(", ")}, service token ${tokenName}.
@@ -117,4 +145,4 @@ People:  npm install --global effect-ci
          effect-ci login ${url}
          effect-ci push        # in your app
 Agents:  effect-ci --env-file ${credentials} push
-`);
+${issuer ? `Deploys: runs on ${profile.deployRefs} get a 30-minute Workers Scripts Write token as CLOUDFLARE_API_TOKEN, revoked when the run ends.\n` : ""}`);
