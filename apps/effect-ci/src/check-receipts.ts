@@ -11,6 +11,10 @@ import {
 export interface ReceiptEnvironment {
   /** Ed25519 private key as a JWK (JSON). deploy.ts generates it once. */
   readonly EFFECT_CI_RECEIPT_KEY?: string;
+  /** Comma-separated identities allowed to submit evidence: emails and
+   * `service-token:<client id>`. deploy.ts sets the deployer's email(s) and the
+   * agent service token. Unset: no receipts are issued. */
+  readonly EFFECT_CI_RECEIPT_IDENTITIES?: string;
   readonly EFFECT_CI_ARTIFACTS_NAMESPACE?: string;
   readonly ARTIFACTS?: Artifacts;
 }
@@ -38,6 +42,11 @@ const receiptKeys = async (environment: ReceiptEnvironment) => {
     publicJwk,
   };
 };
+
+/** Whether an Access identity may submit evidence. Emails compare case-insensitively. */
+export const receiptIdentityAllowed = (environment: ReceiptEnvironment, agent: string): boolean =>
+  (environment.EFFECT_CI_RECEIPT_IDENTITIES ?? "").split(",").map(entry => entry.trim().toLowerCase())
+    .filter(Boolean).includes(agent.toLowerCase());
 
 export const signReceipt = async (environment: ReceiptEnvironment, subject: ReceiptSubject,
   evidence: InputEvidence, agent: string, now = new Date()): Promise<CheckReceipt> => {
@@ -108,6 +117,10 @@ export async function issueReceipt(request: Request, environment: ReceiptEnviron
   const agent = await agentIdentity(request, access);
   if (!agent) return new Response("Unauthorized", { status: 401 });
   if (!environment.EFFECT_CI_RECEIPT_KEY) return new Response("Receipts are not enabled on this host; redeploy it", { status: 404 });
+  // Access decides who may use the host; this list decides whose passes the host vouches for.
+  if (!receiptIdentityAllowed(environment, agent))
+    return new Response(`${agent} may not submit check evidence to this host, so its checks run on the host. ` +
+      "Add it to EFFECT_CI_RECEIPT_IDENTITIES to allow it.", { status: 403 });
   const body = await request.text();
   if (body.length > maximumBody) return new Response("Evidence too large", { status: 413 });
   let input: { repo?: unknown; subject?: unknown; evidence?: unknown };

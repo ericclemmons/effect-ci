@@ -6,7 +6,7 @@ import { join } from "node:path"
 import test from "node:test"
 import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
-import { environmentCheckCache, trustedEvidenceCheckCache } from "./check-evidence.ts"
+import { environmentCheckCache, receiptCheckCache, trustedEvidenceCheckCache } from "./check-evidence.ts"
 
 test("signed input evidence is wired from the environment, with no project code", t => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-check-evidence-"))
@@ -51,4 +51,21 @@ test("a target run (`effect-ci run lint`) and a full run share the check's recei
   assert.equal(await Effect.runPromise(cache.lookup(request("walkthrough"))), true)
   assert.equal(await Effect.runPromise(cache.lookup(request("walkthrough/lint"))), true)
   assert.equal(await Effect.runPromise(cache.lookup(request("other"))), false)
+})
+
+test("`reuse: { agents: false }` never reuses or submits an agent's pass", async t => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-agents-false-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const subject = { workflowId: "walkthrough", stepId: "test", task: "test", command: "vp run test", scope: "inputs" as const }
+  const request = {
+    command: "vp run test", event: { type: "push" as const }, policy: { scope: "inputs" as const, agents: false as const },
+    stepId: "test", trace: { tool: "vite-plus" as const, task: "test" }, workflowId: "walkthrough", workspace: CI.Workspace.local(root),
+  }
+  const trusted = trustedEvidenceCheckCache([{ subject, evidence: { root: ".", inputs: {}, env: {} }, agent: "agent", issuedAt: "now" }])
+  assert.equal(await Effect.runPromise(trusted.lookup(request)), false)
+  let submitted = false
+  const client = receiptCheckCache({ url: "https://host.example", repo: "app", headers: async () => new Headers() },
+    (async () => { submitted = true; return new Response(null, { status: 201 }) }) as typeof fetch)
+  await Effect.runPromise(client.record(request))
+  assert.equal(submitted, false)
 })

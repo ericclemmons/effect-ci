@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import type { InputEvidence, ReceiptSubject } from "@effect-ci-testbed/ci/input-evidence-match";
-import { artifactsRepoName, signReceipt, verifyReceipt } from "./check-receipts.ts";
+import { artifactsRepoName, receiptIdentityAllowed, signReceipt, verifyReceipt } from "./check-receipts.ts";
 
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });
 const subject: ReceiptSubject = { repo: "app", workflowId: "walkthrough", stepId: "lint", task: "lint",
@@ -33,4 +33,14 @@ test("a run's Artifacts repository name comes from its remote in this namespace"
   assert.equal(artifactsRepoName(remote, "effect-ci"), "my-app");
   assert.equal(artifactsRepoName(remote, "another"), undefined);
   assert.equal(artifactsRepoName("https://github.com/acme/app.git", "effect-ci"), undefined);
+});
+
+test("only listed identities may submit evidence; unset means none", () => {
+  const environment = { EFFECT_CI_RECEIPT_IDENTITIES: "Ops@Example.com, service-token:abc.access" };
+  assert.equal(receiptIdentityAllowed(environment, "ops@example.com"), true);
+  assert.equal(receiptIdentityAllowed(environment, "service-token:abc.access"), true);
+  // Someone else Access admits, such as a broader email-domain policy.
+  assert.equal(receiptIdentityAllowed(environment, "contractor@example.com"), false);
+  assert.equal(receiptIdentityAllowed(environment, "service-token:other.access"), false);
+  assert.equal(receiptIdentityAllowed({}, "ops@example.com"), false);
 });

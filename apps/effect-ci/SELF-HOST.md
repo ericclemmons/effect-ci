@@ -136,6 +136,21 @@ Agents need to rebase onto main, check, and fast-forward, as in a merge queue. A
 merge commit whose tree no agent checked runs the check. Set `EFFECT_CI_RECEIPTS=0`
 to stop submitting evidence.
 
+A receipt is only as trustworthy as whoever is allowed to submit evidence. An
+allowed agent that claims a pass for code that fails gets the check skipped. Two
+guardrails limit this:
+
+- **Who may submit.** The host issues receipts only to identities in
+  `EFFECT_CI_RECEIPT_IDENTITIES`. `deploy.ts` sets that to the `--email` operators
+  and the agent service token (`service-token:<client id>`). To list others, set
+  the variable when you deploy, as a comma-separated list. Anyone else Access
+  admits gets a 403, and their checks run on the host. Anyone outside Access is
+  always fully checked.
+- **Which checks.** For checks that gate deploys or security, set
+  `CI.check("test", …, { reuse: { agents: false } })`. Agents don't submit evidence
+  for them, and the host never reuses an agent's pass, so they always run on the
+  host.
+
 ## The workspace image
 
 Runs use [`cloudflare/debian-trixie`](https://developers.cloudflare.com/containers/guides/image-management/#use-the-cloudflare-managed-image),

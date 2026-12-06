@@ -42,7 +42,8 @@ export const receiptCheckCache = (host: ReceiptHost, fetchImpl: typeof fetch = f
   lookup: () => Effect.succeed(false),
   record: request => Effect.gen(function* () {
     const subject = receiptSubject(request, host.repo)
-    if (!subject || request.workspace.kind !== "local") return
+    // `reuse: { agents: false }`: the host never reuses an agent's pass for this check.
+    if (!subject || request.workspace.kind !== "local" || request.policy.agents === false) return
     const evidence = traceRun(request.workspace.cwd, subject.task)
     if (!evidence) {
       yield* Effect.logWarning(`${request.stepId}: Vite+ did not trace a cached run, so there is no evidence for a receipt`)
@@ -83,6 +84,8 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
   lookup: request => Effect.gen(function* () {
     const subject = receiptSubject(request, "")
     if (!subject || request.workspace.kind !== "local") return false
+    // Gates deploys or security: every receipt so far is an agent's, so always run.
+    if (request.policy.agents === false) return false
     const { repo: _, ...check } = subject
     for (const entry of entries) {
       if (canonical(entry.subject) !== canonical(check)) continue

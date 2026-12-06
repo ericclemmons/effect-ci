@@ -9,6 +9,7 @@
 //   3. cf zero-trust access applications create|update  (worker destination: every hostname)
 //   4. cf workers secrets update EFFECT_CI_ACCESS_AUD   (the Worker only trusts this app)
 //   5. cf workers secrets update EFFECT_CI_RECEIPT_KEY  (once: the key that signs check receipts)
+//   6. cf workers secrets update EFFECT_CI_RECEIPT_IDENTITIES  (who may submit check evidence)
 // The Worker refuses every request that Access did not authenticate.
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -120,6 +121,13 @@ if (!secrets.some(secret => secret.name === "EFFECT_CI_RECEIPT_KEY")) {
   show(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_KEY", "--worker", name, "--type", "secret_text", "--text", "<generated Ed25519 JWK>"]);
   cf(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_KEY", "--worker", name, "--type", "secret_text", "--text", key], { quiet: true });
 }
+
+// 6. Whose passes the host vouches for: the operators and the agent service token,
+// unless EFFECT_CI_RECEIPT_IDENTITIES lists others. Anyone else Access admits (a
+// broader policy later) can still run CI, but their checks always run on the host.
+const receiptIdentities = process.env.EFFECT_CI_RECEIPT_IDENTITIES ??
+  [...emails, `service-token:${token.client_id}`].join(",");
+cf(["workers", "secrets", "update", "EFFECT_CI_RECEIPT_IDENTITIES", "--worker", name, "--type", "secret_text", "--text", receiptIdentities]);
 
 console.log(`
 Effect CI host ${name} is deployed at ${url}
