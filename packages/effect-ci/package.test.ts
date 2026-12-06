@@ -83,3 +83,9 @@ test("the built CLI documents setup", () => {
   assert.match(output, /effect-ci setup --remove/)
   assert.match(output, /cf auth login/)
 })
+
+test("the built CLI prints this package's version", () => {
+  const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "--version", "--format=text"],
+    { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
+  assert.equal(output, `${manifest.version}\n`)
+})

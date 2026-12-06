@@ -24,6 +24,7 @@ import { readProjectOidc, readProjectRemote, resolveRemote } from "./remote-conf
 import { remoteCommandDiagnostics, remoteErrorMessage } from "./remote-diagnostics.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
+import { cliVersion } from "./version.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 export type ExecutionLocation = "local" | "remote"
@@ -717,6 +718,7 @@ Usage:
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets
+  effect-ci --version               Print the installed effect-ci version
   effect-ci run [targets...] [--local|--remote] [--force] [--format=text|json]
   effect-ci run <compute goals...> --remote --rerun-from <run UUID>
   effect-ci plan [targets...] [--local|--remote] [--format=text|json|mermaid|dot]
@@ -1304,6 +1306,19 @@ export const runCli = async (
   if (args.length === 0) args = ["--help"]
   let format = detectedFormat()
   try {
+    if (args[0] === "--version" || args[0] === "version") {
+      const flags = args.slice(1)
+      if (flags.includes("--agent")) format = "json"
+      const requested = flags.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      if (flags.some(arg => arg !== "--agent" && arg !== "--format=text" && arg !== "--format=json"))
+        throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci --version [--format=text|json]")
+      const version = cliVersion()
+      if (!version) throw new CliFailure("CI_VERSION_UNKNOWN", ExitCode.workflowFailure, "Cannot find the effect-ci package.json")
+      if (format === "json") printJson({ schemaVersion: 1, ok: true, command: "version", version })
+      else console.log(version)
+      return
+    }
     for (const [key, value] of Object.entries(projectEnvironment(cwd))) {
       if (process.env[key] === undefined) process.env[key] = value
     }

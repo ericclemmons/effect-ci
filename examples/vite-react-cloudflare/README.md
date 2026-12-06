@@ -2,8 +2,8 @@
 
 The finished app from [step 2 of the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#2-create-the-app):
 a Vite+ React starter, a Worker API under `/api/`, `cloudflare.config.ts` instead
-of a Wrangler configuration, and TypeScript 7.1. It lints, type-checks and builds
-clean.
+of a Wrangler configuration, TypeScript 7.1, and `effect-ci` as a dev dependency
+for the workflow you write later. It lints, type-checks and builds clean.
 
 ## Scaffold it
 

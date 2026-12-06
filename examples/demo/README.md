@@ -82,12 +82,14 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
    `--no-hooks` skips the starter's pre-commit hook; Effect CI runs lint for
    you in step 13.
 
-2. Add `cf`, the Cloudflare Vite plugin and TypeScript 7.1:
+2. Add `cf`, the Cloudflare Vite plugin, TypeScript 7.1 and the Effect CI SDK:
 
    ```sh
-   pnpm add -D --allow-build=workerd cf @cloudflare/vite-plugin@rc typescript@rc
+   pnpm add -D --allow-build=workerd cf @cloudflare/vite-plugin@rc typescript@rc effect-ci@latest
    ```
 
+   `effect-ci` is the SDK your `.cloudflare/ci/ci.ts` imports from step 9; as a
+   dev dependency now, lint and type-checking pass whenever you add that file.
    `--allow-build=workerd` lets pnpm run the Workers runtime's install script.
    On macOS, Vite+ cannot see what TypeScript 7.0's `tsc` reads
    ([vite-task#587](https://github.com/voidzero-dev/vite-task/issues/587)), so
@@ -408,12 +410,10 @@ This job uses push events; fork PR events are not enrolled.
 
 ## 9. Own the workflow
 
-1. Add the SDK, which ships in the same `effect-ci` package as the CLI:
+1. Confirm the SDK, which ships in the same `effect-ci` package as the CLI, is
+   the dev dependency you added in step 2:
 
    ```console frame="terminal"
-   $ pnpm add -D effect-ci@latest
-   …
-
    $ node -p "require.resolve('effect-ci')"
    <walkthrough>/node_modules/effect-ci/dist/index.js
    ```
