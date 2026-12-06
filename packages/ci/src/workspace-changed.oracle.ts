@@ -83,7 +83,7 @@ const deployable = (patterns: ReadonlyArray<string>, path: string) => {
 
 const FILES = ["dist/index.html", "dist/.env", "dist/app.js", "dist/private/key.pem", "dist/a/b.css", "assets/logo.svg", "src/main.ts"] as const
 const LISTS = [["dist/**"], ["dist"], ["dist/"], ["dist/**", "!dist/.env"], ["dist/**", "!dist/private/"], ["dist/*.html"],
-  ["dist/**", "assets"], ["!src"], ["dist", "!dist/private", "!dist/.env"]] as const
+  ["dist/**", "assets"], ["!src"], ["dist", "!dist/private", "!dist/.env"], ["**/*.html", "*/logo.svg"]] as const
 const OTHER = ["src/**"] as const
 interface Edit { readonly file: number; readonly value: 0 | 1 | 2 | null; readonly executable: boolean }
 interface Step { readonly edits: ReadonlyArray<Edit>; readonly publish: "yes" | "no" | "fails" }
@@ -254,6 +254,7 @@ oracleProperty({
         build: () => H(0, [{ edits: BUILD, publish: "yes" }, { edits: [write(0, 2)], publish: "fails" }]) },
       { name: "nothing deployable", enters: ["refused empty"], build: () => H(0, [{ edits: [write(6)], publish: "yes" }]) },
       { name: "a tampered baseline", enters: ["published", "corrupt baseline"], build: () => H(0, [{ edits: BUILD, publish: "yes" }], { corrupt: true }) },
+      { name: "a pattern that starts with a wildcard", enters: ["published", "final unchanged"], build: () => H(9, [{ edits: BUILD, publish: "yes" }]) },
       { name: "a different query", enters: ["published"], build: () => H(0, [{ edits: BUILD, publish: "yes" }], { query: "other" }) },
     ],
   },
