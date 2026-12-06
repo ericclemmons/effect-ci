@@ -510,11 +510,11 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     const response = await fetch(new URL("capabilities", connection.remoteUrl), {
       headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
     const host = response?.ok ? (await response.json() as { artifacts?: { namespace?: unknown; queue?: unknown } }).artifacts : undefined
-    if (typeof host?.namespace !== "string" || typeof host.queue !== "string")
+    if (typeof host?.namespace !== "string" || (host.queue !== undefined && typeof host.queue !== "string"))
       throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host does not accept Artifacts pushes. Update the host, or add an Artifacts remote yourself.")
     const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
     try {
-      target = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, queue: host.queue }, branch, log)
+      target = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, ...(typeof host.queue === "string" ? { queue: host.queue } : {}) }, branch, log)
     }
     catch (error) {
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,

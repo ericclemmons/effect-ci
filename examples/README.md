@@ -13,6 +13,15 @@ export PATH="$PWD/node_modules/.bin:$PATH"
 
 Each example starts with `cd examples/...`. The CLI discovers its workflow there.
 
+Start a new app from [the walkthrough's template](./vite-react-cloudflare), or
+add Effect CI to [an existing app](./zero-config).
+
+> [!IMPORTANT]
+> Existing Cloudflare Vite+ app? Wrap its plugins in `lazyPlugins(() => [...])`
+> in `vite.config.ts`. Otherwise `vp lint`, `vp fmt` and `vp check` delete
+> `.cloudflare/output`, and lint running beside the build loses its output.
+> See [existing apps](./zero-config/README.md#existing-cloudflare-vite-apps).
+
 [Execution evidence](./COVERAGE.md) distinguishes local examples from verified hosted runs.
 
 ## CI.action
@@ -126,6 +135,7 @@ Each example starts with `cd examples/...`. The CLI discovers its workflow there
 - [Run on Blacksmith](./blacksmith)
 - [Self-merge safe changes](./small-change)
 - [Split tests](./test-splitting)
+- [Start a Vite+ React Worker](./vite-react-cloudflare)
 - [Test in an isolate](./dynamic-project-checks)
 - [Trigger a deployment hook](./deploy-hook)
 - [Use existing package scripts](./zero-config)

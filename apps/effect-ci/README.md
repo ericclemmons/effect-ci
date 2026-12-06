@@ -4,7 +4,8 @@ Run GitHub CI as native Cloudflare Workflows. GitHub shows checks; Slack can sho
 progress and review controls. Project commands run in containers, not in the host.
 
 - [Try the Vite walkthrough](../../examples/demo/README.md).
-- [Deploy your own host](./SELF-HOST.md).
+- [Deploy your own host](./SELF-HOST.md): one command, Artifacts-only, behind Cloudflare Access.
+- [Deploy the complete demo host](./DEMO-HOST.md): GitHub App, Slack, repair and runner.
 - [Keep GitHub Actions YAML with the optional runner](../github-actions-runner/README.md).
 
 ## This repository's CI/CD
@@ -57,7 +58,8 @@ Hardware sizing does not imply the same preinstalled tools or performance.
 
 ## Host configuration
 
-[SELF-HOST.md](./SELF-HOST.md) covers the App, secrets, Access and CLI setup.
+[SELF-HOST.md](./SELF-HOST.md) deploys the `standalone` profile (the default).
+[DEMO-HOST.md](./DEMO-HOST.md) covers the `demo` profile: App, secrets, Access and CLI setup.
 The `standalone` profile checks out the caller's Git origin at the requested HEAD,
 installs dependencies, and runs the same CLI inside the container at the repository
 root by default. It discovers `.cloudflare/ci/workflow.ts` or conventional package
@@ -66,26 +68,27 @@ no target runs its whole workflow. The host never imports repository workflow co
 
 ### Push without GitHub
 
-The `standalone` host is one Worker. Deploy it with `cf`, then push any project
-to [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/) instead of GitHub:
+The `standalone` host (the default profile) is one Worker. [SELF-HOST.md](./SELF-HOST.md)
+deploys it and locks it behind Cloudflare Access with `pnpm run deploy`; then push
+any project to [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
+instead of GitHub:
 
 ```sh
-EFFECT_CI_PROFILE=standalone EFFECT_CI_WORKER_NAME=effect-ci cf deploy --secrets-file <private-file>
-EFFECT_CI_REMOTE_URL=https://effect-ci.<subdomain>.workers.dev effect-ci push
+effect-ci push
 ```
 
-Put the host behind an Access application as in [Configure Access](./SELF-HOST.md#configure-access).
 The first `effect-ci push` uses your own `cf` login to create the repository in
-the host's Artifacts namespace (the Worker name), subscribe its `pushed` events
-to the host's queue, and add a `cloudflare` Git remote. A new subscription drops
-events for its first 30–60 seconds, so after the push the CLI asks the host to
-start the run (`POST /artifacts/runs`). The host checks that the branch points at
-that commit. The `pushed` event, when it arrives, finds the same run and does nothing.
-Each pushed commit starts one run (`artifacts-<repo>-<sha>`); the host mints a
+the host's Artifacts namespace (the Worker name) and add a `cloudflare` Git remote.
+After the push the CLI asks the host to start the run (`POST /artifacts/runs`); the
+host checks that the branch points at that commit. Independently, the host's
+`ArtifactsPushWorkflow` is subscribed to `cf.artifacts.repo.pushed` events for the
+whole namespace (Workflow `events` in [`cloudflare.config.ts`](./cloudflare.config.ts "source")),
+so a plain `git push cloudflare main` starts a run too, with no per-repository subscription.
+Each pushed commit starts one run (`artifacts-<repo>-<sha>`): whichever of the CLI
+and the push event comes second finds the run and does nothing. The host mints a
 10-minute read token for checkout and revokes it afterwards. `effect-ci push`
-streams that run. A plain `git push cloudflare` starts the same run without streaming it.
-Without an authored workflow, the run uses the package's `check`, `lint`, `test`
-and `build` scripts. See the [queue consumer](./src/artifacts-push.ts "source")
+streams that run. Without an authored workflow, the run uses the package's `check`,
+`lint`, `test` and `build` scripts. See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 
 For Vite+ task caching, prefer pnpm. The default transport restores
@@ -94,7 +97,7 @@ install deletes it. npm builds can succeed without reusing task results; see the
 [npm task-cache limitation](../../examples/node-npm/README.md#task-cache-limitation).
 
 The `demo` profile is the complete current host, including its connected services.
-The self-hosting guide deploys this profile.
+The [demo host guide](./DEMO-HOST.md) deploys this profile (`pnpm run deploy:demo`).
 Its root `/capabilities` and `/runs` API also runs arbitrary caller repositories
 through `RepositoryCIWorkflow`, using the existing host API token and Access
 application. These runs always start at the repository root in the unprivileged
@@ -110,7 +113,7 @@ signers, deployment credentials, repair authority or reusable-check policies for
 
 ### 5. Run the first Workflow
 
-After [setup](./SELF-HOST.md#connect-and-verify), commit and push to an installed repository.
+After [setup](./DEMO-HOST.md#connect-and-verify), commit and push to an installed repository.
 A signed `check_suite` event starts ordinary CI at the exact commit and reports
 per-action checks. Explicitly enrolled preview/release branches use the signed Push
 event so moving the same checked SHA between refs still creates the branch-owned
@@ -149,7 +152,7 @@ These are not automatic enrollment for a fresh copy of the tutorial.
 
 ## Discord / Slack notifications and HITL
 
-[Notification setup](./SELF-HOST.md#store-credentials) is optional and separate from
+[Notification setup](./DEMO-HOST.md#store-credentials) is optional and separate from
 approval authority. Host policy selects which runs notify. The root CI/CD workflow
 has no human gate. The [HITL example](../../examples/cloudflare-hitl-release/README.md)
 shows an explicit approval action; [demo release evidence](./DEMO-RELEASE.md) retains

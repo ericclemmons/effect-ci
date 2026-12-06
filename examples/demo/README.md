@@ -31,7 +31,7 @@ the [source providers recipe](../source-providers) swaps `CI.Source`.
 
 ## 1. Make the CLI available
 
-Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+, `gh`, `cf`, and
+Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
 `beautiful-mermaid`.
 
 1. Install the CLI from npm:
@@ -52,55 +52,105 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+, `gh`, `cf`, and
 
 ## 2. Create the app
 
-1. Run:
+> [!TIP]
+> In a hurry? Start from the finished app instead of following the steps below, then
+> continue at [step 3](#3-inspect-before-running):
+>
+> ```sh
+> npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare walkthrough
+> cd walkthrough
+> pnpm install
+> git init --initial-branch=main
+> git add .
+> git commit -m "feat: Create the app"
+> ```
+>
+> See [the template](../vite-react-cloudflare/README.md) for what it contains.
+
+1. Create a React app with the Vite+ starter and commit it:
 
    ```sh
-   vp create cloudflare
+   vp create vite:application --directory walkthrough --git --no-hooks --no-interactive -- --template react-ts
+   cd walkthrough
+   git add .
+   git commit -m "feat: Create the app"
    ```
 
-2. Choose **walkthrough → Framework Starter → React → TypeScript → pnpm**.
-   Enable Git. Skip deployment.
+   `--no-hooks` skips the starter's pre-commit hook; Effect CI runs lint for
+   you in step 13.
 
-3. Start the app:
+2. Add `cf`, the Cloudflare Vite plugin and TypeScript 7.1:
 
    ```sh
-   cd walkthrough
+   pnpm add -D --allow-build=workerd cf @cloudflare/vite-plugin@rc typescript@rc
+   ```
+
+   `--allow-build=workerd` lets pnpm run the Workers runtime's install script.
+   On macOS, Vite+ cannot see what TypeScript 7.0's `tsc` reads
+   ([vite-task#587](https://github.com/voidzero-dev/vite-task/issues/587)), so
+   Effect CI would run the build uncached. TypeScript 7.1 fixes this; until it is
+   stable, use the release candidate.
+
+3. Add the Worker API and describe it in `cloudflare.config.ts`:
+
+   [`worker/index.ts`](./tutorial/worker.index.ts "source")
+
+   [`cloudflare.config.ts`](./tutorial/cloudflare.config.ts "source")
+
+4. Type-check the Worker in its own scope, without the DOM:
+
+   [`tsconfig.worker.json`](./tutorial/tsconfig.worker.json "source")
+
+   [`tsconfig.json`](./tutorial/tsconfig.diff "source")
+
+   [`tsconfig.node.json`](./tutorial/tsconfig.node.diff "source")
+
+5. Add the Cloudflare plugin inside `lazyPlugins`:
+
+   [`vite.config.ts`](./tutorial/vite.diff "source")
+
+   > [!IMPORTANT]
+   > Adding Effect CI to an existing Cloudflare Vite app? Wrap its plugins in
+   > `lazyPlugins(() => [...])`. `vp lint`, `vp fmt` and `vp check` load
+   > `vite.config.ts` for their settings and skip plugins inside `lazyPlugins`.
+   > Outside it, the Cloudflare plugin deletes `.cloudflare/output` whenever lint
+   > runs, so lint running beside the build loses the build's output.
+
+6. Call the API from React:
+
+   [`src/App.tsx`](./tutorial/app.diff "source")
+
+7. Ignore generated output and local publication state:
+
+   [`.gitignore`](./tutorial/ignore.diff "source")
+
+8. Start the app:
+
+   ```sh
    vp dev
    ```
 
-4. Open the printed URL. Click **Name from API**.
+   Open the printed URL. Click **Name from API is unknown**. The button shows
+   `Cloudflare`, from `/api/`:
 
    ```json
    { "name": "Cloudflare" }
    ```
 
-5. Stop the server with Ctrl-C. Commit the starter if needed, then migrate its
-   Wrangler configuration for `cf`:
-
-   ```sh
-   git add .
-   git commit -m "feat: Create the app"
-   ```
+9. Stop the server with Ctrl-C. Lint, then commit:
 
    ```console frame="terminal"
-   $ cf migrate
-   Updated 3 file(s):
-   ├─ cloudflare.config.ts
-   ├─ package.json
-   └─ pnpm-lock.yaml
+   $ vp lint
    …
-   ✔ Migration complete.
+   Found 0 warnings and 0 errors.
 
-   $ pnpm add -D @cloudflare/vite-plugin@beta
-   …
+   $ git add .
+   $ git commit -m "feat: Add the Worker API"
    ```
 
-6. Ignore generated output and local publication state:
-
-   [`.gitignore`](./tutorial/ignore.diff "source")
-
 - [ ] React reaches the Worker API.
-- [ ] `cf` configuration preserves the Worker entrypoint and SPA assets.
+- [ ] `cloudflare.config.ts` declares the Worker entrypoint and SPA assets; there is no Wrangler configuration.
+- [ ] The app lints clean.
 
 ## 3. Inspect before running
 
@@ -175,19 +225,7 @@ There is nothing to configure. Effect CI runs every package script with
 `vp run --cache`. Vite+ records the files each
 command reads and writes, then replays the run while those files are unchanged.
 
-1. Use TypeScript 7.1:
-
-   ```sh
-   pnpm add -D typescript@beta
-   ```
-
-   On macOS, Vite+ cannot see what TypeScript 7.0's `tsc` reads
-   ([vite-task#587](https://github.com/voidzero-dev/vite-task/issues/587)).
-   Effect CI then runs the build uncached, so a hit can't hide type errors.
-   TypeScript 7.1 fixes this; until it is stable, use the beta. On Linux, 7.0
-   is traced too.
-
-2. Run twice to prove unchanged inputs reuse the build:
+1. Run twice to prove unchanged inputs reuse the build:
 
    ```console frame="terminal"
    $ effect-ci run build
@@ -200,11 +238,11 @@ command reads and writes, then replays the run while those files are unchanged.
    ✓ build depends on install
    ```
 
-3. Change the API response:
+2. Change the API response:
 
    [`worker/index.ts`](./tutorial/worker.diff "source")
 
-4. Run again to prove source edits invalidate the cache:
+3. Run again to prove source edits invalidate the cache:
 
    ```console frame="terminal"
    $ effect-ci run build -v
@@ -216,7 +254,7 @@ command reads and writes, then replays the run while those files are unchanged.
    …
    ```
 
-5. Delete the output and run once more. The hit restores it:
+4. Delete the output and run once more. The hit restores it:
 
    ```console frame="terminal"
    $ rm -rf .cloudflare/output
@@ -259,15 +297,65 @@ Cached scripts run with a clean environment: common variables such as `PATH`,
 
 <a id="6-run-on-a-host"></a>
 
-## 7. Enroll OIDC and run on a host
+## 7. Run on your own host
 
-Prerequisite: the host's GitHub App is installed on `walkthrough`, and your
-account can sign in through its Access policy.
+Prerequisite: [your own host](../../apps/effect-ci/SELF-HOST.md) (one
+`pnpm run deploy`).
 
-1. Enroll with the current host:
+1. Sign in once, then push the committed app:
 
    ```sh
-   export EFFECT_CI_REMOTE_URL=https://effect-ci-github-cloudflare.eclemmons.workers.dev
+   effect-ci login https://effect-ci.<subdomain>.workers.dev
+   ```
+
+   ```console frame="terminal"
+   $ effect-ci push
+   Created Artifacts repository effect-ci/walkthrough
+   Added Git remote cloudflare → https://<account>.artifacts.cloudflare.net/git/effect-ci/walkthrough.git
+   Waiting for the run of <commit> on https://effect-ci.<subdomain>.workers.dev/…
+   Remote Workflow artifacts-walkthrough-<commit>
+   …
+   ✓ Workflow completed
+   ```
+
+2. Commit a change and push again to check cache reuse:
+
+   ```console frame="terminal"
+   $ git commit --allow-empty -m "chore: Run again"
+   $ effect-ci push
+   Remote Workflow artifacts-walkthrough-<next-commit>
+   …
+   $ vp build ◉ cache hit, replaying
+   …
+   ✓ Workflow completed
+   ```
+
+   A cold host can report a cache miss. Pushing the same commit again does not
+   start a second run.
+
+3. Edit the API response without committing. Bypass remote execution:
+
+   ```console frame="terminal"
+   $ effect-ci run build --local
+   …
+   CI execution summary: walkthrough/build
+   Environment: development
+   …
+   ✓ build depends on install
+   ```
+
+- [ ] The pushed commit runs on your host and streams back.
+- [ ] Uncommitted edits build locally with `--local`.
+
+## 8. Open a PR with checks
+
+GitHub checks need the [demo host](../../apps/effect-ci/DEMO-HOST.md): its GitHub
+App installed on `walkthrough`, and your account allowed by its Access policy.
+
+1. Enroll the repository for GitHub OIDC with that host:
+
+   ```sh
+   export EFFECT_CI_REMOTE_URL=https://<demo-host>.workers.dev
    effect-ci login "$EFFECT_CI_REMOTE_URL"
    ```
 
@@ -282,50 +370,11 @@ account can sign in through its Access policy.
    git push
    ```
 
-   ```console frame="terminal"
-   $ effect-ci doctor --remote
-   Remote access ready. … No workflow started.
-   ```
-
-2. Run twice to check remote execution and cache reuse:
-
-   ```console frame="terminal"
-   $ effect-ci run build
-   Remote Workflow <first-run-id>
-   …
-   ✓ Workflow completed
-
-   $ effect-ci run build
-   Remote Workflow <second-run-id>
-   …
-   $ vp build ◉ cache hit, replaying
-   …
-   ✓ Workflow completed
-   ```
-
-   A cold host can report a cache miss.
-
-3. Edit the API response without committing. Bypass remote execution:
-
-   ```console frame="terminal"
-   $ effect-ci run build --local
-   …
-   CI execution summary: walkthrough/build
-   Environment: development
-   …
-   ✓ build depends on install
-   ```
-
-- [ ] The pushed build runs remotely; the second run reports its cache result.
-- [ ] Uncommitted edits build locally with `--local`.
-
-## 8. Open a PR with checks
-
-1. Create `.github/workflows/checks.yml`:
+2. Create `.github/workflows/checks.yml`:
 
    [`.github/workflows/checks.yml`](./tutorial/checks.example.yml "source")
 
-2. Open the PR:
+3. Open the PR:
 
    ```sh
    git switch -c feat/github-checks
@@ -335,7 +384,7 @@ account can sign in through its Access policy.
    gh pr create --title "ci: Run the build on Cloudflare"
    ```
 
-3. After the check finishes, inspect its result:
+4. After the check finishes, inspect its result:
 
    ```console frame="terminal"
    $ gh pr checks
@@ -367,8 +416,9 @@ This job uses push events; fork PR events are not enrolled.
 
    [`.cloudflare/ci/ci.ts`](./tutorial/ci.exec.ts "source")
 
-   An authored workflow runs exactly the commands you write. `vp run --cache`
-   keeps the build cached.
+   An authored workflow runs exactly the commands you write. With Vite+, each
+   `workspace.exec` command is cached like a Vite+ task, so `tsc -b && vp build`
+   stays cached. The install opts out with `{ cache: false }`, as deploys should.
 
 4. Inspect your graph, then run its default goal:
 
@@ -630,6 +680,8 @@ switch previews the gate.
    ```console frame="terminal"
    $ EFFECT_CI_APPROVAL=approved effect-ci run --local
    …
+   Found 0 warnings and 0 errors.
+   …
    ✓ build depends on install
 
    ✓ lint depends on install
@@ -637,18 +689,32 @@ switch previews the gate.
    ✓ publish local site depends on build, lint
    ```
 
-4. Introduce a lint error, change the API response again and run:
+4. Leave a `debugger` statement in the Worker, change the API response again
+   and run:
+
+   ```ts title="worker/index.ts" ins={3}
+   export default {
+     fetch(request: Request) {
+       debugger;
+       const url = new URL(request.url);
+   ```
 
    ```console frame="terminal"
    $ EFFECT_CI_APPROVAL=approved effect-ci run --local
    …
-   Error [CI_COMMAND_FAILED]: Command failed (1): pnpm exec vp lint
+     ! eslint(no-debugger): `debugger` statement is not allowed
+      ,-[worker/index.ts:3:5]
+   …
+   Found 1 warning and 0 errors.
+   …
+   Error [CI_COMMAND_FAILED]: Command failed (1): pnpm exec vp lint --deny-warnings
 
    $ echo $?
    1
    ```
 
-   Fix the lint error before continuing.
+   `--deny-warnings` makes CI fail on warnings, too. Remove the `debugger`
+   statement before continuing.
 
 - [ ] Lint and build run at the same time; install runs once.
 - [ ] A lint failure blocks publication.

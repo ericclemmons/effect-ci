@@ -12,7 +12,7 @@ not describe the shared app's account-wide owner enrollment.
 
 ## Use your self-hosting account
 
-After the [native host setup](../effect-ci/SELF-HOST.md), from the repository root:
+After the [native host setup](../effect-ci/DEMO-HOST.md), from the repository root:
 
 ```sh
 cd apps/github-actions-runner

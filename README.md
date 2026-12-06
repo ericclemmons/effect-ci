@@ -12,6 +12,7 @@
 | ✅ Existing package scripts | [Run without a workflow](./examples/zero-config) |
 | ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#3-inspect-before-running) |
 | ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#6-run-on-a-host) |
+| ✅ Self-host in your Cloudflare account | [One command, behind Access](./apps/effect-ci/SELF-HOST.md) |
 | ✅ Task caching | [Vite+](./examples/vite-plus-cache) · [Turborepo](./examples/turborepo-cache) |
 | ✅ Signed check reuse | [Reuse verified checks](./examples/verification-evidence) |
 | ✅ Shared prerequisites and parallel work | [Exported actions](./examples/exported-actions) · [Isolated fan-out](./examples/snapshot-fanout) |
@@ -36,10 +37,23 @@ To run on your own host, `npx effect-ci login https://<your-host>` signs in
 through Cloudflare Access ([self-hosting](./apps/effect-ci/SELF-HOST.md)).
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
+Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):
+
+```sh
+npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
+```
+
+Already have an app? [Run its package scripts](./examples/zero-config/README.md) without a workflow.
+
+> [!IMPORTANT]
+> Existing Cloudflare Vite+ app? Wrap its plugins in `lazyPlugins(() => [...])`
+> in `vite.config.ts`. Otherwise `vp lint`, `vp fmt` and `vp check` delete
+> `.cloudflare/output`, and lint running beside the build loses its output.
+> See [existing apps](./examples/zero-config/README.md#existing-cloudflare-vite-apps).
 
 ## Guides
 
-[GitHub](./examples/GITHUB.md) · [Self-hosting](./apps/effect-ci/SELF-HOST.md) ·
+[GitHub](./examples/GITHUB.md) · [Self-hosting](./apps/effect-ci/SELF-HOST.md) · [Demo host](./apps/effect-ci/DEMO-HOST.md) ·
 [Ecosystem](./examples/ECOSYSTEM.md) · [Execution evidence](./examples/COVERAGE.md)
 
 ## Reference

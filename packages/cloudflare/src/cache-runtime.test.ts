@@ -78,6 +78,8 @@ test("transport caches follow the resolved runtime image, not its mutable alias"
     assert.deepEqual(await call({ op: "image", images: { workspace: imageB }, options: { image: "workspace" } }), { image: imageB });
     assert.deepEqual(await call({ op: "image", images: { "cloudflare/debian-trixie": imageA } }), { image: imageA });
     assert.deepEqual(await call({ op: "image", images: {}, options: { image: "mutable:latest" } }), { image: null });
+    // A Cloudflare-managed identifier is pinned by Cloudflare even without a map entry.
+    assert.deepEqual(await call({ op: "image", images: {}, options: { image: "cloudflare/debian-trixie" } }), { image: "cloudflare/debian-trixie" });
     assert.deepEqual(await call({ op: "image", images: {}, options: { image: `registry.example/image@${imageA}` } }), { image: `registry.example/image@${imageA}` });
     assert.deepEqual(await call({ op: "image", images: {}, options: { image: imageA } }), { image: imageA });
     assert.deepEqual(await call({ op: "image", images: {}, options: { image: "image@sha256:bad" } }), { image: null });

@@ -1,14 +1,17 @@
 packages:
   - apps/*
+  - apps/effect-ci/verification/*
   - test/apps/*
   - test/fixtures/*
   - packages/*
   - examples/*
+  # A standalone starter scaffolded with tiged; it keeps its own lockfile.
+  - "!examples/vite-react-cloudflare"
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
 
 catalog:
-  typescript: 7.1.0-beta
+  typescript: 7.1.1-rc
   vite-plus: 1.8.0
 
 allowBuilds:

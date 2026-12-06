@@ -124,7 +124,7 @@ Integration recipes compose the earlier ingredients. Notification channels are n
 | Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | :---: | :---: | :---: | :---: |
 | [Run GitHub CI on Cloudflare](./github-cloudflare-ci) ([deploy service](../apps/effect-ci)) | — | — | — | ✅ |
-| [Run CI remotely from the CLI](./demo#7-enroll-oidc-and-run-on-a-host) | — | — | — | ✅ |
+| [Run CI remotely from the CLI](./demo#7-run-on-your-own-host) | — | — | — | ✅ |
 | [Release from verified local checks](./release-flywheel) | — | ✅ | — | ✅ |
 | [Approve a deployment in GitHub](./hitl-deploy) | ✅ | ✅ | ✅ | 🔜 |
 | [Approve a release in Slack](./cloudflare-hitl-release) | — | — | — | ✅ |

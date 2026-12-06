@@ -9,7 +9,7 @@ import { original, changed, programChanged, publicSource } from "./source.ts";
 test("the built isolated image runs the pinned public program without network, credentials or root writes", {
   skip: process.env.VERIFY_NATIVE_RERUN_IMAGE !== "1", timeout: 90_000,
 }, async () => {
-  const output = new URL("./.cloudflare/output/v0/", import.meta.url);
+  const output = new URL("./.cloudflare/output/v1/", import.meta.url);
   const worker = JSON.parse(readFileSync(new URL("workers/default/worker.config.json", output), "utf8"));
   assert.match(worker.name, /^effect-ci-proof-/);
   assert.deepEqual(Object.keys(worker.exports).sort(), ["RerunProof", "WorkspaceContainer"]);
