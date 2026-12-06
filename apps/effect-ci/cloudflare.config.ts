@@ -111,6 +111,8 @@ export default profile.profile === "demo" ? demo : defineConfig({
     exports: {
       GitCheckoutOutbound: exports.worker(),
       WorkspaceContainer: exports.durableObject({ storage: "sqlite", container: standaloneWorkspace! }),
+      // Host-signed receipts for checks agents ran (POST /receipts); see check-receipts.ts.
+      CheckReceipts: exports.durableObject({ storage: "sqlite" }),
       // Each run holds one container, so this also caps running containers.
       EffectCIWorkflow: exports.workflow({ name: profile.name, concurrency: { limit: profile.maxRuns } }),
       // Every push to a repository in the host's namespace starts this

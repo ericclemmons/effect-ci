@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
-import { generateKeyPairSync } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { environmentCheckCache } from "./check-evidence.ts"
+import * as CI from "@effect-ci-testbed/ci"
+import * as Effect from "effect/Effect"
+import { environmentCheckCache, trustedEvidenceCheckCache } from "./check-evidence.ts"
 
 test("signed input evidence is wired from the environment, with no project code", t => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-check-evidence-"))
@@ -17,4 +19,36 @@ test("signed input evidence is wired from the environment, with no project code"
   assert.ok(environmentCheckCache(root, { EFFECT_CI_CHECK_PUBLIC_KEY: publicKey }))
   assert.ok(environmentCheckCache(root, { EFFECT_CI_CHECK_PUBLIC_KEY: "public.pem", EFFECT_CI_CHECK_PRIVATE_KEY: privateKey }))
   assert.throws(() => environmentCheckCache(root, { EFFECT_CI_CHECK_PUBLIC_KEY: "missing.pem" }))
+})
+
+test("in the host's container, verified evidence makes a matching check verified", async t => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-trusted-evidence-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  writeFileSync(join(root, "app.ts"), "export {}\n")
+  const subject = { workflowId: "walkthrough", stepId: "lint", task: "lint", command: "vp run lint", scope: "inputs" as const }
+  const evidence = { root: ".", inputs: { "app.ts": { type: "file" as const, sha256: createHash("sha256").update("export {}\n").digest("hex") } }, env: {} }
+  const cache = trustedEvidenceCheckCache([{ subject, evidence, agent: "agent", issuedAt: "2026-12-05T00:00:00.000Z" }])
+  const request = (stepId: string) => ({
+    command: "vp run lint", event: { type: "push" as const }, policy: { scope: "inputs" as const }, stepId,
+    trace: { tool: "vite-plus" as const, task: "lint" }, workflowId: "walkthrough", workspace: CI.Workspace.local(root),
+  })
+  assert.equal(await Effect.runPromise(cache.lookup(request("lint"))), true)
+  // Another check never borrows this one's receipt.
+  assert.equal(await Effect.runPromise(cache.lookup(request("typecheck"))), false)
+  writeFileSync(join(root, "app.ts"), "export const tampered = true\n")
+  assert.equal(await Effect.runPromise(cache.lookup(request("lint"))), false)
+})
+
+test("a target run (`effect-ci run lint`) and a full run share the check's receipts", async t => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-trusted-target-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const subject = { workflowId: "walkthrough", stepId: "lint", task: "lint", command: "vp run lint", scope: "inputs" as const }
+  const cache = trustedEvidenceCheckCache([{ subject, evidence: { root: ".", inputs: {}, env: {} }, agent: "agent", issuedAt: "now" }])
+  const request = (workflowId: string) => ({
+    command: "vp run lint", event: { type: "push" as const }, policy: { scope: "inputs" as const }, stepId: "lint",
+    trace: { tool: "vite-plus" as const, task: "lint" }, workflowId, workspace: CI.Workspace.local(root),
+  })
+  assert.equal(await Effect.runPromise(cache.lookup(request("walkthrough"))), true)
+  assert.equal(await Effect.runPromise(cache.lookup(request("walkthrough/lint"))), true)
+  assert.equal(await Effect.runPromise(cache.lookup(request("other"))), false)
 })

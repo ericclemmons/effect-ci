@@ -1,0 +1,151 @@
+// Pure input-evidence types and matching, with no Node imports, so a host Worker can
+// share the receipt types without bundling the Node adapter.
+import type { CheckCacheRequest } from "./index.ts"
+
+/** What a passing run read, as Vite+ traced it, with content digests Effect CI computes. */
+export type PathEvidence =
+  | { readonly type: "file"; readonly sha256: string; readonly mayBeMissing?: true }
+  | { readonly type: "dir"; readonly entries?: ReadonlyArray<string>; readonly mayBeMissing?: true }
+  | { readonly type: "missing" }
+
+/** `node_modules` stands for what a frozen-lockfile install of this lockfile produces. */
+export interface LockfileEvidence {
+  /** Relative to the evidence root, such as `pnpm-lock.yaml`. */
+  readonly path: string
+  readonly sha256: string
+  /** `package.json#packageManager` or `devEngines.packageManager` (such as `pnpm@10.18.0`),
+   * else the manager the lockfile names. */
+  readonly packageManager: string
+}
+
+export interface InputEvidence {
+  /** The Vite+ workspace root, relative to the check's working directory. */
+  readonly root: string
+  readonly inputs: Readonly<Record<string, PathEvidence>>
+  /** SHA-256 of each env var value the run's cache key includes. */
+  readonly env: Readonly<Record<string, string | null>>
+  /** Present when the run read `node_modules`: those reads are covered by this instead. */
+  readonly lockfile?: LockfileEvidence
+}
+
+export interface SignedInputEvidence {
+  readonly evidence: InputEvidence
+  readonly signature: string
+}
+
+/** How the matcher reads a workspace. Paths are relative to the evidence root. */
+export interface EvidenceFileSystem {
+  readonly kind: (path: string) => "file" | "dir" | "missing" | "other"
+  readonly sha256: (path: string) => string
+  readonly entries: (path: string) => ReadonlyArray<string>
+  /** SHA-256 of the env var's value, or null when it is unset. */
+  readonly env: (name: string) => string | null
+  readonly packageManager: () => string | undefined
+}
+
+export const lockfiles = {
+  "pnpm-lock.yaml": "pnpm",
+  "package-lock.json": "npm",
+  "yarn.lock": "yarn",
+  "bun.lock": "bun",
+  "bun.lockb": "bun",
+} as const
+
+/** Whether a traced path is inside an installed `node_modules`. */
+export const isInstalledDependency = (path: string): boolean => path.split("/").includes("node_modules")
+
+/** Why the workspace no longer has every input exactly as the passing run read it, or
+ * undefined when it does. */
+export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileSystem): string | undefined {
+  const covered = evidence.lockfile !== undefined
+  if (evidence.lockfile) {
+    const { path, sha256, packageManager } = evidence.lockfile
+    if (fs.kind(path) !== "file" || fs.sha256(path) !== sha256) return `lockfile ${path} changed`
+    const current = fs.packageManager()
+    if (current !== undefined && current !== packageManager) return `package manager ${current}, not ${packageManager}`
+  }
+  for (const [path, input] of Object.entries(evidence.inputs)) {
+    if (path === ".." || path.startsWith("../") || path.startsWith("/")) return `outside the root: ${path}`
+    // A frozen-lockfile install reproduces node_modules; native packages differ per platform.
+    if (covered && path.split("/").includes("node_modules")) continue
+    const kind = fs.kind(path)
+    switch (input.type) {
+      case "missing":
+        if (kind !== "missing") return `${path} exists`
+        break
+      case "file":
+        if (kind === "missing") { if (!input.mayBeMissing) return `${path} is missing`; break }
+        if (kind !== "file" || fs.sha256(path) !== input.sha256) return `${path} changed`
+        break
+      case "dir": {
+        if (kind === "missing") { if (!input.mayBeMissing) return `${path} is missing`; break }
+        if (kind !== "dir") return `${path} is not a directory`
+        if (input.entries) {
+          // Vite+ never lists .git in a traced directory (a worktree's .git is a file).
+          // .effect-ci is Effect CI's own state (a host restores its cache there), not
+          // project input. Files read under either are still compared one by one.
+          const ignored = (entry: string) => entry === ".git" || (path === "." && entry === ".effect-ci")
+          const entries = fs.entries(path).filter(entry => !ignored(entry)).sort()
+          const expected = [...input.entries].filter(entry => !ignored(entry)).sort()
+          if (entries.join("\0") !== expected.join("\0")) {
+            const added = entries.filter(entry => !expected.includes(entry))
+            const removed = expected.filter(entry => !entries.includes(entry))
+            return `${path} entries changed (+${added.join(",")} -${removed.join(",")})`
+          }
+        }
+      }
+    }
+  }
+  for (const [name, digest] of Object.entries(evidence.env)) {
+    if (fs.env(name) !== digest) return `env ${name} changed`
+  }
+  return undefined
+}
+
+export const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) =>
+  item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    : item)
+
+/** What a receipt is for: one check in one repository, keyed by what ran, never by commit. */
+export interface ReceiptSubject {
+  readonly repo: string
+  readonly workflowId: string
+  readonly stepId: string
+  readonly task: string
+  readonly command: string
+  readonly scope: "inputs"
+}
+
+export const receiptSubject = (request: CheckCacheRequest, repo: string): ReceiptSubject | undefined =>
+  request.policy.scope === "inputs" && request.trace
+    // `effect-ci run lint` runs the workflow as `walkthrough/lint`: the same check.
+    ? { repo, workflowId: request.workflowId.split("/")[0]!, stepId: request.stepId, task: request.trace.task,
+      command: request.command, scope: "inputs" }
+    : undefined
+
+/** What the host signs. The evidence itself is bound by its digest. */
+export interface ReceiptClaim {
+  readonly version: 1
+  readonly subject: ReceiptSubject
+  /** SHA-256 of `canonical(evidence)`. */
+  readonly evidence: string
+  /** The Access identity that submitted it: an email, or a service token's client ID. */
+  readonly agent: string
+  readonly issuedAt: string
+}
+
+export interface CheckReceipt {
+  readonly claim: ReceiptClaim
+  /** Ed25519 over `canonical(claim)`, base64url, by the host's receipt key. */
+  readonly signature: string
+  readonly evidence: InputEvidence
+}
+
+/** A receipt's check and evidence, after the host verified its own signature. */
+export interface TrustedEvidence {
+  readonly subject: Omit<ReceiptSubject, "repo">
+  readonly evidence: InputEvidence
+  readonly agent: string
+  readonly issuedAt: string
+}
