@@ -118,7 +118,7 @@ optimization project.
   `vitest.oracle.config.ts`. Run them all with `pnpm -r --if-present test:oracles`.
   Gap check, from the package directory, with `--config vitest.oracle.config.ts --seed 20261205`:
   - `packages/ci`: `pnpm exec oracle-gaps --package . --source src/source-changes.ts,src/paths.ts …`
-  - `packages/cli`: `pnpm exec oracle-gaps --package . --source src/remote-protocol.ts …`
+  - `packages/cli`: `pnpm exec oracle-gaps --package . --source src/remote-protocol.ts,src/source-comparison.ts …`
   - `packages/cloudflare`: `pnpm exec oracle-gaps --package . --source src/check-cache.ts,src/check-evidence.ts …`
 
 <!-- END @tanstack/oracles -->
