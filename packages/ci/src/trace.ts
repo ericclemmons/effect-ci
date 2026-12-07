@@ -63,6 +63,15 @@ export const cacheRoot = (cwd: string): string => {
 
 export const cacheDirectory = (root: string) => join(root, ".effect-ci", "cache", "trace")
 
+/** Creates the cache folder. It ignores itself, so a cached run never leaves the checkout dirty. */
+export const ensureCacheDirectory = (root: string): string => {
+  const directory = cacheDirectory(root)
+  mkdirSync(directory, { recursive: true })
+  const ignore = join(root, ".effect-ci", "cache", ".gitignore")
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
+  return directory
+}
+
 export const traceKey = (root: string, cwd: string, command: string, env: NodeJS.ProcessEnv = process.env): string =>
   sha256(JSON.stringify({
     command,
@@ -136,7 +145,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
   const outputs: Record<string, string> = {}
-  const blobs = join(cacheDirectory(root), "blobs")
+  const blobs = join(ensureCacheDirectory(root), "blobs")
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute) || !lstatSync(absolute).isFile()) continue
@@ -178,8 +187,7 @@ export const readRecord = (root: string, key: string): TraceRecord | undefined =
 }
 
 export const writeRecord = (root: string, key: string, record: TraceRecord): void => {
-  const path = join(cacheDirectory(root), `${key}.json`)
-  mkdirSync(dirname(path), { recursive: true })
+  const path = join(ensureCacheDirectory(root), `${key}.json`)
   writeFileSync(`${path}.tmp`, JSON.stringify(record))
   renameSync(`${path}.tmp`, path)
 }

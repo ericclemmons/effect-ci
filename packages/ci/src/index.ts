@@ -1003,7 +1003,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
       return yield* runtime.execute(stepId, workspace, `cat ${shellQuote(`${base}.stdout`)}; cat ${shellQuote(`${base}.stderr`)} >&2`, shown)
     }
     yield* Effect.logInfo(`${command}: cache miss, ${record ? `'${changed}' changed` : "no previous run"}`)
-    mkdirSync(Trace.cacheDirectory(root), { recursive: true })
+    Trace.ensureCacheDirectory(root)
     const run = `${base}.run.json`
     const result = yield* runtime.execute(stepId, workspace, `${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
