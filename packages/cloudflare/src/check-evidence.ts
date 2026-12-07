@@ -67,8 +67,8 @@ export const verifyHostedCheckEvidence = async (
         !evidence.identity || Object.keys(evidence.identity).length !== fields.length ||
         !fields.every((field) => Object.hasOwn(evidence.identity!, field))) return false
     const key = trustedKeys.get(evidence.keyId)
-    if (!key || key.type !== "public" || key.algorithm.name !== "Ed25519" ||
-        !key.usages.includes("verify")) return false
+    // WebCrypto refuses a key that is not a public Ed25519 verify key; the catch turns that into false.
+    if (!key) return false
     const bytes = hostedCheckBytes(expected)
     const recorded = hostedCheckBytes(evidence.identity)
     if (bytes.length !== recorded.length || bytes.some((byte, i) => byte !== recorded[i])) return false

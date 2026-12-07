@@ -1,7 +1,7 @@
 import type { SourceComparison } from "@effect-ci-testbed/ci"
 
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
+  value && typeof value === "object" ? value as Record<string, unknown> : {}
 const sha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value) && !/^0+$/.test(value)
 
 /** Normalize GitHub's actual event comparison, never a changed-files summary.
