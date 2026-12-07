@@ -10,6 +10,11 @@ const checkout = CI.action("checkout", function* () {
   return () => source.checkout();
 });
 
+// These steps start Vite+ and effect-ci themselves, and fspy can't trace inside a trace on
+// Linux (Vite+ fails with "os error 22"; effect-ci-trace refuses an outer session), so run
+// them uncached, as they ran before effect-ci-trace.
+const untraced = { cache: false } as const;
+
 const install = CI.action("install", function* () {
   const workspace = yield* checkout();
   return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
@@ -17,30 +22,30 @@ const install = CI.action("install", function* () {
 
 export const check = CI.check("check", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("pnpm check");
+  return () => workspace.exec("pnpm check", untraced);
 });
 
 export const test = CI.check("test", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts");
+  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts", untraced);
 }, { timeout: "30 minutes", checkpoint: "command" });
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 export const oracles = CI.check("oracles", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("pnpm -r --if-present test:oracles");
+  return () => workspace.exec("pnpm -r --if-present test:oracles", untraced);
 }, { timeout: "10 minutes", checkpoint: "command" });
 
 export const build = CI.action("build", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("pnpm build");
+  return () => workspace.exec("pnpm build", untraced);
 });
 
 export const tutorial = CI.check("test and build tutorial", function* () {
   const workspace = (yield* install()).directory("examples/demo");
   return function* () {
-    yield* workspace.exec("pnpm test");
-    yield* workspace.exec("pnpm build");
+    yield* workspace.exec("pnpm test", untraced);
+    yield* workspace.exec("pnpm build", untraced);
   };
 });
 
@@ -50,7 +55,7 @@ const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function*
   yield* validate();
   const workspace = (yield* install()).directory(`apps/${app}`);
   return function* () {
-    yield* workspace.exec("pnpm build");
+    yield* workspace.exec("pnpm build", untraced);
     yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt", { cache: false });
     return yield* workspace.exec("./node_modules/.bin/cf deploy --prebuilt", { cache: false });
   };
