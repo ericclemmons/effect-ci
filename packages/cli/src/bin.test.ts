@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import * as Effect from "effect/Effect"
@@ -180,4 +181,24 @@ test("an empty ci.ts infers conventional package scripts", () => {
   assert.equal(planned.status, 0, planned.stderr)
   assert.match(planned.stdout, /step_checkout --> step_install/)
   assert.match(planned.stdout, /step_test --> step_build/)
+})
+
+test("--version and version print the effect-ci package version as text or JSON", () => {
+  const { version } = JSON.parse(readFileSync(new URL("../../effect-ci/package.json", import.meta.url), "utf8"))
+  const env = { PATH: process.env.PATH ?? "" }
+  for (const command of ["--version", "version"]) {
+    const text = spawnSync(process.execPath, [bin, command], { cwd: example, encoding: "utf8", env })
+    assert.equal(text.status, 0, text.stderr)
+    assert.equal(text.stdout, `${version}\n`)
+    for (const flag of ["--format=json", "--agent"]) {
+      const json = spawnSync(process.execPath, [bin, command, flag], { cwd: example, encoding: "utf8", env })
+      assert.equal(json.status, 0, json.stderr)
+      assert.deepEqual(JSON.parse(json.stdout), { schemaVersion: 1, ok: true, command: "version", version })
+    }
+  }
+  const agent = spawnSync(process.execPath, [bin, "--version"], { cwd: example, encoding: "utf8", env: { ...env, AI_AGENT: "codex" } })
+  assert.equal(JSON.parse(agent.stdout).version, version)
+  const usage = spawnSync(process.execPath, [bin, "--version", "--bogus", "--format=json"], { cwd: example, encoding: "utf8", env })
+  assert.equal(usage.status, 2)
+  assert.equal(JSON.parse(usage.stdout).error.code, "CI_USAGE_ERROR")
 })

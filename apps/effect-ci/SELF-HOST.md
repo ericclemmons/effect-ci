@@ -112,6 +112,10 @@ cd ~/my-app
 effect-ci push
 ```
 
+If the project's `.cloudflare/ci/ci.ts` imports `effect-ci`, add it as a dev
+dependency (`pnpm add -D effect-ci@latest`) before you push, so lint and
+type-checking on the host can resolve it.
+
 The first push uses your `cf` login to create the repository `my-app` in the
 host's Artifacts namespace and adds a `cloudflare` Git remote. Each push asks
 the host to start the run for that commit and streams it until it finishes.
