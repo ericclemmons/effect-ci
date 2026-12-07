@@ -36,7 +36,8 @@ const { privateKey, publicKey } = generateKeyPairSync("ed25519", {
 
 const run = async (checkout: string, checkCache: CI.CheckCache) => {
   const revision = git(checkout, "rev-parse", "HEAD")
-  const result = await CI.runPromise(workflow, {
+  // Signed input evidence reads what Vite+ traced; the CLI provides this for a Vite+ project.
+  const result = await Effect.runPromise(CI.run(workflow, {
     checkCache,
     event: {
       type: "push",
@@ -46,7 +47,7 @@ const run = async (checkout: string, checkCache: CI.CheckCache) => {
     },
     output: "silent",
     source: { checkout: () => Effect.succeed(CI.Workspace.local(checkout)) },
-  })
+  }).pipe(Effect.provideService(CI.VitePlusAvailable, () => true)))
   return result.plan.nodes.find((node) => node.id === "squash-safe lint")?.status
 }
 

@@ -200,12 +200,12 @@ test(
     for (const command of passed.commands)
       assert.deepEqual([command.image, command.instance, command.loginShell], ["repository", "standard-1", false]);
     assert.match(passed.commands.find(command => command.cwd === "examples/node-pnpm" && command.stepId === "install")!.command,
-      /^pnpm --ignore-workspace install/);
+      /^pnpm install --ignore-workspace --frozen-lockfile/);
     // The demo row runs the walkthrough project, not examples/demo, under its own check name.
     const demo = passed.commands.filter(command => command.cwd === "test/fixtures/demo");
     assert.match(demo.find(command => command.stepId === "install")!.command, /npm ci/);
     assert.deepEqual(demo.filter(command => command.stepId !== "install").map(command => command.command).sort(),
-      ["build", "check", "lint", "test", "typecheck"].map(name => `npm run "${name}"`));
+      ["build", "check", "lint", "test", "typecheck"].map(name => `npm run ${name}`));
     // Every matrix cell runs from the app directory.
     assert.deepEqual(passed.commands.filter(command => command.cwd === "examples/matrix/app").map(command => command.command).sort(),
       ["node verify.mjs de-DE EUR", "node verify.mjs de-DE USD", "node verify.mjs en-US EUR", "node verify.mjs en-US USD"]);

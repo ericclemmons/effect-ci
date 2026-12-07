@@ -165,13 +165,13 @@ test(
       assert.deepEqual(state.commands, [
         demoRunnerInspectCommand(false),
         syntaxCommand,
-        "npm_config_cache=.effect-ci/cache/npm npm ci",
-        'npm run "lint"',
-        'npm run "check"',
-        'npm run "typecheck"',
+        "npm ci",
+        'npm run lint',
+        'npm run check',
+        'npm run typecheck',
         demoRunnerInspectCommand(true),
         testCommand,
-        'npm run "build"',
+        'npm run build',
         "node .cloudflare/ci/verify-build.ts",
       ]);
       assert.equal(output.nodes.length, 10);

@@ -28,9 +28,8 @@ export const checkout = CI.action("checkout", function* () {
 
 export const build = CI.action("build", () => function* () {
   const workspace = yield* checkout()
-  const vp = yield* CI.PackageManager.VitePlus(workspace)
-  yield* vp.install()
-  return yield* vp.run("build")
+  const installed = yield* workspace.exec("pnpm install --frozen-lockfile", { cache: false })
+  return yield* installed.exec("pnpm build")
 })
 
 export default CI.workflow("app", function* () {

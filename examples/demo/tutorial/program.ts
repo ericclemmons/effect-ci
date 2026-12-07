@@ -24,10 +24,9 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
   });
   const install = CI.action("install", function* () {
     const workspace = yield* checkout();
-    const manager = yield* CI.PackageManager.JavaScript(workspace);
     return function* () {
       if (delivery.beforeInstall) yield* delivery.beforeInstall(workspace);
-      return yield* manager.install();
+      return yield* workspace.exec("pnpm install --frozen-lockfile", { cache: false });
     };
   });
   const prepared = () => (delivery.install ? install() : checkout());

@@ -50,6 +50,7 @@
   "files": [
     "dist",
     "host",
+    "trace",
     "README.md"
   ],
   "publishConfig": {

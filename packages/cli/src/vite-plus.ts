@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 
 /** Use the project's installed Vite+ loader, including TS and function configs. */
 export const vitePlusTasks = (root: string): {
@@ -36,10 +38,15 @@ export const vitePlusTasks = (root: string): {
   return JSON.parse(result.slice("EFFECT_CI_VITE_TASKS=".length)) as ReturnType<typeof vitePlusTasks>
 }
 
-/** Whether `vp` resolves the way the Vite+ toolchain runs it: from the project, then globally. */
+/**
+ * Whether `cwd` is a Vite+ project that can run: it installs `vp`, or it has a Vite config and
+ * `vp` is on PATH. A global `vp` alone doesn't count; without `vp`, commands cache with fspy.
+ */
 export const vitePlusAvailable = (cwd: string): boolean => {
+  if (existsSync(join(cwd, "node_modules/.bin/vp"))) return true
+  if (!["ts", "mts", "cts", "js", "mjs", "cjs"].some(extension => existsSync(join(cwd, `vite.config.${extension}`)))) return false
   try {
-    execFileSync("sh", ["-c", 'PATH="$PWD/node_modules/.bin:$PATH"; command -v vp'], { cwd, stdio: "ignore" })
+    execFileSync("sh", ["-c", "command -v vp"], { cwd, stdio: "ignore" })
     return true
   } catch {
     return false

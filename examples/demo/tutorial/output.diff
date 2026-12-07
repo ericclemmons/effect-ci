@@ -1,23 +1,24 @@
 --- a/.cloudflare/ci/ci.ts
 +++ b/.cloudflare/ci/ci.ts
-@@ -1,4 +1,15 @@
+@@ -1,5 +1,16 @@
  import * as CI from "effect-ci";
 +import {
 +  directoryDeployment,
 +  type DirectoryDeploymentReceipt,
 +} from "effect-ci/directory-deployment";
 +import { fileURLToPath, URL } from "node:url";
-+
+ 
 +const site = directoryDeployment({
 +  directory: fileURLToPath(new URL("../../.effect-ci/deployed-site", import.meta.url)),
 +  paths: [".cloudflare/output/**"],
 +});
 +export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
- 
++
  const checkout = CI.action("checkout", function* () {
    const source = yield* CI.Source;
-@@ -17,6 +28,14 @@
-   return () => pm.exec("vp run --cache build");
+   return () => source.checkout();
+@@ -15,6 +26,14 @@
+   return () => workspace.exec("pnpm build");
  });
  
 +const deploy = CI.action<DirectoryDeploymentReceipt | undefined>(
@@ -31,7 +32,7 @@
  export default CI.workflow("walkthrough", function* () {
    const source = yield* CI.Source;
    const changes = yield* source.changes();
-@@ -26,5 +45,7 @@
+@@ -24,5 +43,7 @@
      changes.paths.every((path) => path.endsWith(".md"))
    )
      return;

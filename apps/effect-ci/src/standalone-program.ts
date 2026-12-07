@@ -73,9 +73,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const workspace = root === "." ? repository : repository.directory(root);
         const packageJson = yield* workspace.readFile("package.json");
         if (packageJson === undefined) return workspace;
-        const pm = yield* CI.PackageManager.JavaScript(workspace);
-        yield* pm.install();
-        return workspace;
+        return yield* workspace.exec(CI.lockedInstall[yield* CI.packageManagerOf(workspace)], { cache: false });
       },
   );
   const run = CI.action("project workflow", () => function* () {

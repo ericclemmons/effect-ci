@@ -53,9 +53,9 @@ add Effect CI to [an existing app](./zero-config).
 - [Reuse](./verification-evidence)
 - [Agent fan-out: agents lint, CI reuses](./agent-fanout)
 
-## CI.PackageManager
+## Package managers
 
-[API](../packages/ci/PACKAGE-MANAGER.md)
+Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 
 - [Apt](./system-package)
 - [npm](./node-npm)

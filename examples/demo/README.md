@@ -453,13 +453,13 @@ This job uses push events; fork PR events are not enrolled.
 
 - [ ] `ci.ts` owns the default build goal.
 
-### Replace shell plumbing with SDK methods
+### Run your build script
 
 1. Apply:
 
    [`.cloudflare/ci/ci.ts`](./tutorial/sdk.diff "source")
 
-2. Inspect the detected package manager, then run the same build:
+2. Inspect the plan, then run the same build:
 
    ```console frame="terminal"
    $ effect-ci plan
@@ -468,7 +468,7 @@ This job uses push events; fork PR events are not enrolled.
      $ pnpm install --frozen-lockfile
    …
    ○ build depends on install
-     $ pnpm exec vp run --cache build
+     $ pnpm build
    …
 
    $ effect-ci run --local
@@ -476,7 +476,10 @@ This job uses push events; fork PR events are not enrolled.
    ✓ build depends on install
    ```
 
-- [ ] SDK methods detect pnpm and preserve the build's behavior.
+   With Vite+, `workspace.exec("pnpm build")` runs the package.json script as a
+   cached Vite+ script, so the build stays cached.
+
+- [ ] The build runs your package script and stays cached.
 
 ### Skip Markdown-only changes
 
@@ -598,10 +601,9 @@ pnpx effect-ci setup
    ```ts
    const deploy = CI.action("deploy", function* () {
      const workspace = yield* build();
-     const pm = yield* CI.PackageManager.JavaScript(workspace);
      return function* () {
        yield* CI.Secret("CLOUDFLARE_API_TOKEN");
-       return yield* pm.exec("cf deploy");
+       return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
      };
    });
 

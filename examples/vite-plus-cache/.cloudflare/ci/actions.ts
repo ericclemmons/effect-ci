@@ -17,7 +17,5 @@ export const install = CI.action("install", () => function* () {
 
 export const build = CI.action("build", () => function* () {
   const workspace = yield* install()
-  const vp = yield* CI.PackageManager.VitePlus(workspace.directory("app"))
-
-  return yield* vp.run("build")
+  return yield* workspace.directory("app").exec("npx vp run build")
 })

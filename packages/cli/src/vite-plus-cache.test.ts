@@ -37,7 +37,7 @@ const checkout = CI.action("checkout", function* () {
 })
 export const build = CI.action("build", function* () {
   const workspace = yield* checkout()
-  return function* () { yield* (yield* CI.PackageManager.JavaScript(workspace)).run("build") }
+  return function* () { yield* workspace.exec("npm run build") }
 })
 export default CI.workflow("untraced", function* () { yield* build() })
 `)

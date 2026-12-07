@@ -8,9 +8,11 @@ export const checkout = CI.action("checkout", function* () {
 
 export const installImageMagick = CI.action("install imagemagick", () => function* () {
   const workspace = yield* checkout()
-  const apt = yield* CI.PackageManager.Apt(workspace)
 
-  return yield* apt.install(["imagemagick"])
+  return yield* workspace.exec(
+    "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends imagemagick",
+    { cache: false },
+  )
 })
 
 export const verifyImageMagick = CI.action("verify imagemagick", () => function* () {

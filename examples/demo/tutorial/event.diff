@@ -1,6 +1,6 @@
 --- a/.cloudflare/ci/ci.ts
 +++ b/.cloudflare/ci/ci.ts
-@@ -61,5 +61,8 @@
+@@ -58,5 +58,8 @@
    yield* CI.parallel([lint(), build()]);
    const workspace = yield* build();
    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;

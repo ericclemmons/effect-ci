@@ -112,8 +112,8 @@ local snapshot plumbing belongs to the reusable runner package.
 
 ```diff
  CI.workflow(id, body)
-   checkout() → PackageManager.JavaScript(workspace).install() → installed Workspace
--  manager.run("check") → recipe tag-selection bridge → one Turbo process/workspace
+   checkout() → workspace.exec("npm ci") → installed Workspace
+-  workspace.exec("npm run check") → recipe tag-selection bridge → one Turbo process/workspace
 +  inline CI.action("Turbo CI", construction)()
 +    Toolchain.Turbo(workspace): Effect<TurboToolchain>
 +      tags(...labels): Effect<Workspace>

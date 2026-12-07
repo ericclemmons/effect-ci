@@ -16,9 +16,8 @@ export const lint = CI.check("verified lint", () => function* () {
 
 export const inputsLint = CI.check("squash-safe lint", () => function* () {
   const workspace = yield* checkout()
-  const vp = yield* CI.PackageManager.VitePlus(workspace)
 
-  yield* vp.run("lint")
+  yield* workspace.exec("npm run lint")
 }, {
   reuse: true,
 })

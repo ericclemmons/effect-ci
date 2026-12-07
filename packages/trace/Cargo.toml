@@ -1,0 +1,18 @@
+[package]
+name = "effect-ci-trace"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: not part of any Cargo workspace.
+[workspace]
+
+[dependencies]
+# fspy isn't published. Pin the vite-task commit that merged voidzero-dev/vite-task#1045 (nested tracing).
+fspy = { git = "https://github.com/voidzero-dev/vite-task", rev = "bcc8e1207e0a2365c65da29674a966fbedbe4cdf" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "fs", "process", "io-util", "io-std"] }
+tokio-util = "0.7"
+
+[profile.release]
+strip = true

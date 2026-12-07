@@ -63,7 +63,7 @@ test("native demo Workflow mints and later returns the same receipt without re-e
     assert.equal(second.nodes.find((node: { id: string }) => node.id === "test").status, "verified");
     const state = await (await runtime.dispatchFetch("https://probe.invalid/state")).json();
     assert.equal(state.commands.filter((command: string) => command === testCommand).length, 1);
-    assert.equal(state.commands.filter((command: string) => command.includes('npm run "typecheck"')).length, 2);
+    assert.equal(state.commands.filter((command: string) => command.includes('npm run typecheck')).length, 2);
     const key = await crypto.subtle.importKey("jwk", first.evidence.publicKey, "Ed25519", false, ["verify"]);
     assert.equal(await verifyRunnerCheckReceipt(JSON.stringify(receipt), receipt.claim.identity,
       new Map([[first.evidence.keyId, key]])), true);

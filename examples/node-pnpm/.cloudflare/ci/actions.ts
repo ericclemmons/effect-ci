@@ -8,36 +8,26 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  const pnpm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* pnpm.install()
+  return yield* workspace.exec("pnpm install --ignore-workspace --frozen-lockfile", { cache: false })
 })
 
 export const lint = CI.action("lint", () => function* () {
   const workspace = yield* install()
-  const pnpm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* pnpm.run("lint")
+  return yield* workspace.exec("pnpm lint")
 })
 
 export const format = CI.action("format", () => function* () {
   const workspace = yield* install()
-  const pnpm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* pnpm.run("format")
+  return yield* workspace.exec("pnpm format")
 })
 
 export const test = CI.action("test", function* () {
   const workspace = yield* install()
   yield* CI.parallel([lint(), CI.optional(format())])
-  const pnpm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return () => pnpm.run("test")
+  return () => workspace.exec("pnpm test")
 })
 
 export const build = CI.action("build", function* () {
   const workspace = yield* test()
-  const pnpm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return () => pnpm.run("build")
+  return () => workspace.exec("pnpm build")
 })
