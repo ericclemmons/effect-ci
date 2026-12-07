@@ -44,16 +44,16 @@ test("actual recipe actions tolerate optional formatting failure but block test/
       source: { checkout: () => Effect.succeed(CI.Workspace.local(resolve("examples/node-pnpm"))) },
       executor: { execute: request => {
         commands.push(request.command)
-        return Effect.succeed({ exitCode: new RegExp(`run ["']?${failed}["']?$`).test(request.command) ? 1 : 0, stdout: "", stderr: "" })
+        return Effect.succeed({ exitCode: new RegExp(`(?:run|pnpm) ["']?${failed}["']?$`).test(request.command) ? 1 : 0, stdout: "", stderr: "" })
       } },
     })
     if (failed === "lint") {
       await assert.rejects(run())
-      assert.ok(!commands.some(command => /run ["']?(test|build)["']?$/.test(command)))
+      assert.ok(!commands.some(command => /(?:run|pnpm) ["']?(test|build)["']?$/.test(command)))
     } else {
       await run()
-      assert.ok(commands.some(command => /run ["']?test["']?$/.test(command)), JSON.stringify(commands))
-      assert.ok(commands.some(command => /run ["']?build["']?$/.test(command)), JSON.stringify(commands))
+      assert.ok(commands.some(command => /(?:run|pnpm) ["']?test["']?$/.test(command)), JSON.stringify(commands))
+      assert.ok(commands.some(command => /(?:run|pnpm) ["']?build["']?$/.test(command)), JSON.stringify(commands))
     }
     assert.equal(commands.filter(command => command.includes("install")).length, 1)
   }
