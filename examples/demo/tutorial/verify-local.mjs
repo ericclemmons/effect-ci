@@ -77,35 +77,45 @@ const changed = run("run", "build", "--local", "--format=text");
 if (!/tsc -b ○ cache miss/.test(changed) || !/vp build ○ cache miss/.test(changed))
   throw new Error("Changed source did not report a cache miss");
 
-// Step 9: an authored workflow caches the same command through workspace.exec, with no script.
+// Step 9: an authored workflow runs exactly its commands. Outside a package script, Vite+
+// doesn't cache them, so the build runs every time.
 delete manifest.scripts;
 saveManifest();
 mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
-cpSync(
-  fileURLToPath(new URL("ci.exec.ts", import.meta.url)),
-  join(project, ".cloudflare/ci/ci.ts"),
-);
+const authoredWorkflow = (file) =>
+  cpSync(fileURLToPath(new URL(file, import.meta.url)), join(project, ".cloudflare/ci/ci.ts"));
 const authored = (label) => {
   const output = run("run", "build", "--local", "--format=text", "-v");
+  if (!/✓ build depends on install/.test(output))
+    throw new Error(`${label}: the build did not pass`);
   if (existsSync(join(project, "vite.config.js")))
-    throw new Error(`${label}: the synthesized vite.config.js was left behind`);
+    throw new Error(`${label}: a synthesized vite.config.js was left behind`);
   return output;
 };
+authoredWorkflow("ci.exec.ts");
 authored("First exec build");
-const execRepeated = authored("Repeated exec build");
+if (/cache hit/.test(authored("Repeated exec build")))
+  throw new Error("A command outside a package script reported a Vite+ cache hit");
+
+// Running it as the build script caches it again.
+manifest.scripts = { build: "tsc -b && vp build" };
+saveManifest();
+authoredWorkflow("ci.sdk.ts");
+authored("First script build");
+const execRepeated = authored("Repeated script build");
 if (!/tsc -b ◉ cache hit/.test(execRepeated) || !/vp build ◉ cache hit/.test(execRepeated))
-  throw new Error("Repeated exec build did not report a cache hit");
+  throw new Error("Repeated script build did not report a cache hit");
 rmSync(join(project, ".cloudflare/output"), { recursive: true });
-const execRestored = authored("Restored exec build");
+const execRestored = authored("Restored script build");
 if (
   !/vp build ◉ cache hit/.test(execRestored) ||
   !existsSync(join(project, ".cloudflare/output/index.html"))
 )
-  throw new Error("An exec cache hit did not restore deleted output");
+  throw new Error("A script cache hit did not restore deleted output");
 writeFileSync(join(project, "src/main.ts"), 'document.title = "Effect CI exec";');
-const execChanged = authored("Changed exec build");
+const execChanged = authored("Changed script build");
 if (!/tsc -b ○ cache miss: 'src\/main\.ts' modified/.test(execChanged))
-  throw new Error("Changed source did not report an exec cache miss naming src/main.ts");
+  throw new Error("Changed source did not report a script cache miss naming src/main.ts");
 
 const proof = {
   project,
@@ -115,7 +125,8 @@ const proof = {
   repeatedBuild: "cache hit",
   deletedOutput: "restored",
   changedSource: "cache miss",
-  execBuild: "cache hit, output restored, miss naming src/main.ts, no vite.config.js left",
+  execBuild:
+    "runs uncached; as the build script: cache hit, output restored, miss naming src/main.ts",
   notExercised: [
     "React/Worker starter",
     "GitHub repo/PR/checks",
