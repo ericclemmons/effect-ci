@@ -50,7 +50,7 @@
 import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracles"
 import * as Glob from "effect/Glob"
 import * as fc from "fast-check"
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -117,11 +117,13 @@ interface Edit { readonly file: number; readonly value: 0 | 1 | 2 | null; readon
 type HazardKind = "link" | "fifo" | "big" | "heavy" | "many"
 type Hazard = { readonly kind: HazardKind; readonly where: "dist" | "src" } | "clear" | null
 interface Step { readonly edits: ReadonlyArray<Edit>; readonly publish: "yes" | "no" | "fails"; readonly hazard: Hazard }
+type Tamper = "file" | "delete" | "chmod" | "pointer" | "manifest" | "versions-link"
+const TAMPERS: ReadonlyArray<Tamper> = ["file", "delete", "chmod", "pointer", "manifest", "versions-link"]
 interface DeployHistory {
   readonly list: number
   readonly steps: ReadonlyArray<Step>
   readonly query: "same" | "other"
-  readonly corrupt: boolean
+  readonly corrupt: Tamper | false
 }
 const edit = fc.record<Edit>({ file: fc.integer({ min: 0, max: FILES.length - 1 }),
   value: fc.constantFrom<Edit["value"]>(0, 1, 2, null), executable: fc.constantFrom(false, false, true) })
@@ -135,7 +137,8 @@ const deployHistory: fc.Arbitrary<DeployHistory> = fc.record<DeployHistory>({
       { weight: 3, arbitrary: fc.record({ kind: fc.constantFrom<HazardKind>("link", "fifo", "big", "heavy", "many"), where: fc.constantFrom<"dist" | "src">("dist", "src") }) },
     ) }), { minLength: 1, maxLength: 4 }),
   query: fc.constantFrom<DeployHistory["query"]>("same", "same", "same", "other"),
-  corrupt: fc.constantFrom(false, false, false, true),
+  corrupt: fc.oneof({ weight: 12, arbitrary: fc.constant<Tamper | false>(false) },
+    ...TAMPERS.map(t => ({ weight: 1, arbitrary: fc.constant<Tamper | false>(t) }))),
 })
 
 // ---------------------------------------------------------------------------
@@ -189,7 +192,7 @@ const states = (h: DeployHistory, e: Owed) => {
   if (h.query === "same" && !h.corrupt && e.steps.some(st => st.publish === "published") && !e.query) s.push("final unchanged")
   if (LISTS[h.list]!.some(p => p.startsWith("!"))) s.push("exclusion")
   if (LISTS[h.list]!.some(p => !p.startsWith("!") && !hasWildcard(p.replace(/\/$/, "").split("/").at(-1)!))) s.push("directory name")
-  if (h.corrupt && e.deployed === "unreadable") s.push("corrupt baseline")
+  if (h.corrupt && e.deployed === "unreadable") s.push("corrupt baseline", `tampered ${h.corrupt}`)
   const hazardSteps = h.steps.map(st => st.hazard).filter(x => x && x !== "clear") as Array<{ kind: HazardKind }>
   for (const kind of new Set(hazardSteps.map(x => x.kind))) s.push(`hazard ${kind}`)
   if (e.present.some(x => x.refused)) s.push("unsafe refused")
@@ -261,12 +264,19 @@ const driver = async (h: DeployHistory, observe: (checkpoint: string, value: unk
     }
     observe("steps", steps)
     if (h.corrupt) {
-      // Tamper with one deployed file behind the manifest's back.
+      // Tamper with the deployed store behind the manifest's back.
       const versions = join(destination, "versions")
       try {
-        for (const id of readdirSync(versions)) {
+        if (h.corrupt === "pointer") { if (existsSync(join(destination, "current.json"))) writeFileSync(join(destination, "current.json"), JSON.stringify({ version: 1, id: "not-a-version" })) }
+        else if (h.corrupt === "versions-link") { renameSync(versions, `${versions}-real`); symlinkSync(`${versions}-real`, versions) }
+        else for (const id of readdirSync(versions)) {
+          if (h.corrupt === "manifest") { appendFileSync(join(versions, id, "manifest.json"), " "); continue }
           const files = readdirSync(join(versions, id, "files"), { recursive: true, withFileTypes: true }).filter(d => d.isFile())
-          if (files[0]) appendFileSync(join(files[0].parentPath, files[0].name), "tampered")
+          const first = files[0] && join(files[0].parentPath, files[0].name)
+          if (!first) continue
+          if (h.corrupt === "file") appendFileSync(first, "tampered")
+          else if (h.corrupt === "delete") unlinkSync(first)
+          else chmodSync(first, statSync(first).mode & 0o111 ? 0o600 : 0o700) // flip the executable bit
         }
       } catch { /* nothing deployed */ }
     }
@@ -305,7 +315,8 @@ oracleProperty({
     arbitrary: deployHistory,
     runs: 60, fixedSeeds: [20261205],
     states: ["published", "refused empty", "failed publish", "unchanged after a deploy", "final unchanged", "exclusion", "directory name", "corrupt baseline",
-      "hazard link", "hazard fifo", "hazard big", "hazard heavy", "hazard many", "unsafe refused", "hazard ignored", "cleared"],
+      "hazard link", "hazard fifo", "hazard big", "hazard heavy", "hazard many", "unsafe refused", "hazard ignored", "cleared",
+      ...TAMPERS.map(t => `tampered ${t}`)],
     constructed: [
       { name: "an excluded secret", enters: ["published", "exclusion", "final unchanged"], build: () => H(3, [{ edits: BUILD, publish: "yes" }]) },
       { name: "a bare directory", enters: ["published", "directory name", "final unchanged"], build: () => H(1, [{ edits: BUILD, publish: "yes" }]) },
@@ -322,7 +333,8 @@ oracleProperty({
       { name: "a failed publish keeps the last deploy", enters: ["published", "failed publish"],
         build: () => H(0, [{ edits: BUILD, publish: "yes" }, { edits: [write(0, 2)], publish: "fails" }]) },
       { name: "nothing deployable", enters: ["refused empty"], build: () => H(0, [{ edits: [write(6)], publish: "yes" }]) },
-      { name: "a tampered baseline", enters: ["published", "corrupt baseline"], build: () => H(0, [{ edits: BUILD, publish: "yes" }], { corrupt: true }) },
+      ...TAMPERS.map(t => ({ name: t === "file" ? "a tampered baseline" : `a tampered baseline: ${t}`, enters: ["published", "corrupt baseline", `tampered ${t}`],
+        build: () => H(0, [{ edits: BUILD, publish: "yes" }], { corrupt: t }) })),
       { name: "a pattern that starts with a wildcard", enters: ["published", "final unchanged"], build: () => H(9, [{ edits: BUILD, publish: "yes" }]) },
       { name: "a symlink to a secret outside the workspace", enters: ["published", "failed publish", "hazard link", "unsafe refused"], build: () => planted(0, "link", "dist") },
       { name: "a symlink the walk never enters", enters: ["published", "hazard link", "hazard ignored"], build: () => planted(0, "link", "src") },
