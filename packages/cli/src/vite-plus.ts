@@ -38,7 +38,17 @@ export const vitePlusTasks = (root: string): {
   return JSON.parse(result.slice("EFFECT_CI_VITE_TASKS=".length)) as ReturnType<typeof vitePlusTasks>
 }
 
-/** Whether `cwd` is a Vite+ project: it installs `vp` or has a Vite config. A global `vp` alone doesn't count. */
-export const vitePlusAvailable = (cwd: string): boolean =>
-  ["node_modules/.bin/vp", ...["ts", "mts", "cts", "js", "mjs", "cjs"].map(extension => `vite.config.${extension}`)]
-    .some(path => existsSync(join(cwd, path)))
+/**
+ * Whether `cwd` is a Vite+ project that can run: it installs `vp`, or it has a Vite config and
+ * `vp` is on PATH. A global `vp` alone doesn't count; without `vp`, commands cache with fspy.
+ */
+export const vitePlusAvailable = (cwd: string): boolean => {
+  if (existsSync(join(cwd, "node_modules/.bin/vp"))) return true
+  if (!["ts", "mts", "cts", "js", "mjs", "cjs"].some(extension => existsSync(join(cwd, `vite.config.${extension}`)))) return false
+  try {
+    execFileSync("sh", ["-c", "command -v vp"], { cwd, stdio: "ignore" })
+    return true
+  } catch {
+    return false
+  }
+}

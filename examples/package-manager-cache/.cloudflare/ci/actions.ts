@@ -19,7 +19,9 @@ export const install = CI.action("install", () => function* (
   options: InstallOptions = {},
 ) {
   const workspace = yield* checkout()
-  return yield* workspace.exec(options.offline ? "npm ci --offline" : "npm ci", { cache: false })
+  // Keep npm's download cache in .effect-ci/cache, which CI saves and restores between runs.
+  const cache = 'npm_config_cache="$PWD/.effect-ci/cache/npm"'
+  return yield* workspace.exec(`${cache} npm ci${options.offline ? " --offline" : ""}`, { cache: false })
 })
 
 export const verify = CI.action("verify", () => function* (

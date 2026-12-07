@@ -19,12 +19,11 @@ directory as the workspace:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source 'workspace.directory(\"app\")'")
 
-Install with `npm ci`. Remote runners set `npm_config_cache` to
-`.effect-ci/cache/npm` for every command, so you do not configure the cache
-here. The optional `offline` setting adds `--offline`, which fails the install
+Install with `npm ci`, pointing `npm_config_cache` at `.effect-ci/cache/npm`
+so the download cache lives where the runner persists it. The optional `offline` setting adds `--offline`, which fails the install
 if a package is not already cached:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'npm ci'")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'npm_config_cache'")
 
 Run the project's script on the installed workspace:
 
