@@ -1,7 +1,7 @@
 // Runs after `node build.ts`: the published layout must be self-contained.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
@@ -88,4 +88,13 @@ test("the built CLI prints this package's version", () => {
   const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "--version", "--format=text"],
     { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
   assert.equal(output, `${manifest.version}\n`)
+})
+
+test("the package ships an executable trace binary for each supported platform", () => {
+  assert.ok(manifest.files.includes("trace"))
+  for (const platform of ["darwin-arm64", "linux-x64"]) {
+    const binary = join(root, "trace", platform, "effect-ci-trace")
+    assert.ok(existsSync(binary), binary)
+    assert.ok(statSync(binary).mode & 0o111, `${binary} must be executable`)
+  }
 })

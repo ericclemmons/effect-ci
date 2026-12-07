@@ -45,9 +45,16 @@ const sha256 = (value: string | Buffer) => createHash("sha256").update(value).di
 
 /** The built `effect-ci-trace`, from EFFECT_CI_TRACE or this checkout's packages/trace. */
 export const traceBinary = (): string | undefined => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const shipped = `trace/${process.platform}-${process.arch}/effect-ci-trace`
   const candidates = [
     process.env.EFFECT_CI_TRACE,
-    resolve(dirname(fileURLToPath(import.meta.url)), "../../trace/target/release/effect-ci-trace"),
+    // The npm package: dist/*.js or dist/chunks/*.js, with trace/ beside dist/.
+    resolve(here, "..", shipped),
+    resolve(here, "../..", shipped),
+    // This repo: the committed prebuilt binaries, else a local cargo build.
+    resolve(here, "../../effect-ci", shipped),
+    resolve(here, "../../trace/target/release/effect-ci-trace"),
   ]
   return candidates.find((path): path is string => !!path && existsSync(path))
 }
