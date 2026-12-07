@@ -5,7 +5,8 @@
   "type": "module",
   "files": [
     "src/**/*.ts",
-    "!src/**/*.test.ts"
+    "!src/**/*.test.ts",
+    "!src/**/*.oracle.ts"
   ],
   "bin": {
     "effect-ci": "./src/effect-ci.ts"
@@ -13,7 +14,8 @@
   "scripts": {
     "build": "tsc --noEmit",
     "check": "tsc --noEmit",
-    "test": "node --test src/*.test.ts"
+    "test": "node --test src/*.test.ts",
+    "test:oracles": "vitest run --config vitest.oracle.config.ts"
   },
   "dependencies": {
     "@effect-ci-testbed/ci": "workspace:*",
@@ -22,7 +24,10 @@
     "effect": "4.1.2"
   },
   "devDependencies": {
+    "@tanstack/oracles": "^0.0.1",
     "@types/node": "^26.6.3",
-    "typescript": "catalog:"
+    "fast-check": "^4.11.0",
+    "typescript": "catalog:",
+    "vitest": "^4.1.12"
   }
 }

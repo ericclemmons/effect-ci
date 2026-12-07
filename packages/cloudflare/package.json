@@ -30,7 +30,8 @@
     "./demo-test-signer": "./src/demo-test-signer.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test:oracles": "vitest run --config vitest.oracle.config.ts"
   },
   "dependencies": {
     "@effect-ci-testbed/ci": "workspace:*",
@@ -38,7 +39,10 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261001.1",
+    "@tanstack/oracles": "^0.0.1",
     "@types/node": "^26.6.3",
-    "typescript": "catalog:"
+    "fast-check": "^4.11.0",
+    "typescript": "catalog:",
+    "vitest": "^4.1.12"
   }
 }

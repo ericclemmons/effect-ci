@@ -114,6 +114,11 @@ optimization project.
   does not support its TypeScript 7 yet).
 - Typecheck each oracle file after you edit it (Vitest strips types without
   checking them): `pnpm --filter @effect-ci-testbed/ci check`.
-- Oracle files: `packages/ci/src/**/*.oracle.ts`. Gap check: `cd packages/ci && pnpm exec oracle-gaps --package . --source src/source-changes.ts,src/paths.ts --config vitest.oracle.config.ts --seed 20261205`.
+- Oracle files: `packages/*/src/**/*.oracle.ts`, each package with its own
+  `vitest.oracle.config.ts`. Run them all with `pnpm -r --if-present test:oracles`.
+  Gap check, from the package directory, with `--config vitest.oracle.config.ts --seed 20261205`:
+  - `packages/ci`: `pnpm exec oracle-gaps --package . --source src/source-changes.ts,src/paths.ts,src/directory-deployment.ts …`
+  - `packages/cli`: `pnpm exec oracle-gaps --package . --source src/remote-protocol.ts,src/source-comparison.ts …`
+  - `packages/cloudflare`: `pnpm exec oracle-gaps --package . --source src/check-cache.ts,src/check-evidence.ts,src/output-manifest.ts …`
 
 <!-- END @tanstack/oracles -->
