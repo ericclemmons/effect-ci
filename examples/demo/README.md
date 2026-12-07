@@ -32,17 +32,18 @@ the [source providers recipe](../source-providers) swaps `CI.Source`.
 ## 1. Make the CLI available
 
 Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
-`beautiful-mermaid`.
+`beautiful-mermaid` (`pnpm add -g beautiful-mermaid-cli`).
 
 1. Install the CLI from npm:
 
    ```sh
-   pnpm add -g effect-ci@latest     # or: npm install -g effect-ci
+   pnpm add -g --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest
    gh auth login
    ```
 
-   Ask for `@latest`. pnpm skips releases newer than its minimum release age,
-   so a bare `effect-ci` can resolve to an older version.
+   pnpm installs releases at least a day old, even for `@latest`. The flag,
+   placed before the package, exempts `effect-ci`, which publishes often; without
+   it you get the newest release from a day ago.
 
 2. Confirm the CLI is on your path:
 
@@ -60,7 +61,7 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
 > continue at [step 3](#3-inspect-before-running):
 >
 > ```sh
-> npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare walkthrough
+> pnpx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare walkthrough
 > cd walkthrough
 > pnpm install
 > git init --initial-branch=main
@@ -590,8 +591,9 @@ pnpx effect-ci setup
    It runs `cf deploy` with the token the host grants to that run. It uses `lint`
    from [step 13](#13-lint-while-you-build) and `CI.when` from
    [step 14](#14-publish-only-from-main); if your `ci.ts` already has the local
-   publication's `deploy`, replace it. `cf deploy` deploys the Worker that
-   `cloudflare.config.ts` names:
+   publication's `deploy`, replace it, and delete the `effect-ci/directory-deployment`
+   import, `site` and `local` with it, or `vp lint --deny-warnings` fails on the
+   unused import. `cf deploy` deploys the Worker that `cloudflare.config.ts` names:
 
    ```ts
    const deploy = CI.action("deploy", function* () {

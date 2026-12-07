@@ -15,9 +15,12 @@ That deploys the host from npm: no clone, no build, no Docker. It prints the
 next commands:
 
 ```sh
-effect-ci login https://effect-ci.<subdomain>.workers.dev
-effect-ci push             # in your app
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci push        # in your app
 ```
+
+pnpm installs releases at least a day old. For the newest release, put the
+flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci setup`.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
@@ -33,7 +36,7 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
 
   ```sh
-  npm install --global cf@rc
+  pnpm add -g cf@rc
   cf auth login
   ```
 
@@ -106,10 +109,9 @@ is enough.
 ## Push a project
 
 ```sh
-pnpm add --global effect-ci@latest   # or: npm install --global effect-ci
-effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 cd ~/my-app
-effect-ci push
+pnpx effect-ci push
 ```
 
 If the project's `.cloudflare/ci/ci.ts` imports `effect-ci`, add it as a dev
@@ -135,7 +137,7 @@ git -c http.extraHeader="Authorization: Bearer $(cf artifacts namespaces tokens 
 Use the service token instead of a browser login:
 
 ```sh
-effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
+pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
@@ -159,7 +161,7 @@ export const lint = CI.check("lint", function* () {
 Then have each agent run it in its own clean worktree:
 
 ```sh
-effect-ci --env-file ~/.config/effect-ci/<worker>.env run lint
+pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env run lint
 # [lint] lint: receipt from effect-ci.<subdomain>.workers.dev for service-token:… (evidence fa2ea3990ac3)
 ```
 

@@ -74,7 +74,7 @@ any project to [Cloudflare Artifacts](https://developers.cloudflare.com/artifact
 instead of GitHub:
 
 ```sh
-effect-ci push
+pnpx effect-ci push
 ```
 
 The first `effect-ci push` uses your own `cf` login to create the repository in

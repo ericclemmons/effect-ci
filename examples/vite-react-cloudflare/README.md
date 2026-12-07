@@ -8,7 +8,7 @@ for the workflow you write later. It lints, type-checks and builds clean.
 ## Scaffold it
 
 ```sh
-npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
+pnpx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
 cd my-app
 pnpm install
 git init --initial-branch=main
@@ -26,8 +26,8 @@ push the app to it:
 ```sh
 cf auth login
 pnpx effect-ci setup           # prints the host URL
-effect-ci login https://effect-ci.<subdomain>.workers.dev
-effect-ci push                 # lint and build run in a container on your host
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci push            # lint and build run in a container on your host
 ```
 
 To deploy from `main`, see [step 11](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#on-your-own-host).

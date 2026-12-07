@@ -27,10 +27,14 @@
 Node 24.11+ or 26+ and Git. In any project:
 
 ```sh
-npm install -D effect-ci      # or: pnpm add -D effect-ci@latest
-npx effect-ci list            # package.json scripts and Vite+ tasks become actions
-npx effect-ci run build
+pnpm config set --location=project --json minimumReleaseAgeExclude '["effect-ci"]'
+pnpm add -D effect-ci@latest
+pnpm exec effect-ci list      # package.json scripts and Vite+ tasks become actions
+pnpm exec effect-ci run build
 ```
+
+The first command lets pnpm install `effect-ci` releases newer than its
+minimum release age (a day by default); `effect-ci` publishes often.
 
 Workflows import the SDK from the same package: `import * as CI from "effect-ci"`.
 
@@ -42,17 +46,18 @@ One command deploys a host to your Cloudflare account, behind Cloudflare Access
 ```sh
 cf auth login
 pnpx effect-ci setup           # prints the host URL and the next commands
-effect-ci login https://effect-ci.<subdomain>.workers.dev
-effect-ci push                 # in your app's Git repository
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci push            # in your app's Git repository
 ```
 
-`pnpx effect-ci setup --remove` deletes it again.
+`pnpx effect-ci setup --remove` deletes it again. pnpm installs releases at least a day old. For the newest release, put the
+flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci setup`.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):
 
 ```sh
-npx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
+pnpx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
 ```
 
 Already have an app? [Run its package scripts](./examples/zero-config/README.md) without a workflow.

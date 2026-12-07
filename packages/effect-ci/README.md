@@ -3,10 +3,16 @@
 Typed CI workflows you run locally, from coding agents, or on your own
 Cloudflare-hosted Effect CI.
 
+pnpm waits a day before it installs a new release. `effect-ci` publishes
+often, so exempt it first, in your project or per command:
+
 ```sh
-npm i -D effect-ci        # or: npx effect-ci <command>
-npx effect-ci list        # package.json scripts / Vite+ tasks become actions
-npx effect-ci run build
+pnpm config set --location=project --json minimumReleaseAgeExclude '["effect-ci"]'
+pnpm add -D effect-ci@latest
+pnpm exec effect-ci list        # package.json scripts / Vite+ tasks become actions
+pnpm exec effect-ci run build
+# or, without installing:
+pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest list
 ```
 
 Authored workflows import the SDK from this package:
@@ -35,8 +41,8 @@ export default CI.workflow("app", function* () {
 ## Remote host
 
 ```sh
-npx effect-ci login https://effect-ci.<you>.workers.dev   # cf access login; remembers the host
-npx effect-ci push                                        # push HEAD to Cloudflare Artifacts and follow the run
+pnpm exec effect-ci login https://effect-ci.<you>.workers.dev   # cf access login; remembers the host
+pnpm exec effect-ci push                                        # push HEAD to Cloudflare Artifacts and follow the run
 ```
 
 The host comes from `EFFECT_CI_REMOTE_URL` (shell, `.env`, `.env.local`), then
@@ -47,7 +53,7 @@ the host saved by `effect-ci login` (`~/.config/effect-ci/config.json`).
 Agents skip the browser with an Access service token:
 
 ```sh
-CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… npx effect-ci push --format=json
+CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… pnpm exec effect-ci push --format=json
 ```
 
 Requires Node.js 24 or newer.
