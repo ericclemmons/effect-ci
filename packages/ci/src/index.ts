@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process"
-import { existsSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { promisify } from "node:util"
 import picomatch from "picomatch"
@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Semaphore from "effect/Semaphore"
+import * as Trace from "./trace.ts"
 import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
@@ -720,8 +721,11 @@ export class Workspace {
       // change the command and, for an ad-hoc task, write a vite.config.js that dirties the checkout.
       const reuse = runtime.definitions.get(stepId)?.options.reuse
       const reusedByCommit = typeof reuse === "object" && reuse.scope === "commit"
-      if (options?.cache !== false && !options?.diagnostic && !options?.trace && !reusedByCommit &&
-        workspace.kind === "local" && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
+      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace && !reusedByCommit &&
+        workspace.kind === "local"
+      const tracer = cacheable ? (yield* TraceBinary)() : undefined
+      if (tracer) return yield* traceExec(workspace, command, tracer)
+      if (cacheable && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
       return yield* runtime.execute(stepId, workspace, command, options)
     })
   }
@@ -926,6 +930,15 @@ export const Apt = (
   })
 
 /**
+ * The `effect-ci-trace` binary that caches local commands by the files they touch (see trace.ts).
+ * Undefined turns tracing off. The CLI provides it for local runs.
+ */
+export const TraceBinary = Context.Reference<() => string | undefined>(
+  "@effect-ci-testbed/TraceBinary",
+  { defaultValue: () => () => undefined },
+)
+
+/**
  * Whether the host can run `vp` in a workspace. When it can, `PackageManager.JavaScript`
  * runs scripts through Vite+. The CLI enables it for local workspaces where `vp` resolves.
  */
@@ -1002,6 +1015,41 @@ const vitePlusRun = (
         .pipe(Effect.andThen(run(" --no-cache", false)))
       : Effect.fail(error)))
 })
+
+/**
+ * Runs a command under fspy and caches it by the files it touched (see trace.ts). A hit restores
+ * the files the command wrote and replays its output instead of running it.
+ */
+const traceExec = (workspace: Workspace, command: string, tracer: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+  Effect.gen(function* () {
+    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, { cache: false })
+    const runtime = yield* Runtime
+    const stepId = yield* CurrentStep
+    const root = Trace.cacheRoot(workspace.cwd)
+    const { EFFECT_CI_EVENT_FD: _eventPipe, ...env } = process.env
+    const key = Trace.traceKey(root, workspace.cwd, command, env)
+    const base = join(Trace.cacheDirectory(root), key)
+    const shown = { cache: false, [displayedCommand]: command } as const
+    const record = (yield* force) ? undefined : Trace.readRecord(root, key)
+    const changed = record && Trace.changedInput(root, record)
+    if (record && changed === undefined) {
+      yield* Effect.logInfo(`${command}: cache hit, replaying`)
+      Trace.restoreOutputs(root, record)
+      return yield* runtime.execute(stepId, workspace, `cat ${shellQuote(`${base}.stdout`)}; cat ${shellQuote(`${base}.stderr`)} >&2`, shown)
+    }
+    yield* Effect.logInfo(`${command}: cache miss, ${record ? `'${changed}' changed` : "no previous run"}`)
+    mkdirSync(Trace.cacheDirectory(root), { recursive: true })
+    const run = `${base}.run.json`
+    const result = yield* runtime.execute(stepId, workspace, `${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
+    const next = Trace.recordRun(root, command, trace)
+    if (next) {
+      renameSync(`${run}.stdout`, `${base}.stdout`)
+      renameSync(`${run}.stderr`, `${base}.stderr`)
+      Trace.writeRecord(root, key, next)
+    } else yield* Effect.logInfo(`${command}: not cached${trace.incomplete ? `: ${trace.incomplete}` : ""}`)
+    return result
+  })
 
 // One synthesized config per directory at a time: parallel steps in a directory take turns.
 const synthesizedConfigLocks = new Map<string, Semaphore.Semaphore>()

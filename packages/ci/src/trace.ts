@@ -1,0 +1,168 @@
+/**
+ * Caches a command by the files it touched, traced with fspy (packages/trace).
+ *
+ * A miss runs `effect-ci-trace <record.json> sh -c <command>`, which writes every path the
+ * command read and wrote. A successful, completely traced run is stored: the digest of each
+ * file it read (or that it was missing), the entries of each folder it listed, the files it
+ * wrote (as blobs) and its output. A later run hits when every read still matches; it then
+ * restores the written files and replays the output instead of running.
+ */
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import {
+  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+/** What `effect-ci-trace` writes. */
+export interface RawTrace {
+  readonly exitCode: number
+  /** Why the trace may be missing accesses, such as a nested trace. Never cache then. */
+  readonly incomplete: string | null
+  readonly reads: ReadonlyArray<string>
+  readonly readDirs: ReadonlyArray<string>
+  readonly writes: ReadonlyArray<string>
+}
+
+/** A stored run. Paths are relative to the cache root. */
+export interface TraceRecord {
+  readonly version: 1
+  readonly command: string
+  /** File digest, or null when the command looked for it and it was missing. */
+  readonly files: Readonly<Record<string, string | null>>
+  /** Digest of the sorted entry names, or null when missing. */
+  readonly dirs: Readonly<Record<string, string | null>>
+  /** Written file → blob digest. */
+  readonly outputs: Readonly<Record<string, string>>
+}
+
+/** Variables that change what a build produces. Every other variable still reaches the command. */
+const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
+
+const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
+
+/** The built `effect-ci-trace`, from EFFECT_CI_TRACE or this checkout's packages/trace. */
+export const traceBinary = (): string | undefined => {
+  const candidates = [
+    process.env.EFFECT_CI_TRACE,
+    resolve(dirname(fileURLToPath(import.meta.url)), "../../trace/target/release/effect-ci-trace"),
+  ]
+  return candidates.find((path): path is string => !!path && existsSync(path))
+}
+
+/** The checkout a command's reads are cached against: the Git root, else the working directory. */
+export const cacheRoot = (cwd: string): string => {
+  try {
+    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+  } catch {
+    return cwd
+  }
+}
+
+export const cacheDirectory = (root: string) => join(root, ".effect-ci", "cache", "trace")
+
+export const traceKey = (root: string, cwd: string, command: string, env: NodeJS.ProcessEnv = process.env): string =>
+  sha256(JSON.stringify({
+    command,
+    cwd: relative(root, cwd),
+    env: Object.entries(env).filter(([name]) => keyedEnvironment.test(name)).sort(),
+    platform: `${process.platform}-${process.arch}`,
+  }))
+
+/** A path the cache can see: inside the root, outside its own and Git's state. */
+const inside = (root: string, path: string): string | undefined => {
+  const relativePath = relative(root, isAbsolute(path) ? resolve(path) : resolve(root, path))
+  if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath)) return undefined
+  const [top, next] = relativePath.split("/")
+  if (top === ".git" || (top === ".effect-ci" && next === "cache")) return undefined
+  return relativePath
+}
+
+const fileDigest = (path: string): string | null => {
+  try {
+    return statSync(path).isFile() ? sha256(readFileSync(path)) : `dir`
+  } catch {
+    return null
+  }
+}
+
+const dirDigest = (path: string): string | null => {
+  try {
+    return sha256(readdirSync(path).sort().join("\0"))
+  } catch {
+    return null
+  }
+}
+
+/** Whether `path` is `written` or a folder holding a written path. */
+const covers = (path: string, written: ReadonlySet<string>) =>
+  written.has(path) || [...written].some(output => output.startsWith(`${path}/`))
+
+/**
+ * The record for a finished run, or undefined when it can't be cached: it failed, the trace is
+ * incomplete, or it read nothing in the checkout (so there is nothing to invalidate it).
+ */
+export const recordRun = (root: string, command: string, trace: RawTrace): TraceRecord | undefined => {
+  if (trace.exitCode !== 0 || trace.incomplete) return undefined
+  const writes = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
+  const files: Record<string, string | null> = {}
+  const dirs: Record<string, string | null> = {}
+  // What the command wrote is an output, not an input, even when it read it back or checked its folder.
+  for (const path of trace.reads) {
+    const relativePath = inside(root, path)
+    if (relativePath !== undefined && !covers(relativePath, writes)) files[relativePath] = fileDigest(join(root, relativePath))
+  }
+  for (const path of trace.readDirs) {
+    const relativePath = inside(root, path)
+    if (relativePath !== undefined && !covers(relativePath, writes)) dirs[relativePath] = dirDigest(join(root, relativePath))
+  }
+  if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
+  const outputs: Record<string, string> = {}
+  const blobs = join(cacheDirectory(root), "blobs")
+  for (const path of writes) {
+    const absolute = join(root, path)
+    if (!existsSync(absolute) || !lstatSync(absolute).isFile()) continue
+    const digest = sha256(readFileSync(absolute))
+    mkdirSync(blobs, { recursive: true })
+    if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
+    outputs[path] = digest
+  }
+  return { version: 1, command, files, dirs, outputs }
+}
+
+/** The first input that changed since `record` ran, or undefined when every input matches. */
+export const changedInput = (root: string, record: TraceRecord): string | undefined => {
+  for (const [path, digest] of Object.entries(record.files))
+    if (fileDigest(join(root, path)) !== digest) return path
+  for (const [path, digest] of Object.entries(record.dirs))
+    if (dirDigest(join(root, path)) !== digest) return `${path}/`
+  return undefined
+}
+
+/** Writes the stored outputs back into the checkout. */
+export const restoreOutputs = (root: string, record: TraceRecord): void => {
+  const blobs = join(cacheDirectory(root), "blobs")
+  for (const [path, digest] of Object.entries(record.outputs)) {
+    const target = join(root, path)
+    mkdirSync(dirname(target), { recursive: true })
+    rmSync(target, { force: true, recursive: true })
+    copyFileSync(join(blobs, digest), target)
+  }
+}
+
+export const readRecord = (root: string, key: string): TraceRecord | undefined => {
+  try {
+    const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
+    return record.version === 1 ? record : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export const writeRecord = (root: string, key: string, record: TraceRecord): void => {
+  const path = join(cacheDirectory(root), `${key}.json`)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(`${path}.tmp`, JSON.stringify(record))
+  renameSync(`${path}.tmp`, path)
+}

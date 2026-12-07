@@ -2,6 +2,7 @@ import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
+import { traceBinary } from "@effect-ci-testbed/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -1235,6 +1236,7 @@ export const main = async (
     const localWorkflow = { ...workflow, effect: workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
+      Effect.provideService(CI.TraceBinary, traceBinary),
       Effect.provideService(CI.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),

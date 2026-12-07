@@ -1,0 +1,4 @@
+[toolchain]
+# fspy embeds its preload library with cargo's unstable `-Z bindeps`. Same nightly as vite-task.
+channel = "nightly-2026-08-02"
+profile = "minimal"
