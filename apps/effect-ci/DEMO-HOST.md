@@ -27,7 +27,7 @@ Finish by following the walkthrough against my host.
 1. Install Node 24.11+ and pnpm 12.8.1. Install [CF CLI globally](https://developers.cloudflare.com/cf/get-started/#install-cf):
 
    ```sh
-   npm install --global cf
+   pnpm add -g cf
    cf --version
    ```
 

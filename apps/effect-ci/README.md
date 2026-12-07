@@ -69,7 +69,7 @@ no target runs its whole workflow. The host never imports repository workflow co
 ### Push without GitHub
 
 The `standalone` host (the default profile) is one Worker. [SELF-HOST.md](./SELF-HOST.md)
-deploys it from npm and locks it behind Cloudflare Access with `pnpx effect-ci setup`; then push
+deploys it from npm and locks it behind Cloudflare Access with `effect-ci setup`; then push
 any project to [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
 instead of GitHub:
 

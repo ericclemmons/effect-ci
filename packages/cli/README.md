@@ -4,9 +4,9 @@
 Cloudflare CI app. Run `effect-ci --help` for execution and planning commands.
 
 ```sh
-npm install -D effect-ci                     # CLI + SDK (import * as CI from "effect-ci")
-npx effect-ci login https://<your-host>      # optional: sign in to your host via Cloudflare Access
-npx effect-ci push                           # push HEAD to Cloudflare Artifacts and follow its run
+pnpm add -D effect-ci@latest                       # CLI + SDK (import * as CI from "effect-ci")
+pnpm exec effect-ci login https://<your-host>      # optional: sign in to your host via Cloudflare Access
+pnpm exec effect-ci push                           # push HEAD to Cloudflare Artifacts and follow its run
 ```
 
 ## Remote host and authentication
