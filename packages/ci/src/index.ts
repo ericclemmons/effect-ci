@@ -724,7 +724,8 @@ export class Workspace {
         workspace.kind === "local"
       // A Vite+ project caches with Vite+, whose own fspy can't run inside ours (vite-plus 1.9 and earlier).
       if (cacheable && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
-      const tracer = cacheable ? (yield* TraceBinary)() : undefined
+      // fspy can't trace inside a trace, so an effect-ci started by a traced command runs uncached.
+      const tracer = cacheable && !process.env.EFFECT_CI_TRACED ? (yield* TraceBinary)() : undefined
       if (tracer) return yield* traceExec(workspace, command, tracer)
       return yield* runtime.execute(stepId, workspace, command, options)
     })
@@ -1006,7 +1007,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     yield* Effect.logInfo(`${command}: cache miss, ${record ? `'${changed}' changed` : "no previous run"}`)
     Trace.ensureCacheDirectory(root)
     const run = `${base}.run.json`
-    const result = yield* runtime.execute(stepId, workspace, `${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    const result = yield* runtime.execute(stepId, workspace, `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
     const next = Trace.recordRun(root, cwd, command, trace)
     if (next) {
