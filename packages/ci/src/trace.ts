@@ -14,6 +14,7 @@ import {
 } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isInstalledDependency, lockfiles } from "./input-evidence-match.ts"
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -103,19 +104,35 @@ const covers = (path: string, written: ReadonlySet<string>) =>
  * The record for a finished run, or undefined when it can't be cached: it failed, the trace is
  * incomplete, or it read nothing in the checkout (so there is nothing to invalidate it).
  */
-export const recordRun = (root: string, command: string, trace: RawTrace): TraceRecord | undefined => {
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
   if (trace.exitCode !== 0 || trace.incomplete) return undefined
   const writes = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
   const files: Record<string, string | null> = {}
   const dirs: Record<string, string | null> = {}
+  let installed = false
   // What the command wrote is an output, not an input, even when it read it back or checked its folder.
-  for (const path of trace.reads) {
+  // Installed dependencies stand in as their lockfile: the same lockfile installs the same files.
+  const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
-    if (relativePath !== undefined && !covers(relativePath, writes)) files[relativePath] = fileDigest(join(root, relativePath))
+    if (relativePath === undefined || covers(relativePath, writes)) return undefined
+    if (!isInstalledDependency(relativePath)) return relativePath
+    installed = true
+    return undefined
+  }
+  for (const path of trace.reads) {
+    const relativePath = input(path)
+    if (relativePath !== undefined) files[relativePath] = fileDigest(join(root, relativePath))
   }
   for (const path of trace.readDirs) {
-    const relativePath = inside(root, path)
-    if (relativePath !== undefined && !covers(relativePath, writes)) dirs[relativePath] = dirDigest(join(root, relativePath))
+    const relativePath = input(path)
+    if (relativePath !== undefined) dirs[relativePath] = dirDigest(join(root, relativePath))
+  }
+  if (installed) for (let directory = cwd; ; directory = dirname(directory)) {
+    for (const lockfile of Object.keys(lockfiles)) {
+      const relativePath = inside(root, join(directory, lockfile))
+      if (relativePath !== undefined && existsSync(join(root, relativePath))) files[relativePath] = fileDigest(join(root, relativePath))
+    }
+    if (relative(root, directory) === "" || dirname(directory) === directory) break
   }
   if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
   const outputs: Record<string, string> = {}
