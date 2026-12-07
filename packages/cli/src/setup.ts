@@ -415,8 +415,8 @@ export const runSetup = async (args: ReadonlyArray<string>, options: {
     }
   }
 
-  const next = [`effect-ci login ${url}`, "effect-ci push"]
-  const agents = `effect-ci --env-file ${credentials} push`
+  const next = [`pnpx effect-ci login ${url}`, "pnpx effect-ci push"]
+  const agents = `pnpx effect-ci --env-file ${credentials} push`
   if (format === "json") {
     console.log(JSON.stringify({
       schemaVersion: 1, ok: true, command: "setup", action: "deploy",
@@ -441,5 +441,5 @@ Agents:  ${agents}
 ${deployMode === "issuer" ? `Deploys: runs on ${profile.deployRefs} get their own 30-minute Workers Scripts Write token as CLOUDFLARE_API_TOKEN, revoked when the run ends.`
   : deployMode === "token" ? `Deploys: runs on ${profile.deployRefs} get the long-lived Workers Scripts Write token "effect-ci ${name} deploy" as CLOUDFLARE_API_TOKEN.`
   : `Deploys: off. To let runs on ${profile.deployRefs} deploy, run ${authorize}, then rerun setup.`}
-Remove:  effect-ci setup --remove${name === "effect-ci" ? "" : ` --name ${name}`}`)
+Remove:  pnpx effect-ci setup --remove${name === "effect-ci" ? "" : ` --name ${name}`}`)
 }

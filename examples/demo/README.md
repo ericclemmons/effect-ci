@@ -41,9 +41,9 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
    gh auth login
    ```
 
-   pnpm skips releases younger than its minimum release age (a day), even for
-   `@latest`. `effect-ci` publishes often, so the flag exempts it; without it,
-   pnpm can install an older release.
+   pnpm installs releases at least a day old, even for `@latest`. The flag,
+   placed before the package, exempts `effect-ci`, which publishes often; without
+   it you get the newest release from a day ago.
 
 2. Confirm the CLI is on your path:
 
@@ -314,10 +314,10 @@ Cloudflare account on the Workers Paid plan, deploy one from npm:
 
 ```sh
 cf auth login
-effect-ci setup
+pnpx effect-ci setup
 ```
 
-It prints the host's URL. Remove it later with `effect-ci setup --remove`.
+It prints the host's URL. Remove it later with `pnpx effect-ci setup --remove`.
 
 1. Sign in once, then push the committed app:
 
@@ -584,7 +584,7 @@ credentials on whenever the profile exists:
 
 ```sh
 cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-effect-ci setup
+pnpx effect-ci setup
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.

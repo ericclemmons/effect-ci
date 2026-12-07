@@ -25,13 +25,13 @@ push the app to it:
 
 ```sh
 cf auth login
-pnpm exec effect-ci setup      # prints the host URL
-pnpm exec effect-ci login https://effect-ci.<subdomain>.workers.dev
-pnpm exec effect-ci push       # lint and build run in a container on your host
+pnpx effect-ci setup           # prints the host URL
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci push            # lint and build run in a container on your host
 ```
 
 To deploy from `main`, see [step 11](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#on-your-own-host).
-`pnpm exec effect-ci setup --remove` deletes the host.
+`pnpx effect-ci setup --remove` deletes the host.
 
 ## What is in it
 

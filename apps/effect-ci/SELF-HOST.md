@@ -8,19 +8,19 @@ with a short-lived Cloudflare token for each run.
 
 ```sh
 cf auth login
-pnpm add -g --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest
-effect-ci setup
+pnpx effect-ci setup
 ```
 
-pnpm skips releases younger than a day, even for `@latest`, and `effect-ci`
-publishes often; `--config.minimumReleaseAgeExclude=effect-ci` lifts that for
-this package. Setup deploys the host from npm: no clone, no build, no Docker. It prints the
+That deploys the host from npm: no clone, no build, no Docker. It prints the
 next commands:
 
 ```sh
-effect-ci login https://effect-ci.<subdomain>.workers.dev
-effect-ci push             # in your app
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci push        # in your app
 ```
+
+pnpm installs releases at least a day old. For the newest release, put the
+flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci setup`.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
@@ -43,8 +43,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Deploy the host
 
 ```sh
-effect-ci setup                         # Worker effect-ci
-effect-ci setup --name effect-ci-team   # or pick the name
+pnpx effect-ci setup                         # Worker effect-ci
+pnpx effect-ci setup --name effect-ci-team   # or pick the name
 ```
 
 The npm package carries the host's prebuilt Worker. [`setup`](../../packages/cli/src/setup.ts "source")
@@ -61,7 +61,7 @@ updates what exists. A coding agent gets one JSON result on stdout
 | 4 | `cf workers secrets update EFFECT_CI_ACCESS_AUD` | Pins the Worker to that Access application |
 
 The Access application allows your `cf auth whoami` email (repeat `--email` to
-allow others: `effect-ci setup --email you@example.com --email teammate@example.com`)
+allow others: `pnpx effect-ci setup --email you@example.com --email teammate@example.com`)
 and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
@@ -76,7 +76,7 @@ from source, so your changes and `EFFECT_CI_DOCKERFILE` apply.
 
 ### Settings
 
-All optional. Flags win over the environment. `effect-ci setup --help`
+All optional. Flags win over the environment. `pnpx effect-ci setup --help`
 lists them.
 
 | Flag | Variable | Default | Meaning |
@@ -109,10 +109,9 @@ is enough.
 ## Push a project
 
 ```sh
-pnpm add -g --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest
-effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 cd ~/my-app
-effect-ci push
+pnpx effect-ci push
 ```
 
 If the project's `.cloudflare/ci/ci.ts` imports `effect-ci`, add it as a dev
@@ -138,7 +137,7 @@ git -c http.extraHeader="Authorization: Bearer $(cf artifacts namespaces tokens 
 Use the service token instead of a browser login:
 
 ```sh
-effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
+pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
@@ -162,7 +161,7 @@ export const lint = CI.check("lint", function* () {
 Then have each agent run it in its own clean worktree:
 
 ```sh
-effect-ci --env-file ~/.config/effect-ci/<worker>.env run lint
+pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env run lint
 # [lint] lint: receipt from effect-ci.<subdomain>.workers.dev for service-token:… (evidence fa2ea3990ac3)
 ```
 
@@ -224,7 +223,7 @@ token, and neither does a host without this setting. You never copy a token.
 2. Run setup again:
 
    ```sh
-   effect-ci setup
+   pnpx effect-ci setup
    ```
 
    Setup turns deploy credentials on whenever this profile exists. Without it,
@@ -323,7 +322,7 @@ RUN apt-get update \
 Push it to your account's registry, then point setup at its digest:
 
 ```sh
-effect-ci setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
+pnpx effect-ci setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
 ```
 
 Or, from a clone, let `cf deploy` build it (Docker required) and push it:
@@ -348,7 +347,7 @@ then runs project commands as `node`. The Dockerfile can live anywhere;
 ## Remove the host
 
 ```sh
-effect-ci setup --remove                 # or: --remove --name <worker>
+pnpx effect-ci setup --remove                 # or: --remove --name <worker>
 ```
 
 It deletes, in this order, and lists each one as deleted or not found:

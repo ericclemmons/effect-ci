@@ -45,15 +45,13 @@ One command deploys a host to your Cloudflare account, behind Cloudflare Access
 
 ```sh
 cf auth login
-pnpm add -g --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest
-effect-ci setup                # prints the host URL and the next commands
-effect-ci login https://effect-ci.<subdomain>.workers.dev
-effect-ci push                 # in your app's Git repository
+pnpx effect-ci setup           # prints the host URL and the next commands
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpx effect-ci push            # in your app's Git repository
 ```
 
-`effect-ci setup --remove` deletes it again. pnpm skips releases younger than a
-day, even for `@latest`; `--config.minimumReleaseAgeExclude=effect-ci` lifts that
-for this package.
+`pnpx effect-ci setup --remove` deletes it again. pnpm installs releases at least a day old. For the newest release, put the
+flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci setup`.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):
