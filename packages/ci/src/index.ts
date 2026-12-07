@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import * as Cache from "effect/Cache"
@@ -991,8 +991,9 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const root = Trace.cacheRoot(workspace.cwd)
+    const cwd = realpathSync(workspace.cwd)
     const { EFFECT_CI_EVENT_FD: _eventPipe, ...env } = process.env
-    const key = Trace.traceKey(root, workspace.cwd, command, env)
+    const key = Trace.traceKey(root, cwd, command, env)
     const base = join(Trace.cacheDirectory(root), key)
     const shown = { cache: false, [displayedCommand]: command } as const
     const record = (yield* force) ? undefined : Trace.readRecord(root, key)
@@ -1007,7 +1008,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     const run = `${base}.run.json`
     const result = yield* runtime.execute(stepId, workspace, `${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
-    const next = Trace.recordRun(root, workspace.cwd, command, trace)
+    const next = Trace.recordRun(root, cwd, command, trace)
     if (next) {
       renameSync(`${run}.stdout`, `${base}.stdout`)
       renameSync(`${run}.stderr`, `${base}.stderr`)

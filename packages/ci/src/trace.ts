@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -59,12 +59,19 @@ export const traceBinary = (): string | undefined => {
   return candidates.find((path): path is string => !!path && existsSync(path))
 }
 
-/** The checkout a command's reads are cached against: the Git root, else the working directory. */
-export const cacheRoot = (cwd: string): string => {
+/**
+ * The checkout a command's reads are cached against: the Git root, else the folder effect-ci runs
+ * in when the command runs inside it, else the command's own folder. Resolved through symlinks,
+ * because traced paths are (macOS's /var is /private/var).
+ */
+export const cacheRoot = (cwd: string, launched: string = process.cwd()): string => {
+  const real = (path: string) => { try { return realpathSync(path) } catch { return resolve(path) } }
   try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+    return real(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim())
   } catch {
-    return cwd
+    const [directory, start] = [real(cwd), real(launched)]
+    const fromStart = relative(start, directory)
+    return fromStart.startsWith("..") || isAbsolute(fromStart) ? directory : start
   }
 }
 
