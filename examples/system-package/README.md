@@ -15,11 +15,10 @@ Check out the source:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
 
-Install the package with the `CI.PackageManager.Apt` capability. It uses the
-current user when root and `sudo` otherwise, so the workflow does not need
-runner-specific branches:
+Install the package with `apt-get`. Both runners use root, so no `sudo` is
+needed. `{ cache: false }` keeps the install from being cached:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installImageMagick "source {3,5}")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installImageMagick "source {4-7}")
 
 Use the installed tool in the next action:
 

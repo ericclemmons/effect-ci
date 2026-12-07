@@ -10,20 +10,21 @@ export const checkout = CI.action("checkout", function* () {
   }
 })
 
+export interface InstallOptions {
+  /** Fail instead of downloading a package that is not already cached. */
+  readonly offline?: boolean
+}
+
 export const install = CI.action("install", () => function* (
-  options: CI.JavaScriptInstallOptions = {},
+  options: InstallOptions = {},
 ) {
   const workspace = yield* checkout()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.install(options)
+  return yield* workspace.exec(options.offline ? "npm ci --offline" : "npm ci", { cache: false })
 })
 
 export const verify = CI.action("verify", () => function* (
-  options: CI.JavaScriptInstallOptions = {},
+  options: InstallOptions = {},
 ) {
   const workspace = yield* install(options)
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.run("verify")
+  return yield* workspace.exec("npm run verify")
 })

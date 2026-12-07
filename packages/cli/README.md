@@ -57,8 +57,7 @@ reveal more during execution.
 Without a workflow, every `package.json` script is an action. In Vite+ projects,
 tasks under `run.tasks` in `vite.config.ts` are actions too. Install the project's
 dependencies first so the CLI can use its Vite+ config loader. Vite+ owns task
-dependencies and caching; Effect CI invokes config tasks with
-`PackageManager.VitePlus(workspace).run(name)`, which runs `vp run <name>`.
+dependencies and caching; Effect CI runs config tasks with `vp run <name>`.
 Plans show same-package prerequisites declared with `dependsOn: ["build", "lint"]`,
 including transitive prerequisites and package scripts. Cross-package dependencies
 (`package#task` and `{ task, from }`) remain inside Vite+ and are not expanded in
@@ -66,7 +65,7 @@ Effect CI plans.
 A name cannot appear in both package scripts and Vite+ tasks.
 
 When `vp` is installed, every script runs with `vp run --cache <name>`, both in
-discovered projects and through `PackageManager.JavaScript(workspace).run(name)`.
+discovered projects and through `workspace.exec("pnpm <name>")` (or npm, Yarn, Bun).
 Vite+ traces the files a script reads and writes, so it is cached without input
 or output lists. A deploy whose build output is unchanged is skipped too. To opt
 a script out, define it as a Vite+ task with `cache: false` in `vite.config.ts`, or pass `--force`. Cached scripts get a clean environment:
@@ -77,8 +76,8 @@ Once the tool is traced, as TypeScript 7.1 is, run `vp cache clean` once so the
 script is cached again: Vite+ can't drop a single task's cached run.
 The project's own `vp` in `node_modules/.bin` runs before a global one.
 Without `vp`, and in runner workspaces, scripts run with the package manager.
-Installs always use the detected package manager: run from a nested project,
-`vp` can select the enclosing monorepo's manager instead of the project's lockfile.
+Discovered projects install with the manager named by `packageManager`, else by
+the lockfile.
 
 Auto-discovered projects require an action name: `effect-ci run build`.
 Bare `effect-ci run` fails before initialization or execution. `list` and `plan`

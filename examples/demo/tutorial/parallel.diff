@@ -1,19 +1,18 @@
 --- a/.cloudflare/ci/ci.ts
 +++ b/.cloudflare/ci/ci.ts
-@@ -22,6 +22,12 @@
-   return () => pm.install();
+@@ -21,6 +21,11 @@
+   return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
  });
  
 +export const lint = CI.check("lint", function* () {
 +  const workspace = yield* install();
-+  const pm = yield* CI.PackageManager.JavaScript(workspace);
-+  return () => pm.exec("vp lint --deny-warnings");
++  return () => workspace.exec("pnpm exec vp lint --deny-warnings");
 +});
 +
  export const build = CI.action("build", function* () {
    const workspace = yield* install();
-   const pm = yield* CI.PackageManager.JavaScript(workspace);
-@@ -52,6 +58,7 @@
+   return () => workspace.exec("pnpm build");
+@@ -50,6 +55,7 @@
      changes.paths.every((path) => path.endsWith(".md"))
    )
      return;

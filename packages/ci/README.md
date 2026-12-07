@@ -7,7 +7,7 @@ work, decisions and recovery.
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) ·
-[CI.PackageManager](./PACKAGE-MANAGER.md) · [CI.Secret](./SECRET.md) ·
+[CI.Secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
@@ -42,8 +42,7 @@ An action has two phases:
 ```ts
 export const build = CI.action("build", function* () {
   const workspace = yield* test()
-  const pm = yield* CI.PackageManager.JavaScript(workspace)
-  return () => pm.run("build")
+  return () => workspace.exec("pnpm build")
 })
 ```
 
@@ -56,8 +55,10 @@ request `effect-ci run test` directly. The test action must own its required val
 
 ## Keep the runner out of the program
 
-JavaScript package-manager installs freeze the lockfile by default, including
-local runs. Pass `{ frozenLockfile: false }` only to request a mutable install.
+Write installs as commands, such as
+`workspace.exec("pnpm install --frozen-lockfile", { cache: false })`. Remote
+runners point npm, pnpm, Yarn and Bun caches at `.effect-ci/cache`, which they
+persist.
 The experimental [distributed Turbo recipe](../../examples/turbo-distributed)
 adds `Toolchain.Turbo(workspace).tags(...)` alongside the existing Node and Mise
 toolchains. It expands a native graph during execution, not ordinary planning.

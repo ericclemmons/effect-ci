@@ -12,16 +12,12 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.install()
+  return yield* workspace.exec("npm ci", { cache: false })
 })
 
 export const build = CI.action("build", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.run("build")
+  return yield* workspace.exec("npm run build")
 })
 
 export const release = CI.action("release", () => function* () {

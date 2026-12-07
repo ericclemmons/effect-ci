@@ -34,10 +34,9 @@ Check out the source and install the app's dependencies:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
 
-Run the task with `CI.PackageManager.VitePlus(workspace).run(task)`. It is the
-app's package manager, npm here, with `run` going through `vp run`:
+Run the task with `vp run`. `npx` finds the app's own `vp`:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source {3,5}")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source {3}")
 
 ## Define the workflow
 
@@ -57,50 +56,21 @@ effect-ci run
 ```
 
 The second run reports a cache hit. Change a file the build reads and it rebuilds.
-
-With `-v`, Effect CI logs whether each Vite+ step would hit the cache, and every
-change behind a miss, before it runs. `-vv` also lists the cached run's inputs and outputs.
-
-```text
-$ effect-ci run -v
-[build] vite+ examples/vite-plus-cache/app#build changes:
-[build]   ± examples/vite-plus-cache/app/src/message.js
-```
-
-The task runs with `vp run -v`, so its own summary lists every reason for a miss too.
+`vp run` prints its own cache summary, including every reason for a miss.
 
 ## Skip the cache
 
 Vite+ caches by file inputs, so it can skip a deploy even after remote state
-changed, for example after a production rollback. `--force` runs every step:
-
-```text
-$ effect-ci run -v --force
-[build] vite+ examples/vite-plus-cache/app#build: caching off
-```
-
-Vite+ tasks run with `vp run --no-cache`, and Effect CI skips its own reused
-check and step results. A forced Vite+ run does not update the task cache, so the
-next run without `--force` compares against the last cached run. `--force` also
-applies to remote runs.
-
-[Vite+ package manager](../../packages/ci/src/index.ts#symbol=VitePlus "source")
+changed, for example after a production rollback. Run the task with
+`vp run --no-cache` when it must run.
 
 ## Speed up an existing workflow
 
-Effect CI already caches every package script with `vp run --cache`, with or
-without a workflow: `PackageManager.JavaScript(workspace).run(script)` uses it
-wherever `vp` is installed.
-See [zero-config](../zero-config).
-
-`workspace.exec` caches any other command the same way, such as
-`workspace.exec("tsc -b && vp build")`. For the length of the command, Effect CI
-adds a `vite.config.js` that declares it as a Vite+ task and imports the
-project's own config, then deletes it. Changes to `CLOUDFLARE_*`, `NODE_ENV` and
-`VITE_*` variables miss the cache; other variables still reach the command.
+Locally, `workspace.exec` runs a package.json script such as
+`workspace.exec("npm run build")` with `vp run --cache` wherever `vp` is
+installed, so package scripts are cached too. See [zero-config](../zero-config).
 Pass `{ cache: false }` for installs, deploys and pushes, as the install action
-here does. A project with its own `vite.config.js` keeps full control: its
-commands run uncached.
+here does.
 
 [ExecOptions.cache](../../packages/ci/src/index.ts#symbol=ExecOptions "source")
 

@@ -8,28 +8,20 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.install()
+  return yield* workspace.exec("npm ci", { cache: false })
 })
 
 export const lint = CI.action("lint", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.run("lint")
+  return yield* workspace.exec("npm run lint")
 })
 
 export const test = CI.action("test", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.run("test")
+  return yield* workspace.exec("npm run test")
 })
 
 export const build = CI.action("build", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.run("build")
+  return yield* workspace.exec("npm run build")
 })

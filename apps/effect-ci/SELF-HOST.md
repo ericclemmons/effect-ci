@@ -147,14 +147,15 @@ The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
 ### Agents run checks, the host reuses them
 
 The host can skip checks your agents already ran. Mark a check
-`CI.check(…, { reuse: true })` and run it as a Vite+ task, so Vite+ traces what
-it reads. `workspace.exec("vp lint")` is not traced and gets no receipt:
+`CI.check(…, { reuse: true })` and run a package.json script with
+`workspace.exec("pnpm lint")`. Locally that runs through Vite+, which traces what
+it reads. A command that isn't a script, such as `workspace.exec("vp lint")`, is
+not traced and gets no receipt:
 
 ```ts
 export const lint = CI.check("lint", function* () {
   const workspace = yield* install();
-  const vp = yield* CI.PackageManager.VitePlus(workspace);
-  return () => vp.run("lint"); // the package.json "lint" script
+  return () => workspace.exec("pnpm lint"); // the package.json "lint" script
 }, { reuse: true });
 ```
 
@@ -252,10 +253,9 @@ token, and neither does a host without this setting. You never copy a token.
    ```ts
    const deploy = CI.action("deploy", function* () {
      const workspace = yield* build();
-     const pm = yield* CI.PackageManager.JavaScript(workspace);
      return function* () {
        yield* CI.Secret("CLOUDFLARE_API_TOKEN"); // granted only on main
-       return yield* pm.exec("cf deploy");
+       return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
      };
    });
 

@@ -8,9 +8,7 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.install()
+  return yield* workspace.exec("npm ci", { cache: false })
 })
 
 export const verifyContainer = CI.action("verify container", () => function* () {
@@ -21,7 +19,5 @@ export const verifyContainer = CI.action("verify container", () => function* () 
 
 export const test = CI.action("test", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.run("test")
+  return yield* workspace.exec("npm run test")
 })

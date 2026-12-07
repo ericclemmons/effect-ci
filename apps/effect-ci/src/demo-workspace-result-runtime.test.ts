@@ -26,7 +26,7 @@ test("native runs reuse a signed build snapshot, publish its bytes, and rebuild 
       readFile(path,_cwd,_step,revision){this.materialize(revision);return path==='package.json'?JSON.stringify(manifest):this.files[path]}
       execute(command,_cwd,_step,revision){
         this.materialize(revision);commands.push(command);
-        if(command==='npm run "build"'){builds++;this.files={'dist/index.html':'<h1>build '+builds+'</h1>','dist/app.js':'export const build='+builds,'dist/message.js':'export const message="hello"'}}
+        if(command==='npm run build'){builds++;this.files={'dist/index.html':'<h1>build '+builds+'</h1>','dist/app.js':'export const build='+builds,'dist/message.js':'export const message="hello"'}}
         if(command.endsWith('verify-build.ts')&&!this.files['dist/index.html'])throw Error('Build artifact was lost');
         return {exitCode:0,stdout:'fixture process',stderr:''};
       }

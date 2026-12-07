@@ -18,20 +18,17 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", function* () {
   const workspace = yield* checkout();
-  const pm = yield* CI.PackageManager.JavaScript(workspace);
-  return () => pm.install();
+  return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
 });
 
 export const lint = CI.check("lint", function* () {
   const workspace = yield* install();
-  const pm = yield* CI.PackageManager.JavaScript(workspace);
-  return () => pm.exec("vp lint --deny-warnings");
+  return () => workspace.exec("pnpm exec vp lint --deny-warnings");
 });
 
 export const build = CI.action("build", function* () {
   const workspace = yield* install();
-  const pm = yield* CI.PackageManager.JavaScript(workspace);
-  return () => pm.exec("vp run --cache build");
+  return () => workspace.exec("pnpm build");
 });
 
 const deploy = CI.action<DirectoryDeploymentReceipt | undefined>(

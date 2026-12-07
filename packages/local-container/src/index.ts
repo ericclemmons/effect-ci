@@ -112,6 +112,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       "exec",
       "--workdir",
       workspace.cwd,
+      ...Object.entries(CI.packageCacheEnvironment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
       name,
       ...args,
     ], onOutput)

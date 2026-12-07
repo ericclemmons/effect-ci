@@ -655,7 +655,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       }
     }
 
-    const result = await this.run(containerShell(command, options), cwd, options, true, processEnvironment)
+    const result = await this.run(containerShell(command, options), cwd, options, true,
+      { ...CI.packageCacheEnvironment, ...processEnvironment })
 
     for (const [index, path] of paths.entries()) {
       const exists = await this.run(["test", "-e", path])

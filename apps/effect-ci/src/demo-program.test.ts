@@ -34,13 +34,13 @@ test("native demo enrollment selects the same package suite as local discovery, 
   assert.deepEqual(
     result.plan.nodes.flatMap((node) => node.commands.map((command) => command.command)),
     [
-      "npm_config_cache=.effect-ci/cache/npm npm ci",
+      "npm ci",
       syntaxCommand,
-      'npm run "lint"',
-      'npm run "check"',
-      'npm run "typecheck"',
+      'npm run lint',
+      'npm run check',
+      'npm run typecheck',
       testCommand,
-      'npm run "build"',
+      'npm run build',
       "node .cloudflare/ci/verify-build.ts",
     ],
   );

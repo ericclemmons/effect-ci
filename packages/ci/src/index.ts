@@ -1,8 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
-import { dirname, join, relative } from "node:path"
+import { join } from "node:path"
 import { promisify } from "node:util"
-import picomatch from "picomatch"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
@@ -882,53 +881,18 @@ export const Artifact = {
   }),
 } as const
 
-export class PackageManagerError extends Error {
-  readonly _tag = "PackageManagerError"
-  readonly cwd: string
-
-  constructor(cwd: string, message: string) {
-    super(message)
-    this.cwd = cwd
-  }
+/**
+ * Package-manager caches under `.effect-ci/cache`, which remote runners persist between runs.
+ * Remote runners set these on every command, relative to its directory, so a plain
+ * `npm ci` or `pnpm install` reuses the downloads. Local commands keep the user's caches.
+ */
+export const packageCacheEnvironment: Readonly<Record<string, string>> = {
+  npm_config_cache: ".effect-ci/cache/npm",
+  npm_config_store_dir: ".effect-ci/cache/pnpm",
+  pnpm_config_store_dir: ".effect-ci/cache/pnpm",
+  YARN_CACHE_FOLDER: ".effect-ci/cache/yarn",
+  BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
 }
-
-export type JavaScriptPackageManagerName = "npm" | "pnpm" | "yarn" | "bun"
-
-export interface AptPackageManager {
-  readonly workspace: Workspace
-  readonly install: (
-    packages: ReadonlyArray<string>,
-  ) => Effect.Effect<Workspace, CommandFailure | PackageManagerError, Runtime | CurrentStep>
-}
-
-export const Apt = (
-  workspace: Workspace,
-): Effect.Effect<AptPackageManager, PackageManagerError> =>
-  Effect.gen(function* () {
-    const packageName = /^[a-zA-Z0-9][a-zA-Z0-9+.-]*$/
-
-    return {
-      workspace,
-      install: (packages) => {
-        const invalid = packages.find((name) => !packageName.test(name))
-
-        if (invalid) {
-          return Effect.fail(new PackageManagerError(
-            workspace.cwd,
-            `Invalid apt package name: ${invalid}`,
-          ))
-        }
-
-        const names = packages.join(" ")
-        const install = `apt-get install --yes --no-install-recommends ${names}`
-
-        return workspace.exec(
-          `if [ "$(id -u)" -eq 0 ]; then apt-get update && DEBIAN_FRONTEND=noninteractive ${install}; else sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive ${install}; fi`,
-          { cache: false },
-        )
-      },
-    }
-  })
 
 /**
  * The `effect-ci-trace` binary that caches local commands by the files they touch (see trace.ts).
@@ -940,8 +904,8 @@ export const TraceBinary = Context.Reference<() => string | undefined>(
 )
 
 /**
- * Whether the host can run `vp` in a workspace. When it can, `PackageManager.JavaScript`
- * runs scripts through Vite+. The CLI enables it for local workspaces where `vp` resolves.
+ * Whether the host can run `vp` in a workspace. When it can, `workspace.exec` runs a
+ * package.json script such as `pnpm lint` through Vite+. The CLI enables it for local workspaces where `vp` resolves.
  */
 export const VitePlusAvailable = Context.Reference<(workspace: Workspace) => boolean>(
   "@effect-ci-testbed/VitePlusAvailable",
@@ -1064,252 +1028,6 @@ const vitePlusExec = (workspace: Workspace, command: string): Effect.Effect<Work
   }).pipe(Effect.catch(error =>
     error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError
       ? Effect.fail(error) : Effect.die(error)))
-
-export interface JavaScriptInstallOptions {
-  readonly frozenLockfile?: boolean
-  readonly offline?: boolean
-}
-
-export interface JavaScriptRunOptions {
-  /**
-   * With Vite+, `true` (the default) adds `--cache`, so package.json scripts are cached
-   * too. Vite+ then infers each script's inputs and outputs from the files it reads and
-   * writes, and runs it with a clean environment: only common variables such as `PATH`,
-   * `HOME` and `CI` pass through. `false` leaves caching to the Vite+ config. A task with
-   * `cache: false` is never cached. Ignored without Vite+.
-   */
-  readonly cache?: boolean
-}
-
-export interface JavaScriptPackageManager {
-  /** The manager that owns the lockfile, install, and runner package cache. */
-  readonly name: JavaScriptPackageManagerName
-  /** Whether `run` goes through `vp run`, which caches and also runs Vite+ tasks. */
-  readonly vitePlus: boolean
-  readonly workspace: Workspace
-  readonly install: (
-    options?: JavaScriptInstallOptions,
-  ) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
-  /** Runs a package.json script, or with Vite+ also a `vite.config.ts` task. */
-  readonly run: (name: string, options?: JavaScriptRunOptions) => Effect.Effect<Workspace, unknown, Runtime | CurrentStep>
-  readonly exec: (command: string) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
-}
-
-type NativeJavaScriptPackageManager = Omit<JavaScriptPackageManager, "vitePlus" | "run"> & {
-  readonly run: (script: string) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
-}
-
-const withVitePlus = (manager: NativeJavaScriptPackageManager, vitePlus: boolean): JavaScriptPackageManager => ({
-  ...manager,
-  vitePlus,
-  run: (name, options) => vitePlus ? vitePlusRun(manager.workspace, name, options?.cache ?? true) : manager.run(name),
-})
-
-const fromPackageManagerField = (
-  contents: string | undefined,
-): JavaScriptPackageManagerName | undefined => {
-  if (!contents) return undefined
-  const packageJson = JSON.parse(contents) as {
-    readonly packageManager?: string
-  }
-  const name = packageJson.packageManager?.split("@")[0]
-  return name === "npm" || name === "pnpm" || name === "yarn" || name === "bun"
-    ? name
-    : undefined
-}
-
-const lockfiles = [
-  ["npm", "package-lock.json"],
-  ["pnpm", "pnpm-lock.yaml"],
-  ["yarn", "yarn.lock"],
-  ["bun", "bun.lock"],
-  ["bun", "bun.lockb"],
-] as const
-
-const detectJavaScript = (
-  workspace: Workspace,
-): Effect.Effect<NativeJavaScriptPackageManager, PackageManagerError, Runtime | CurrentStep> =>
-  Effect.gen(function* () {
-    const packageJson = yield* workspace.readFile("package.json")
-    const lockfileMatches: Array<JavaScriptPackageManagerName> = []
-
-    for (const [name, file] of lockfiles) {
-      if (yield* workspace.exists(file)) {
-        lockfileMatches.push(name)
-      }
-    }
-
-    const names = [...new Set(lockfileMatches)]
-
-    if (names.length > 1) {
-      return yield* Effect.fail(new PackageManagerError(
-        workspace.cwd,
-        `Multiple JavaScript package-manager lockfiles found: ${names.join(", ")}`,
-      ))
-    }
-
-    const declaredManager = yield* Effect.try({
-      try: () => fromPackageManagerField(packageJson),
-      catch: error => new PackageManagerError(workspace.cwd, String(error)),
-    })
-    if (!declaredManager && names.length === 0) {
-      // A member inherits its nearest workspace's manager and install root.
-      // Stop at the checkout boundary; script execution stays in the member.
-      let ancestor = workspace
-      while (!(yield* ancestor.exists(".git")) && dirname(ancestor.cwd) !== ancestor.cwd) {
-        ancestor = workspace.kind === "local" ? Workspace.local(dirname(ancestor.cwd))
-          : Workspace.remote(workspace.id!, dirname(ancestor.cwd), workspace.revision)
-        const ancestorManifest = yield* ancestor.readFile("package.json")
-        const workspaceYaml = yield* ancestor.readFile("pnpm-workspace.yaml")
-        const member = yield* Effect.tryPromise({
-          try: async () => {
-            const manifest = JSON.parse(ancestorManifest ?? "{}")
-            const patterns = workspaceYaml !== undefined ? (await import("yaml")).parse(workspaceYaml)?.packages ?? []
-              : Array.isArray(manifest.workspaces) ? manifest.workspaces : manifest.workspaces?.packages
-            if (patterns === undefined) return undefined
-            if (!Array.isArray(patterns) || patterns.some(pattern => typeof pattern !== "string"))
-              throw new Error("Workspace packages must be an array of globs")
-            const path = relative(ancestor.cwd, workspace.cwd).split("\\").join("/")
-            const included = patterns.filter(pattern => !pattern.startsWith("!"))
-            const excluded = patterns.filter(pattern => pattern.startsWith("!")).map(pattern => pattern.slice(1))
-            return patterns.length > 0 && picomatch(included.length ? included : ["**"])(path) &&
-              !picomatch([...excluded, "**/node_modules/**", "**/bower_components/**"])(path)
-          },
-          catch: error => new PackageManagerError(ancestor.cwd, String(error)),
-        })
-        if (member === false) break
-        if (member) {
-          const owner = yield* detectJavaScript(ancestor)
-          return {
-            ...owner,
-            workspace,
-            install: (options?: JavaScriptInstallOptions) => owner.install(options).pipe(Effect.as(workspace)),
-            run: (script: string) => workspace.exec(`${owner.name} run ${JSON.stringify(script)}`, { cache: false }),
-            exec: (command: string) => workspace.exec(`${owner.name === "bun" ? "bunx" : owner.name === "npm" ? "npm exec --" : `${owner.name} exec`} ${command}`, { cache: false }),
-          }
-        }
-      }
-    }
-
-    const name = yield* Effect.try({
-      try: () => {
-        const [lockfileManager] = names
-        const detected = declaredManager ?? lockfileManager
-
-        if (!detected) {
-          throw new PackageManagerError(
-            workspace.cwd,
-            "Could not detect a JavaScript package manager from packageManager or a lockfile",
-          )
-        }
-
-        return detected
-      },
-      catch: (error) => error instanceof PackageManagerError
-        ? error
-        : new PackageManagerError(workspace.cwd, String(error)),
-    })
-
-    // A selected project must not accidentally install a parent monorepo using
-    // a different lockfile. A workspace root with its own manifest stays recursive.
-    const standalonePnpm = name === "pnpm" && !(yield* workspace.exists("pnpm-workspace.yaml"))
-    const executable = name === "pnpm" && standalonePnpm ? "pnpm --ignore-workspace" : name
-    // Changing a local pnpm store rewrites node_modules metadata and makes the
-    // user's next ordinary pnpm command request a purge/reinstall. Remote and
-    // CI workspaces retain the runner-owned, transportable package cache.
-
-    const command = (
-      operation: "install" | "run" | "exec",
-      value?: string,
-      frozenLockfile = false,
-      offline = false,
-      runnerCache = workspace.kind === "remote",
-    ) => {
-      switch (operation) {
-        case "install": {
-          const offlineFlag = offline ? " --offline" : ""
-          const pnpmStore = runnerCache ? " --store-dir .effect-ci/cache/pnpm" : ""
-
-          if (!frozenLockfile) {
-            switch (name) {
-              case "npm":
-                return `npm_config_cache=.effect-ci/cache/npm npm install${offlineFlag}`
-              case "pnpm":
-                return `${executable} install${pnpmStore}${offlineFlag}`
-              case "yarn":
-                return `YARN_CACHE_FOLDER=.effect-ci/cache/yarn yarn install${offlineFlag}`
-              case "bun":
-                return `bun install --cache-dir .effect-ci/cache/bun${offlineFlag}`
-            }
-          }
-
-          switch (name) {
-            case "npm":
-              return `npm_config_cache=.effect-ci/cache/npm npm ci${offlineFlag}`
-            case "pnpm":
-              return `${executable} install --frozen-lockfile${pnpmStore}${offlineFlag}`
-            case "yarn":
-              return `YARN_CACHE_FOLDER=.effect-ci/cache/yarn yarn install --immutable${offlineFlag}`
-            case "bun":
-              return `bun install --frozen-lockfile --cache-dir .effect-ci/cache/bun${offlineFlag}`
-          }
-        }
-        case "run":
-          return `${executable} run ${JSON.stringify(value)}`
-        case "exec":
-          if (name === "bun") return `bunx ${value}`
-          return name === "npm" ? `npm exec -- ${value}` : `${executable} exec ${value}`
-      }
-    }
-
-    return {
-      name,
-      workspace,
-      install: (options?: JavaScriptInstallOptions) => Effect.gen(function* () {
-        const runtime = yield* Runtime
-        const frozenLockfile = options?.frozenLockfile ?? true
-
-        return yield* workspace.exec(command(
-          "install",
-          undefined,
-          frozenLockfile,
-          options?.offline ?? false,
-          workspace.kind === "remote" || runtime.ci,
-        ), { cache: false })
-      }),
-      run: (script: string) => workspace.exec(command("run", script), { cache: false }),
-      exec: (executable: string) => workspace.exec(command("exec", executable), { cache: false }),
-    }
-  }).pipe(
-    Effect.mapError((error) => error instanceof PackageManagerError
-      ? error
-      : new PackageManagerError(workspace.cwd, String(error))),
-  )
-
-/**
- * Detects npm, pnpm, Yarn, or Bun. Where the host provides `vp` (see `VitePlusAvailable`),
- * `run` goes through Vite+; elsewhere it uses the detected manager.
- */
-export const JavaScript = (
-  workspace: Workspace,
-): Effect.Effect<JavaScriptPackageManager, PackageManagerError, Runtime | CurrentStep> =>
-  Effect.gen(function* () {
-    const manager = yield* detectJavaScript(workspace)
-    const available = yield* VitePlusAvailable
-    return withVitePlus(manager, available(workspace))
-  })
-
-/**
- * The detected manager, with `run` always through Vite+. Use it for Vite+ tasks or wherever
- * a run must be cached. The project's own `vp` from `node_modules/.bin` runs it, or the global one.
- * Install and exec stay with the detected manager, which owns the lockfile.
- */
-export const VitePlus = (
-  workspace: Workspace,
-): Effect.Effect<JavaScriptPackageManager, PackageManagerError, Runtime | CurrentStep> =>
-  detectJavaScript(workspace).pipe(Effect.map(manager => withVitePlus(manager, true)))
-
-export const PackageManager = { Apt, JavaScript, VitePlus } as const
 
 export class ToolchainError extends Error {
   readonly _tag = "ToolchainError"
@@ -3052,6 +2770,29 @@ export const run = <A>(workflowDefinition: Workflow<A>, options: RunOptions = {}
 export const runPromise = <A>(workflowDefinition: Workflow<A>, options?: RunOptions) =>
   Effect.runPromise(run(workflowDefinition, options))
 
+/**
+ * For CI without an authored workflow: the package manager named by package.json's
+ * `packageManager` field, else by a lockfile. An authored workflow names its own.
+ */
+export const packageManagerOf = (
+  workspace: Workspace,
+): Effect.Effect<keyof typeof lockedInstall, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as { readonly packageManager?: string }
+  const declared = manifest.packageManager?.split("@")[0]
+  if (declared === "npm" || declared === "pnpm" || declared === "yarn" || declared === "bun") return declared
+  for (const [name, file] of [["npm", "package-lock.json"], ["pnpm", "pnpm-lock.yaml"], ["yarn", "yarn.lock"], ["bun", "bun.lock"], ["bun", "bun.lockb"]] as const)
+    if (yield* workspace.exists(file)) return name
+  return yield* Effect.fail(new Error("Could not detect a JavaScript package manager from packageManager or a lockfile"))
+})
+
+/** Each manager's install that fails instead of changing the lockfile. */
+export const lockedInstall = {
+  npm: "npm ci",
+  pnpm: "pnpm install --frozen-lockfile",
+  yarn: "yarn install --immutable",
+  bun: "bun install --frozen-lockfile",
+} as const
+
 /** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
 export const fromPackageJson = (manifest: {
   readonly name?: string
@@ -3090,8 +2831,7 @@ export const fromPackageJson = (manifest: {
   })
   const install = action(privateName("install"), () => function* () {
     const workspace = yield* checkout()
-    const packageManager = yield* PackageManager.JavaScript(workspace)
-    return yield* packageManager.install()
+    return yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { cache: false })
   })
   const actions: Record<string, () => Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
     action(name, () => function* () {
@@ -3099,9 +2839,9 @@ export const fromPackageJson = (manifest: {
         for (const dependency of options.taskDependencies?.[name] ?? []) yield* actions[dependency]!()
       }
       const workspace = yield* install()
-      // Only Vite+ runs tasks; scripts use it where the host has it.
-      const packageManager = yield* (tasks.has(name) ? PackageManager.VitePlus : PackageManager.JavaScript)(workspace)
-      return yield* packageManager.run(name)
+      // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
+      return yield* tasks.has(name) ? vitePlusRun(workspace, name, true)
+        : workspace.exec(`${yield* packageManagerOf(workspace)} run ${name}`)
     }),
   ]))
 

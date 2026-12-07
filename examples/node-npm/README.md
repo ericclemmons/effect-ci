@@ -23,17 +23,17 @@ Check out the source:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
 
-Install dependencies. `CI.PackageManager.JavaScript(workspace)` detects npm from
-the lockfile and runs `npm ci`:
+Install dependencies with `npm ci`. `{ cache: false }` keeps the install from
+being cached:
 
-[Install action](./.cloudflare/ci/actions.ts#symbol=install "source 'npm.install()'")
+[Install action](./.cloudflare/ci/actions.ts#symbol=install "source 'npm ci'")
 
 Each script action calls `install()` first, so Effect CI runs the shared
 installation once. `lint` runs the `lint` script:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=lint "source 'npm.run(\"lint\")'")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=lint "source 'npm run lint'")
 
-`test` and `build` are the same, with `npm.run("test")` and `npm.run("build")`.
+`test` and `build` are the same, with `npm run test` and `npm run build`.
 
 ## Define the workflow
 
@@ -68,7 +68,6 @@ Use [pnpm](../node-pnpm/) when you need Vite+ task-cache reuse with the hosted
 runner. npm workflows can run, but the default task cache does not survive their
 frozen installs.
 
-`CI.PackageManager.JavaScript(workspace).install()` defaults to `npm ci` for npm.
 [npm ci removes existing node_modules contents](https://docs.npmjs.com/cli/v11/commands/npm-ci/),
 including the [Vite+ task cache](https://viteplus.dev/guide/cache) at
 `node_modules/.vite/task-cache`. The host restores that path before installation,
@@ -80,8 +79,7 @@ cache. The separate npm download cache at `.effect-ci/cache/npm` does not hold
 task results, and the host's default transport policy preserves only the Vite+
 task-cache path.
 
-Keep the frozen install default. `{ frozenLockfile: false }` selects `npm install`
-and can update the lockfile; it is not a task-cache fix. The runner does not save
+Keep `npm ci`. `npm install` can update the lockfile; it is not a task-cache fix. The runner does not save
 and restore Vite+ state around npm installs. A pnpm recommendation also does not
 guarantee a hit: matching task inputs and readable cache-hit output from a second
 run are still required.

@@ -1,6 +1,6 @@
 --- a/.cloudflare/ci/ci.ts
 +++ b/.cloudflare/ci/ci.ts
-@@ -18,5 +18,13 @@
+@@ -16,5 +16,13 @@
  });
  
  export default CI.workflow("walkthrough", function* () {

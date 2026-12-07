@@ -1,6 +1,6 @@
 # Run CI with pnpm
 
-Use pnpm without putting package-manager setup into every check. Lint is required,
+Run your pnpm scripts as checks. Lint is required,
 formatting is advisory, and both run before test and build.
 
 The snippets on this page come from this example's files, which CI runs end to
@@ -8,9 +8,8 @@ end.
 
 ## Pin pnpm in package.json
 
-Effect CI detects the package manager from the `packageManager` field or the
-lockfile. This example sets the field and commits `pnpm-lock.yaml`. The checks
-call your existing scripts:
+This example sets the `packageManager` field and commits `pnpm-lock.yaml`. The
+checks call your existing scripts:
 
 [`package.json`](./package.json "source {6}")
 
@@ -20,13 +19,13 @@ Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
 
-Check out the source, then install dependencies once.
-`CI.PackageManager.JavaScript` reads the workspace and returns pnpm, so no action
-sets up pnpm itself:
+Check out the source, then install dependencies once. `--ignore-workspace`
+keeps pnpm on this example's own lockfile inside the effect-ci monorepo; drop it
+in a standalone project:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'CI.PackageManager.JavaScript(workspace)'")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'pnpm install --ignore-workspace --frozen-lockfile'")
 
 Lint and format each run a package script on the installed workspace:
 

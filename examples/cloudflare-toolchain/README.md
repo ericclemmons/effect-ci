@@ -8,12 +8,12 @@ end.
 ## Prepare the toolchain in an action
 
 Create `.cloudflare/ci/actions.ts`. Check out the source, then add a prepare
-action. It installs Python and pip through `CI.PackageManager.Apt`, then installs
-pinned Python build tools:
+action. It installs Python and pip with `apt-get`, then installs pinned Python build
+tools:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L11 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=preparePython "source {5-6}")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=preparePython "source {5-8}")
 
 The build consumes the prepared workspace:
 

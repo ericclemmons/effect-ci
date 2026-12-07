@@ -9,14 +9,12 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  const manager = yield* CI.PackageManager.JavaScript(workspace)
-  return yield* manager.install({ frozenLockfile: true })
+  return yield* workspace.exec("npm ci", { cache: false })
 })
 
 export const check = CI.action("Turbo CI", () => function* () {
   const workspace = yield* install()
-  const manager = yield* CI.PackageManager.JavaScript(workspace)
-  return yield* manager.run("check")
+  return yield* workspace.exec("npm run check")
 })
 
 export default CI.workflow("turbo-ci", () => check())

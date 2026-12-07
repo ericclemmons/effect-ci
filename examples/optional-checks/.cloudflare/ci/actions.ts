@@ -8,21 +8,17 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
-
-  return yield* npm.install()
+  return yield* workspace.exec("npm ci", { cache: false })
 })
 
 export const lint = CI.check("lint", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
 
-  yield* npm.run("lint")
+  yield* workspace.exec("npm run lint")
 })
 
 export const format = CI.check("format", () => function* () {
   const workspace = yield* install()
-  const npm = yield* CI.PackageManager.JavaScript(workspace)
 
-  yield* npm.run("format")
+  yield* workspace.exec("npm run format")
 })
