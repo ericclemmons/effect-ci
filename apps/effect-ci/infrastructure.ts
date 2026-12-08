@@ -50,7 +50,7 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
 }))
 
 export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
-  providers: Providers.providers(),
+  providers: Providers.providers,
   state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
 }, Effect.gen(function* () {
   const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })

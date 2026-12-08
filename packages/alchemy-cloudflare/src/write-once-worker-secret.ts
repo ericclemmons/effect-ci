@@ -12,7 +12,7 @@ export interface WriteOnceWorkerSecret extends Resource<"Cloudflare.WriteOnceWor
   value: Redacted.Redacted<string>
 }, { accountId: string; scriptName: string; name: string }> {}
 export const WriteOnceWorkerSecret = Resource<WriteOnceWorkerSecret>("Cloudflare.WriteOnceWorkerSecret")
-export const WriteOnceWorkerSecretProvider = () => Provider.succeed(WriteOnceWorkerSecret, {
+export const WriteOnceWorkerSecretProvider = Provider.succeed(WriteOnceWorkerSecret, {
   read: Effect.fn(function* ({ output }) {
     if (!output) return undefined
     const secrets = yield* API.listScriptSecrets({ accountId: output.accountId, scriptName: output.scriptName })

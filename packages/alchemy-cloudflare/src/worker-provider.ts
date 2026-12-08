@@ -9,7 +9,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
  * Distilled's current export schema lacks Workflow fields, so extend the wire
  * metadata after serialization until upstream exposes them.
  */
-export const WorkerProvider = () => Provider.effect(Worker, Effect.gen(function* () {
+export const WorkerProvider = Provider.effect(Worker, Effect.gen(function* () {
   const native = yield* Provider.findProviderByType<Worker>("Cloudflare.Worker")
   return {
     ...native,

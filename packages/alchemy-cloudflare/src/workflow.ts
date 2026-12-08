@@ -30,12 +30,12 @@ const attributes = (accountId: string, workflow: API.GetWorkflowResponse & { con
   jurisdiction: workflow.jurisdiction ?? undefined, concurrency: workflow.concurrency ?? undefined,
 })
 
-export const WorkflowProvider = () => Provider.succeed(Workflow, {
+export const WorkflowProvider = Provider.succeed(Workflow, {
   stables: ["workflowId", "workflowName", "accountId"],
   diff: Effect.fn(function* ({ olds, news, oldBindings, newBindings }) {
     // Avoid implicit deletion of running instances: changing identity needs a new declaration.
     if (olds && isResolved(news) && (olds.workflowName !== news.workflowName || olds.jurisdiction !== news.jurisdiction))
-      return yield* Effect.fail(new InvalidResource({ message: "Declare a new Workflow for a different name or jurisdiction" }))
+      return yield* new InvalidResource({ message: "Declare a new Workflow for a different name or jurisdiction" })
     // Reapply configuration after a Worker upload declares its Workflow exports.
     if (!isResolved(newBindings) || JSON.stringify(oldBindings) !== JSON.stringify(newBindings))
       return { action: "update" } as const
@@ -51,9 +51,9 @@ export const WorkflowProvider = () => Provider.succeed(Workflow, {
   reconcile: Effect.fn(function* ({ news, output, bindings }) {
     const { accountId } = yield* yield* CloudflareEnvironment
     const scripts = [...new Set([news.scriptName, ...bindings.map(b => b.data.scriptName)].filter((s): s is string => !!s))]
-    if (scripts.length !== 1) return yield* Effect.fail(new InvalidResource({ message: "A Workflow must have exactly one hosting Worker" }))
+    if (scripts.length !== 1) return yield* new InvalidResource({ message: "A Workflow must have exactly one hosting Worker" })
     if (news.concurrency && (!Number.isInteger(news.concurrency.limit) || news.concurrency.limit < 1))
-      return yield* Effect.fail(new InvalidResource({ message: "Workflow concurrency must be a positive integer" }))
+      return yield* new InvalidResource({ message: "Workflow concurrency must be a positive integer" })
     const existing = yield* get(accountId, news.workflowName)
     if (existing && !output) return yield* new OwnedBySomeoneElse({ resourceType: "Cloudflare.Workflow", logicalId: news.workflowName,
       physicalName: news.workflowName, message: "Workflow already exists; deploy with --adopt" })
@@ -62,7 +62,7 @@ export const WorkflowProvider = () => Provider.succeed(Workflow, {
       schedules: (news.schedules ?? existing?.schedules?.map(s => s.cron) ?? []).map(cron => ({ cron })),
     })
     const observed = yield* get(accountId, news.workflowName)
-    if (!observed) return yield* Effect.fail(new InvalidResource({ message: "Workflow absent after update" }))
+    if (!observed) return yield* new InvalidResource({ message: "Workflow absent after update" })
     return attributes(accountId, observed)
   }),
   delete: Effect.fn(function* ({ output }) {

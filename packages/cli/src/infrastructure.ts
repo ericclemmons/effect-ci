@@ -25,6 +25,7 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
   if (values.help) {
     console.log(`effect-ci setup [--name <worker>] --email <address> [--plan] [--adopt]
 Deploy the Worker, Workflows, container and Access resources with Alchemy.
+Use pnpx effect-ci@latest setup when updating a host.
 
 Authenticate Alchemy with an existing Cloudflare profile or CLOUDFLARE_API_TOKEN
 and CLOUDFLARE_ACCOUNT_ID.

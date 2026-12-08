@@ -15,10 +15,10 @@ export interface WorkerEventTriggers extends Resource<"Cloudflare.WorkerEventTri
   triggers: API.EventTrigger[]
 }, { accountId: string; scriptName: string; triggers: API.EventTrigger[] }> {}
 export const WorkerEventTriggers = Resource<WorkerEventTriggers>("Cloudflare.WorkerEventTriggers")
-export const WorkerEventTriggersProvider = () => Provider.succeed(WorkerEventTriggers, {
+export const WorkerEventTriggersProvider = Provider.succeed(WorkerEventTriggers, {
   diff: Effect.fn(function* ({ olds, news }) {
     if (olds && isResolved(news) && olds.scriptName !== news.scriptName)
-      return yield* Effect.fail(new InvalidResource({ message: "Declare a new trigger resource for a different Worker" }))
+      return yield* new InvalidResource({ message: "Declare a new trigger resource for a different Worker" })
   }),
   read: Effect.fn(function* ({ output, olds }) {
     if (!olds?.scriptName && !output) return undefined

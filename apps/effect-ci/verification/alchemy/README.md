@@ -83,9 +83,9 @@ The user confirmed that a new host in this account is the intended test scope.
 
 ## Local verification
 
-- `pnpm check`: passed across packages, apps and examples, including seven
+- `pnpm check`: passed across packages, apps and examples, including eight
   published-layout package tests.
-- CLI test suite: 69 passed.
+- CLI test suite: 70 passed.
 - Provider tests: real Distilled serializers against a local API fixture, covering
   fresh/adopted secrets, Workflow create/update/read/delete, ownership rejection,
   concurrency validation, Worker-version reconciliation and event registration /
@@ -105,8 +105,12 @@ normal deployment uses Alchemy authentication or environment credentials.
 
 New-host provisioning in the existing account is verified above. A separate
 account without Workers/Zero Trust prerequisites, native issuer creation, explicit token rotation,
-custom container images and destruction were not live-tested. Alchemy now owns
-the Worker, Workflows, container and Access resources; destruction removes those.
+custom container images were not live-tested. Native destruction removed the
+Worker, Workflows and Access resources, but container snapshot cleanup returned
+HTTP 403 with the existing OAuth session. The generated container application
+was then deleted directly; snapshot cleanup remains incomplete. The encrypted
+fixture state is retained for diagnosis. No broader credentials were requested.
+The generated Artifacts repository and namespace were also deleted.
 Artifacts repository data is retained. The secret initializer retains its binding
 when removed by itself. The Worker metadata adapter is version-specific and
 should be replaced when upstream exposes declarative Workflow exports. Upstream concurrency support is already proposed in

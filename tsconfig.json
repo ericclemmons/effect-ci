@@ -104,7 +104,10 @@
           "effect/Glob"
         ],
         "allowedUnstableApis": [
-          "effect/Graph"
+          "effect/Graph",
+          "effect/http/HttpClient",
+          "effect/http/HttpClientRequest",
+          "effect/http/FetchHttpClient"
         ]
       }
     ]

@@ -66,7 +66,7 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
     FetchHttpClient.layer,
     Layer.succeed(CloudflareEnvironment, Effect.succeed({ type: "apiToken" as const, apiToken: Redacted.make("fixture"), accountId: "account", source: { type: "env" as const } })),
   )
-  const providers = Layer.mergeAll(WorkflowProvider(), WorkerEventTriggersProvider(), WriteOnceWorkerSecretProvider()).pipe(Layer.provideMerge(environment))
+  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider).pipe(Layer.provideMerge(environment))
   // The providers don't use reporting services; the fixture supplies the engine identity.
   const input = <R extends ResourceLike>(news: R["Props"], output?: R["Attributes"]) => ({
     id: "fixture", fqn: "Fixture/fixture", instanceId: "fixture", news, output, olds: undefined, bindings: [],

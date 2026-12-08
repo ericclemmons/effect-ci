@@ -40,7 +40,7 @@ for replacement by upstream support.
 
 [Write-once secret provider](./src/write-once-worker-secret.ts "source")
 
-`providers()` includes native Cloudflare providers and registers the extended
+`providers` includes native Cloudflare providers and registers the extended
 Workflow provider under the native resource type. Do not separately declare a
 native lifecycle resource for the same Workflow. Same-Worker Workflow bindings omit `scriptName`, and the custom resources
 register those names after the Worker upload. Cross-Worker bindings retain their
