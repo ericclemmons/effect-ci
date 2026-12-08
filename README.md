@@ -51,7 +51,8 @@ pnpx effect-ci push            # in your app's Git repository
 ```
 
 `pnpx effect-ci setup --remove` deletes it again. pnpm installs releases at least a day old. For the newest release, put the
-flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci setup`.
+flag before the package and ask for `@latest`: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
+Without `@latest`, `pnpx` reuses the copy it cached up to a day ago, even with the flag, so rerunning setup to update a host can deploy an older release.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):
