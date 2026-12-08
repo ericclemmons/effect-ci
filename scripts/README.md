@@ -27,11 +27,13 @@ existing scaffold/build tests, in their destination projects.
 Temporary extending configs apply the same warning-as-error policy to copy-out
 examples without adding a dependency on the repository root to their tsconfigs.
 
-Two API allowances are intentional: `effect/Glob` implements the
+API allowances are intentional: `effect/Glob` implements the
 [adopted path-matching decision](../docs/adr/2026-11-04-effect-globs.md), and
-`effect/Graph` implements CLI plan rendering. Their experimental/unstable rules
-remain errors for other modules. The allowed modules are pinned through Effect
-4.1.2; upgrades must revalidate their behavior.
+`effect/Graph` implements CLI plan rendering. The Alchemy provider adapter and its HTTP contract tests use
+`effect/http/HttpClient`, `HttpClientRequest` and `FetchHttpClient`, matching
+Alchemy/Distilled’s transport. Their experimental/unstable rules remain errors
+for other modules. The allowed modules are pinned through Effect 4.2.1; upgrades
+must revalidate their behavior.
 
 Promise and filesystem adapters now expose typed failures with the original
 cause retained. Async CI actions preserve already-tagged errors, including

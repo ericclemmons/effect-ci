@@ -9,7 +9,7 @@
   "dependencies": {
     "@cloudflare/worker-bundler": "0.2.4",
     "@effect-ci-testbed/source-tools": "workspace:*",
-    "effect": "4.1.2",
+    "effect": "4.2.1",
     "esbuild": "0.28.2",
     "miniflare": "5.20260930.0-alpha"
   },

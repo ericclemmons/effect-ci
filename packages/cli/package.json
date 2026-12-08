@@ -21,7 +21,8 @@
     "@effect-ci-testbed/ci": "workspace:*",
     "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
     "@vercel/detect-agent": "1.2.5",
-    "effect": "4.1.2"
+    "effect": "~4.2.1",
+    "@effect-ci-testbed/app": "workspace:*"
   },
   "devDependencies": {
     "@tanstack/oracles": "^0.0.1",

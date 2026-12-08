@@ -1,0 +1,138 @@
+import * as Alchemy from "alchemy"
+import * as Alchemist from "alchemy/Alchemist"
+import { Action } from "alchemy/Action"
+import * as Output from "alchemy/Output"
+import { localState } from "alchemy/State/LocalState"
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
+import * as Cloudflare from "@alchemy.run/cloudflare"
+import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
+import * as Providers from "@effect-ci-testbed/alchemy-cloudflare"
+import * as Access from "@distilled.cloud/cloudflare/zero-trust"
+import * as User from "@distilled.cloud/cloudflare/user"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as Logger from "effect/Logger"
+import * as Redacted from "effect/Redacted"
+import * as Stream from "effect/Stream"
+import { createPrivateKey } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { parseEnv } from "node:util"
+import { hostProfile } from "./host-profile.ts"
+import type { HostSource } from "./host-source.ts"
+
+export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
+
+// Discover the existing Access application once when adopting a host.
+const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
+  const { accountId } = yield* yield* CloudflareEnvironment
+  return ({ name }: { name: string }) => Effect.gen(function* () {
+    const apps = yield* Access.listAccessApplicationsForAccount.items({ accountId }).pipe(Stream.runCollect)
+    const matches = apps.filter(app => app.name === name)
+    if (matches.length > 1) throw Error("Multiple Access applications have the host name")
+    return { accessId: matches[0]?.id ?? undefined }
+  })
+}))
+
+const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clientSecret }: {
+  name: string; url: string; clientId: string; clientSecret: Redacted.Redacted<string> | undefined;
+}) => Effect.sync(() => {
+  const directory = hostConfigDirectory()
+  const file = join(directory, `${name}.env`)
+  const previous = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {}
+  const secret = clientSecret ? Redacted.value(clientSecret) : previous.CF_ACCESS_CLIENT_ID === clientId ? previous.CF_ACCESS_CLIENT_SECRET : undefined
+  if (!secret) throw Error("Restore the host env file, or increment EFFECT_CI_SERVICE_TOKEN_VERSION to rotate the adopted agent token")
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  writeFileSync(file, `EFFECT_CI_REMOTE_URL=${url}\nCF_ACCESS_CLIENT_ID=${clientId}\nCF_ACCESS_CLIENT_SECRET=${secret}\n`, { mode: 0o600 })
+  chmodSync(file, 0o600)
+  return file
+}))
+
+export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
+  providers: Providers.providers,
+  state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
+}, Effect.gen(function* () {
+  const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
+  if (profile.profile !== "standalone") throw Error("Expected standalone host")
+  const emails = (process.env.EFFECT_CI_OPERATOR_EMAILS ?? "").split(",").map(s => s.trim()).filter(Boolean)
+  if (!emails.length) throw Error("Set EFFECT_CI_OPERATOR_EMAILS, or pass --email")
+  const tokenVersion = Number(process.env.EFFECT_CI_SERVICE_TOKEN_VERSION ?? "1")
+  if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) throw Error("EFFECT_CI_SERVICE_TOKEN_VERSION must be a positive integer")
+  if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
+  const { accountId } = yield* yield* CloudflareEnvironment
+  const existing = yield* ExistingHost({ name: profile.name })
+  const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
+  const access = yield* Cloudflare.Access.Application("Access", {
+    applicationId: existing.accessId, name: profile.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
+    policies: [
+      { name: "operators", decision: "allow", include: emails.map(email => ({ email: { email } })) },
+      { name: "agents", decision: "non_identity", include: [{ serviceToken: { tokenId: agents.serviceTokenId } }] },
+    ],
+  })
+  const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
+  const issuer = process.env.EFFECT_CI_DEPLOY_CREDENTIALS === "true" ? yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
+    const user = yield* User.getUser({})
+    const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
+    const group = groups.find(group => group.name === "API Tokens Write" && group.scopes?.includes("com.cloudflare.api.user"))
+    if (!user.id || !group?.id) throw Error("Cloudflare user token management permission is unavailable")
+    return { name: `effect-ci ${profile.name} issuer`, policies: [{ effect: "allow" as const,
+      permissionGroups: [{ id: group.id }], resources: { [`com.cloudflare.api.user.${user.id}`]: "*" } }] }
+  }).pipe(Effect.orDie)) : undefined
+  const workspace = Cloudflare.Container("workspace", {
+    schedulingPolicy: "durable_object",
+    ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
+  })
+  const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
+  const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
+  const cliVersion = source.kind === "prebuilt" ? source.cliVersion :
+    (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
+  const worker = yield* Cloudflare.Worker("Host", {
+    name: profile.name, workersDev: true,
+    entrypoints: { GitCheckoutOutbound: {} },
+    main: source.kind === "prebuilt" ? join(source.template, "index.js") : join(source.app, "src/standalone-worker.ts"),
+    ...(source.kind === "prebuilt" ? { bundle: false } : {}),
+    compatibility: { date: "2026-10-07", flags: ["nodejs_compat"] },
+    observability: { enabled: true, headSamplingRate: 1, redactQueryString: true },
+    access,
+    env: {
+      EFFECT_CI_ACCESS_AUD: access.aud,
+      EFFECT_CI_RECEIPT_IDENTITIES: process.env.EFFECT_CI_RECEIPT_IDENTITIES ?? Output.map(agents.clientId, id => [...emails, `service-token:${id}`].join(",")),
+      ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
+      WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace] }),
+      CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
+      ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
+      EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
+      EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
+      EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
+    },
+  })
+  yield* Providers.WriteOnceWorkerSecret("ReceiptKeyBinding", {
+    scriptName: worker.workerName, name: "EFFECT_CI_RECEIPT_KEY",
+    value: Output.map(keys.privateKey, key => Redacted.make(JSON.stringify(createPrivateKey(Redacted.value(key)).export({ format: "jwk" })))),
+  })
+  // Omit scriptName for same-Worker bindings so Cloudflare exposes ctx.exports.
+  // The custom resources own registration; these bindings only link the classes.
+  yield* worker.bind("EffectCIWorkflow", { bindings: [{ type: "workflow", name: "EffectCIWorkflow", workflowName: profile.name, className: "EffectCIWorkflow" }] })
+  yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
+  yield* run.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
+  yield* push.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
+  yield* Providers.WorkerEventTriggers("PushEvents", {
+    scriptName: worker.workerName,
+    triggers: [{ type: "cf.artifacts.repo.pushed", filter: { namespace: profile.artifactsNamespace },
+      targets: [{ type: "workflow", workflowName: push.workflowName, scriptName: worker.workerName }] }],
+  })
+  const credentialsFile = yield* AgentCredentials({ name: profile.name, url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), clientId: agents.clientId, clientSecret: agents.clientSecret })
+  return { host: profile.name, url: worker.url, credentialsFile }
+}))
+
+export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
+  process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
+  const program = Effect.gen(function* () {
+    const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
+      operation: "deploy", adopt: options.adopt })
+    if (options.plan) return { plan: [...plan.resources, ...plan.actions].map(resource => ({ action: resource.action, resource: resource.fqn })) }
+    return yield* Alchemist.apply(plan)
+  })
+  return Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped))
+}

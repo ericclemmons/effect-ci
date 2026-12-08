@@ -6,7 +6,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "cf build",
-    "deploy": "node deploy.ts",
+    "deploy": "alchemy deploy --stage effect-ci",
     "dev": "cf dev",
     "deploy:demo": "EFFECT_CI_PROFILE=demo varlock run --inject vars -- cf deploy --secrets-file secrets.env"
   },
@@ -16,7 +16,13 @@
     "@effect-ci-testbed/cloudflare-oidc": "workspace:*",
     "@effect-ci-testbed/github-cloudflare": "workspace:*",
     "@resvg/resvg-wasm": "2.6.2",
-    "jose": "6.2.12"
+    "jose": "6.2.12",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@effect/platform-node": "~4.2.1",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "4.2.1",
+    "@effect-ci-testbed/alchemy-cloudflare": "workspace:*",
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.9",
@@ -27,5 +33,19 @@
     "typescript": "catalog:",
     "varlock": "1.23.0",
     "vite": "^7.1.12"
-  }
+  },
+  "exports": {
+    "./infrastructure": "./infrastructure.ts",
+    "./host-profile": "./host-profile.ts",
+    "./host-source": "./host-source.ts"
+  },
+  "files": [
+    "infrastructure.ts",
+    "host-profile.ts",
+    "host-source.ts",
+    "src/**/*.ts",
+    "!src/**/*.test.ts",
+    "!src/**/*.oracle.ts",
+    "!src/**/*.fixture.ts"
+  ]
 }

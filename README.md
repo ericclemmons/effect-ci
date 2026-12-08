@@ -44,15 +44,15 @@ One command deploys a host to your Cloudflare account, behind Cloudflare Access
 ([self-hosting](./apps/effect-ci/SELF-HOST.md)). No clone, no Docker:
 
 ```sh
-cf auth login
-pnpx effect-ci@latest setup    # prints the host URL and the next commands
+# Configure Alchemy authentication and ALCHEMY_STATE_PASSPHRASE; see self-hosting.
+pnpx effect-ci@latest setup --email you@example.com  # prints the host URL
 pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push             # in your app's Git repository
 ```
 
-`pnpx effect-ci@latest setup --remove` deletes it again. pnpm installs releases at least a day old. For the newest release, put the
-flag before the package and ask for `@latest`: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
-Without `@latest`, `pnpx` reuses the copy it cached up to a day ago, even with the flag, so rerunning setup to update a host can deploy an older release.
+Alchemy manages the standalone host, including the Worker, Workflows, containers and Access.
+See the self-hosting guide for state backups and teardown. pnpm installs releases at least a day old. For the newest release, put the
+flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):

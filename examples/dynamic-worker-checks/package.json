@@ -12,7 +12,7 @@
     "@effect-ci-testbed/ci": "workspace:*",
     "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
     "@effect-ci-testbed/source-tools": "workspace:*",
-    "effect": "4.1.2",
+    "effect": "4.2.1",
     "prettier": "3.6.2"
   },
   "devDependencies": {
