@@ -11,6 +11,7 @@ type InstanceType = (typeof instanceTypes)[number];
 import { deployCredentialsEnabled, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { hostHome } from "./host-home.ts";
 
 export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 export { CheckReceipts } from "./check-receipts-store.ts";
@@ -58,6 +59,13 @@ export default {
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
       startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context)), verify);
+    // The signed-in landing page: Access, or the configured API token.
+    if (path === "/" && request.method === "GET") {
+      const token = environment.EFFECT_CI_API_TOKEN;
+      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
+        return new Response("Unauthorized", { status: 401 });
+      return hostHome(request, environment.EFFECT_CI_CLI_VERSION);
+    }
     return new Response("Not found", { status: 404 });
   },
 };

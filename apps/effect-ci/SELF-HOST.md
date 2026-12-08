@@ -8,7 +8,7 @@ with a short-lived Cloudflare token for each run.
 
 ```sh
 cf auth login
-pnpx effect-ci setup
+pnpx effect-ci@latest setup
 ```
 
 That deploys the host from npm: no clone, no build, no Docker. It prints the
@@ -44,8 +44,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Deploy the host
 
 ```sh
-pnpx effect-ci setup                         # Worker effect-ci
-pnpx effect-ci setup --name effect-ci-team   # or pick the name
+pnpx effect-ci@latest setup                         # Worker effect-ci
+pnpx effect-ci@latest setup --name effect-ci-team   # or pick the name
 ```
 
 The npm package carries the host's prebuilt Worker. [`setup`](../../packages/cli/src/setup.ts "source")
@@ -62,7 +62,7 @@ updates what exists. A coding agent gets one JSON result on stdout
 | 4 | `cf workers secrets update EFFECT_CI_ACCESS_AUD` | Pins the Worker to that Access application |
 
 The Access application allows your `cf auth whoami` email (repeat `--email` to
-allow others: `pnpx effect-ci setup --email you@example.com --email teammate@example.com`)
+allow others: `pnpx effect-ci@latest setup --email you@example.com --email teammate@example.com`)
 and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
@@ -77,7 +77,7 @@ from source, so your changes and `EFFECT_CI_DOCKERFILE` apply.
 
 ### Settings
 
-All optional. Flags win over the environment. `pnpx effect-ci setup --help`
+All optional. Flags win over the environment. `pnpx effect-ci@latest setup --help`
 lists them.
 
 | Flag | Variable | Default | Meaning |
@@ -118,6 +118,12 @@ pnpx effect-ci push
 If the project's `.cloudflare/ci/ci.ts` imports `effect-ci`, add it as a dev
 dependency (`pnpm add -D effect-ci@latest`) before you push, so lint and
 type-checking on the host can resolve it.
+Once it is installed, a global or `pnpx` effect-ci runs that project's copy
+(`effect-ci --version -v` says which; `--no-local` opts out). Setup always runs
+the CLI you invoked, so keep running it as `pnpx effect-ci@latest setup`.
+
+Open the host's URL in a browser (signed in through Access) for its version,
+status and these next steps; `Accept: application/json` gets the same as JSON.
 
 The first push uses your `cf` login to create the repository `my-app` in the
 host's Artifacts namespace and adds a `cloudflare` Git remote. Each push asks
@@ -225,7 +231,7 @@ token, and neither does a host without this setting. You never copy a token.
 2. Run setup again:
 
    ```sh
-   pnpx effect-ci setup
+   pnpx effect-ci@latest setup
    ```
 
    Setup turns deploy credentials on whenever this profile exists. Without it,
@@ -323,7 +329,7 @@ RUN apt-get update \
 Push it to your account's registry, then point setup at its digest:
 
 ```sh
-pnpx effect-ci setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
+pnpx effect-ci@latest setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
 ```
 
 Or, from a clone, let `cf deploy` build it (Docker required) and push it:
@@ -348,7 +354,7 @@ then runs project commands as `node`. The Dockerfile can live anywhere;
 ## Remove the host
 
 ```sh
-pnpx effect-ci setup --remove                 # or: --remove --name <worker>
+pnpx effect-ci@latest setup --remove                 # or: --remove --name <worker>
 ```
 
 It deletes, in this order, and lists each one as deleted or not found:

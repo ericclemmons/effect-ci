@@ -45,6 +45,11 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
    placed before the package, exempts `effect-ci`, which publishes often; without
    it you get the newest release from a day ago.
 
+   Inside a project that installs its own `effect-ci` (step 2 adds it), the global
+   CLI runs that project's copy instead, so the version the project pins is the one
+   that runs. `effect-ci --version -v` says which one runs; `--no-local` keeps the
+   global CLI. `effect-ci setup` always runs the CLI you invoked.
+
 2. Confirm the CLI is on your path:
 
    ```console frame="terminal"
@@ -320,11 +325,14 @@ Cloudflare account on the Workers Paid plan, deploy one from npm:
 
 ```sh
 cf auth login
-effect-ci setup
+pnpx effect-ci@latest setup
 ```
 
-Setup deploys the release of the CLI you installed in step 1. It prints the
-host's URL. Remove it later with `effect-ci setup --remove`.
+Setup deploys the release of the CLI that runs it. With `@latest`, that is the
+newest release; plain `pnpx effect-ci` reuses a copy pnpm cached up to a day ago.
+For a release under a day old, put the flag before the package:
+`pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
+Setup prints the host's URL. Remove it later with `pnpx effect-ci@latest setup --remove`.
 
 1. Sign in once, then push the committed app:
 
@@ -599,7 +607,7 @@ credentials on whenever the profile exists:
 
 ```sh
 cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-effect-ci setup
+pnpx effect-ci@latest setup
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.

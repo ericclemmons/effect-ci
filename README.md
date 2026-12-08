@@ -45,12 +45,12 @@ One command deploys a host to your Cloudflare account, behind Cloudflare Access
 
 ```sh
 cf auth login
-pnpx effect-ci setup           # prints the host URL and the next commands
+pnpx effect-ci@latest setup    # prints the host URL and the next commands
 pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
-pnpx effect-ci push            # in your app's Git repository
+pnpx effect-ci push             # in your app's Git repository
 ```
 
-`pnpx effect-ci setup --remove` deletes it again. pnpm installs releases at least a day old. For the newest release, put the
+`pnpx effect-ci@latest setup --remove` deletes it again. pnpm installs releases at least a day old. For the newest release, put the
 flag before the package and ask for `@latest`: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
 Without `@latest`, `pnpx` reuses the copy it cached up to a day ago, even with the flag, so rerunning setup to update a host can deploy an older release.
 

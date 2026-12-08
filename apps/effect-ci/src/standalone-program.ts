@@ -100,8 +100,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     }
     // Explicit local execution cannot recurse into the host's remote endpoint.
     // Images built from Dockerfile.standalone carry the runtime; others have the
-    // published CLI from the self-host's setup command.
-    return yield* workspace.exec(["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node effect-ci';",
+    // published CLI from the self-host's setup command. The host's own CLI runs,
+    // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
+    return yield* workspace.exec(["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       "$r run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),
