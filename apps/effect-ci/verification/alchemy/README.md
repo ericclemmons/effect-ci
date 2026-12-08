@@ -92,6 +92,9 @@ The user confirmed that a new host in this account is the intended test scope.
   removal. A multipart fixture checks Workflow exports preserve DO declarations,
   external bindings and the Worker module.
 - App and provider package typechecks passed.
+- Nine host-profile tests pass, including packing the actual app dependency
+  without private configuration or generated runtimes. The Linux standalone
+  CLI dependency closure also packages successfully.
 
 ## State and limits
 

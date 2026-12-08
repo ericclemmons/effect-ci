@@ -38,5 +38,14 @@
     "./infrastructure": "./infrastructure.ts",
     "./host-profile": "./host-profile.ts",
     "./host-source": "./host-source.ts"
-  }
+  },
+  "files": [
+    "infrastructure.ts",
+    "host-profile.ts",
+    "host-source.ts",
+    "src/**/*.ts",
+    "!src/**/*.test.ts",
+    "!src/**/*.oracle.ts",
+    "!src/**/*.fixture.ts"
+  ]
 }

@@ -204,3 +204,20 @@ test("standalone rejects shell syntax and ambiguous goal lists before workspace 
     assert.throws(() => standaloneProgram(".", targets), /Invalid project goals/);
   }
 });
+
+
+test("the app package includes deployment sources without private config or generated runtimes", () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-app-package-"));
+  try {
+    execFileSync("pnpm", ["pack", "--pack-destination", directory], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: "pipe",
+    });
+    const files = execFileSync("tar", ["-tzf", join(directory, "effect-ci-testbed-app-0.0.0.tgz")], { encoding: "utf8" }).trim().split("\n");
+    for (const file of files) {
+      assert.doesNotMatch(file, /(?:^|\/)(?:\.env[^/]*|[^/]*\.env|\.npmrc|\.git|\.standalone-runtime[^/]*)(?:\/|$)/);
+    }
+    for (const file of ["infrastructure.ts", "host-profile.ts", "host-source.ts", "src/standalone-worker.ts"]) {
+      assert.ok(files.includes(`package/${file}`), `Missing deployment source: ${file}`);
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
