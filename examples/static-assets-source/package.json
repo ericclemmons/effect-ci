@@ -8,7 +8,7 @@
     "@effect-ci-testbed/ci": "workspace:*",
     "@effect-ci-testbed/cloudflare": "workspace:*",
     "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
-    "effect": "4.1.2"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-beta.sha-52b0dc0e9",

@@ -29,7 +29,7 @@
     "@effect-ci-testbed/local-container": "workspace:*",
     "@effect/tsgo": "0.74.2",
     "@types/node": "^26.6.3",
-    "effect": "4.1.2",
+    "effect": "4.2.1",
     "effect-typescript": "npm:typescript@7.1.0-beta",
     "typescript": "catalog:"
   },

@@ -712,8 +712,8 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
-  effect-ci setup [--name <worker>]  Deploy your own Effect CI host to Cloudflare (after cf auth login)
-  effect-ci setup --remove          Delete that host and everything setup created
+  effect-ci setup [--name <worker>]  Deploy your Effect CI host with Alchemy
+  effect-ci setup --plan            Preview infrastructure changes
   effect-ci login [url]             Sign in to your Effect CI host (Cloudflare Access) and remember it
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
   effect-ci oidc [--service https://your-ci-host]
@@ -1367,10 +1367,10 @@ export const runCli = async (
       return
     }
     if (args[0] === "setup") {
-      const { packagedSource, runSetup } = await import("./setup.ts")
+      const { packagedSource, runInfrastructure } = await import("./infrastructure.ts")
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
-      await runSetup(args.slice(1), { source: packagedSource(), format: format === "json" ? "json" : "text" })
+      await runInfrastructure(args.slice(1), { source: packagedSource(), format: format === "json" ? "json" : "text" })
       return
     }
     if (args[0] === "oidc") {

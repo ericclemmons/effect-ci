@@ -58,53 +58,25 @@ test("standalone is the default deployment, with its own configurable identity; 
     assert.throws(() => hostProfile(input));
 });
 
-test("the actual standalone deployment config has no cross-Worker demo dependency", () => {
-  const config = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        'import config from "./cloudflare.config.ts";console.log(JSON.stringify(config))',
-      ],
-      {
-        cwd: fileURLToPath(new URL("..", import.meta.url)),
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          EFFECT_CI_PROFILE: "standalone",
-          EFFECT_CI_WORKER_NAME: "acme-ci",
-          EFFECT_CI_PROJECT_ROOT: "apps/web",
-        },
-      },
-    ),
-  );
-  assert.equal(config.worker.name, "acme-ci");
-  assert.equal(config.worker.entrypoint, "./src/standalone-worker.ts");
-  assert.deepEqual(Object.keys(config.worker.exports).sort(), [
-    "ArtifactsPushWorkflow",
-    "CheckReceipts",
-    "EffectCIWorkflow",
-    "GitCheckoutOutbound",
-    "WorkspaceContainer",
+test("the standalone Alchemy stack owns its workflows without cross-Worker demo dependencies", () => {
+  const config = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
+    encoding: "utf8", env: { ...process.env, EFFECT_CI_WORKER_NAME: "acme-ci", EFFECT_CI_PROJECT_ROOT: "apps/web" },
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim().split("\n").at(-1)!);
+  assert.equal(config.name, "acme-ci");
+  assert.ok(config.main.endsWith("src/standalone-worker.ts"));
+  assert.equal(config.root, "apps/web");
+  assert.equal(config.instance, "standard-2");
+  assert.equal(config.image, "cloudflare/debian-trixie");
+  assert.equal(config.dockerfile, undefined);
+  assert.deepEqual(config.concurrency, { limit: 2 });
+  assert.equal(config.event, "cf.artifacts.repo.pushed");
+  assert.equal(config.namespace, "acme-ci");
+  assert.deepEqual(config.services, []);
+  assert.deepEqual(config.workflows, [
+    { type: "workflow", name: "EffectCIWorkflow", workflowName: "acme-ci", className: "EffectCIWorkflow" },
+    { type: "workflow", name: "ArtifactsPushWorkflow", workflowName: "acme-ci-push", className: "ArtifactsPushWorkflow" },
   ]);
-  // Pushes reach the host through its own Workflow event subscription: no queue.
-  assert.deepEqual(config.worker.exports.ArtifactsPushWorkflow.events,
-    [{ type: "cf.artifacts.repo.pushed", filter: { namespace: "acme-ci" } }]);
-  assert.deepEqual(config.worker.exports.EffectCIWorkflow.concurrency, { limit: 2 });
-  assert.equal(config.worker.triggers, undefined);
-  assert.deepEqual(config.worker.env, {
-    EFFECT_CI_PROJECT_ROOT: { type: "text", value: "apps/web" },
-    EFFECT_CI_INSTANCE_TYPE: { type: "text", value: "standard-2" },
-    EFFECT_CI_CLI_VERSION: { type: "text", value: JSON.parse(readFileSync(new URL("../../../packages/effect-ci/package.json", import.meta.url), "utf8")).version },
-    EFFECT_CI_WORKSPACE_IMAGE: { type: "text", value: "cloudflare/debian-trixie" },
-    ARTIFACTS: { type: "artifacts", namespace: "acme-ci" },
-    EFFECT_CI_ARTIFACTS_NAMESPACE: { type: "text", value: "acme-ci" },
-    EFFECT_CI_DEPLOY_REFS: { type: "text", value: "refs/heads/main" },
-  });
-  assert.equal(config.containers.length, 1);
-  // The Cloudflare-managed image: nothing to build, so `cf deploy` needs no Docker.
-  assert.equal(config.containers[0].images, undefined);
 });
 
 test("the self-host provisions the managed image as root, then runs project commands as node", () => {

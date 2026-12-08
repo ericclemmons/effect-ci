@@ -1,9 +1,6 @@
 import { defineConfig, defineContainer, exports, bindings } from "cf/config";
-import { hostProfile } from "./host-profile.ts";
-import { readFileSync } from "node:fs";
 
-// cf/config does not yet expose Access resources. deploy.ts (standalone) and
-// DEMO-HOST.md (demo) have the accompanying Access application commands.
+// Legacy demo host only. The standalone host is fully managed by Alchemy.
 
 const name = "effect-ci-github-cloudflare";
 
@@ -94,51 +91,5 @@ const demo = defineConfig({
   containers: [workspace],
 });
 
-const profile = hostProfile(process.env);
-const cliVersion = (JSON.parse(readFileSync(new URL("../../packages/effect-ci/package.json", import.meta.url), "utf8")) as { version: string }).version;
-const standaloneWorkspace = profile.profile === "standalone" ? defineContainer({
-  name: `${profile.name}-workspace`, schedulingPolicy: "durable-object",
-  // By default runs use the Cloudflare-managed cloudflare/debian-trixie image:
-  // nothing to build or push, no Docker. Opt in to your own image with
-  // EFFECT_CI_DOCKERFILE (built locally) or EFFECT_CI_WORKSPACE_IMAGE.
-  ...(profile.image ? { images: { workspace: { reference: profile.image } } }
-    : profile.dockerfile ? { images: { workspace: { dockerfile: profile.dockerfile } } } : {}),
-}) : undefined;
-
-// Artifacts-only self-host: one Worker, the run Workflow, a push dispatcher and
-// the workspace container. Cloudflare Access protects the whole Worker.
-export default profile.profile === "demo" ? demo : defineConfig({
-  worker: {
-    name: profile.name, entrypoint: "./src/standalone-worker.ts",
-    compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
-    observability: { enabled: true, headSamplingRate: 1, redactQueryString: true },
-    exports: {
-      GitCheckoutOutbound: exports.worker(),
-      WorkspaceContainer: exports.durableObject({ storage: "sqlite", container: standaloneWorkspace! }),
-      // Host-signed receipts for checks agents ran (POST /receipts); see check-receipts.ts.
-      CheckReceipts: exports.durableObject({ storage: "sqlite" }),
-      // Each run holds one container, so this also caps running containers.
-      EffectCIWorkflow: exports.workflow({ name: profile.name, concurrency: { limit: profile.maxRuns } }),
-      // Every push to a repository in the host's namespace starts this
-      // dispatcher, which starts (at most once) the run for the pushed commit.
-      ArtifactsPushWorkflow: exports.workflow({
-        name: `${profile.name}-push`,
-        events: [{ type: "cf.artifacts.repo.pushed", filter: { namespace: profile.artifactsNamespace } }],
-      }),
-    },
-    env: {
-      EFFECT_CI_PROJECT_ROOT: bindings.text(profile.root),
-      EFFECT_CI_INSTANCE_TYPE: bindings.text(profile.instance),
-      // Workspaces install the published CLI at this host's version.
-      EFFECT_CI_CLI_VERSION: bindings.text(cliVersion),
-      EFFECT_CI_WORKSPACE_IMAGE: bindings.text(profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie"),
-      ARTIFACTS: bindings.artifacts({ namespace: profile.artifactsNamespace }),
-      EFFECT_CI_ARTIFACTS_NAMESPACE: bindings.text(profile.artifactsNamespace),
-      // Opt-in deploy credentials (deploy.ts --deploy-credentials sets the
-      // CLOUDFLARE_TOKEN_ISSUER secret). Runs on these refs get a short-lived token.
-      EFFECT_CI_DEPLOY_REFS: bindings.text(profile.deployRefs),
-      ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: bindings.text(process.env.CLOUDFLARE_ACCOUNT_ID) } : {}),
-    },
-  },
-  containers: [standaloneWorkspace!],
-});
+// The standalone host is declared in alchemy.run.ts; this config serves only the demo.
+export default demo;

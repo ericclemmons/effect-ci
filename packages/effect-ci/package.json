@@ -67,9 +67,13 @@
   },
   "dependencies": {
     "@vercel/detect-agent": "^1.2.5",
-    "effect": "^4.1.2",
+    "effect": "^4.2.1",
     "picomatch": "^4.0.7",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "alchemy": "2.0.0-beta.88",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@effect/platform-node": "~4.2.1",
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23"
   },
   "peerDependencies": {
     "esbuild": ">=0.28",
@@ -93,6 +97,7 @@
     "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
     "@types/node": "^26.6.3",
     "esbuild": "0.28.2",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "@effect-ci-testbed/app": "workspace:*"
   }
 }

@@ -10,7 +10,7 @@ export interface StandaloneProfile {
   readonly artifactsNamespace: string;
   /** Digest-pinned image in your account's Cloudflare registry. */
   readonly image?: string;
-  /** Opt-in workspace Dockerfile (built locally by `cf deploy`). Without it or
+  /** Opt-in workspace Dockerfile (built locally by Alchemy). Without it or
    * `image`, runs use the Cloudflare-managed `cloudflare/debian-trixie` image. */
   readonly dockerfile?: string;
   /** Container size for each run. */
