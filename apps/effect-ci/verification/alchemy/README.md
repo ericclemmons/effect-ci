@@ -62,6 +62,25 @@ The successful run above uses the corrected metadata adapter. The provider
 fixture also caught and fixed an extra GET parameter that Distilled serialized
 as an invalid request body.
 
+## Fresh-host acceptance
+
+A new host `effect-ci-fresh-368dc8` was provisioned in the existing account from
+an empty encrypted state directory, with no `--adopt` and no pre-existing Worker,
+Access application, service token, signing key, container or Artifacts repository.
+The user confirmed that a new host in this account is the intended test scope.
+
+- Initial deployment and repeat deployment succeeded.
+- Unauthenticated capabilities returned 302; the newly issued service token got 200.
+- The new signing key was available at `/receipts`; its public key remained
+  identical after redeployment.
+- A new npm project was pushed with plain Git to the new Artifacts namespace.
+  Run `artifacts-acceptance-b8f82a2e532c5b2196f81f13108920f24e8ab230`
+  completed checkout, install, test and site build with `success: true`.
+- The actual stack is also compiled offline in the deployment test: no cloud
+  calls, no demo service bindings, and the configured Workflows and push events.
+
+[Offline stack fixture](../../src/self-host-stack.fixture.ts "source")
+
 ## Local verification
 
 - `pnpm check`: passed across packages, apps and examples, including seven
@@ -84,10 +103,11 @@ Existing agent credentials and the signing-key binding were retained. Migration
 used the existing cf OAuth session in memory without requesting broader scopes;
 normal deployment uses Alchemy authentication or environment credentials.
 
-Fresh-account provisioning, native issuer creation, explicit token rotation,
+New-host provisioning in the existing account is verified above. A separate
+account without Workers/Zero Trust prerequisites, native issuer creation, explicit token rotation,
 custom container images and destruction were not live-tested. Alchemy now owns
 the Worker, Workflows, container and Access resources; destruction removes those.
 Artifacts repository data is retained. The secret initializer retains its binding
 when removed by itself. The Worker metadata adapter is version-specific and
-should be replaced when upstream exposes declarative Workflow exports. No
-upstream PR has been opened.
+should be replaced when upstream exposes declarative Workflow exports. Upstream concurrency support is already proposed in
+[Alchemy #4127](https://github.com/alchemy-run/alchemy/pull/4127); no duplicate was opened.
