@@ -31,6 +31,7 @@ test("a remote showcase test signs once and the same pushed commit reuses its ex
     export class WorkspaceContainer extends DurableObject {
       checkout(){} restore(){} stop(){} getCachedSnapshot(){} putCachedSnapshot(){}
       checkpoint(name){return{id:'fixture-'+name,name,size:1}}
+      commitLive(name){return{id:'fixture-'+name,name,size:1}}
       readFile(path){return path==='package.json'?JSON.stringify(manifest):assets[path.slice(5)]}
       exists(path){return path==='.'||path==='pnpm-lock.yaml'}
       execute(command){commands.push(command);const input=structuredClone(descriptor);if(changed)input.files.find(f=>f.path==='vite.config.ts').sha256='f'.repeat(64);

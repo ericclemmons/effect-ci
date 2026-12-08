@@ -330,26 +330,6 @@ test("a live commit snapshots nothing; a fork or output read snapshots it once; 
     "a lost live workspace fails; it never restores the older realized snapshot");
 });
 
-test("a project snapshots everything on its first run, then only actions it learned feed several consumers", async () => {
-  const f = fixture();
-  assert.equal(await f.workspace().learnFanout(), null, "never run: snapshot every action once");
-  assert.deepEqual(await f.workspace().learnFanout(), []);
-  await f.workspace().recordFanout("install");
-  await f.workspace().recordFanout("install");
-  assert.deepEqual(await f.workspace().learnFanout(), ["install"]);
-});
-
-test("a warm environment is adopted by exactly one run and only while it is running", async () => {
-  const f = fixture(), stored = (f.workspace() as any).ctx.storage;
-  await stored.put("warm:ready", [{ name: "expired", until: Date.now() - 1 }, { name: "member", until: Date.now() + 60_000 }]);
-  assert.equal(await f.workspace().adoptWarm(), "member", "expired members are skipped");
-  assert.equal(await f.workspace().adoptWarm(), undefined, "a member is handed out once");
-  await f.workspace().execute("true", "/workspace/repository", "boot");
-  await stored.put("warm:adopted", false);
-  assert.equal(await f.workspace().claimWarm(), true);
-  assert.equal(await f.workspace().claimWarm(), false, "a second run cannot share it");
-});
-
 test("an unavailable direct exec result remains unknown and never re-executes the command", async () => {
   const f = fixture();
   f.failCommandOutput();

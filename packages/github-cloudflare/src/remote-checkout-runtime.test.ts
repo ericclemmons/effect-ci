@@ -43,6 +43,7 @@ test(
         async getImageIdentity(){return 'sha256:'+ 'a'.repeat(64);}
         async checkout(repository,revision,directory,options,token){events.push(token==='fixture_checkout_token'?'authenticated-checkout':token===undefined?'anonymous-checkout':'wrong-credential');}
         async checkpoint(){return{id:'fixture-snapshot',size:1};}
+        async commitLive(){return{id:'live:fixture',name:'checkout-workspace',size:0};}
         async getCachedSnapshot(){return undefined;}
         async putCachedSnapshot(){}
         async readFile(){return '{}';}

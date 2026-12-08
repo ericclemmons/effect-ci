@@ -511,6 +511,18 @@ export const workflowEntrypoint = <A>(
         throw Error("Invalid deployment finalization check name")
       const rerun = await options.rerun?.(this.env, { runner, exports: this.ctx.exports,
         instanceId: event.instanceId, parameters: event.payload, step })
+      const runEvent: CI.RunOptions["event"] = {
+        type: github ? "push" : "workflow_dispatch",
+        payload: event.payload,
+        ...(event.payload.ref ? { ref: event.payload.ref } : {}),
+        revision: event.payload.revision,
+        source: {
+          kind: "git",
+          repository: event.payload.repository,
+          revision: event.payload.revision,
+        },
+      }
+      await Cloudflare.planWorkspaceFanout(runner, step, definition, runEvent)
       const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(definition, {
         ...(rerun ? { rerun } : {}),
         approval: approvalHandler(this.env, event.instanceId, step, (requestId, url) =>
@@ -521,17 +533,7 @@ export const workflowEntrypoint = <A>(
           }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id)),
         ci: true,
         env: "cloudflare",
-        event: {
-          type: github ? "push" : "workflow_dispatch",
-          payload: event.payload,
-          ...(event.payload.ref ? { ref: event.payload.ref } : {}),
-          revision: event.payload.revision,
-          source: {
-            kind: "git",
-            repository: event.payload.repository,
-            revision: event.payload.revision,
-          },
-        },
+        event: runEvent,
         executor: runner.executor,
         actionExecutor: runner.actionExecutor,
         ...(onAttempt ? { onAttempt } : {}),

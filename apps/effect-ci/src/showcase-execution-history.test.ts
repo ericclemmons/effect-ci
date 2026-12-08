@@ -28,6 +28,7 @@ test("the same hosted demo returns signed immutable observations of its actual n
     export class WorkspaceContainer extends DurableObject {
       checkout(){} restore(){} stop(){} getCachedSnapshot(){} putCachedSnapshot(){}
       checkpoint(name){return{id:'PRIVATE-SNAPSHOT-'+name,name,size:1}}
+      commitLive(name){return{id:'PRIVATE-SNAPSHOT-'+name,name,size:1}}
       readFile(path){return path==='package.json'?JSON.stringify(manifest):''}
       exists(path){return path==='.'?!unavailable:path==='pnpm-lock.yaml'||path==='dist/index.html'}
       execute(command){commands.push(command);return{exitCode:failLint&&command==='pnpm lint'?7:0,

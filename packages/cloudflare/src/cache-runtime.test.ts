@@ -53,27 +53,25 @@ test("transport caches follow the resolved runtime image, not its mutable alias"
     assert.equal(response.status, 200, body);
     return JSON.parse(body);
   };
-  // Lineage and warm-pool objects are not cache namespaces.
-  const isCache = (e: string) => e.startsWith("namespace:") && !/^namespace:(lineage|warm):/.test(e);
   const imageA = `sha256:${"a".repeat(64)}`;
   const imageB = `sha256:${"b".repeat(64)}`;
   try {
     const first: string[] = await call({ image: imageA });
     const same: string[] = await call({ image: imageA, revision: "b".repeat(40) });
-    assert.equal(same.find(isCache), first.find(isCache));
+    assert.equal(same.find(e => e.startsWith("namespace:")), first.find(e => e.startsWith("namespace:")));
     assert.ok(same.includes("restore:snapshot-1"), JSON.stringify(same));
     const changed: string[] = await call({ image: imageB });
-    assert.notEqual(changed.find(isCache), first.find(isCache));
+    assert.notEqual(changed.find(e => e.startsWith("namespace:")), first.find(e => e.startsWith("namespace:")));
     assert.ok(!changed.some(e => e.startsWith("restore:")), JSON.stringify(changed));
-    assert.match(changed.find(isCache)!, /^namespace:cache:v3:/);
+    assert.match(changed.find(e => e.startsWith("namespace:"))!, /^namespace:cache:v3:/);
     const automatic: string[] = await call({ image: imageA, automatic: true, root: 'apps/web' });
     assert.ok(automatic.includes('discover:apps/web'));
     const warm: string[] = await call({ image: imageA, automatic: true, root: 'apps/web', revision: 'c'.repeat(40) });
     assert.ok(warm.some(event => event.startsWith('restore:')), JSON.stringify(warm));
-    assert.equal(warm.find(isCache), automatic.find(isCache));
+    assert.equal(warm.find(event => event.startsWith('namespace:')), automatic.find(event => event.startsWith('namespace:')));
     for (const input of [{}, { disabled: true }, { image: imageA, legacyReplay: true }]) {
       const fresh: string[] = await call(input);
-      assert.deepEqual(fresh.filter(e => /^(write|restore):/.test(e) || isCache(e)), []);
+      assert.deepEqual(fresh.filter(e => /^(namespace|write|restore):/.test(e)), []);
       assert.ok(fresh.includes("checkout"));
     }
     assert.deepEqual(await call({ op: "image", images: { workspace: imageA }, options: { image: "workspace" } }), { image: imageA });

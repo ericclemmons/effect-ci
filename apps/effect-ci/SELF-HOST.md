@@ -130,25 +130,20 @@ size trades speed for cost. See
 `EFFECT_CI_INSTANCE_TYPE=standard-2` is enough for the starter, and projects
 that lint without JS plugins also fit `standard-1`.
 
-### Warm environment and snapshots
+### Environment and snapshots
 
 A run works like a GitHub job: checkout, install and your workflow share one
 live container. The host does not snapshot after each step. It saves the
 prepared environment (tools, dependency stores, task caches) only when a
 lockfile or toolchain file changes (`pnpm-lock.yaml`, `mise.toml`, `.nvmrc`, …),
-like a cache keyed on the lockfile. If a container is lost mid-run, the run
-fails and you rerun it.
+like a cache keyed on the lockfile, and each run starts from that saved
+environment. If a container is lost mid-run, the run fails and you rerun it.
 
-The host keeps one copy of that environment already running for each project,
-so the next run starts in it instead of booting one (cold boots take 15–25 s).
-Each run starts the next copy in the background. An unused copy stops after
-15 idle minutes. While it waits it is billed for memory and disk only (CPU is
-billed by use): about $0.11 an hour on `standard-4`, at most about $0.03 after
-each burst of pushes.
-
-A project's first run snapshots every step once and records which steps feed
-more than one later step. From the next run on, only those steps are
-snapshotted, so parallel steps can each start from them.
+Before a run starts, the host plans the workflow (like `effect-ci plan`: action
+bodies run, commands do not) and snapshots only the steps that more than one
+action consumes, so parallel actions can each start from them. Keep action
+bodies free of side effects outside `exec`: they also run during the plan.
+Set `workspaceSnapshots: "every-action"` to snapshot after every step instead.
 
 ## Push a project
 

@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci-testbed/ci"
+import { workspaceFanout as workspaceFanoutOf } from "./workspace-fanout.ts"
 import { gitSourceChangesCommand, parseGitSourceChanges } from "@effect-ci-testbed/ci/source-changes"
 import { readOutputManifest, type OutputManifest } from "./output-manifest.ts"
 import type { RunnerWorkspaceResult } from "./runner-step-result.ts"
@@ -147,12 +148,6 @@ interface WorkspaceContainerStub {
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
   readonly getCachedFingerprint: () => Promise<string | undefined>
   readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
-  readonly learnFanout: () => Promise<ReadonlyArray<string> | null>
-  readonly recordFanout: (producer: string) => Promise<void>
-  readonly adoptWarm: () => Promise<string | undefined>
-  readonly replenishWarm: (pool: string, snapshot: ContainerSnapshotValue, options: WorkspaceContainerOptions | undefined, size: number, idleMinutes: number) => Promise<void>
-  readonly prewarm: (snapshot: ContainerSnapshotValue, options: WorkspaceContainerOptions | undefined, idleMinutes: number) => Promise<void>
-  readonly claimWarm: () => Promise<boolean>
 }
 
 // Match public GitHub Linux runner CPU capacity for fresh and restored workspaces.
@@ -518,107 +513,6 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   async putCachedFingerprint(fingerprint: string): Promise<void> {
     await this.ctx.storage.put("cache:fingerprint", fingerprint)
-  }
-
-  /** Per-project lineage record: actions whose workspace more than one later
-   * action consumed. Those keep a snapshot so a parallel or late consumer can
-   * fork it. null means this project has never run: snapshot everything once. */
-  async learnFanout(): Promise<ReadonlyArray<string> | null> {
-    return this.ctx.blockConcurrencyWhile(async () => {
-      const fanout = await this.ctx.storage.get<string[]>("lineage:fanout")
-      if (!fanout) await this.ctx.storage.put("lineage:fanout", [])
-      return fanout ?? null
-    })
-  }
-
-  async recordFanout(producer: string): Promise<void> {
-    await this.ctx.blockConcurrencyWhile(async () => {
-      const fanout = await this.ctx.storage.get<string[]>("lineage:fanout") ?? []
-      if (!fanout.includes(producer)) await this.ctx.storage.put("lineage:fanout", [...fanout, producer].slice(-256))
-    })
-  }
-
-  /** Warm pool coordinator: hand out one running, already-restored environment. */
-  async adoptWarm(): Promise<string | undefined> {
-    return this.ctx.blockConcurrencyWhile(async () => {
-      const ready = (await this.ctx.storage.get<Array<{ name: string; until: number }>>("warm:ready") ?? [])
-        .filter(member => member.until > Date.now())
-      const member = ready.shift()
-      await this.ctx.storage.put("warm:ready", ready)
-      return member?.name
-    })
-  }
-
-  /** Start replacements in the background so the next run finds one ready. */
-  async replenishWarm(pool: string, snapshot: ContainerSnapshotValue, options: WorkspaceContainerOptions | undefined,
-    size: number, idleMinutes: number): Promise<void> {
-    // A start that never reports back (evicted coordinator) expires after 3 minutes.
-    const pending = (await this.ctx.storage.get<number[]>("warm:starting") ?? []).filter(since => since > Date.now() - 180_000)
-    const ready = (await this.ctx.storage.get<Array<{ name: string; until: number }>>("warm:ready") ?? [])
-      .filter(member => member.until > Date.now())
-    const missing = size - ready.length - pending.length
-    if (missing <= 0) return
-    const started = Date.now()
-    await this.ctx.storage.put("warm:starting", [...pending, ...Array.from({ length: missing }, () => started)])
-    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace }).WorkspaceContainer
-    if (!namespace) return
-    for (let index = 0; index < missing; index++) {
-      const name = `${pool}:warm=${crypto.randomUUID()}`
-      this.ctx.waitUntil((async () => {
-        try {
-          await (namespace.getByName(name) as unknown as WorkspaceContainerStub).prewarm(snapshot, options, idleMinutes)
-          await this.ctx.blockConcurrencyWhile(async () => {
-            const current = await this.ctx.storage.get<Array<{ name: string; until: number }>>("warm:ready") ?? []
-            await this.ctx.storage.put("warm:ready", [...current, { name, until: Date.now() + idleMinutes * 60_000 - 60_000 }])
-          })
-        } catch (error) {
-          console.warn("Warm environment failed to start", { error: error instanceof Error ? error.message : String(error) })
-        } finally {
-          await this.ctx.blockConcurrencyWhile(async () => {
-            const starting = await this.ctx.storage.get<number[]>("warm:starting") ?? []
-            const index = starting.indexOf(started)
-            if (index >= 0) starting.splice(index, 1)
-            await this.ctx.storage.put("warm:starting", starting)
-          })
-        }
-      })())
-    }
-  }
-
-  /** A pool member: the environment snapshot, restored and running, waiting for a run. */
-  async prewarm(snapshot: ContainerSnapshotValue, options: WorkspaceContainerOptions = {}, idleMinutes = 15): Promise<void> {
-    await this.restore(snapshot, options)
-    // Without this the platform stops the container soon after this object goes idle.
-    await this.keepContainer(idleMinutes * 60_000)
-    await this.ctx.storage.put({ "warm:until": Date.now() + idleMinutes * 60_000, "warm:adopted": false })
-    await this.ctx.storage.setAlarm(Date.now() + idleMinutes * 60_000)
-  }
-
-  /** The run that adopts this member becomes its only owner. */
-  async claimWarm(): Promise<boolean> {
-    return this.ctx.blockConcurrencyWhile(async () => {
-      if (await this.ctx.storage.get("warm:adopted") !== false || !this.container().running) return false
-      await this.ctx.storage.put("warm:adopted", true)
-      // From here it is an ordinary run workspace: stop soon after the run goes idle.
-      await this.keepContainer(60_000)
-      return true
-    })
-  }
-
-  private async keepContainer(milliseconds: number): Promise<void> {
-    const container = this.container() as unknown as { setInactivityTimeout?: (ms: number) => Promise<void> }
-    try { await container.setInactivityTimeout?.(milliseconds) } catch { /* older runtimes: default stop */ }
-  }
-
-  /** Release an unadopted member at its idle deadline. */
-  override async alarm(): Promise<void> {
-    if (await this.ctx.storage.get("warm:adopted") !== false) return
-    if (Date.now() < (await this.ctx.storage.get<number>("warm:until") ?? 0)) {
-      await this.ctx.storage.setAlarm(await this.ctx.storage.get<number>("warm:until") ?? Date.now())
-      return
-    }
-    await this.ctx.storage.put("warm:adopted", true)
-    if (this.container().running) await this.container().destroy("Releasing an idle warm environment")
   }
 
   /** Materialize a host-read source export into a fresh, fixed workspace (Python image required). */
@@ -1045,13 +939,10 @@ export interface RunnerOptions {
   readonly reuseWorkspace?: boolean
   /** "when-needed" (default) keeps a serial run in one live container like a
    * GitHub job: it snapshots only an action whose workspace several later
-   * actions consume (learned per project), a fork, an output inspection, or a
+   * actions consume (from the run's plan), a fork, an output inspection, or a
    * changed environment (lockfiles/toolchain). A lost container fails the run.
    * "every-action" snapshots after each action so a lost container resumes. */
   readonly workspaceSnapshots?: WorkspaceSnapshots
-  /** Running environments kept ready per cache identity ("when-needed" only).
-   * Default 1, released after 15 idle minutes; size 0 disables. */
-  readonly warmPool?: { readonly size: number; readonly idleMinutes: number }
   readonly revision: string
   readonly step: WorkflowStep
   readonly targetDirectory?: string
@@ -1073,6 +964,25 @@ export interface Runner {
   readonly fileSystem: CI.WorkspaceFileSystem
   readonly persistence: CI.WorkspacePersistence
   readonly source: CI.SourceService
+  /** Producers to snapshot (see workspaceFanout); null snapshots every action. */
+  readonly planned: (fanout: ReadonlyArray<string> | null) => void
+}
+
+/** Plan the workflow (no commands, no containers) once per run, journaled, and
+ * hand the runner its snapshot producers. A plan that fails snapshots everything. */
+export const planWorkspaceFanout = async <A>(
+  runner: Runner, step: WorkflowStep, definition: CI.Workflow<A>, event: CI.RunOptions["event"],
+): Promise<void> => {
+  runner.planned(await step.do("workspace-lineage:plan", async () => {
+    try {
+      const { plan } = await Effect.runPromise(CI.run(definition, {
+        mode: "plan", output: "silent", ci: true, env: "cloudflare",
+        ...(event ? { event } : {}),
+        source: { checkout: () => Effect.succeed(CI.Workspace.local("/plan")) },
+      }))
+      return [...workspaceFanoutOf(plan)]
+    } catch { return null }
+  }))
 }
 
 export interface WorkflowParameters {
@@ -1099,7 +1009,6 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   readonly container?: WorkspaceContainerOptions
   readonly reuseWorkspace?: boolean
   readonly workspaceSnapshots?: WorkspaceSnapshots
-  readonly warmPool?: { readonly size: number; readonly idleMinutes: number }
   /** Project directory within the checked-out repository. */
   readonly root?: string
   readonly secrets?: (environment: Environment) => CI.SecretResolver
@@ -1132,10 +1041,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return options.step.do(`file:${JSON.stringify([stepId, sequence, kind])}`, operation as () => Promise<any>) as Promise<A>
   }
   const executeCommand = makeCommandStepExecutor(options.step)
-  // The run's live workspace: its own object, or an adopted warm environment.
-  let primaryName = options.workspaceId
-  let primary = options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
-  const lineage = () => options.binding.getByName(`lineage:v1:${options.repository}#${options.root ?? "."}`) as unknown as WorkspaceContainerStub
+  const primaryName = options.workspaceId
+  const primary = options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
   let fanout: ReadonlyArray<string> | null | undefined
   // One route per action: a serial action continues in the run's live workspace
   // (GitHub's one-workspace job); only a parallel consumer forks from the snapshot.
@@ -1149,12 +1056,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     let route = routes.get(stepId)
     if (!route) {
       route = Promise.resolve().then(() => primary.claimLineage(stepId, revision.id)).catch(() => false)
-        .then(claimed => {
-          // A second consumer: snapshot this producer in future runs of the project.
-          if (!claimed && revision.name?.endsWith("-workspace"))
-            void Promise.resolve().then(() => lineage().recordFanout(revision.name!.slice(0, -"-workspace".length))).catch(() => undefined)
-          return claimed ? primaryName : `${options.workspaceId}:step=${stepId}`
-        })
+        .then(claimed => claimed ? primaryName : `${options.workspaceId}:step=${stepId}`)
       routes.set(stepId, route)
     }
     // A fresh stub per call, so reconciliation never reuses a broken connection.
@@ -1174,7 +1076,6 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return snapshot
   }
   const snapshotEveryAction = options.workspaceSnapshots === "every-action" || options.reuseWorkspace === false
-  const warmPool = snapshotEveryAction ? { size: 0, idleMinutes: 0 } : options.warmPool ?? { size: 1, idleMinutes: 15 }
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
   let environmentFingerprint: string | undefined
@@ -1218,6 +1119,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       }),
     },
     actionExecutor: makeActionExecutor(options.step, activeBodies),
+    planned: producers => { if (!snapshotEveryAction) fanout = producers },
     source: {
       changes: comparison => Effect.gen(function* () {
         if (!comparison) return { status: "unknown", reason: "no-baseline" } as const
@@ -1282,31 +1184,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
             if (snapshot) {
               restored = true
-              // A warm environment is this snapshot already running: adopt it
-              // instead of booting one, then start the next run's replacement.
-              const pool = warmPool.size > 0 ? options.binding.getByName(`warm:${identityName}`) as unknown as WorkspaceContainerStub : undefined
-              const adopted = pool ? await options.step.do("workspace-cache:adopt", async () => {
-                try {
-                  const name = await pool.adoptWarm()
-                  return name && await (options.binding.getByName(name) as unknown as WorkspaceContainerStub).claimWarm() ? name : null
-                } catch { return null }
-              }) : null
-              if (adopted) {
-                primaryName = adopted
-                primary = options.binding.getByName(adopted) as unknown as WorkspaceContainerStub
-              } else {
-                await options.step.do("workspace-cache:materialize", () =>
-                  primary.restore(snapshot, options.container))
-              }
-              if (pool) await options.step.do("workspace-cache:replenish", async () => {
-                try { await pool.replenishWarm(`warm:${identityName}`, snapshot, options.container, warmPool.size, warmPool.idleMinutes) }
-                catch { /* a missing warm environment only costs the next run a boot */ }
-              })
+              await options.step.do("workspace-cache:materialize", () =>
+                primary.restore(snapshot, options.container))
             }
           }
-          if (!snapshotEveryAction) fanout = await options.step.do("workspace-lineage:fanout", async () => {
-            try { return await lineage().learnFanout() } catch { return null }
-          })
 
           // Keep the previous run's declared cache paths through the clean; this
           // run's own paths are read from its source right after checkout.
@@ -1617,7 +1498,6 @@ export const workflowEntrypoint = <
         ? {}
         : { reuseWorkspace: options.reuseWorkspace }),
       ...(options.workspaceSnapshots ? { workspaceSnapshots: options.workspaceSnapshots } : {}),
-      ...(options.warmPool ? { warmPool: options.warmPool } : {}),
       revision: event.payload.revision,
       step,
       workspaceId: event.instanceId,
@@ -1626,21 +1506,23 @@ export const workflowEntrypoint = <
     const definition = typeof workflow === "function"
       ? await workflow(event.payload, step)
       : workflow
+    const runEvent: CI.RunOptions["event"] = {
+      type: event.payload.event?.type ?? "workflow_dispatch",
+      payload: event.payload.event?.payload ?? event.payload,
+      ...(event.payload.event?.ref ? { ref: event.payload.event.ref } : {}),
+      ...(event.payload.event?.comparison ? { comparison: event.payload.event.comparison } : {}),
+      revision: event.payload.revision,
+      source: {
+        kind: "git",
+        repository: event.payload.repository,
+        revision: event.payload.revision,
+      },
+    }
+    await planWorkspaceFanout(runner, step, definition, runEvent)
     const result = await Effect.runPromise(withWobsLogging(CI.run(definition, {
       ci: true,
       env: "cloudflare",
-      event: {
-        type: event.payload.event?.type ?? "workflow_dispatch",
-        payload: event.payload.event?.payload ?? event.payload,
-        ...(event.payload.event?.ref ? { ref: event.payload.event.ref } : {}),
-        ...(event.payload.event?.comparison ? { comparison: event.payload.event.comparison } : {}),
-        revision: event.payload.revision,
-        source: {
-          kind: "git",
-          repository: event.payload.repository,
-          revision: event.payload.revision,
-        },
-      },
+      event: runEvent,
       executor: runner.executor,
       actionExecutor: runner.actionExecutor,
       ...(options.onAttempt ? { onAttempt: makeHostAttemptHandler(step, options.onAttempt, {
@@ -1666,6 +1548,7 @@ export const workflowEntrypoint = <
     return result.plan
   }
 }
+export { workspaceFanout } from "./workspace-fanout.ts"
 export { hostedCheckBytes, verifyHostedCheckEvidence, type HostedCheckIdentity } from "./check-evidence.ts"
 export { readGitHubCheckNote, type GitHubCheckNote, type GitHubCheckNoteReader } from "./check-note.ts"
 export { hostedCheckCache, type HostedCheckCacheOptions } from "./check-cache.ts"
