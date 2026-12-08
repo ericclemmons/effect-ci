@@ -281,6 +281,10 @@ with `-v` to see its `cache hit` and `cache miss` lines.
 Cached scripts run with a clean environment: common variables such as `PATH`,
 `HOME`, `CI` and `*_TOKEN` pass through. To opt a script out, define it as a Vite+ task with `cache: false` in `vite.config.ts`, or pass `--force`.
 
+A cached command that starts another traced command, such as `effect-ci` or a
+cached `vp run` inside its script, runs that inner command uncached: one trace
+can't run inside another. `-v` prints `cache skipped: already inside a traced command`.
+
 ## 6. Create a GitHub repository
 
 1. Commit and push:
@@ -316,10 +320,11 @@ Cloudflare account on the Workers Paid plan, deploy one from npm:
 
 ```sh
 cf auth login
-pnpx effect-ci setup
+effect-ci setup
 ```
 
-It prints the host's URL. Remove it later with `pnpx effect-ci setup --remove`.
+Setup deploys the release of the CLI you installed in step 1. It prints the
+host's URL. Remove it later with `effect-ci setup --remove`.
 
 1. Sign in once, then push the committed app:
 
@@ -422,7 +427,7 @@ This job uses push events; fork PR events are not enrolled.
 
    ```console frame="terminal"
    $ node -p "require.resolve('effect-ci')"
-   <walkthrough>/node_modules/effect-ci/dist/index.js
+   <walkthrough>/node_modules/.pnpm/effect-ci@<version>…/node_modules/effect-ci/dist/index.js
    ```
 
 2. Add a Node TypeScript scope for the workflow:
@@ -493,6 +498,8 @@ This job uses push events; fork PR events are not enrolled.
    [`.cloudflare/ci/ci.ts`](./tutorial/docs.diff "source")
 
    [`.github/workflows/checks.yml`](./tutorial/checks.diff "source")
+
+   Skipped step 8? Skip the `checks.yml` change, too.
 
 2. Commit the workflow upgrade first:
 
@@ -592,7 +599,7 @@ credentials on whenever the profile exists:
 
 ```sh
 cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-pnpx effect-ci setup
+effect-ci setup
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.
@@ -651,6 +658,13 @@ pnpx effect-ci setup
 
 - [ ] A feature-branch push builds and lints but does not deploy.
 - [ ] A push to `main` deploys; the host revokes the run's token when the run ends.
+
+Steps 12–14 build on the local publication from step 10. Restore that `ci.ts`
+before continuing (`HEAD^` is `main` before the merge):
+
+```sh
+git checkout HEAD^ -- .cloudflare/ci/ci.ts
+```
 
 ### On GitHub Actions
 

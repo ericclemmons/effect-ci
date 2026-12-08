@@ -1,6 +1,6 @@
 # Documentation
 
-Public site: https://effect-ci-docs.eclemmons.workers.dev
+Public site: https://effect-ci-docs.ericclemmons.workers.dev
 
 The Nimbus site reads existing Markdown directly from the repository. Keep
 recipe documentation beside its code in `examples/<recipe>/README.md`; service
@@ -97,11 +97,9 @@ provided through `DOCS_READINESS_SNAPSHOT`, relative to `apps/docs/` or absolute
 Queued or running checks are rejected.
 
 The docs Worker serves static assets only and has no service bindings or secrets.
-Disable independent Workers Builds push triggers; the Documentation workflow
-owns publication after checks finish. The legacy trigger is parked on the unused
-`codex/docs-builds-disabled` branch; its ID and filter remain in `builds.json` for
-rollback. Do not push that branch. Restore its include filter to `main` only when
-rolling back the publication migration.
+Workers Builds on the personal account publishes `main` with the build and deploy
+commands in `builds.json`. Those builds reuse the last published `/readiness.json`;
+publish a fresh snapshot manually as described above.
 
 [Continuous deployment settings](./builds.json "source")
 

@@ -59,7 +59,7 @@ example.
 ### Give this to your agent
 
 <textarea aria-label="Existing Cloudflare Vite app agent prompt" rows="7" readonly spellcheck="false">
-Follow this guide: https://effect-ci-docs.eclemmons.workers.dev/examples/zero-config/
+Follow this guide: https://effect-ci-docs.ericclemmons.workers.dev/examples/zero-config/
 Add Effect CI to this existing Cloudflare + Vite+ app without restructuring it.
 In vite.config.ts, move every entry of `plugins` into `plugins: lazyPlugins(() => [...])`, imported from "vite-plus". Keep plugin order and options.
 Then run `vp build`, `vp lint` and `vp check`, and confirm `.cloudflare/output` still exists afterwards.

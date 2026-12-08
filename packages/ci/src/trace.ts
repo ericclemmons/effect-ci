@@ -7,11 +7,12 @@
  * wrote (as blobs) and its output. A later run hits when every read still matches; it then
  * restores the written files and replays the output instead of running.
  */
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles } from "./input-evidence-match.ts"
@@ -57,6 +58,50 @@ export const traceBinary = (): string | undefined => {
     resolve(here, "../../trace/target/release/effect-ci-trace"),
   ]
   return candidates.find((path): path is string => !!path && existsSync(path))
+}
+
+/** What `-v` prints when a command runs uncached because a trace is already active. */
+export const nestedTraceNote = "cache skipped: already inside a traced command"
+
+/** What fspy prints, and `effect-ci-trace` exits 127 with, when it starts inside another fspy session. */
+export const alreadyTraced = /already tracked by an outer fspy session/
+
+/**
+ * What Vite+ 1.9 and earlier print when a cached `vp` task starts inside another fspy session
+ * (fixed by voidzero-dev/vite-task#1045, not yet released).
+ */
+export const vitePlusNestedSpawn = /Failed to spawn process: underlying os error: Invalid argument/
+
+/**
+ * Whether the environment says this process runs under a trace: `effect-ci-trace` sets
+ * EFFECT_CI_TRACED, and fspy sets FSPY for everything it traces (Vite+'s cached tasks too).
+ */
+export const tracedEnvironment = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  !!env.EFFECT_CI_TRACED || env.FSPY === "1"
+
+const probed = new Map<string, boolean>()
+
+/**
+ * Whether this process already runs inside an fspy trace, so a second one can't start. The
+ * environment says so, unless a command cleared it: on Linux, fspy's seccomp filter outlives a
+ * cleared environment, so ask the tracer itself once (it refuses an outer session).
+ */
+export const insideTrace = (tracer: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean => {
+  if (tracedEnvironment(env)) return true
+  if (!tracer) return false
+  const known = probed.get(tracer)
+  if (known !== undefined) return known
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-trace-probe-"))
+  try {
+    const probe = spawnSync(tracer, [join(directory, "probe.json"), "true"], {
+      encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: 30_000,
+    })
+    const nested = probe.status === 127 && alreadyTraced.test(probe.stderr ?? "")
+    probed.set(tracer, nested)
+    return nested
+  } finally {
+    rmSync(directory, { force: true, recursive: true })
+  }
 }
 
 /**

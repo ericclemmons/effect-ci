@@ -10,35 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  oidc:
-    name: oidc-${{ matrix.tool }} / github / live deployment
-    # Real GitHub OIDC is unavailable in act. Never issue deployment tokens to PRs.
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [wrangler, cf]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec effect-ci oidc
-        env:
-          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
-      - run: pnpm exec effect-ci oidc -- pnpm --dir examples/oidc-${{ matrix.tool }} run deploy
-      - run: node examples/oidc-${{ matrix.tool }}/verify.mjs
-        env:
-          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
-
-
   tutorial:
     name: tutorial / standalone copy
     runs-on: ubuntu-latest

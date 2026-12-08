@@ -7,7 +7,7 @@ export default defineConfig({
   output: "static",
   prefetch: { prefetchAll: true, defaultStrategy: "hover" },
   integrations: [nimbus(defineNimbusConfig({
-    site: "https://effect-ci-docs.eclemmons.workers.dev",
+    site: "https://effect-ci-docs.ericclemmons.workers.dev",
     title: "Effect CI",
     description: "Write CI once. Run it locally, on GitHub, or on Cloudflare.",
     github: repository,

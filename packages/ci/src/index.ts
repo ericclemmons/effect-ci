@@ -726,10 +726,15 @@ export class Workspace {
       const reusedByCommit = typeof reuse === "object" && reuse.scope === "commit"
       const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace && !reusedByCommit &&
         workspace.kind === "local"
+      const tracer = cacheable ? (yield* TraceBinary)() : undefined
+      // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
+      // effect-ci started by a traced command runs its commands uncached instead of failing.
+      if (cacheable && Trace.insideTrace(tracer)) {
+        yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
+        return yield* runtime.execute(stepId, workspace, command, options)
+      }
       // A Vite+ project caches with Vite+, whose own fspy can't run inside ours (vite-plus 1.9 and earlier).
       if (cacheable && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
-      // fspy can't trace inside a trace, so an effect-ci started by a traced command runs uncached.
-      const tracer = cacheable && !process.env.EFFECT_CI_TRACED ? (yield* TraceBinary)() : undefined
       if (tracer) return yield* traceExec(workspace, command, tracer)
       return yield* runtime.execute(stepId, workspace, command, options)
     })
@@ -979,7 +984,7 @@ const vitePlusRun = (
   // (Vite+ 1.8). Rerun the command untraced: the nested run still caches, and only the work
   // before it repeats.
   return yield* run(noCache, traced).pipe(Effect.catchIf(error =>
-    error instanceof CommandError && /Failed to spawn process: underlying os error: Invalid argument/
+    error instanceof CommandError && Trace.vitePlusNestedSpawn
       .test(`${error.output?.stdout}${error.output?.stderr}`),
     () => Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
         .pipe(Effect.andThen(run(" --no-cache", false)))))
@@ -1010,7 +1015,24 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     yield* Effect.logInfo(`${command}: cache miss, ${record ? `'${changed}' changed` : "no previous run"}`)
     Trace.ensureCacheDirectory(root)
     const run = `${base}.run.json`
-    const result = yield* runtime.execute(stepId, workspace, `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    const traced = runtime.execute(stepId, workspace, `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    const untraced = runtime.execute(stepId, workspace, command, shown)
+    const outcome = yield* traced.pipe(
+      Effect.map(result => ({ result, retried: false })),
+      Effect.catch(error => {
+        const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
+        // The trace started inside another one, and the environment didn't say so: nothing ran yet.
+        if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
+          return Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`).pipe(Effect.andThen(untraced), Effect.map(result => ({ result, retried: true })))
+        // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
+        if (Trace.vitePlusNestedSpawn.test(output))
+          return Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again uncached`)
+            .pipe(Effect.andThen(untraced), Effect.map(result => ({ result, retried: true })))
+        return Effect.fail(error)
+      }),
+    )
+    if (outcome.retried) return outcome.result
+    const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
     const next = Trace.recordRun(root, cwd, command, trace)
     if (next) {
