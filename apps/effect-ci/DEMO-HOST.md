@@ -12,7 +12,7 @@ command, no GitHub App and no secrets. This complete setup is opt-in:
 ## Give this to your agent
 
 <textarea aria-label="Self-hosting agent prompt" rows="7" readonly spellcheck="false">
-Follow this guide: https://effect-ci-docs.eclemmons.workers.dev/apps/effect-ci/demo-host/
+Follow this guide: https://effect-ci-docs.ericclemmons.workers.dev/apps/effect-ci/demo-host/
 Help me deploy the complete Effect CI host and its connected services in my Cloudflare account.
 Use the existing configuration files and cf commands; do not extract or replace the integrations.
 Ask me for the account ID, workers.dev subdomain, and GitHub App owner.

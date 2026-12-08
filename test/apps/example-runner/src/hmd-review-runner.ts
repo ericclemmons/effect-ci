@@ -12,7 +12,7 @@ import { hmdFailureReason } from "./hmd-failure.ts"
 const baselineVersion = "f8526596-f9b8-4068-87c0-c517844488a8"
 const healthyCandidate = "27fca944-c549-433e-a1d4-15684b1c6cd9"
 const failingCandidate = "6fc2cbb9-794c-47d5-989b-5c1a4af1342c"
-const origin = "https://effect-ci-hmd-demo.eclemmons.workers.dev"
+const origin = "https://effect-ci-hmd-demo.ericclemmons.workers.dev"
 const once = { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" } as const
 const margins = { maxErrorRate: 0.1, maxIncrease: 0.05, errorGuardBand: 0.02, increaseGuardBand: 0.01 }
 

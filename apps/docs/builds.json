@@ -1,13 +1,7 @@
 {
-  "provider": "GitHub Actions",
-  "workflow": ".github/workflows/docs.yml",
+  "provider": "Workers Builds",
   "worker": "effect-ci-docs",
-  "url": "https://effect-ci-docs.eclemmons.workers.dev",
-  "legacyWorkersBuilds": {
-    "triggerId": "5fb6ee0f-146b-47bd-b360-a5357934c0f7",
-    "branch_includes": ["codex/docs-builds-disabled"],
-    "branch_excludes": []
-  },
+  "url": "https://effect-ci-docs.ericclemmons.workers.dev",
   "branch": "main",
   "rootDirectory": "/",
   "buildCommand": "pnpm docs:build",
