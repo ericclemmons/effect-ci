@@ -37,6 +37,10 @@ export { SourceRevisions, readDurableSource } from "./durable-source.ts"
 const decoder = new TextDecoder()
 const defaultImage = "cloudflare/debian-trixie"
 const defaultTargetDirectory = "/workspace/repository"
+const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
+const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
+// Dependency and toolchain inputs. A prepared environment is saved again only when these change.
+const environmentFiles = /(^|\/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|deno\.lock|Cargo\.lock|go\.sum|uv\.lock|poetry\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|mise\.toml|\.tool-versions|\.nvmrc|\.node-version)$/
 const uncheckpointedContainerLost = "Workspace has uncheckpointed changes but its container stopped; inspect the failed action, never restore an ancestor or rerun its commands automatically"
 
 export interface ContainerExecutionResult {
@@ -138,6 +142,11 @@ interface WorkspaceContainerStub {
     options?: WorkspaceContainerOptions,
   ) => Promise<void>
   readonly claimLineage: (stepId: string, revisionId: string) => Promise<boolean>
+  readonly commitLive: (name: string, commit: WorkspaceCommit) => Promise<ContainerSnapshotValue>
+  readonly realizeLive: (revisionId: string) => Promise<ContainerSnapshotValue>
+  readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
+  readonly getCachedFingerprint: () => Promise<string | undefined>
+  readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
 }
 
 // Match public GitHub Linux runner CPU capacity for fresh and restored workspaces.
@@ -312,6 +321,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (await this.workingMutation()) {
       throw new Error(uncheckpointedContainerLost)
     }
+    const live = await this.ctx.storage.get<string | null>("liveRevision")
+    if (live && !await this.ctx.storage.get(`realized:${live}`)) throw new Error(liveRevisionLost)
 
     const activeCheckpoint = await this.ctx.storage.get<ContainerSnapshotValue>(
       "activeCheckpoint",
@@ -393,12 +404,24 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     const container = this.container()
+    if (isLive(revision)) {
+      // Never snapshotted: only the live workspace that committed it holds it.
+      const current = await this.ctx.storage.get<string | null>("liveRevision")
+      if (!container.running && current === revision!.id && await this.ctx.storage.get(`realized:${current}`))
+        await this.ensureRunning(options)
+      if (!container.running || await this.ctx.storage.get<string | null>("liveRevision") !== revision!.id)
+        throw new Error(liveRevisionLost)
+      this.workingCheckpointId = revision!.id
+      this.dirty = false
+      this.activeStepId = stepId
+      return
+    }
     const canReuse = container.running &&
       this.workingCheckpointId === revision.id &&
       !this.dirty
 
     if (!canReuse) {
-      await this.ctx.storage.put("activeCheckpoint", revision)
+      await this.ctx.storage.put({ activeCheckpoint: revision, liveRevision: null })
 
       if (container.running) {
         await container.destroy(`Materializing workspace revision ${revision.id}`)
@@ -481,6 +504,14 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     snapshot: ContainerSnapshotValue,
   ): Promise<void> {
     await this.ctx.storage.put(`cache:${key}`, snapshot)
+  }
+
+  async getCachedFingerprint(): Promise<string | undefined> {
+    return this.ctx.storage.get<string>("cache:fingerprint")
+  }
+
+  async putCachedFingerprint(fingerprint: string): Promise<void> {
+    await this.ctx.storage.put("cache:fingerprint", fingerprint)
   }
 
   /** Materialize a host-read source export into a fresh, fixed workspace (Python image required). */
@@ -619,11 +650,61 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const claim = await this.ctx.storage.get<{ stepId: string; revisionId: string }>("lineageClaim")
       if (claim) return claim.stepId === stepId && claim.revisionId === revisionId
       if (await this.workingMutation()) return false
-      const active = await this.ctx.storage.get<ContainerSnapshotValue>("activeCheckpoint")
-      if (active?.id !== revisionId) return false
+      const current = await this.ctx.storage.get<string | null>("liveRevision") ||
+        (await this.ctx.storage.get<ContainerSnapshotValue>("activeCheckpoint"))?.id
+      if (current !== revisionId) return false
       await this.ctx.storage.put("lineageClaim", { stepId, revisionId })
       return true
     })
+  }
+
+  /** Commit an action without a snapshot: the next serial action continues in
+   * this live container. A lost container fails the run (rerun it); a fork or
+   * output inspection snapshots it on demand while it is still current. */
+  async commitLive(name: string, commit: WorkspaceCommit): Promise<ContainerSnapshotValue> {
+    const committed = await this.ctx.storage.get<CommittedWorkspace>(`committed:${name}`)
+    if (committed) {
+      if (committed.stepId !== commit.stepId || committed.cwd !== commit.cwd || committed.revisionId !== commit.revision?.id)
+        throw new Error("Immutable workspace commit belongs to another action or input revision")
+      await this.releaseLineage(commit.stepId)
+      return snapshotValue(committed.snapshot)
+    }
+    if (!await this.exists(".", commit.cwd, commit.stepId, commit.revision, commit.options))
+      throw new Error("Cannot commit a missing workspace")
+    const snapshot: ContainerSnapshotValue = { id: `live:${crypto.randomUUID()}`, name, size: 0 }
+    await this.ctx.storage.put({
+      liveRevision: snapshot.id,
+      [`committed:${name}`]: { snapshot, stepId: commit.stepId, cwd: commit.cwd, revisionId: commit.revision?.id },
+      workingMutation: null,
+    })
+    this.activeStepId = undefined
+    this.dirty = false
+    this.workingCheckpointId = snapshot.id
+    await this.releaseLineage(commit.stepId)
+    return snapshot
+  }
+
+  /** Snapshot a live revision for a fork or an output inspection, once. */
+  async realizeLive(revisionId: string): Promise<ContainerSnapshotValue> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const realized = await this.ctx.storage.get<ContainerSnapshotValue>(`realized:${revisionId}`)
+      if (realized) return snapshotValue(realized)
+      if (!this.container().running || await this.workingMutation() ||
+        await this.ctx.storage.get<string | null>("liveRevision") !== revisionId) throw new Error(liveRevisionLost)
+      const snapshot = await this.container().snapshotContainer({ name: `realize-${revisionId.slice(5)}` })
+      await this.ctx.storage.put({ [`realized:${revisionId}`]: snapshot, activeCheckpoint: snapshot })
+      return snapshotValue(snapshot)
+    })
+  }
+
+  /** Git index hashes of dependency/toolchain inputs; no project code runs. */
+  async environmentFingerprint(cwd: string, options: WorkspaceContainerOptions = {}): Promise<string> {
+    await this.materialize("$environment", undefined, options)
+    const result = await this.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", cwd, "ls-files", "-s", "-z"])
+    if (result.exitCode !== 0) throw new Error(result.stderr || "Could not read the environment inputs")
+    const entries = result.stdout.split("\0").filter(entry => environmentFiles.test(entry.slice(entry.indexOf("\t") + 1))).sort()
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(entries.join("\n")))
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")
   }
 
   private async releaseLineage(stepId: string): Promise<void> {
@@ -762,7 +843,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         throw new Error("Immutable workspace commit belongs to another action or input revision")
       }
       if (await this.workingMutation()) throw new Error("An immutable workspace commit cannot replace new uncheckpointed changes")
-      await this.ctx.storage.put({ activeCheckpoint: committed.snapshot, workingMutation: null })
+      await this.ctx.storage.put({ activeCheckpoint: committed.snapshot, liveRevision: null, workingMutation: null })
       if (this.container().running && (release || this.workingCheckpointId !== committed.snapshot.id || this.dirty)) {
         await this.container().destroy(`Recovering committed workspace ${committed.snapshot.id}`)
       }
@@ -782,6 +863,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
     await this.ctx.storage.put({
       activeCheckpoint: snapshot,
+      liveRevision: null,
       [`checkpoint:${name}`]: snapshot,
       ...(commit ? { [`committed:${name}`]: { snapshot, stepId: commit.stepId, cwd: commit.cwd, revisionId: commit.revision?.id } } : {}),
       workingMutation: null,
@@ -818,7 +900,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   ): Promise<void> {
     const container = this.container()
 
-    await this.ctx.storage.put({ activeCheckpoint: snapshot, workingMutation: null })
+    await this.ctx.storage.put({ activeCheckpoint: snapshot, liveRevision: null, workingMutation: null })
 
     if (container.running) {
       await container.destroy(`Restoring workspace checkpoint ${snapshot.id}`)
@@ -837,6 +919,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 }
 
+export type WorkspaceSnapshots = "every-action" | "when-needed"
+
 export interface RunnerOptions {
   readonly commandEnvironment?: (stepId: string) => Promise<Record<string, string>>
   /** Host-enrolled command-only compute: persist identity/results outside the
@@ -852,6 +936,11 @@ export interface RunnerOptions {
   readonly repository: string
   readonly root?: string
   readonly reuseWorkspace?: boolean
+  /** "every-action" (default) snapshots after each action so a lost container
+   * resumes and any later action can fork any revision. "when-needed" keeps a
+   * serial run in one live container like a GitHub job: it snapshots only for a
+   * fork, an output inspection, or a changed environment (lockfiles/toolchain). */
+  readonly workspaceSnapshots?: WorkspaceSnapshots
   readonly revision: string
   readonly step: WorkflowStep
   readonly targetDirectory?: string
@@ -898,6 +987,7 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   readonly cache?: CI.WorkspaceCachePolicy | false
   readonly container?: WorkspaceContainerOptions
   readonly reuseWorkspace?: boolean
+  readonly workspaceSnapshots?: WorkspaceSnapshots
   /** Project directory within the checked-out repository. */
   readonly root?: string
   readonly secrets?: (environment: Environment) => CI.SecretResolver
@@ -949,6 +1039,23 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     // A fresh stub per call, so reconciliation never reuses a broken connection.
     return options.binding.getByName(await route) as unknown as WorkspaceContainerStub
   }
+  // A live revision exists only in the primary container. A fork gets an
+  // on-demand snapshot of it, taken once and journaled for replay.
+  const realized = new Map<string, Promise<ContainerSnapshotValue>>()
+  const inputRevision = async (stepId: string, workspace?: CI.Workspace): Promise<ContainerSnapshotValue | undefined> => {
+    const revision = workspace?.revision?.value as ContainerSnapshotValue | undefined
+    if (!isLive(revision) || await routes.get(stepId) === options.workspaceId) return revision
+    let snapshot = realized.get(revision!.id)
+    if (!snapshot) {
+      snapshot = bodyOperation(stepId, `${stepId}:realize`, () => primary.realizeLive(revision!.id))
+      realized.set(revision!.id, snapshot)
+    }
+    return snapshot
+  }
+  const snapshotEveryAction = options.workspaceSnapshots !== "when-needed" || options.reuseWorkspace === false
+  // Whether this run's prepared environment differs from the cached one.
+  let saveEnvironment = true
+  let environmentFingerprint: string | undefined
   let cache: WorkspaceContainerStub | undefined
   let cachePolicy = options.cache === false ? undefined : options.cache
   const targetDirectory = options.targetDirectory ?? defaultTargetDirectory
@@ -967,8 +1074,12 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       inspect: (workspace, patterns) => Effect.gen(function* () {
         if (workspace.kind !== "remote" || workspace.id !== options.workspaceId || workspace.revision?.provider !== "cloudflare-container")
           return yield* Effect.fail(Error("Output comparison requires this run's immutable Cloudflare workspace"))
+        const value = workspace.revision.value as ContainerSnapshotValue
+        // An immutable record needs a real snapshot; take one of a live revision once.
+        const immutable = isLive(value) ? yield* Effect.tryPromise({ try: () =>
+          options.step.do(`outputs:realize:${value.id}`, () => primary.realizeLive(value.id)), catch: error => error }) : value
         const snapshot: RunnerWorkspaceResult = { kind: "workspace", provider: "cloudflare-container", cwd: workspace.cwd,
-          snapshot: workspace.revision.value as ContainerSnapshotValue }
+          snapshot: immutable }
         return { snapshot, manifest: yield* runner.outputs.read(snapshot, patterns) }
       }),
       read: (value, patterns) => Effect.tryPromise({
@@ -1037,11 +1148,14 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // Never reopen its alias-only namespace after this policy upgrade.
             if (identity?.startsWith("cache:v3:")) cache = options.binding.getByName(identity) as unknown as WorkspaceContainerStub
           }
+          if (!snapshotEveryAction) saveEnvironment = sourceFirst && cache !== undefined
+          let restored = false
           if (cache) {
             const snapshot = await options.step.do("workspace-cache:restore", () =>
               cache!.getCachedSnapshot("latest"))
 
             if (snapshot) {
+              restored = true
               await options.step.do("workspace-cache:materialize", () =>
                 primary.restore(snapshot, options.container))
             }
@@ -1061,6 +1175,16 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               paths: await options.step.do("workspace-cache:paths", () =>
                 primary.taskCachePaths(targetDirectory, options.root, options.container)),
             }
+          }
+          // Like a lockfile-keyed cache: reuse the prepared environment until its
+          // dependency/toolchain inputs change, and only then save it again.
+          if (cache && !sourceFirst && !snapshotEveryAction) {
+            const [current, saved] = await options.step.do("workspace-cache:fingerprint", async () => [
+              await primary.environmentFingerprint(targetDirectory, options.container),
+              await cache!.getCachedFingerprint() ?? null,
+            ] as const)
+            environmentFingerprint = current
+            saveEnvironment = !restored || current !== saved
           }
 
           const cwd = options.root
@@ -1091,12 +1215,13 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           }
 
           const container = await containerFor(stepId, workspace)
+          const input = await inputRevision(stepId, workspace)
           if (options.durableCommands && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
             const id = JSON.stringify([stepId, sequence])
             const args: RecordedCommandArgs = [command, workspace.cwd, stepId,
-              revision?.value as ContainerSnapshotValue | undefined, cachePolicy?.paths, targetDirectory, options.container]
+              input, cachePolicy?.paths, targetDirectory, options.container]
             const recorded = await executeRecordedCommandStep(options.step,
               { command, stepId, workspace, options: stepOptions }, `command:${id}`, {
                 launch: async () => (await containerFor(stepId, workspace)).launchRecordedCommand(id, args),
@@ -1114,7 +1239,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             try {
               return await container.execute(
                 command, workspace.cwd, stepId,
-                revision?.value as ContainerSnapshotValue | undefined,
+                input,
                 cachePolicy?.paths, targetDirectory, options.container, environment,
               )
             } catch {
@@ -1153,13 +1278,14 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           }
 
           const container = await containerFor(stepId, workspace)
+          const input = await inputRevision(stepId, workspace)
 
           return fileOperation(stepId, "exists", () =>
             container.exists(
               path,
               workspace.cwd,
               stepId,
-              revision?.value as ContainerSnapshotValue | undefined,
+              input,
               options.container,
             ))
         },
@@ -1177,13 +1303,14 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           }
 
           const container = await containerFor(stepId, workspace)
+          const input = await inputRevision(stepId, workspace)
 
           return fileOperation(stepId, "read", () =>
             container.readFile(
               path,
               workspace.cwd,
               stepId,
-              revision?.value as ContainerSnapshotValue | undefined,
+              input,
               options.container,
             ))
         },
@@ -1200,17 +1327,25 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           if (workspace.revision && workspace.revision.provider !== "cloudflare-container") {
             throw new Error(`Cannot materialize ${workspace.revision.provider} with Cloudflare`)
           }
+          await containerFor(stepId, workspace)
+          const input = await inputRevision(stepId, workspace)
+          const record: WorkspaceCommit = {
+            stepId, cwd: workspace.cwd,
+            ...(input ? { revision: input } : {}),
+            ...(options.container ? { options: options.container } : {}),
+          }
+          // Snapshot only when it earns its keep: every action when configured,
+          // a forked workspace (its consumers fork again), or a changed environment.
+          const durable = snapshotEveryAction || saveEnvironment ||
+            await routes.get(stepId) !== undefined && await routes.get(stepId) !== options.workspaceId
           const commit = async () => {
+            if (!durable) return (await containerFor(stepId, workspace)).commitLive(`${stepId}-workspace`, record)
             for (let attempt = 0; ; attempt++) {
               try {
                 const snapshot = await (await containerFor(stepId, workspace)).checkpoint(
                   `${stepId}-workspace`,
                   options.reuseWorkspace === false,
-                  {
-                    stepId, cwd: workspace.cwd,
-                    ...(workspace.revision ? { revision: workspace.revision.value as ContainerSnapshotValue } : {}),
-                    ...(options.container ? { options: options.container } : {}),
-                  },
+                  record,
                 )
                 return snapshot
               } catch (error) {
@@ -1226,9 +1361,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             await options.step.do(`${stepId}:commit`, { retries: { limit: 0, delay: "1 second" },
               timeout: "10 minutes" }, commit)
 
-          if (cache) {
-            await bodyOperation(stepId, `${stepId}:cache`, () =>
-              cache!.putCachedSnapshot("latest", snapshot))
+          if (cache && durable && saveEnvironment) {
+            await bodyOperation(stepId, `${stepId}:cache`, async () => {
+              await cache!.putCachedSnapshot("latest", snapshot)
+              if (environmentFingerprint) await cache!.putCachedFingerprint(environmentFingerprint)
+            })
           }
 
           const revision: CI.WorkspaceCheckpointHandle = {
@@ -1250,12 +1387,13 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             throw new Error(`Cannot materialize ${workspace.revision.provider} with Cloudflare`)
           }
           const container = await containerFor(stepId, workspace)
+          const input = await inputRevision(stepId, workspace)
           const checkpointId = name.replaceAll(/[^a-zA-Z0-9_-]/g, "-")
           const snapshot = await bodyOperation(stepId, `${stepId}:checkpoint-${checkpointId}`, async () => {
             // A publishing action may not have executed a command/read yet.
             // Materialize its dependency revision before capturing this snapshot.
             const exists = await container.exists(".", workspace.cwd, stepId,
-              workspace.revision?.value as ContainerSnapshotValue | undefined, options.container)
+              input, options.container)
             if (!exists) throw new Error("Cannot checkpoint a missing workspace")
             return container.checkpoint(name)
           })
@@ -1328,6 +1466,7 @@ export const workflowEntrypoint = <
       ...(options.reuseWorkspace === undefined
         ? {}
         : { reuseWorkspace: options.reuseWorkspace }),
+      ...(options.workspaceSnapshots ? { workspaceSnapshots: options.workspaceSnapshots } : {}),
       revision: event.payload.revision,
       step,
       workspaceId: event.instanceId,

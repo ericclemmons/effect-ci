@@ -271,6 +271,7 @@ export const workflowEntrypoint = <A>(
       ...(options.reuseWorkspace === undefined
         ? {}
         : { reuseWorkspace: options.reuseWorkspace }),
+      ...(options.workspaceSnapshots ? { workspaceSnapshots: options.workspaceSnapshots } : {}),
       revision: event.payload.revision,
       step,
       // Source credentials cannot write checks/comments or read another installed

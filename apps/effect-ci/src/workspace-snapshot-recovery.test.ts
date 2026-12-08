@@ -307,6 +307,29 @@ test("serial actions continue in the live workspace; snapshots are restored only
   assert.equal(f.counts().starts, starts + 1, "only a lost container restores its snapshot");
 });
 
+test("a live commit snapshots nothing; a fork or output read snapshots it once; a lost one fails instead of restoring an ancestor", async () => {
+  const f = fixture(), cwd = "/workspace/repository";
+  await f.workspace().execute("git checkout", cwd, "checkout");
+  const checkout = await f.workspace().commitLive("checkout-workspace", { cwd, stepId: "checkout" });
+  assert.match(checkout.id, /^live:/);
+  assert.equal(await f.workspace().commitLive("checkout-workspace", { cwd, stepId: "checkout" }).then((value: any) => value.id), checkout.id,
+    "a replayed commit returns the same revision");
+  assert.equal(await f.workspace().claimLineage("install", checkout.id), true, "the next serial action continues here");
+  await f.workspace().execute("npm ci", cwd, "install", checkout);
+  await assert.rejects(f.workspace().realizeLive(checkout.id), /never snapshotted/, "a superseded live revision cannot be forked");
+  const installed = await f.workspace().commitLive("install-workspace", { cwd, stepId: "install", revision: checkout });
+  assert.equal(f.counts().captures, 0, "serial actions take no snapshots");
+  const forked = await f.workspace().realizeLive(installed.id);
+  assert.equal((await f.workspace().realizeLive(installed.id)).id, forked.id, "a fork snapshots a live revision once");
+  assert.equal(f.counts().captures, 1);
+  assert.equal(await f.workspace().claimLineage("build", installed.id), true, "the primary still continues the lineage");
+  await f.workspace().execute("vp build", cwd, "build", installed);
+  const built = await f.workspace().commitLive("build-workspace", { cwd, stepId: "build", revision: installed });
+  f.stop();
+  await assert.rejects(f.workspace().execute("vp test", cwd, "test", built), /never snapshotted/,
+    "a lost live workspace fails; it never restores the older realized snapshot");
+});
+
 test("an unavailable direct exec result remains unknown and never re-executes the command", async () => {
   const f = fixture();
   f.failCommandOutput();
