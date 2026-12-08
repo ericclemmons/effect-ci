@@ -1,0 +1,146 @@
+---
+// A measured race: the same commits pushed to GitHub Actions and to an Effect CI
+// host, from `git push` to a green check. Data: src/speed-race.json, written by the
+// benchmark's analyze.py (medians of paired samples). Server-rendered at the finish;
+// the client replays it at 4x speed.
+import data from "../speed-race.json"
+
+type Phase = { key: string; seconds: number; label: string; note: string }
+type Lane = { total: number; phases: Phase[] }
+type Scene = { id: string; title: string; n: number; github: Lane; effect: Lane }
+const scenes = data.scenes as Scene[]
+const lanes = [["github", "GitHub Actions"], ["effect", "Effect CI"]] as const
+const pct = (value: number, max: number) => `${(value / max) * 100}%`
+const layout = (lane: Lane) => {
+  let start = 0
+  return lane.phases.map(phase => {
+    const segment = { ...phase, start }
+    start += phase.seconds
+    return segment
+  })
+}
+---
+<section class="race" aria-labelledby="speed-race" data-race>
+  <div class="top">
+    <h2 id="speed-race">Push to green, measured</h2>
+    <div class="tabs" role="tablist" aria-label="Scenario">
+      {scenes.map((scene, index) => <button role="tab" type="button" aria-selected={String(index === 0)} data-scene-tab={scene.id}>{scene.title}</button>)}
+    </div>
+  </div>
+
+  {scenes.map((scene, index) => {
+    const max = Math.max(scene.github.total, scene.effect.total)
+    return <div class="scene" data-scene={scene.id} data-max={max} hidden={index !== 0}>
+      <div class="clock" aria-hidden="true"><span data-clock>{Math.round(max)}</span>s</div>
+      {lanes.map(([id, name]) => {
+        const lane = scene[id]
+        return <div class="lane" data-lane={id} data-total={lane.total}>
+          <div class="name">{name}</div>
+          <div class="track" role="img" aria-label={`${name}: ${Math.round(lane.total)} seconds. ${lane.phases.map(p => `${p.label} ${p.seconds.toFixed(1)}s`).join(", ")}.`}>
+            {layout(lane).map(phase => <div class="seg" data-phase={phase.key} data-start={phase.start} data-end={phase.start + phase.seconds}
+              style={`left:${pct(phase.start, max)};width:${pct(phase.seconds, max)}`}>
+              <i></i>
+              {phase.seconds / max > 0.09 && <span class="label">{phase.label}<small>{phase.note}</small></span>}
+            </div>)}
+            <div class="finish" style={`left:${pct(lane.total, max)}`} data-finish><span>✓ {Math.round(lane.total)}s</span></div>
+          </div>
+        </div>
+      })}
+    </div>
+  })}
+
+  <ul class="legend" aria-hidden="true">
+    {scenes[0].github.phases.map(phase => <li data-phase={phase.key}><i></i>{phase.label}</li>)}
+  </ul>
+  <p class="foot">Median of {scenes[0].n} paired pushes of the same commits. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
+</section>
+
+<script>
+  import { mount } from "@cloudflare/nimbus-docs/client"
+
+  mount("[data-race]", (root) => {
+    const speed = 4
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
+    let frame = 0, began = 0, active = root.querySelector<HTMLElement>("[data-scene]:not([hidden])")!
+
+    const paint = (scene: HTMLElement, t: number) => {
+      const max = Number(scene.dataset.max)
+      scene.querySelector("[data-clock]")!.textContent = String(Math.min(Math.floor(t), Math.round(max)))
+      for (const lane of scene.querySelectorAll<HTMLElement>("[data-lane]")) {
+        for (const seg of lane.querySelectorAll<HTMLElement>(".seg")) {
+          const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
+          seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (t - start) / (end - start || 1)))))
+          seg.dataset.on = String(t >= start)
+        }
+        lane.querySelector<HTMLElement>("[data-finish]")!.dataset.on = String(t >= Number(lane.dataset.total))
+      }
+    }
+    const play = () => {
+      cancelAnimationFrame(frame)
+      const max = Number(active.dataset.max)
+      if (reduced) return paint(active, max)
+      began = performance.now()
+      const tick = (now: number) => {
+        const t = ((now - began) / 1000) * speed
+        paint(active, t)
+        if (t < max + 12) frame = requestAnimationFrame(tick)
+        else play()
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    for (const tab of root.querySelectorAll<HTMLButtonElement>("[data-scene-tab]")) {
+      tab.addEventListener("click", () => {
+        for (const other of root.querySelectorAll("[data-scene-tab]")) other.setAttribute("aria-selected", String(other === tab))
+        for (const scene of root.querySelectorAll<HTMLElement>("[data-scene]")) scene.hidden = scene.dataset.scene !== tab.dataset.sceneTab
+        active = root.querySelector<HTMLElement>(`[data-scene="${tab.dataset.sceneTab}"]`)!
+        play()
+      })
+    }
+    root.querySelector("[data-replay]")!.addEventListener("click", play)
+    // Start when visible; pause off-screen.
+    const seen = new IntersectionObserver(([entry]) => entry.isIntersecting ? play() : cancelAnimationFrame(frame))
+    seen.observe(root)
+    return () => { cancelAnimationFrame(frame); seen.disconnect() }
+  })
+</script>
+
+<style>
+  .race {
+    --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong);
+    margin: 0 0 2.5rem; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card);
+  }
+  :global([data-theme="dark"]) .race { --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  @media (prefers-color-scheme: dark) { :global(:root:not([data-theme="light"])) .race { --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; } }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+  h2 { margin: 0; font-size: 1.35rem; color: var(--nb-foreground); }
+  .tabs { display: inline-flex; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; }
+  .tabs button { font: inherit; font-size: .82rem; padding: .35rem .7rem; background: none; border: 0; color: var(--nb-muted-foreground); cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--nb-muted); color: var(--nb-foreground); font-weight: 600; }
+  .clock { font-family: var(--nb-font-mono); font-size: 2.2rem; font-weight: 700; color: var(--nb-foreground); font-variant-numeric: tabular-nums; margin-bottom: .5rem; }
+  .lane { display: grid; grid-template-columns: 8.5rem 1fr; align-items: center; gap: .75rem; margin-bottom: .9rem; }
+  .name { font-weight: 600; font-size: .9rem; color: var(--nb-foreground); text-align: right; }
+  .track { position: relative; height: 3.6rem; margin-right: 3.5rem; }
+  .seg { position: absolute; top: 0; height: 2.2rem; padding-right: 2px; box-sizing: border-box; }
+  .seg i { display: block; height: 100%; border-radius: 4px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .seg[data-phase="wait"] { --c: var(--ph-wait); } .seg[data-phase="setup"] { --c: var(--ph-setup); }
+  .seg[data-phase="install"] { --c: var(--ph-install); } .seg[data-phase="checks"] { --c: var(--ph-checks); } .seg[data-phase="wrapup"] { --c: var(--ph-wrapup); }
+  .label { position: absolute; left: .1rem; top: 2.35rem; font-size: .72rem; line-height: 1.15; color: var(--nb-foreground); white-space: nowrap; transition: opacity .3s; }
+  .label small { display: block; color: var(--nb-muted-foreground); font-size: .68rem; }
+  .seg[data-on="false"] .label { opacity: 0; }
+  .finish { position: absolute; top: .45rem; margin-left: .4rem; font-family: var(--nb-font-mono); font-weight: 700; font-size: .9rem; color: var(--nb-foreground); white-space: nowrap; transition: opacity .3s, transform .3s; }
+  .finish[data-on="false"] { opacity: 0; transform: translateX(-.4rem); }
+  .lane[data-lane="effect"] .finish span { color: var(--nb-success); }
+  .legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; list-style: none; padding: 0; margin: .5rem 0 .25rem; font-size: .78rem; color: var(--nb-muted-foreground); }
+  .legend li { display: flex; align-items: center; gap: .35rem; margin: 0; }
+  .legend i { width: .75rem; height: .75rem; border-radius: 3px; background: var(--c); }
+  .legend [data-phase="wait"] { --c: var(--ph-wait); } .legend [data-phase="setup"] { --c: var(--ph-setup); }
+  .legend [data-phase="install"] { --c: var(--ph-install); } .legend [data-phase="checks"] { --c: var(--ph-checks); } .legend [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+  .foot { margin: .5rem 0 0; font-size: .75rem; color: var(--nb-muted-foreground); }
+  .foot button { font: inherit; background: none; border: 0; padding: 0; color: var(--nb-foreground); text-decoration: underline; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  @media (max-width: 40rem) {
+    .lane { grid-template-columns: 1fr; gap: .25rem; }
+    .name { text-align: left; }
+    .label small { display: none; }
+  }
+</style>

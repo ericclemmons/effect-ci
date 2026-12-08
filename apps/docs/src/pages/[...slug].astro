@@ -1,5 +1,6 @@
 ---
 import HowItWorks from "../components/HowItWorks.astro";
+import SpeedRace from "../components/SpeedRace.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
 import {
@@ -74,6 +75,7 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   collection={entry.collection}
   entryId={entry.id}
 >
+  {entry.id === "index" && <SpeedRace />}
   {entry.id === "index" && <HowItWorks />}
   <Content components={components} />
   {entry.id === "examples/features" && <ReadinessMatrix />}

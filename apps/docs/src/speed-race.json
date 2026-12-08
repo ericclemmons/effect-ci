@@ -1,0 +1,155 @@
+{
+ "source": "effect-ci-native-comparison-evidence/paired (median of paired pushes)",
+ "scenes": [
+  {
+   "id": "changed",
+   "title": "New commit",
+   "n": 10,
+   "github": {
+    "total": 32.6,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 12.96,
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 queue \u00b7 VM"
+     },
+     {
+      "key": "setup",
+      "seconds": 12.74,
+      "label": "Setup + checkout",
+      "note": "boot \u00b7 setup-node \u00b7 cache download"
+     },
+     {
+      "key": "install",
+      "seconds": 1.06,
+      "label": "Install",
+      "note": "pnpm install"
+     },
+     {
+      "key": "checks",
+      "seconds": 1.06,
+      "label": "Checks",
+      "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 4.78,
+      "label": "Report",
+      "note": "post steps"
+     }
+    ]
+   },
+   "effect": {
+    "total": 15.5,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 6.76,
+      "label": "Push \u2192 start",
+      "note": "push to Artifacts \u00b7 start"
+     },
+     {
+      "key": "setup",
+      "seconds": 2.81,
+      "label": "Setup + checkout",
+      "note": "saved environment, keyed to the lockfile"
+     },
+     {
+      "key": "install",
+      "seconds": 1.87,
+      "label": "Install",
+      "note": "pnpm install, already warm"
+     },
+     {
+      "key": "checks",
+      "seconds": 2.7,
+      "label": "Checks",
+      "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 1.35,
+      "label": "Report",
+      "note": "report"
+     }
+    ]
+   }
+  },
+  {
+   "id": "same",
+   "title": "Same commit, re-run",
+   "n": 10,
+   "github": {
+    "total": 36.3,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 16.61,
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 queue \u00b7 VM"
+     },
+     {
+      "key": "setup",
+      "seconds": 12.96,
+      "label": "Setup + checkout",
+      "note": "boot \u00b7 setup-node \u00b7 cache download"
+     },
+     {
+      "key": "install",
+      "seconds": 0.96,
+      "label": "Install",
+      "note": "pnpm install"
+     },
+     {
+      "key": "checks",
+      "seconds": 0.96,
+      "label": "Checks",
+      "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 4.8,
+      "label": "Report",
+      "note": "post steps"
+     }
+    ]
+   },
+   "effect": {
+    "total": 15.7,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 6.57,
+      "label": "Push \u2192 start",
+      "note": "push to Artifacts \u00b7 start"
+     },
+     {
+      "key": "setup",
+      "seconds": 3.08,
+      "label": "Setup + checkout",
+      "note": "saved environment, keyed to the lockfile"
+     },
+     {
+      "key": "install",
+      "seconds": 1.95,
+      "label": "Install",
+      "note": "pnpm install, already warm"
+     },
+     {
+      "key": "checks",
+      "seconds": 2.67,
+      "label": "Checks",
+      "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 1.44,
+      "label": "Report",
+      "note": "report"
+     }
+    ]
+   }
+  }
+ ]
+}
