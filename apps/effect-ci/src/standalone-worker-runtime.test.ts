@@ -46,6 +46,7 @@ test(
               GITHUB_APP_ID: { type: "text", value: "1234" },
               GITHUB_WEBHOOK_SECRET: { type: "text", value: "fixture-webhook-secret" },
               EFFECT_CI_API_TOKEN: { type: "text", value: "fixture-private-api-token" },
+              EFFECT_CI_CLI_VERSION: { type: "text", value: "9.8.7" },
             },
           },
         },
@@ -65,6 +66,20 @@ test(
       assert.deepEqual(capabilities.authentication, ["api-token", "cloudflare-access-identity"]);
       assert.deepEqual(capabilities.artifacts, undefined, "no Artifacts binding, no push target");
       assert.equal((await request("/demo/capabilities", authenticated)).status, 404);
+      // The signed-in homepage: JSON for agents, HTML for browsers, nothing without auth.
+      assert.equal((await request("/")).status, 401);
+      const home = await request("/", { headers: { ...authenticated.headers, accept: "application/json" } });
+      assert.equal(home.status, 200);
+      assert.deepEqual(await home.json(), {
+        host: "acme.invalid", url: "https://acme.invalid", version: "9.8.7", status: "ready",
+        nextSteps: ["effect-ci login https://acme.invalid", "effect-ci push"],
+        docs: "https://effect-ci-docs.ericclemmons.workers.dev/walkthrough/",
+      });
+      const page = await request("/", { headers: { ...authenticated.headers, accept: "text/html" } });
+      assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
+      const html = await page.text();
+      for (const text of ["acme.invalid", "effect-ci 9.8.7", "ready", "effect-ci login https://acme.invalid", "effect-ci push",
+        "https://effect-ci-docs.ericclemmons.workers.dev/walkthrough/"]) assert.ok(html.includes(text), text);
       // No GitHub App, OIDC enrollment or deploy-token broker on a standalone host.
       for (const path of ["/webhooks/github", "/api/oidc/repositories", "/oidc/repositories", "/token"])
         assert.equal((await request(path, { ...authenticated, method: "POST", body: "{}" })).status, 404, path);

@@ -719,7 +719,7 @@ Usage:
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets
-  effect-ci --version               Print the installed effect-ci version
+  effect-ci --version [-v]          Print the running effect-ci version (-v: which install runs)
   effect-ci run [targets...] [--local|--remote] [--force] [--format=text|json]
   effect-ci run <compute goals...> --remote --rerun-from <run UUID>
   effect-ci plan [targets...] [--local|--remote] [--format=text|json|mermaid|dot]
@@ -753,6 +753,8 @@ a project. Auto-discovered scripts and Vite+ tasks require an explicit action na
 A named local run can initialize the CI marker.
 Run defaults to remote after OIDC enrollment; --local runs working-tree edits.
 List and plan stay local. Remote failures never fall back to local execution.
+A global effect-ci runs the project's own installed effect-ci when there is one
+(except setup); --no-local or EFFECT_CI_NO_LOCAL=1 keeps the global CLI.
 Output defaults to JSON for a directly detected coding agent and text otherwise.
 Detection uses @vercel/detect-agent, including AI_AGENT and tool-specific signals.
 No agent flag is needed. An explicit --format always wins.`
@@ -1309,7 +1311,8 @@ export const runCli = async (
   let format = detectedFormat()
   try {
     if (args[0] === "--version" || args[0] === "version") {
-      const flags = args.slice(1)
+      // -v names which CLI runs (see local-cli.ts); the version is always this CLI's.
+      const flags = args.slice(1).filter(arg => arg !== "--verbose" && !/^-v+$/.test(arg))
       if (flags.includes("--agent")) format = "json"
       const requested = flags.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested

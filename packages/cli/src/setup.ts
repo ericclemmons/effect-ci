@@ -54,7 +54,8 @@ Options:
 
 Settings also read EFFECT_CI_WORKER_NAME, EFFECT_CI_INSTANCE_TYPE, EFFECT_CI_MAX_RUNS,
 EFFECT_CI_WORKSPACE_IMAGE, EFFECT_CI_DEPLOY_REFS and CLOUDFLARE_ACCOUNT_ID.
-Rerun setup with the same name to update the host.`
+Rerun setup with the same name to update the host. Run it as pnpx effect-ci@latest setup:
+without @latest, pnpx reuses a copy it cached up to a day ago.`
 
 const configDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -256,7 +257,7 @@ export const runSetup = async (args: ReadonlyArray<string>, options: {
   if (values["deploy-credentials"] && !hasTokenProfile)
     throw Error(`--deploy-credentials creates API tokens with the cf profile ${tokenProfile}. Authorize it once (opens the browser), then rerun:\n  ${authorize}`)
   if (!wantCredentials && !values["no-deploy-credentials"])
-    log(`Runs on main will not get deploy credentials: the cf profile ${tokenProfile} does not exist. To add them, run\n  ${authorize}\nthen rerun setup.`)
+    log(`Runs on main will not get deploy credentials: the cf profile ${tokenProfile} does not exist. To add them, run\n  ${authorize}\nthen rerun pnpx effect-ci@latest setup.`)
   type PermissionGroup = { id: string; name: string; scopes?: ReadonlyArray<string> }
   let deployGroups: { issuer: PermissionGroup; workers: PermissionGroup } | undefined
   if (wantCredentials) {
@@ -276,7 +277,7 @@ export const runSetup = async (args: ReadonlyArray<string>, options: {
   const started = Date.now()
   if (!values["skip-deploy"]) {
     const source = options.source
-    if (!source) throw Error("This effect-ci build has no host bundle. Install effect-ci from npm (pnpx effect-ci setup), or run pnpm run deploy in apps/effect-ci.")
+    if (!source) throw Error("This effect-ci build has no host bundle. Install effect-ci from npm (pnpx effect-ci@latest setup), or run pnpm run deploy in apps/effect-ci.")
     let directory = cwd
     const deployArgs = ["deploy"]
     if (source.kind === "prebuilt") {
@@ -440,6 +441,6 @@ People:  ${next[0]}
 Agents:  ${agents}
 ${deployMode === "issuer" ? `Deploys: runs on ${profile.deployRefs} get their own 30-minute Workers Scripts Write token as CLOUDFLARE_API_TOKEN, revoked when the run ends.`
   : deployMode === "token" ? `Deploys: runs on ${profile.deployRefs} get the long-lived Workers Scripts Write token "effect-ci ${name} deploy" as CLOUDFLARE_API_TOKEN.`
-  : `Deploys: off. To let runs on ${profile.deployRefs} deploy, run ${authorize}, then rerun setup.`}
-Remove:  pnpx effect-ci setup --remove${name === "effect-ci" ? "" : ` --name ${name}`}`)
+  : `Deploys: off. To let runs on ${profile.deployRefs} deploy, run ${authorize}, then rerun pnpx effect-ci@latest setup.`}
+Remove:  pnpx effect-ci@latest setup --remove${name === "effect-ci" ? "" : ` --name ${name}`}`)
 }

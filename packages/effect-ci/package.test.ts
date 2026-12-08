@@ -90,6 +90,11 @@ test("the built CLI prints this package's version", () => {
   assert.equal(output, `${manifest.version}\n`)
 })
 
+test("the built CLI defers to a project's own installed effect-ci", async () => {
+  const { assertDefersToLocalCli } = await import("../cli/src/local-cli.fixture.ts")
+  assertDefersToLocalCli(join(root, manifest.bin["effect-ci"]), manifest.version)
+})
+
 test("the package ships an executable trace binary for each supported platform", () => {
   assert.ok(manifest.files.includes("trace"))
   for (const platform of ["darwin-arm64", "linux-x64"]) {
