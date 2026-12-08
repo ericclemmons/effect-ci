@@ -5,7 +5,7 @@ import type { Files, Site } from "../../src/site.ts";
 export class SiteHost extends Context.Service<
   SiteHost,
   {
-    checkout: () => Effect.Effect<Files, Error>;
+    checkout: Effect.Effect<Files, Error>;
     build: (source: Files) => Effect.Effect<Files, Error>;
     publish: (source: Files, assets: Files) => Effect.Effect<Site, Error>;
     verify: (site: Site) => Effect.Effect<string, Error>;
@@ -16,7 +16,7 @@ const checkout = CI.action<Files>(
   () =>
     function* () {
       if ((yield* CI.executionMode) === "plan") return {};
-      return yield* (yield* SiteHost).checkout();
+      return yield* (yield* SiteHost).checkout;
     },
 );
 const build = CI.action<Files>(

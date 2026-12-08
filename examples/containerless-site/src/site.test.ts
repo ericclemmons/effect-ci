@@ -89,7 +89,7 @@ test(
         await stub.seed(p.revision,p.source);
         if(p.op==='recipe') {
           const result=await CI.runPromise({...workflow,effect:workflow.effect.pipe(Effect.provideService(SiteHost,{
-            checkout:()=>Effect.succeed(p.source),
+            checkout:Effect.succeed(p.source),
             build:source=>Effect.tryPromise(()=>buildSite(env.LOADER,source)),
             publish:(source,assets)=>Effect.tryPromise(async()=>stub.publish(p.revision,assets,await digest(source))),
             verify:site=>Effect.tryPromise(async()=>{for(const [path,body]of Object.entries(site.assets)){const response=await serveSite(env.LOADER,site,path);if(await response.text()!==body)throw Error('mismatch');}return 'owned local fixture';}),

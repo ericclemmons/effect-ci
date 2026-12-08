@@ -30,7 +30,7 @@ test("native install uses the recovery-aware single-command boundary with its or
   const outerActions: string[] = [];
   const result = await CI.runPromise(workflow, {
     output: "silent", event: { type: "pull_request" },
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/repo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { handlesStepOptions: true, execute: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
     actionExecutor: { execute: request => {
       outerActions.push(request.stepId);
@@ -58,7 +58,7 @@ test("monorepo parent keeps its segmented bar for validation and actual main dep
     const runningFrames: string[] = [];
     const result = await CI.runPromise(workflow, {
       output: "silent", event: { type: trigger === "github" ? "push" : "workflow_dispatch", ref },
-      source: { checkout: () => Effect.succeed(CI.Workspace.local("/repo")) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
       executor: { execute: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
       onEvent: event => {
         card.update(event);
@@ -87,7 +87,7 @@ test("failed monorepo validation retains the bar without claiming a successful d
   const commands: string[] = [];
   await assert.rejects(CI.runPromise(workflow, {
     output: "silent", event: { type: "push", ref: "refs/heads/main" },
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/repo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { execute: input => {
       commands.push(input.command);
       return Effect.succeed({ exitCode: input.command.startsWith("node --test") ? 7 : 0, stdout: "", stderr: "" });

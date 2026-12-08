@@ -47,7 +47,7 @@ test("real workerd executes project modules while denying network, parent bindin
         if (input.recipe) {
           const result = await CI.runPromise({...workflow, effect:workflow.effect.pipe(
             Effect.provideService(Dynamic.ProjectChecks, Dynamic.makeProjectChecks(env.LOADER)))}, {
-            output:"silent", source:{checkout:()=>Effect.succeed(CI.Workspace.remote("source", "/fixture"))},
+            output:"silent", source:{checkout:Effect.succeed(CI.Workspace.remote("source", "/fixture"))},
             workspaceFileSystem:{readFile:(_,path)=>Effect.succeed(input.modules[path.replace("app/", "")]),
               exists:()=>Effect.succeed(true)},
             executor:{execute:()=>Effect.die(new Error("No container commands"))}

@@ -18,7 +18,7 @@ function fixture(fail = false) {
     });
     await CI.runPromise(CI.workflow('nested',()=>action()),{output:'silent'});`)
   writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
-    const checkout=CI.action('checkout',function*(){const source=yield*CI.Source;return()=>source.checkout()});
+    const checkout=CI.action('checkout',function*(){const source=yield*CI.Source;return()=>source.checkout});
     const command=CI.action('command',function*(){const w=yield*checkout();return()=>w.exec('node child.mjs')});
     export default CI.workflow('outer',()=>command());`)
   return root

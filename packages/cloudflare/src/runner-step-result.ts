@@ -2,6 +2,13 @@ import type * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 import { runnerReceiptDigest } from "./runner-check-receipt.ts"
 
+class RunnerStepResultError extends Error {
+  readonly _tag = "RunnerStepResultError"
+  static from(cause: unknown): RunnerStepResultError {
+    return new RunnerStepResultError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 export interface RunnerStepIdentity {
   readonly kind: "step-result"
   readonly repository: string
@@ -115,7 +122,7 @@ export function runnerWorkspaceResultCache(options: {
       if (!result) return
       const value = await options.restore(result, request)
       return value === undefined ? undefined : { value }
-    }, catch: error => error }),
+    }, catch: RunnerStepResultError.from }),
     record: (request, value) => Effect.tryPromise({ try: async () => {
       const identity = pending.get(request)
       pending.delete(request)
@@ -125,6 +132,6 @@ export function runnerWorkspaceResultCache(options: {
       resultTuple(result)
       await options.authority.recordStepResult({ identity, result, runId: options.runId,
         completedAt: new Date().toISOString(), conclusion: "success" })
-    }, catch: error => error }),
+    }, catch: RunnerStepResultError.from }),
   }
 }

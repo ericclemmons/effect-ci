@@ -55,7 +55,7 @@ for (const [name, workflow, expected] of [
       event: { type: "workflow_dispatch" },
       ...(sourceRoot ? {
         source: {
-          checkout: () => Effect.succeed(CI.Workspace.local(resolve(
+          checkout: Effect.sync(() => CI.Workspace.local(resolve(
             "examples", sourceRoot,
           ))),
         },
@@ -79,7 +79,7 @@ for (const formatted of [true, false]) {
     const run = CI.runPromise(sourceChecks, {
       output: "silent",
       source: {
-        checkout: () => Effect.succeed(CI.Workspace.remote("fixture", "/project")),
+        checkout: Effect.sync(() => CI.Workspace.remote("fixture", "/project")),
       },
       workspaceFileSystem: {
         readFile: (_, path) => {
@@ -114,7 +114,7 @@ for (const event of ["deploy_hook", "deployment", "pull_request"] as const) {
       output: "silent",
       event: { type: event },
       source: {
-        checkout: () => Effect.succeed(CI.Workspace.local(resolve("examples/deploy-hook"))),
+        checkout: Effect.sync(() => CI.Workspace.local(resolve("examples/deploy-hook"))),
       },
     })
     const deploy = result.plan.nodes.find((node) => node.id === "deploy")!

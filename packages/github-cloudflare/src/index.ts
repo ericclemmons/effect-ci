@@ -20,6 +20,13 @@ import {
   type WorkerEnvironment,
   type WorkflowParameters,
 } from "./worker.ts"
+
+class GitHubIntegrationError extends Error {
+  readonly _tag = "GitHubIntegrationError"
+  static from(cause: unknown): GitHubIntegrationError {
+    return new GitHubIntegrationError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
 export { worker } from "./worker.ts"
 export { additionalRunId } from "./worker.ts"
 export type {
@@ -216,7 +223,7 @@ const approvalHandler = (
 
       return event.payload
     },
-    catch: (error) => error,
+    catch: GitHubIntegrationError.from,
   }),
 })
 

@@ -1,6 +1,10 @@
 import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 
+class ActionsError extends Error {
+  readonly _tag = "ActionsError"
+}
+
 let attempts = 0
 
 export const resetAttempts = (): void => {
@@ -14,7 +18,7 @@ export const flaky = CI.action<void>("flaky", () => function* () {
 
   const attempt = yield* CI.Attempt
   if (attempt < 3) {
-    return yield* Effect.fail(new Error(`transient failure ${attempt}`))
+    return yield* Effect.fail(new ActionsError(`transient failure ${attempt}`))
   }
 }, {
   retries: { limit: 2, delay: 0, backoff: "constant" },
@@ -28,7 +32,7 @@ export const slow = CI.action<void>("slow", () => () =>
 const checkout = CI.action("timeout checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return () => source.checkout
 })
 
 export const hangingCommand = CI.action("hanging command", function* () {

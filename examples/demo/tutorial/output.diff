@@ -16,7 +16,7 @@
 +
  const checkout = CI.action("checkout", function* () {
    const source = yield* CI.Source;
-   return () => source.checkout();
+   return () => source.checkout;
 @@ -15,6 +26,14 @@
    return () => workspace.exec("pnpm build");
  });

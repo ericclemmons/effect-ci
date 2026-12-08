@@ -20,7 +20,7 @@ export interface DemoDelivery<Receipt> {
 export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
   const checkout = CI.action("checkout", function* () {
     const source = yield* CI.Source;
-    return () => source.checkout();
+    return () => source.checkout;
   });
   const install = CI.action("install", function* () {
     const workspace = yield* checkout();

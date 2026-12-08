@@ -7,7 +7,7 @@ export const platformApps = ["github-actions-runner", "effect-ci"] as const;
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source;
-  return () => source.checkout();
+  return () => source.checkout;
 });
 
 // These steps start Vite+ and effect-ci themselves, and fspy can't trace inside a trace on

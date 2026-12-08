@@ -16,7 +16,7 @@ const failedCommand = (script: string, check: (output: any) => void) => {
   try {
     writeFileSync(join(root, "failure.mjs"), `import{appendFileSync}from'node:fs';appendFileSync('calls.txt','once\\n');${script};process.exitCode=7;`)
     writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
-      const checkout=CI.action('checkout',function*(){const source=yield*CI.Source;return()=>source.checkout()});
+      const checkout=CI.action('checkout',function*(){const source=yield*CI.Source;return()=>source.checkout});
       const check=CI.action('check',()=>function*(){const w=yield*checkout();return yield*w.exec('node failure.mjs')},{retries:{limit:0,delay:'1 second'}});
       export default CI.workflow('failure-fixture',()=>check());`)
     const result = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts")], {

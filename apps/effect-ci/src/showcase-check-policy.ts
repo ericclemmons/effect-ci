@@ -26,7 +26,7 @@ const Descriptor = Schema.fromJsonString(Schema.Struct({
  * modules. Other source/config changes still execute, without signed reuse.
  */
 export async function showcaseTestPolicyDigest(hostVersion: string) {
-  Schema.decodeUnknownSync(ShowcaseVersion)(hostVersion);
+  Schema.decodeSync(ShowcaseVersion)(hostVersion);
   return digest(["showcase-prepared-tests-v2", showcaseRoot, inputs, "literal-greeting-only", showcaseTestCommand,
     showcaseProcessPrefix, "uid-1000/no-capabilities/no-new-privileges/readiness-verified",
     showcaseSourceInspectCommand, "source-enrollment-before-any-project-install",
@@ -35,9 +35,9 @@ export async function showcaseTestPolicyDigest(hostVersion: string) {
 
 export async function showcaseCheckIdentity(revision: string, hostVersion: string, text: string): Promise<HostedCheckIdentity> {
   try {
-    Schema.decodeUnknownSync(ShowcaseRevision)(revision);
+    Schema.decodeSync(ShowcaseRevision)(revision);
     if (text.length > 16_384) throw Error();
-    const descriptor = Schema.decodeUnknownSync(Descriptor)(text);
+    const descriptor = Schema.decodeSync(Descriptor)(text);
     const files = descriptor.files.map(file => ({ ...file, sha256: Schema.encodeSync(ShowcaseDigest)(file.sha256) }));
     const paths = [...Object.keys(inputs), "packages/greeting/message.ts"].sort();
     if (files.some((file, i) => file.path !== paths[i] ||

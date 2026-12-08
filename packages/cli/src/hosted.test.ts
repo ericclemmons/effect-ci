@@ -15,7 +15,7 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
       import * as CI from "@effect-ci-testbed/ci";
       export const releaseNotes = CI.action("write release notes", () => function* () {
         const source = yield* CI.Source;
-        const workspace = yield* source.checkout();
+        const workspace = yield* source.checkout;
         return yield* workspace.exec(${JSON.stringify('node -e "require(\'node:fs\').writeFileSync(\'notes.txt\',\'authored\')"')});
       });
       export default CI.workflow("conference", () => releaseNotes());
@@ -47,7 +47,7 @@ test("hosted planning doesn't execute commands and a failed authored command isn
       import * as CI from "@effect-ci-testbed/ci";
       const fail = CI.action("fail once", () => function* () {
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout()).exec("printf attempted >> attempts.txt; exit 7");
+        return yield* (yield* source.checkout).exec("printf attempted >> attempts.txt; exit 7");
       });
       export default CI.workflow("failed authored workflow", () => fail());
     `)

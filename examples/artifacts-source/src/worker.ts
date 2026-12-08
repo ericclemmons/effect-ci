@@ -31,7 +31,7 @@ export class ArtifactsSourceWorkflow extends WorkflowEntrypoint<{ ARTIFACTS: Art
       repository: event.payload.repository, revision: event.payload.revision, container, reuseWorkspace: false })
     const source: CI.SourceService = {
       reference: { kind: "artifact", name: event.payload.repository, digest: event.payload.revision },
-      checkout: () => Effect.tryPromise(async () => {
+      checkout: Effect.tryPromise(async () => {
         await step.do("source:artifacts", async () => {
           using repo = await this.env.ARTIFACTS.get(event.payload.repository)
           const files = await readArtifactSource(repo, event.payload.revision, directory)

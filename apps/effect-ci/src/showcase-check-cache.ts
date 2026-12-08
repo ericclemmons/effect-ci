@@ -5,13 +5,17 @@ import * as Effect from "effect/Effect";
 import { showcaseCheckIdentity, showcaseInspectCommand, showcaseTestCommand } from "./showcase-check-policy.ts";
 import { showcaseRepository, showcaseRoot } from "./showcase-runner-policy.ts";
 
+class ShowcaseCheckCacheError extends Error {
+  readonly _tag = "ShowcaseCheckCacheError"
+}
+
 /** Remote CLI and push use one closed authority, never a project-supplied key. */
 export function showcaseCheckCache(runner: Runner, runId: string, authority: RunnerCheckAuthority, hostVersion?: string): CI.CheckCache {
   const checkpoint = async <A>(stepId: string, operation: () => Promise<A>): Promise<A> => {
     const result = await Effect.runPromise(runner.actionExecutor.execute({ stepId,
       options: { retries: { limit: 0, delay: 0, backoff: "constant" } },
       run: () => Effect.tryPromise({ try: async () => ({ value: await operation(), commands: [] }),
-        catch: () => Error("Showcase receipt store unavailable") }),
+        catch: () => new ShowcaseCheckCacheError("Showcase receipt store unavailable") }),
     }) as Effect.Effect<CI.ActionExecutionResult, unknown>);
     return result.value as A;
   };

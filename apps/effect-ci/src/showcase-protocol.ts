@@ -1,6 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+class ShowcaseProtocolError extends Error {
+  readonly _tag = "ShowcaseProtocolError"
+}
+
 export const ShowcaseGoal = Schema.Literals(["lint", "test", "build"]);
 export const ShowcaseGoals = Schema.UniqueArray(ShowcaseGoal).check(Schema.isBetweenLength(1, 3));
 export const ShowcaseSelection = Schema.Struct({
@@ -50,5 +54,5 @@ export const ShowcaseCandidate = Schema.Struct({
 export const decodeShowcasePublication = (value: unknown) =>
   Schema.decodeUnknownEffect(ShowcasePublication)(value).pipe(
     Effect.map(receipt => Schema.encodeSync(ShowcasePublication)(receipt)),
-    Effect.mapError(() => new Error("Invalid showcase publication receipt")),
+    Effect.mapError(() => new ShowcaseProtocolError("Invalid showcase publication receipt")),
   );

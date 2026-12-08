@@ -5,6 +5,13 @@ import { isAbsolute, join } from "node:path"
 import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 
+class LocalContainerError extends Error {
+  readonly _tag = "LocalContainerError"
+  static from(cause: unknown): LocalContainerError {
+    return new LocalContainerError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 const containerRoot = "/workspace"
 
 export interface RunnerOptions {
@@ -131,7 +138,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   return {
     env: "local-container",
     source: {
-      checkout: () => Effect.sync(() => {
+      checkout: Effect.sync(() => {
         hostRoot = options.root ?? process.cwd()
 
         return CI.Workspace.remote(name, containerRoot)
@@ -163,7 +170,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     workspaceFileSystem: {
       exists: (workspace, path) => Effect.try({
         try: () => existsSync(hostWorkspacePath(workspace, path)),
-        catch: (error) => error,
+        catch: LocalContainerError.from,
       }),
       readFile: (workspace, path) => Effect.try({
         try: () => {
@@ -171,7 +178,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           return existsSync(target) ? readFileSync(target, "utf8") : undefined
         },
-        catch: (error) => error,
+        catch: LocalContainerError.from,
       }),
     },
     dispose: async () => {

@@ -2,7 +2,7 @@ import * as CI from "@effect-ci-testbed/ci"
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 
 const publish = CI.action<CI.WorkspaceArtifact>("publish", function* () {

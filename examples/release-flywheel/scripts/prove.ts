@@ -35,7 +35,7 @@ switch (process.argv[2]) {
     const executions: Array<{ step: string; elapsedMs: number }> = []
     let envelope: string | undefined
     const result = await CI.runPromise(workflow, {
-      event, output: "silent", source: { reference: event.source!, checkout: () => Effect.succeed(CI.Workspace.local(fixture)) },
+      event, output: "silent", source: { reference: event.source!, checkout: Effect.sync(() => CI.Workspace.local(fixture)) },
       executor: { execute: request => Effect.sync(() => {
         const start = Date.now()
         let stdout = ""

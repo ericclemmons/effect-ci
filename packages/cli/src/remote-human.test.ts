@@ -21,7 +21,7 @@ test("remote human output matches the executed local build without native bookke
       import * as CI from ${JSON.stringify(sdk)};
       export const build = CI.action("build", () => function* () {
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout()).exec('node -e "console.log(\\\'build output\\\')"');
+        return yield* (yield* source.checkout).exec('node -e "console.log(\\\'build output\\\')"');
       });
       export default CI.workflow("demo", () => build());
     `)

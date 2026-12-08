@@ -2,6 +2,13 @@ import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
 import { turboBridge, type TurboBridgeRequest, type TurboFile, type TurboPlan, type TurboTask } from "./turbo-bridge.ts"
 
+class TurboError extends Error {
+  readonly _tag = "TurboError"
+  static from(cause: unknown): TurboError {
+    return new TurboError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 type TurboAction = ReturnType<typeof CI.action<CI.Workspace>>
 
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -96,7 +103,7 @@ export const makeTurboToolchain = <Environment>(
       }
       const body = yield* planned.readFile(planFile)
       if (!body) return yield* Effect.fail(Error("Native Turbo did not produce a task plan"))
-      const plan = yield* Effect.try({ try: () => parsePlan(body), catch: error => error })
+      const plan = yield* Effect.try({ try: () => parsePlan(body), catch: TurboError.from })
       const hashes = Object.fromEntries(plan.tasks.map(task => [task.taskId, task.hash]))
       const tasks = new Map(plan.tasks.map(task => [task.taskId, task]))
       const factories = new Map<string, TurboAction>()
@@ -108,7 +115,7 @@ export const makeTurboToolchain = <Environment>(
           if (!manifest) return yield* Effect.fail(Error(`Missing Turbo output manifest: ${input.task.taskId}`))
           bodies.push({ task: input.task, body: manifest })
         }
-        return yield* Effect.try({ try: () => mergeFiles(bodies, tasks), catch: error => error })
+        return yield* Effect.try({ try: () => mergeFiles(bodies, tasks), catch: TurboError.from })
       })
       const factory = (id: string): TurboAction => {
         const existing = factories.get(id)
@@ -118,7 +125,7 @@ export const makeTurboToolchain = <Environment>(
         const run = CI.action(`${prefix}:${id}`, function* () {
           if (!parents.length) yield* discover()
           yield* CI.parallel(parents.map(parent => parent.run()))
-          const results = yield* Effect.all(parents.map(parent => parent.run()))
+          const results = yield* Effect.forEach(parents, parent => parent.run())
           const files = yield* filesFrom(parents.map((parent, index) => ({ task: parent.task, workspace: results[index]! })))
           return () => planned.exec(command({
             operation: "run", file: resultFile(task), task, hashes, files,
@@ -130,7 +137,7 @@ export const makeTurboToolchain = <Environment>(
       const dependencies = new Set(plan.tasks.flatMap(task => task.dependencies))
       const sinks = plan.tasks.filter(task => !dependencies.has(task.taskId))
       yield* CI.parallel(sinks.map(task => factory(task.taskId)()))
-      const outputs = yield* Effect.all(sinks.map(task => factory(task.taskId)()))
+      const outputs = yield* Effect.forEach(sinks, task => factory(task.taskId)())
       const files = yield* filesFrom(sinks.map((task, index) => ({ task, workspace: outputs[index]! })))
       return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { cache: false })
     })

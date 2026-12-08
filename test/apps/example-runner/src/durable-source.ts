@@ -5,6 +5,13 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { NonRetryableError } from "cloudflare:workflows"
 import { SourceRevisions, readDurableSource } from "../../../../packages/cloudflare/src/durable-source.ts"
 import workflow from "../../../../examples/durable-object-source/.cloudflare/ci/workflow.ts"
+
+class DurableSourceError extends Error {
+  readonly _tag = "DurableSourceError"
+  static from(cause: unknown): DurableSourceError {
+    return new DurableSourceError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
 export { SourceRevisions }
 
 export const durableSourceManifest = new TextEncoder().encode(JSON.stringify({ version: 1, files: [
@@ -29,14 +36,14 @@ export class DurableSourceWorkflow extends WorkflowEntrypoint<{}, Cloudflare.Wor
       repository: durableSourceId, revision, container, reuseWorkspace: false })
     const source: CI.SourceService = {
       reference: { kind: "durable_object", id: durableSourceId, revision },
-      checkout: () => Effect.tryPromise({ try: async () => {
+      checkout: Effect.tryPromise({ try: async () => {
         await step.do("source:durable-object", async () => {
           const files = await readDurableSource(storage, revision)
           const workspace = host.WorkspaceContainer.getByName(event.instanceId) as unknown as Cloudflare.WorkspaceContainer
           await workspace.materializeSource(files, container)
         })
         return CI.Workspace.remote(event.instanceId, "/workspace/repository")
-      }, catch: error => error }),
+      }, catch: DurableSourceError.from }),
     }
     return (await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(workflow, { ci: true, env: "cloudflare", output: "silent", source,
       actionExecutor: runner.actionExecutor, executor: runner.executor,

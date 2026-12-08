@@ -28,7 +28,7 @@ for (const store of ["result", "check"] as const) {
             return { exitCode: 0, stdout: "actual test output", stderr: "" };
           }) },
           ...(store === "result" ? { stepResultCache: {
-            lookup: () => operation === "lookup" ? outage<undefined>(kind) : Effect.succeed(undefined),
+            lookup: () => operation === "lookup" ? outage<undefined>(kind) : Effect.undefined,
             record: () => { records++; return operation === "record" ? outage<void>(kind) : Effect.void; },
           } } : { checkCache: {
             lookup: () => operation === "lookup" ? outage<boolean>(kind) : Effect.succeed(false),
@@ -47,17 +47,17 @@ for (const store of ["result", "check"] as const) {
         bodies++;
         yield* CI.Workspace.local("/fixture").exec("pnpm test");
       }, { reuse: { scope: "commit" } });
-      const result = await Effect.runPromise(Effect.exit(CI.run(CI.workflow("cache-interrupt", () => check()), {
+      const result = await Effect.runPromiseExit(CI.run(CI.workflow("cache-interrupt", () => check()), {
         output: "silent",
         executor: { execute: () => Effect.sync(() => { commands++; return { exitCode: 0, stdout: "", stderr: "" }; }) },
         ...(store === "result" ? { stepResultCache: {
-          lookup: () => operation === "lookup" ? outage<undefined>("interrupt") : Effect.succeed(undefined),
+          lookup: () => operation === "lookup" ? outage<undefined>("interrupt") : Effect.undefined,
           record: () => outage<void>("interrupt"),
         } } : { checkCache: {
           lookup: () => operation === "lookup" ? outage<boolean>("interrupt") : Effect.succeed(false),
           record: () => outage<void>("interrupt"),
         } }),
-      })));
+      }));
       assert.ok(Exit.isFailure(result));
       assert.equal(Cause.hasInterrupts(result.cause), true);
       assert.equal(bodies, store === "result" && operation === "lookup" ? 0 : 1);
@@ -82,7 +82,7 @@ test("cache write outages cannot unwind completed business actions", async () =>
       output: "silent",
       executor: { execute: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
       ...(store === "result" ? { stepResultCache: {
-        lookup: () => Effect.succeed(undefined), record: () => outage<void>("throw"),
+        lookup: () => Effect.undefined, record: () => outage<void>("throw"),
       } } : { checkCache: {
         lookup: () => Effect.succeed(false), record: () => outage<void>("defect"),
       } }),

@@ -3,6 +3,13 @@ import * as Effect from "effect/Effect"
 import { projectPolicy, validateProject } from "./project-protocol.ts"
 import type { ProjectChecksService, ProjectResult } from "./project-service.ts"
 
+class LocalError extends Error {
+  readonly _tag = "LocalError"
+  static from(cause: unknown): LocalError {
+    return new LocalError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 export class LocalIsolateUnavailable extends Error {
   readonly code = "CI_LOCAL_ISOLATE_UNAVAILABLE"
   constructor() { super("Local project checks require workerd with WorkerLoader and loopback access. Install the locked workspace dependencies and allow local loopback; project modules will never fall back to Node execution.") }
@@ -78,6 +85,6 @@ export function makeLocalProjectChecks(options: { readonly start?: () => Promise
       finally { if (timer !== undefined) clearTimeout(timer) }
     }
     return { runtime: "dynamic-worker", containers: 0, passed } as ProjectResult
-  }, catch: error => error }) }
+  }, catch: LocalError.from }) }
   return { service, dispose }
 }

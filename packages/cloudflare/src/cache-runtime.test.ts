@@ -35,7 +35,7 @@ test("transport caches follow the resolved runtime image, not its mutable alias"
           cache:input.disabled?false:input.automatic?{key:'tasks',keyFiles:[]}:{key:'dependencies',keyFiles:['pnpm-lock.yaml'],paths:['node_modules']},
           root:input.root,
           container:{image:'workspace',loginShell:false},step:{do:async(name,body)=>input.legacyReplay&&name==='workspace-cache:identity'?'cache:v2:old-alias-only':body()}});
-        const workspace=await Effect.runPromise(runner.source.checkout());
+        const workspace=await Effect.runPromise(runner.source.checkout);
         await Effect.runPromise(runner.persistence.commit({stepId:'install',workspace}));
         return Response.json(events);
       }};`,

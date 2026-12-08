@@ -47,8 +47,10 @@
  * cannot predict (a conflict, two merge bases that disagree, merges inside a
  * rebased range). The driver replays the same history with real Git in a
  * temporary repository, records each snapshot's commit id as environment input,
- * then calls `changes()` through a real workflow. The check accepts any best
- * merge base.
+ * then calls `changes()` through a real workflow. Hosts use either the default
+ * local executor or one that validates the required CommandExecutionRequest
+ * fields before running the real shell command. Both owe the same diff; the
+ * check accepts any best merge base, without prescribing internal step names.
  *
  * Limits: submodules and symlinks are not generated. Content merges inside one
  * file are not generated: every file holds one line.
@@ -56,7 +58,7 @@
 import { differs, oracleProperty, pass, violation, type Observation, type Verdict } from "@tanstack/oracles"
 import * as Effect from "effect/Effect"
 import * as fc from "fast-check"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -98,6 +100,7 @@ interface GitHistory {
   readonly clone: "full" | "shallow"
   /** How the host names the checked-out source; both are queried with Git. */
   readonly reference: "local" | "git"
+  readonly executor: "local" | "validated"
 }
 
 const edit = fc.record<Edit>({ file: fc.nat({ max: 3 }), op: fc.constantFrom("write", "write", "delete", "chmod"), value: fc.nat({ max: 3 }) })
@@ -128,6 +131,7 @@ const gitHistory: fc.Arbitrary<GitHistory> = fc.record({
   dirt: fc.constantFrom<GitHistory["dirt"]>("clean", "clean", "clean", "untracked", "ignored", "modified", "staged", "deleted"),
   clone: fc.constantFrom<GitHistory["clone"]>("full", "full", "full", "full", "shallow"),
   reference: fc.constantFrom<GitHistory["reference"]>("local", "git"),
+  executor: fc.constantFrom<GitHistory["executor"]>("local", "validated"),
 })
 
 // ---------------------------------------------------------------------------
@@ -358,10 +362,30 @@ const driveGit = async (plan: GitPlan, observe: (checkpoint: string, value: unkn
     const before = status()
     const ci = await loadCI().catch(() => undefined)
     if (!ci) return observe("report", "the module failed to load")
+    // CommandExecutionRequest requires these fields. A host may reject an
+    // incomplete envelope even when the default local executor ignores it.
+    // Rejection flows through production's Effect error handling into the
+    // returned report; only checkGit judges whether that report is owed.
+    const executor: CI.CommandExecutor = { execute: request => Effect.try({
+      try: () => {
+        if (typeof request.workflowId !== "string" || typeof request.stepId !== "string" ||
+          typeof request.options !== "object" || request.options === null || typeof request.onOutput !== "function")
+          throw new Error("Incomplete CommandExecutionRequest")
+        const result = spawnSync("/bin/sh", ["-c", request.command], {
+          cwd: request.workspace.cwd, encoding: "utf8", timeout: 10_000,
+        })
+        if (result.error) throw result.error
+        request.onOutput("stdout", result.stdout)
+        request.onOutput("stderr", result.stderr)
+        return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 }
+      },
+      catch: () => new ci.CommandError(request.stepId, request.command, request.workspace.cwd, 1),
+    }) }
     const workflow = ci.workflow("git-oracle", function* () { return yield* (yield* ci.Source).changes(comparison) })
     try {
       const result = await ci.runPromise(workflow, { output: "silent",
-        source: { checkout: () => Effect.succeed(ci.Workspace.local(dir)), reference: plan.history.reference === "git"
+        ...(plan.history.executor === "validated" ? { executor } : {}),
+        source: { checkout: Effect.sync(() => ci.Workspace.local(dir)), reference: plan.history.reference === "git"
           ? { kind: "git", repository: dir, revision: last[current]! } : { kind: "local", path: dir } } })
       observe("report", result.value)
     } catch (error) { observe("report", `throws: ${String(error)}`) }
@@ -396,7 +420,7 @@ const checkGit = (plan: GitPlan, trace: ReadonlyArray<Observation>, expected: Ow
 // G1 and G2: the committed diff, and unknown when it cannot be verified.
 
 const commit = (file: number, value: number, op: Edit["op"] = "write"): Action => ({ kind: "commit", edits: [{ file, op, value }] })
-const base = (h: GitHistory): GitHistory => ({ ...h, format: "sha1", dirt: "clean", clone: "full", head: "omit" })
+const base = (h: GitHistory): GitHistory => ({ ...h, format: "sha1", dirt: "clean", clone: "full", head: "omit", executor: "local" })
 
 const gitStates = (plan: GitPlan): Array<string> => {
   const states: Array<string> = [], expected = owed(plan), h = plan.history
@@ -415,6 +439,7 @@ const gitStates = (plan: GitPlan): Array<string> => {
   if (h.format === "sha256") states.push("sha256")
   if (h.reference === "git") states.push("git reference")
   if (h.base.kind === "injection") states.push("injection")
+  states.push(h.executor === "local" ? "local executor" : `validated ${expected.status}`)
   return states
 }
 
@@ -431,9 +456,10 @@ oracleProperty({
     arbitrary: gitHistory,
     runs: 15, fixedSeeds: [20261205], bases: 1,
     states: ["known", "unknown", "merge base after a merge", "two merge bases", "squash", "rebase", "reset",
-      "untracked file", "ignored file", "shallow clone", "sha256", "injection", "odd names", "git reference"],
+      "untracked file", "ignored file", "shallow clone", "sha256", "injection", "odd names", "git reference",
+      "local executor", "validated known", "validated unknown"],
     constructed: [
-      { name: "main merged into the branch", enters: ["known", "merge base after a merge", "odd names"], build: (g): GitHistory => ({ ...base(g),
+      { name: "main merged into the branch", enters: ["known", "merge base after a merge", "odd names", "local executor"], build: (g): GitHistory => ({ ...base(g),
         actions: [commit(0, 1), { kind: "switch" }, commit(2, 1), { kind: "switch" }, commit(1, 2), { kind: "switch" },
           { kind: "merge", at: 5 }, commit(1, 3)],
         base: { kind: "branch" }, mergeBase: true }) },
@@ -462,6 +488,10 @@ oracleProperty({
         actions: [commit(0, 1)], base: { kind: "snapshot", at: 0, branch: "main" }, mergeBase: false }) },
       { name: "injection", enters: ["unknown", "injection"], build: (g): GitHistory => ({ ...base(g),
         actions: [commit(0, 1)], base: { kind: "injection" }, mergeBase: false }) },
+      { name: "validated executor reads a committed diff", enters: ["known", "validated known", "odd names"], build: (g): GitHistory => ({ ...base(g),
+        executor: "validated", actions: [commit(1, 1)], base: { kind: "snapshot", at: 0, branch: "main" }, mergeBase: false }) },
+      { name: "validated executor refuses dirty evidence", enters: ["unknown", "validated unknown", "untracked file"], build: (g): GitHistory => ({ ...base(g),
+        executor: "validated", actions: [commit(1, 1)], base: { kind: "snapshot", at: 0, branch: "main" }, mergeBase: false, dirt: "untracked" }) },
     ],
   },
   resolve: resolveGit,
@@ -470,6 +500,8 @@ oracleProperty({
   driver: driveGit,
   check: checkGit,
   calibrations: [
+    { name: "valid host loses the committed diff", law: LAW_DIFF, history: { constructed: "validated executor reads a committed diff" },
+      corrupt: trace => trace.map(o => o.checkpoint === "report" ? { ...o, value: { status: "unknown", reason: "unavailable" } } : o) },
     { name: "main's files leak into the PR", law: LAW_DIFF, history: { constructed: "main merged into the branch" },
       corrupt: trace => trace.map(o => o.checkpoint !== "report" ? o
         : { ...o, value: { ...(o.value as object), paths: [...(o.value as { paths: Array<string> }).paths, "m/a.txt"].sort() } }) },

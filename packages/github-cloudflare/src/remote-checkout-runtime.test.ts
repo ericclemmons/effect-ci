@@ -46,7 +46,7 @@ test(
         async getCachedSnapshot(){return undefined;}
         async putCachedSnapshot(){}
       }
-      const checkout=CI.action('checkout',()=>function*(){return yield*(yield*CI.Source).checkout();});
+      const checkout=CI.action('checkout',()=>function*(){return yield*(yield*CI.Source).checkout;});
       const program=CI.workflow('private-source',function*(){yield*checkout();return'done';});
       export const Enabled=workflowEntrypoint(program,{cache:false,remoteGitHubCheckout:true});
       export const Cached=workflowEntrypoint(program,{cache:{key:'fixture',keyFiles:[],paths:[]},remoteGitHubCheckout:true});

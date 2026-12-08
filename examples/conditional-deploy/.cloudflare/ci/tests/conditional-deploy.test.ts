@@ -60,9 +60,9 @@ for (const [paths, shouldDeploy] of [
   executions = 0
   const result = await CI.runPromise(ifElse, { executor, output: "silent", source: {
     changes: () => Effect.succeed({ status: "known", base: "a".repeat(40), head: "b".repeat(40), paths }),
-    checkout: () => shouldDeploy
+    checkout: Effect.suspend(() => shouldDeploy
       ? Effect.succeed(CI.Workspace.local("/fixture"))
-      : Effect.die("An unchanged project must not checkout"),
+      : Effect.die("An unchanged project must not checkout")),
   } })
   assert.equal(executions, shouldDeploy ? 1 : 0)
   assert.equal(result.plan.nodes.some(node => node.id === "deploy"), shouldDeploy)

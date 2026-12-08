@@ -3,7 +3,7 @@ import * as CI from "@effect-ci-testbed/ci"
 export const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
   return function* () {
-    const workspace = yield* source.checkout()
+    const workspace = yield* source.checkout
     return workspace.directory("app")
   }
 })

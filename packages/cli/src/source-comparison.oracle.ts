@@ -227,7 +227,7 @@ const driver = async (h: GitHubHistory, observe: (checkpoint: string, value: unk
     try {
       const result = await ci.runPromise(workflow, { output: "silent",
         event: { type: h.event, ...(revision ? { revision } : {}), ...(comparison ? { comparison: comparison as never } : {}) },
-        source: { checkout: () => Effect.succeed(ci.Workspace.local(dir)), reference: { kind: "local", path: dir } } })
+        source: { checkout: Effect.sync(() => ci.Workspace.local(dir)), reference: { kind: "local", path: dir } } })
       const value = result.value as { status: string; paths?: ReadonlyArray<string>; reason?: string; head?: string }
       observe("changes", value.status === "known" ? { status: "known", paths: value.paths } : { status: "unknown", reason: value.reason })
       // The reported head is the commit Actions checked out.

@@ -72,7 +72,7 @@ export async function readCapturedCommand(input: Pick<Capture, "exec" | "running
   const metadata = await (await input.exec(["/bin/sh", "-c", record, "sh", input.directory, boot])).output()
   if (metadata.exitCode === 2) return undefined
   if (metadata.exitCode !== 0) throw Error("Command completion record is unavailable or belongs to another VM boot")
-  const result = Schema.decodeUnknownSync(Schema.fromJsonString(Result))(new TextDecoder().decode(metadata.stdout))
+  const result = Schema.decodeSync(Schema.fromJsonString(Result))(new TextDecoder().decode(metadata.stdout))
   const output = await (await input.exec(["/bin/sh", "-c", read, "sh", input.directory])).output()
   if (output.exitCode !== 0) throw Error("Command output readback failed")
   return { exitCode: result.exitCode, stdout: output.stdout, stderr: output.stderr }

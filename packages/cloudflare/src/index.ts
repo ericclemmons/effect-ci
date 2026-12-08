@@ -24,6 +24,13 @@ import { makeActionExecutor } from "./action-step.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
+
+class RunnerOperationError extends Error {
+  readonly _tag = "RunnerOperationError"
+  static from(cause: unknown): RunnerOperationError {
+    return new RunnerOperationError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
 export { wobsLoggerLayer, withWobsLogging } from "./wobs-logger.ts"
 export { SourceRevisions, readDurableSource } from "./durable-source.ts"
 
@@ -937,21 +944,21 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             !Number.isSafeInteger(value.snapshot.size) || value.snapshot.size < 0) throw Error("Invalid output snapshot")
           const reader = options.binding.getByName(`${options.workspaceId}:outputs=${++outputSequence}`) as unknown as WorkspaceContainerStub
           return reader.inspectOutput(value.snapshot, value.cwd, patterns, options.container)
-        }, catch: error => error,
+        }, catch: RunnerOperationError.from,
       }),
     },
     actionExecutor: makeActionExecutor(options.step, activeBodies),
     source: {
       changes: comparison => Effect.gen(function* () {
         if (!comparison) return { status: "unknown", reason: "no-baseline" } as const
-        const workspace = yield* runner.source.checkout()
+        const workspace = yield* runner.source.checkout
         return yield* Effect.tryPromise({
           try: () => options.step.do(`source-changes:${++sourceSequence}`, { timeout: "30 seconds", retries: { limit: 0, delay: "1 second", backoff: "constant" } }, () =>
             primary.sourceChanges({ ...comparison, head: comparison.head ?? options.revision }, workspace.cwd, options.container)),
-          catch: error => error,
+          catch: RunnerOperationError.from,
         })
       }),
-      checkout: () => Effect.tryPromise({
+      checkout: Effect.tryPromise({
         try: async () => {
           if (cachePolicy) {
             // Read inputs from this run's source, never from a previous cache snapshot.
@@ -1005,7 +1012,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           return CI.Workspace.remote(options.workspaceId, cwd)
         },
-        catch: (error) => error,
+        catch: RunnerOperationError.from,
       }),
       reference: {
         kind: "git",
@@ -1099,7 +1106,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               options.container,
             ))
         },
-        catch: (error) => error,
+        catch: RunnerOperationError.from,
       }),
       readFile: (workspace, path, stepId) => Effect.tryPromise({
         try: async () => {
@@ -1123,7 +1130,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               options.container,
             ))
         },
-        catch: (error) => error,
+        catch: RunnerOperationError.from,
       }),
     },
     persistence: {
@@ -1174,7 +1181,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           return workspace.withRevision(revision)
         },
-        catch: (error) => error,
+        catch: RunnerOperationError.from,
       }),
       checkpoint: ({ name, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
@@ -1201,7 +1208,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             value: snapshot,
           }
         },
-        catch: (error) => error,
+        catch: RunnerOperationError.from,
       }),
       restore: ({ checkpoint, stepId }) => Effect.tryPromise({
         try: async () => {
@@ -1223,7 +1230,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           // rematerialize the older revision carried by the publishing workspace.
           return checkpoint.workspace.withRevision(checkpoint.handle)
         },
-        catch: (error) => error,
+        catch: RunnerOperationError.from,
       }),
     },
   }

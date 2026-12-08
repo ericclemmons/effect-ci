@@ -44,6 +44,15 @@ Use standalone Markdown links with the title `"source"` for code examples instea
 of copied code fences. Select declarations with `#symbol=name` or JSON properties
 with `#json=key`. See `apps/docs/README.md` for the authoring convention.
 
+## Effect validation
+
+Run `pnpm lint` for Effect's type-aware lint rules and language-server smoke
+tests; `pnpm check` includes them. Default Effect warnings and suggestions are errors. Use the
+patched `effect-typescript` SDK for Effect validation (and editing), alongside
+the existing TypeScript version. `pnpm prepare` sets it up for editing; validation
+also reapplies the patch before checking.
+See `scripts/README.md` for the supported versions and intentional API allowances.
+
 <!-- BEGIN @tanstack/oracles (template 4) -->
 
 ## Oracle tests
@@ -110,7 +119,7 @@ optimization project.
 - Before you act on review findings, read
   `packages/ci/node_modules/@tanstack/oracles/skills/oracles-evaluate-review/SKILL.md` in
   full.
-- Lint: not available here (the repository has no ESLint, and typescript-eslint
+- Oracle-specific lint: not available here (the repository has no ESLint, and typescript-eslint
   does not support its TypeScript 7 yet).
 - Typecheck each oracle file after you edit it (Vitest strips types without
   checking them): `pnpm --filter @effect-ci-testbed/ci check`.

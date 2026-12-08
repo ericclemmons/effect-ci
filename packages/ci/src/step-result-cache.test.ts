@@ -59,7 +59,7 @@ test("lookup/record outages are misses; failed execution or failed commit never 
     const run = () => CI.runPromise(CI.workflow("failures", () => action()), {
       output: "silent",
       stepResultCache: {
-        lookup: () => failure === "lookup" ? Effect.fail(Error("store offline")) : Effect.succeed(undefined),
+        lookup: () => failure === "lookup" ? Effect.fail(Error("store offline")) : Effect.undefined,
         record: () => Effect.suspend(() => { records++; return failure === "record" ? Effect.fail(Error("write offline")) : Effect.void }),
       },
       workspacePersistence: { commit: ({ workspace }) => failure === "commit" ? Effect.fail(Error("commit failed")) : Effect.succeed(workspace),

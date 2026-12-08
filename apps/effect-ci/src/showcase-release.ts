@@ -62,7 +62,7 @@ export async function finalizeShowcaseRun(context: HostFinalization<unknown>) {
     const decision = await step.do("showcase:start-decision", once, async () => {
       try {
         const value = await reviews.readShowcaseDecision(owner, 0, published.digest);
-        return Schema.encodeSync(ShowcaseDecision)(await Schema.decodeUnknownPromise(ShowcaseDecision)(value));
+        return Schema.encodeSync(ShowcaseDecision)(await Schema.decodePromise(ShowcaseDecision)(value));
       } catch { throw Error("No consumed human showcase decision"); }
     });
     if (decision.snapshot !== published.digest) throw Error("Showcase human decision identity mismatch");
@@ -86,7 +86,7 @@ export async function finalizeShowcaseRun(context: HostFinalization<unknown>) {
   const candidate = await step.do("showcase:prepare-candidate", { ...once, timeout: "2 minutes" }, async () => {
     try {
       const raw = await broker.prepareCandidate(published.revision, published.digest);
-      const result = Schema.encodeSync(ShowcaseCandidate)(await Schema.decodeUnknownPromise(ShowcaseCandidate)(raw));
+      const result = Schema.encodeSync(ShowcaseCandidate)(await Schema.decodePromise(ShowcaseCandidate)(raw));
       if (result.revision !== published.revision || result.digest !== published.digest) throw Error("Prepared release identity mismatch");
       return result;
     } catch (error) { throw demoReleaseError(error); }

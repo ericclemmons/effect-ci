@@ -337,7 +337,7 @@ test("a native source comparison cannot claim mutation ownership and block the s
   });
   const build = action("build", () => function* () {
     const source = yield* Source;
-    return yield* (yield* source.checkout()).exec("npm run build");
+    return yield* (yield* source.checkout).exec("npm run build");
   });
   const program = workflow("source-selection", function* () {
     const source = yield* Source;

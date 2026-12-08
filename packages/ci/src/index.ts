@@ -18,6 +18,16 @@ import { makeSourceQueries, type SourceComparison, type SourceChanges, type Sour
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { cacheLog, packageScript, untracedHits } from "./vite-plus.ts"
+
+class WorkflowOperationError extends Error {
+  readonly _tag = "WorkflowOperationError"
+  static from(cause: unknown): WorkflowOperationError {
+    return new WorkflowOperationError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
+const isTaggedError = (error: unknown): error is Error & { readonly _tag: string } =>
+  error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export { SourceComparison, SourceChanges } from "./source-changes.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { makeRuntimeObservers, type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
@@ -427,24 +437,18 @@ const writeEvent = (event: RuntimeEvent): void => {
 }
 
 const makeEventEmitter = (handler?: RuntimeEventHandler, observers?: RuntimeObservers) =>
-  (event: RuntimeEvent): Effect.Effect<void> => Effect.tryPromise({
-    try: async () => {
-      writeEvent(event)
-      await handler?.(event)
-      await observers?.publish(event)
-    },
-    catch: (error) => error,
-  }).pipe(Effect.orDie)
+  (event: RuntimeEvent): Effect.Effect<void> => Effect.promise(async () => {
+    writeEvent(event)
+    await handler?.(event)
+    await observers?.publish(event)
+  })
 
 const publishAttempt = (
   handler: WorkflowAttemptHandler | undefined,
   attempt: WorkflowAttempt,
-): Effect.Effect<void> => Effect.tryPromise({
-  try: async () => {
-    await handler?.(attempt)
-  },
-  catch: (error) => error,
-}).pipe(Effect.orDie)
+): Effect.Effect<void> => Effect.promise(async () => {
+  await handler?.(attempt)
+})
 
 class Runtime extends Context.Service<Runtime, RuntimeShape>()(
   "@effect-ci-testbed/Runtime",
@@ -733,7 +737,7 @@ export class Workspace {
 
   readFile(path: string): Effect.Effect<string | undefined, unknown, Runtime | CurrentStep> {
     if (path.startsWith("/") || path.split("/").includes("..")) {
-      return Effect.fail(new Error(`Workspace path must be relative: ${path}`))
+      return Effect.fail(new WorkflowOperationError(`Workspace path must be relative: ${path}`))
     }
 
     const workspace = this
@@ -748,7 +752,7 @@ export class Workspace {
 
   exists(path: string): Effect.Effect<boolean, unknown, Runtime | CurrentStep> {
     if (path.startsWith("/") || path.split("/").includes("..")) {
-      return Effect.fail(new Error(`Workspace path must be relative: ${path}`))
+      return Effect.fail(new WorkflowOperationError(`Workspace path must be relative: ${path}`))
     }
 
     const workspace = this
@@ -945,12 +949,12 @@ const vitePlusRun = (
     })).stdout)
       : yield* workspace.exec(`mkdir -p node_modules && ${dryRun} > ${file}`, { diagnostic: true })
         .pipe(Effect.andThen(workspace.readFile(file)))
-    if (body === undefined) return yield* Effect.fail(new Error(`Vite+ wrote no run plan to ${file}`))
-    const lines = yield* Effect.try({ try: () => cacheLog(body), catch: error => error as Error }).pipe(
+    if (body === undefined) return yield* Effect.fail(new WorkflowOperationError(`Vite+ wrote no run plan to ${file}`))
+    const lines = yield* Effect.try({ try: () => cacheLog(body), catch: WorkflowOperationError.from }).pipe(
       // Log which vp ran: a stale global one is the usual cause of an unreadable plan.
       Effect.tapError(() => workspace.exec(`PATH="$PWD/node_modules/.bin:$PATH"; command -v vp; vp --version`,
         { diagnostic: true, cache: false }).pipe(Effect.ignore)),
-      Effect.mapError(error => new Error(`${error.message}. effect-ci runs node_modules/.bin/vp, else the global vp, ` +
+      Effect.mapError(error => new WorkflowOperationError(`${error.message}. effect-ci runs node_modules/.bin/vp, else the global vp, ` +
         "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
     const untraced = traced ? untracedHits(body) : []
@@ -974,12 +978,11 @@ const vitePlusRun = (
   // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
   // (Vite+ 1.8). Rerun the command untraced: the nested run still caches, and only the work
   // before it repeats.
-  return yield* run(noCache, traced).pipe(Effect.catch(error =>
+  return yield* run(noCache, traced).pipe(Effect.catchIf(error =>
     error instanceof CommandError && /Failed to spawn process: underlying os error: Invalid argument/
-      .test(`${error.output?.stdout}${error.output?.stderr}`)
-      ? Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
-        .pipe(Effect.andThen(run(" --no-cache", false)))
-      : Effect.fail(error)))
+      .test(`${error.output?.stdout}${error.output?.stderr}`),
+    () => Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
+        .pipe(Effect.andThen(run(" --no-cache", false)))))
 })
 
 /**
@@ -1027,9 +1030,10 @@ const vitePlusExec = (workspace: Workspace, command: string): Effect.Effect<Work
     const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     if (script) return yield* vitePlusRun(workspace, script, true, { command })
     return yield* workspace.exec(command, { cache: false })
-  }).pipe(Effect.catch(error =>
-    error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError
-      ? Effect.fail(error) : Effect.die(error)))
+  }).pipe(Effect.catchIf(
+    (error): error is CommandFailure => error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError,
+    error => Effect.fail(error),
+    error => Effect.die(error)))
 
 export class ToolchainError extends Error {
   readonly _tag = "ToolchainError"
@@ -1044,7 +1048,7 @@ export class ToolchainError extends Error {
 export interface NodeToolchain {
   readonly version: string
   readonly workspace: Workspace
-  readonly install: () => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
+  readonly install: Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
   readonly exec: (
     command: string,
   ) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
@@ -1126,7 +1130,7 @@ const Node = (
     return {
       version,
       workspace,
-      install: () => workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { cache: false }),
+      install: workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { cache: false }),
       exec: (command: string) => workspace.exec(
         `${miseEnvironment} mise exec ${tool} -- ${command}`,
         { cache: false },
@@ -1192,7 +1196,7 @@ export const Toolchain = { Node, Mise, Turbo } as const
 
 export interface SourceService {
   /** Acquire the repository and immutable revision selected by the initiating event. */
-  readonly checkout: () => Effect.Effect<Workspace, unknown>
+  readonly checkout: Effect.Effect<Workspace, unknown>
   /** Provider-neutral provenance for logs, evidence, and cache identity. */
   readonly reference?: SourceReference
   /** Optional provider diff (including non-Git sources). Missing knowledge runs work. */
@@ -1214,7 +1218,7 @@ export class Source extends Context.Service<Source, SourceQueries>()(
 ) {}
 
 const localSource: SourceService = {
-  checkout: () => Effect.succeed(Workspace.local(process.cwd())),
+  checkout: Effect.sync(() => Workspace.local(process.cwd())),
   reference: { kind: "local", path: process.cwd() },
 }
 
@@ -1311,7 +1315,7 @@ const localWorkspaceFileSystem: WorkspaceFileSystem = {
 
       return existsSync(target) ? readFileSync(target, "utf8") : undefined
     },
-    catch: (error) => error,
+    catch: WorkflowOperationError.from,
   }),
 }
 
@@ -1480,7 +1484,7 @@ const bodyToEffect = <A>(body: StepBody<A>): Effect.Effect<A, unknown, any> => {
     if (result && typeof result === "object" && "then" in result) {
       return Effect.tryPromise({
         try: () => result as Promise<A>,
-        catch: (error) => error,
+        catch: (error) => isTaggedError(error) ? error : WorkflowOperationError.from(error),
       })
     }
 
@@ -1545,7 +1549,7 @@ export const optional = <A, E, R>(
     return yield* effect.pipe(
       Effect.catch((error) => runtime.recoverOptional(stepId).pipe(
         Effect.flatMap((recovered) => recovered
-          ? Effect.succeed(undefined)
+          ? Effect.undefined
           : Effect.fail(error)),
       )),
     )
@@ -1891,7 +1895,7 @@ const makeRuntime = (
       requireServicesAt: "lookup",
       lookup: (id) => {
         const definition = definitions.get(id)
-        if (!definition) return Effect.fail(new Error(`Unknown CI step: ${id}`))
+        if (!definition) return Effect.fail(new WorkflowOperationError(`Unknown CI step: ${id}`))
 
         const node: RuntimeNode = nodes.get(id) ?? {
           id,
@@ -1984,7 +1988,7 @@ const makeRuntime = (
         // Rollback-bearing actions always execute their normal lifecycle.
         // A forced run still records, so the next run can reuse its fresh result.
         const reusableBody = mode === "execute" && stepResultCache && !definition.rollback
-          ? (force ? Effect.succeed(undefined) : cacheOrElse(() => stepResultCache.lookup(resultRequest), undefined)).pipe(
+          ? (force ? Effect.undefined : cacheOrElse(() => stepResultCache.lookup(resultRequest), undefined)).pipe(
               Effect.flatMap((stored) => {
                 if (stored !== undefined) {
                   resultReused = true
@@ -2224,9 +2228,8 @@ const makeRuntime = (
           yield* rollback.effect.pipe(
             Effect.provideService(CurrentStep, "$rollback"),
             Effect.asVoid,
-            Effect.catchCause((cause) => Cause.hasFails(cause) || Cause.hasDies(cause)
-              ? Effect.sync(() => { failures.push(Cause.squash(cause)) })
-              : Effect.failCause(cause)),
+            Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
+              cause => Effect.sync(() => { failures.push(Cause.squash(cause)) })),
           )
         }
 
@@ -2332,9 +2335,9 @@ const makeRuntime = (
               // Adapters normally throw CommandError themselves (native runners
               // must fail before checkpointing). Never trust a returned nonzero
               // result as success or record reusable evidence for it.
-              Effect.flatMap((result) => result.exitCode === 0 ? Effect.succeed(result) :
-                Effect.fail(new CommandError(stepId, command, workspace.cwd, result.exitCode,
-                  undefined, boundedCommandOutput(result.stdout, result.stderr)))),
+              Effect.filterOrFail(result => result.exitCode === 0,
+                result => new CommandError(stepId, command, workspace.cwd, result.exitCode,
+                  undefined, boundedCommandOutput(result.stdout, result.stderr))),
               Effect.tap((result) => checkCache && checkCacheRequest
                 ? cacheOrElse(() => checkCache.record(checkCacheRequest, result), undefined)
                 : Effect.void),
@@ -2696,11 +2699,10 @@ const interpret = <A>(
       },
     }
     const result = yield* workflowDefinition.effect.pipe(
-      Effect.catchCause((cause) => Cause.hasFails(cause) || Cause.hasDies(cause)
-        ? runtime.unwind(Cause.squash(cause)).pipe(
+      Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
+        cause => runtime.unwind(Cause.squash(cause)).pipe(
           Effect.flatMap(() => Effect.failCause(cause)),
-        )
-        : Effect.failCause(cause)),
+        )),
       Effect.provideService(Runtime, runtime),
       Effect.provideService(CurrentStep, "$workflow"),
       Effect.provideService(PolicyBody, false),
@@ -2784,7 +2786,7 @@ export const packageManagerOf = (
   if (declared === "npm" || declared === "pnpm" || declared === "yarn" || declared === "bun") return declared
   for (const [name, file] of [["npm", "package-lock.json"], ["pnpm", "pnpm-lock.yaml"], ["yarn", "yarn.lock"], ["bun", "bun.lock"], ["bun", "bun.lockb"]] as const)
     if (yield* workspace.exists(file)) return name
-  return yield* Effect.fail(new Error("Could not detect a JavaScript package manager from packageManager or a lockfile"))
+  return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
 })
 
 /** Each manager's install that fails instead of changing the lockfile. */
@@ -2829,7 +2831,7 @@ export const fromPackageJson = (manifest: {
   const privateName = (name: string): string => names.includes(name) ? privateName(`$${name}`) : name
   const checkout = action(privateName("checkout"), function* () {
     const source = yield* Source
-    return () => source.checkout()
+    return () => source.checkout
   })
   const install = action(privateName("install"), () => function* () {
     const workspace = yield* checkout()
@@ -2855,7 +2857,7 @@ export const fromPackageJson = (manifest: {
     workflow: workflow(manifest.name ?? "ci", function* () {
       const runtime = yield* Runtime
       if (runtime.mode === "execute") return yield* Effect.fail(
-        new Error("Auto-discovered projects require an explicit action; choose from the discovered actions"),
+        new WorkflowOperationError("Auto-discovered projects require an explicit action; choose from the discovered actions"),
       )
       let workspace: Workspace | undefined
       for (const name of names) workspace = yield* actions[name]!()

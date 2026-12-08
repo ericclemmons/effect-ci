@@ -30,7 +30,7 @@ deleted or untracked files is unknown too.
 
 ## checkout
 
-`source.checkout()` returns a workspace for the selected source. With the default
+`source.checkout` returns a workspace for the selected source. With the default
 local provider this is the current directory. A hosted provider may restore an
 immutable revision; checkout does not choose a runner or install tools.
 

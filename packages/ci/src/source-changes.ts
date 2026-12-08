@@ -92,17 +92,16 @@ export function makeSourceQueries(source: SourceService, options: {
       if (source.reference && source.reference.kind !== "git" && source.reference.kind !== "local") return unavailable
       const command = gitSourceChangesCommand(selected, options.event.revision)
       if (!command) return unavailable
-      const workspace = yield* source.checkout()
+      const workspace = yield* source.checkout
       const result = yield* options.executor.execute({ workspace, command, workflowId: options.workflowId,
         stepId: "$source-changes", options: {}, onOutput: () => {} })
       return parseGitSourceChanges(result)
     })
-    return query.pipe(Effect.timeout("30 seconds"), Effect.catchCause(cause => Cause.hasFails(cause) || Cause.hasDies(cause)
-      ? Effect.succeed({ status: "unknown", reason: "unavailable" } as const)
-      : Effect.failCause(cause)))
+    return query.pipe(Effect.timeout("30 seconds"), Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
+      () => Effect.succeed({ status: "unknown", reason: "unavailable" } as const)))
   }
   return {
-    checkout: () => source.checkout(),
+    checkout: source.checkout,
     ...(source.reference ? { reference: source.reference } : {}),
     changes,
     changed: (patterns, comparison) => Effect.suspend(() => {

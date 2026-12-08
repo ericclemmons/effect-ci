@@ -20,7 +20,7 @@ export class ProjectWorkflow extends WorkflowEntrypoint<{ LOADER: WorkerLoader }
         return { runtime: r.runtime, passed: [...r.passed], containers: r.containers };
       })),
     })) }, { ci: true, env: "cloudflare-dynamic-worker", output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.remote("owned-project-fixture", "/")) },
+      source: { checkout: Effect.sync(() => CI.Workspace.remote("owned-project-fixture", "/")) },
       workspaceFileSystem: { exists: () => Effect.die(new Error("No filesystem capability")),
         readFile: (_, path) => Effect.tryPromise(() => step.do(`fixture:read:${path}`, policy, async () => {
           if (path === "app/index.js") return index;

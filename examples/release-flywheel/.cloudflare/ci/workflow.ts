@@ -1,7 +1,7 @@
 import * as CI from "@effect-ci-testbed/ci"
 export const checkout = CI.action("prepare", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 export const test = CI.check("worker-tests", () => function* () {
   const workspace = yield* checkout()

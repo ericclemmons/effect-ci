@@ -5,6 +5,13 @@ import * as Effect from "effect/Effect"
 import { executionMode, type Workspace, type WorkspaceChangeProvider } from "./index.ts"
 import { pathFilter, pathPatterns, pathPrefixes } from "./paths.ts"
 
+class DirectoryDeploymentError extends Error {
+  readonly _tag = "DirectoryDeploymentError"
+  static from(cause: unknown): DirectoryDeploymentError {
+    return new DirectoryDeploymentError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 interface FileIdentity { path: string; size: number; sha256: string; executable: boolean }
 interface Manifest { version: 1; paths: ReadonlyArray<string>; configuration: string; files: FileIdentity[] }
 export interface DirectoryDeploymentReceipt { readonly version: 1; readonly id: string; readonly digest: string }
@@ -121,7 +128,7 @@ export function directoryDeployment(options: {
     const deployed = current()
     if (!deployed) return true
     return candidate(request.workspace).digest !== deployed.pointer.digest
-  }, catch: error => error }) }
+  }, catch: DirectoryDeploymentError.from }) }
 
   return {
     changes,
@@ -155,12 +162,12 @@ export function directoryDeployment(options: {
           renameSync(next, currentPath)
           return receipt
         } finally { unlinkSync(lock) }
-      }, catch: error => error })
+      }, catch: DirectoryDeploymentError.from })
     }),
     read: (path: string) => Effect.try({ try: () => {
       const deployed = current()
       if (!deployed || !deployed.manifest.files.some(file => file.path === path)) return undefined
       return bytes(deployed.directory, path).bytes
-    }, catch: error => error }),
+    }, catch: DirectoryDeploymentError.from }),
   }
 }

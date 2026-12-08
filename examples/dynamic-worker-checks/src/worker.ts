@@ -23,7 +23,7 @@ export class FormatterWorkflow extends WorkflowEntrypoint<{ LOADER: WorkerLoader
         return { files: { ...r.files }, runtime: r.runtime };
       })),
     })) }, { ci: true, env: "cloudflare-dynamic-worker", output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.remote("owned-formatter-fixture", "/")) },
+      source: { checkout: Effect.sync(() => CI.Workspace.remote("owned-formatter-fixture", "/")) },
       workspaceFileSystem: { exists: () => Effect.die(new Error("No filesystem capability")),
         readFile: (_, path) => Effect.tryPromise(() => step.do("fixture:read-source", policy, async () => {
           if (path !== "app/src/index.ts") throw new NonRetryableError("Unknown fixture source path");

@@ -15,7 +15,7 @@ export function showcaseProgram(options: {
   readonly publish: (revision: string, assets: DemoAssets) => Promise<unknown>;
   readonly transport?: typeof fetch;
 }) {
-  try { Schema.decodeUnknownSync(ShowcaseRevision)(options.revision); }
+  try { Schema.decodeSync(ShowcaseRevision)(options.revision); }
   catch { throw Error("Full showcase revision required"); }
   return createDemoProgram({
     install: true,

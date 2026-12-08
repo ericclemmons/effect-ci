@@ -18,10 +18,10 @@ test("typed and thrown action failures compensate the failed action then complet
       if (thrown) throw original;
       return yield* Effect.fail(original);
     }, { rollback: rollbackSecond });
-    const result = await Effect.runPromise(Effect.exit(CI.run(CI.workflow("compensation", function* () {
+    const result = await Effect.runPromiseExit(CI.run(CI.workflow("compensation", function* () {
       yield* first();
       yield* second();
-    }), { output: "silent", onAttempt: value => { attempt = value; } })));
+    }), { output: "silent", onAttempt: value => { attempt = value; } }));
     assert.ok(Exit.isFailure(result));
     assert.equal(Cause.squash(result.cause), original);
     assert.deepEqual(calls, ["first", "second", "undo second", "undo first"]);
@@ -42,10 +42,10 @@ test("a thrown compensation failure retains both errors and does not abandon old
     throw rollbackError;
   });
   const second = CI.action<void>("second", () => function* () { return yield* Effect.fail(original); }, { rollback: undoSecond });
-  const result = await Effect.runPromise(Effect.exit(CI.run(CI.workflow("failed-compensation", function* () {
+  const result = await Effect.runPromiseExit(CI.run(CI.workflow("failed-compensation", function* () {
     yield* first();
     yield* second();
-  }), { output: "silent" })));
+  }), { output: "silent" }));
   assert.ok(Exit.isFailure(result));
   const error = Cause.squash(result.cause);
   assert.ok(error instanceof CI.RollbackError);
@@ -59,10 +59,10 @@ test("success and interruption-only exits do not initiate failure compensation",
     let rollbacks = 0;
     const rollback = CI.action<void>("undo", () => function* () { rollbacks++; });
     const first = CI.action<void>("first", () => function* () {}, { rollback });
-    const result = await Effect.runPromise(Effect.exit(CI.run(CI.workflow("no-failure", function* () {
+    const result = await Effect.runPromiseExit(CI.run(CI.workflow("no-failure", function* () {
       yield* first();
       if (interrupt) yield* Effect.interrupt;
-    }), { output: "silent" })));
+    }), { output: "silent" }));
     assert.equal(Exit.isFailure(result), interrupt);
     assert.equal(rollbacks, 0);
   }

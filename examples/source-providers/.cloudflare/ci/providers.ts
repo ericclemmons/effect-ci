@@ -3,7 +3,7 @@ import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 
 export const filesystemSource = (path: string): CI.SourceService => ({
-  checkout: () => Effect.succeed(CI.Workspace.local(path)),
+  checkout: Effect.sync(() => CI.Workspace.local(path)),
   reference: { kind: "local", path },
 })
 
@@ -12,7 +12,7 @@ export const gitSource = (options: {
   readonly revision: string
   readonly target: string
 }): CI.SourceService => ({
-  checkout: () => Effect.sync(() => {
+  checkout: Effect.sync(() => {
     execFileSync("git", ["clone", "--no-checkout", options.repository, options.target], {
       stdio: "ignore",
     })

@@ -13,8 +13,8 @@ export const showcaseAuthorityName = "showcase-trusted-runner-v1";
  * Exact-commit reuse is host-to-host only; this never trusts a local cache key.
  */
 export async function showcaseBuildIdentity(revision: string, hostVersion: string): Promise<RunnerStepIdentity> {
-  Schema.decodeUnknownSync(ShowcaseRevision)(revision);
-  Schema.decodeUnknownSync(ShowcaseVersion)(hostVersion);
+  Schema.decodeSync(ShowcaseRevision)(revision);
+  Schema.decodeSync(ShowcaseVersion)(hostVersion);
   const digest = (value: unknown) => runnerReceiptDigest(new TextEncoder().encode(JSON.stringify(value)));
   const runtimeDigest = await digest(["showcase/uid-1000/no-capabilities/no-new-privileges/non-login-shell",
     demoTrustedNodeBase, showcaseProcessPrefix, showcaseReadyCommand, hostVersion]);

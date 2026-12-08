@@ -2,9 +2,13 @@ import * as CI from "@effect-ci-testbed/ci"
 import * as Dynamic from "@effect-ci-testbed/cloudflare-dynamic-worker/project"
 import * as Effect from "effect/Effect"
 
+class WorkflowError extends Error {
+  readonly _tag = "WorkflowError"
+}
+
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 const check = CI.action<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("isolated project behavior", () => function* () {
   const workspace = yield* checkout()
@@ -14,7 +18,7 @@ const check = CI.action<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("i
   const modules: Record<string, string> = {}
   for (const name of ["index.js", "lib.js"]) {
     const source = yield* workspace.readFile(`app/${name}`)
-    if (source === undefined) return yield* Effect.fail(new Error("Missing project module"))
+    if (source === undefined) return yield* Effect.fail(new WorkflowError("Missing project module"))
     modules[name] = source
   }
   const service = yield* Dynamic.ProjectChecks

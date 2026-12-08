@@ -6,7 +6,14 @@ import { isAbsolute, join, relative } from "node:path"
 import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 
-const attempt = <A>(operation: () => A) => Effect.try({ try: operation, catch: (error) => error })
+class LocalError extends Error {
+  readonly _tag = "LocalError"
+  static from(cause: unknown): LocalError {
+    return new LocalError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
+const attempt = <A>(operation: () => A) => Effect.try({ try: operation, catch: LocalError.from })
 
 /** Trusted recipe commands, isolated filesystem copies. Not a security sandbox. */
 export const local = ({ root }: { readonly root: string }): CI.RunConfiguration => {
@@ -71,7 +78,7 @@ export const local = ({ root }: { readonly root: string }): CI.RunConfiguration 
   return {
     env: "file-snapshots",
     source: {
-      checkout: () => Effect.succeed(CI.Workspace.remote(id, "/workspace", { provider, value: "source" })),
+      checkout: Effect.sync(() => CI.Workspace.remote(id, "/workspace", { provider, value: "source" })),
       reference: { kind: "local", path: root },
     },
     executor: {

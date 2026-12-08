@@ -28,7 +28,7 @@ const options = {
   },
   output: "silent" as const,
   source: {
-    checkout: () => Effect.succeed(CI.Workspace.remote("attempt-workspace", "/workspace")),
+    checkout: Effect.sync(() => CI.Workspace.remote("attempt-workspace", "/workspace")),
   },
   workspacePersistence: {
     commit: ({ stepId, workspace }: Parameters<CI.WorkspacePersistence["commit"]>[0]) =>

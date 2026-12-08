@@ -6,7 +6,14 @@ import { basename, isAbsolute, join, relative } from "node:path"
 import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 
-const attempt = <A>(operation: () => A) => Effect.try({ try: operation, catch: (error) => error })
+class SnapshotsError extends Error {
+  readonly _tag = "SnapshotsError"
+  static from(cause: unknown): SnapshotsError {
+    return new SnapshotsError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
+const attempt = <A>(operation: () => A) => Effect.try({ try: operation, catch: SnapshotsError.from })
 
 export const makeSnapshotRunner = ({ root, paths }: {
   readonly root: string
@@ -92,7 +99,7 @@ export const makeSnapshotRunner = ({ root, paths }: {
   return {
     env: "file-snapshots",
     source: {
-      checkout: () => Effect.succeed(CI.Workspace.remote(id, "/workspace", { provider, value: "source" })),
+      checkout: Effect.sync(() => CI.Workspace.remote(id, "/workspace", { provider, value: "source" })),
       reference: { kind: "local", path: root },
     },
     executor: {

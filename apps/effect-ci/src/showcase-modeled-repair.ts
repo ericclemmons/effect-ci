@@ -8,6 +8,10 @@ import { showcaseAuthorityName, showcaseRoot } from "./showcase-runner-policy.ts
 import { ShowcaseDigest, ShowcaseRevision } from "./showcase-protocol.ts";
 import { showcaseExecutionContext, showcaseExecutionIdentity, showcaseExecutionVersion, type ShowcaseExecutionAuthority } from "./showcase-execution.ts";
 
+class ShowcaseModeledRepairError extends Error {
+  readonly _tag = "ShowcaseModeledRepairError"
+}
+
 const path = "packages/greeting/message.ts";
 const before = Schema.Literals(['export const greeting = "";', 'export const greeting = "";\n']);
 const after = Schema.Literal('export const greeting = "Hello from a shared package.";\n');
@@ -19,7 +23,7 @@ const Summary = Schema.Struct({ mode: Schema.Literal("modeled-off"), originalCi:
   modelCalled: Schema.Literal(false), pullRequestCreated: Schema.Literal(false), deploymentPerformed: Schema.Literal(false),
 });
 const digest = (text: string) => Effect.tryPromise({ try: async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
-  new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, "0")).join(""), catch: () => Error("Modeled candidate digest unavailable") });
+  new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, "0")).join(""), catch: () => new ShowcaseModeledRepairError("Modeled candidate digest unavailable") });
 const decodeSource = <S extends Schema.Top>(schema: S, input: unknown) => Schema.decodeUnknownEffect(schema)(input).pipe(
   Effect.mapError(() => Error("Modeled candidate source is not enrolled")),
 );

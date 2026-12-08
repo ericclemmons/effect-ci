@@ -4,6 +4,10 @@ import * as Effect from "effect/Effect"
 
 import workflow from "../workflow.ts"
 
+class FixtureError extends Error {
+  readonly _tag = "FixtureError"
+}
+
 const planned = await CI.runPromise(workflow, { mode: "plan", output: "silent" })
 
 assert.equal(
@@ -36,10 +40,10 @@ assert.equal(deployments, 3)
 assert.equal(rollbacks, 1)
 
 const failedRollback = CI.action<void>("failed rollback", () => () =>
-  Effect.fail(new Error("rollback failed")))
+  Effect.fail(new FixtureError("rollback failed")))
 const failedDeployWithRollback = CI.action<void>(
   "failed deployment with rollback",
-  () => () => Effect.fail(new Error("deployment failed")),
+  () => () => Effect.fail(new FixtureError("deployment failed")),
   { rollback: failedRollback },
 )
 const doublyFailed = CI.workflow("failed-compensation", () =>
@@ -75,7 +79,7 @@ const second = CI.action<void>(
 )
 const failingCheck = CI.action<void>("failing post-deploy check", () => function* () {
   yield* second()
-  return yield* Effect.fail(new Error("health check failed"))
+  return yield* Effect.fail(new FixtureError("health check failed"))
 })
 
 await assert.rejects(
