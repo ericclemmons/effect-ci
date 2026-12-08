@@ -14,7 +14,7 @@ test("hosted source enrollment fails before any project installation or script r
   const program = showcaseProgram({ revision: "a".repeat(40), publish: async () => { publications++; return {}; } });
   await assert.rejects(CI.runPromise(program.workflow, {
     output: "silent", ci: true,
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/workspace/repository/examples/demo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace/repository/examples/demo")) },
     workspaceFileSystem: {
       readFile: () => Effect.succeed('{"packageManager":"pnpm@12.8.1"}'),
       exists: (_, path) => Effect.succeed(path === "pnpm-lock.yaml"),
@@ -49,7 +49,7 @@ test("one authored demo validates its build before publication and waits for a h
   });
   const run = CI.runPromise(program.workflow, {
     output: "silent", ci: true,
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/workspace/demo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace/demo")) },
     executor: { execute: command => Effect.sync(() => {
       calls.push(command.command);
       return { exitCode: 0, stdout: "", stderr: "" };
@@ -97,7 +97,7 @@ test("the hosted adapter publishes the checked app bytes and independently verif
     });
     const run = CI.runPromise(program.workflow, {
       output: "silent", ci: true,
-      source: { checkout: () => Effect.succeed(CI.Workspace.local("/workspace/demo")) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace/demo")) },
       workspaceFileSystem: {
         readFile: (_, path) => Effect.succeed(path === "package.json" ? '{"packageManager":"pnpm@12.8.1"}' :
           path === "pnpm-lock.yaml" ? "lockfileVersion: 9.0" : assets[path.slice("dist/".length) as keyof DemoAssets]),

@@ -3,10 +3,18 @@ import * as Effect from "effect/Effect"
 import { NonRetryableError } from "cloudflare:workflows"
 import { slow } from "../../../../examples/execution-policy/.cloudflare/ci/actions.ts"
 
-const exhausted = CI.action<void>("exhausted", () => () => Effect.fail(new Error("expected-effect-exhaustion")), {
+class TerminalPolicyError extends NonRetryableError {
+  readonly _tag = "TerminalPolicyError"
+}
+
+class EffectPolicyProbeError extends Error {
+  readonly _tag = "EffectPolicyProbeError"
+}
+
+const exhausted = CI.action<void>("exhausted", () => () => Effect.fail(new EffectPolicyProbeError("expected-effect-exhaustion")), {
   retries: { limit: 2, delay: 0, backoff: "constant" },
 })
-const rejected = CI.action<void>("non-retryable", () => () => Effect.fail(new NonRetryableError("expected-terminal-policy-error")), {
+const rejected = CI.action<void>("non-retryable", () => () => Effect.fail(new TerminalPolicyError("expected-terminal-policy-error")), {
   retries: { limit: 10, delay: 0, backoff: "constant" },
 })
 

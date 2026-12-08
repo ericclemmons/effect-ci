@@ -138,21 +138,21 @@ test("standalone selects authored goals in root and nested workspaces without ru
       import * as CI from "@effect-ci-testbed/ci";
       const setup = CI.action("shared setup", () => function* () {
         const source = yield* CI.Source;
-        yield* (yield* source.checkout()).exec("printf setup >> setup.txt");
+        yield* (yield* source.checkout).exec("printf setup >> setup.txt");
       });
       export const notes = CI.action("conference notes", () => function* () {
         yield* setup();
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout()).exec("printf authored > notes.txt");
+        return yield* (yield* source.checkout).exec("printf authored > notes.txt");
       });
       export const build = CI.action("build", () => function* () {
         yield* setup();
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout()).exec("printf built > build.txt");
+        return yield* (yield* source.checkout).exec("printf built > build.txt");
       });
       const all = CI.action("default suite", () => function* () {
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout()).exec("printf default > default.txt");
+        return yield* (yield* source.checkout).exec("printf default > default.txt");
       });
       export default CI.workflow("my conference workflow", () => all());
     `);
@@ -161,7 +161,7 @@ test("standalone selects authored goals in root and nested workspaces without ru
     const run = (targets: ReadonlyArray<string> = []) => CI.runPromise(standaloneProgram(root, targets).workflow, {
       output: "silent",
       ci: true,
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(repository)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(repository)) },
       workspaceFileSystem: {
         readFile: (workspace, path) =>
           Effect.sync(() => { try { return readFileSync(join(workspace.cwd, path), "utf8"); } catch { return undefined; } }),
@@ -215,7 +215,7 @@ test("standalone treats a committed empty ci.ts marker as the usual CI scripts",
     await CI.runPromise(standaloneProgram(".").workflow, {
       output: "silent",
       ci: true,
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(project)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(project)) },
       workspaceFileSystem: {
         readFile: (workspace, path) =>
           Effect.sync(() => { try { return readFileSync(join(workspace.cwd, path), "utf8"); } catch { return undefined; } }),

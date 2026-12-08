@@ -103,7 +103,7 @@ const Base = GitHubCloudflare.workflowEntrypoint<unknown>((environment, paramete
   },
   stepResultCache: (environment, { runner, exports, instanceId, parameters }) => {
     if (parameters.trigger === "remote" && parameters.rerunFrom)
-      return { lookup: () => Effect.succeed(undefined), record: () => Effect.void };
+      return { lookup: () => Effect.undefined, record: () => Effect.void };
     const authority = (exports as { TrustedDemoChecks: { getByName(name: string): RunnerStepAuthority } }).TrustedDemoChecks.getByName(showcaseAuthorityName);
     const version = (environment as { VERSION_METADATA?: { id: string } }).VERSION_METADATA?.id;
     return demoWorkspaceResultCache(runner, instanceId, authority, version,

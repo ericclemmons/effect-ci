@@ -6,7 +6,7 @@ export const local = ({ root }: { readonly root: string }) => makeSnapshotRunner
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
   return function* () {
-    return (yield* source.checkout()).directory("app")
+    return (yield* source.checkout).directory("app")
   }
 })
 

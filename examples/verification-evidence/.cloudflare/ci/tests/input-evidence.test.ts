@@ -46,7 +46,7 @@ const run = async (checkout: string, checkCache: CI.CheckCache) => {
       source: { kind: "git", repository: "https://example.test/repository.git", revision },
     },
     output: "silent",
-    source: { checkout: () => Effect.succeed(CI.Workspace.local(checkout)) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local(checkout)) },
   }).pipe(Effect.provideService(CI.VitePlusAvailable, () => true)))
   return result.plan.nodes.find((node) => node.id === "squash-safe lint")?.status
 }

@@ -20,7 +20,7 @@ test("the full workflow executes its real commands", async () => {
   try {
     const result = await CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.sync(() => {
+      source: { checkout: Effect.sync(() => {
         checkouts++
         return CI.Workspace.local(root)
       }) },
@@ -42,7 +42,7 @@ test("a failing branch fails the workflow", async () => {
     writeFileSync(join(root, "app/verify.mjs"), readFileSync(new URL("verify.mjs", fixture), "utf8").replace("process.env.FAIL_COMBINATION", '"en-US USD"'))
     await assert.rejects(CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
     }))
   } finally {
     rmSync(root, { recursive: true, force: true })

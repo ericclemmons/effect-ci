@@ -80,8 +80,8 @@ export class TrustedDemoChecks extends DurableObject<{ VERSION_METADATA?: { id: 
     });
   }
   async computeAttempt(revision: string, instanceId: string): Promise<RetainedShowcaseAttempt | undefined> {
-    Schema.decodeUnknownSync(ShowcaseRevision)(revision);
-    Schema.decodeUnknownSync(ShowcaseVersion)(instanceId);
+    Schema.decodeSync(ShowcaseRevision)(revision);
+    Schema.decodeSync(ShowcaseVersion)(instanceId);
     const serialized = await this.ctx.storage.get<string>(`showcase-compute:${revision}:${showcaseExecutionVersion(this.env)}:${instanceId}`);
     return serialized === undefined ? undefined : decodeRetainedShowcaseAttempt(JSON.parse(serialized));
   }

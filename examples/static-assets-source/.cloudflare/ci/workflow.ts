@@ -3,7 +3,7 @@ import { StaticAssets } from "@effect-ci-testbed/cloudflare/static-assets-servic
 import type { StaticAssetReceipt } from "@effect-ci-testbed/cloudflare/static-assets-journal";
 const capture = CI.action<string>("capture pinned static source", () => function* () {
   if ((yield* CI.executionMode) === "plan") return "";
-  return yield* (yield* StaticAssets).capture();
+  return yield* (yield* StaticAssets).capture;
 });
 const publish = CI.action<string>("upload and deploy static assets", () => function* () {
   const revision = yield* capture();

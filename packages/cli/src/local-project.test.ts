@@ -35,7 +35,7 @@ test("normal CLI planning is module-free; hostile modules stay inside real worke
   const prepare = async (source: string, body: string, twice = false, preflight = false) => {
     await writeFile(join(dir, "app/index.js"), source)
     await writeFile(workflow, `import * as CI from ${JSON.stringify(ci)};import {ProjectChecks} from ${JSON.stringify(service)};
-      const checkout=CI.action('checkout',function*(){const source=yield* CI.Source;return()=>source.checkout()});
+      const checkout=CI.action('checkout',function*(){const source=yield* CI.Source;return()=>source.checkout});
       const check=CI.action('isolated behavior',()=>function*(){const w=yield* checkout();if((yield* CI.executionMode)==='plan')return {planned:true};
         const source=yield* w.readFile('app/index.js'),checks=${JSON.stringify([...(preflight ? [{ name: "loop preflight", path: "/preflight", status: 200, body: "ready" }] : []), { name: "owned behavior", path: "/", status: 200, body }, ...(twice ? [{ name: "fresh globals", path: "/", status: 200, body }] : [])])};
         return yield* (yield* ProjectChecks).run({mainModule:'index.js',modules:{'index.js':source},checks});});

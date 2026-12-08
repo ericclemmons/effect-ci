@@ -3,7 +3,7 @@ import { approveSmallChanges } from "../../workflow.ts"
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 
 // Local preview of the same policy: it reports the decision and writes no GitHub review.

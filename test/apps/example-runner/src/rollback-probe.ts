@@ -4,6 +4,10 @@ import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import workflow from "../../../../examples/rollback-compensation/.cloudflare/ci/workflow.ts"
 
+class RollbackProbeError extends Error {
+  readonly _tag = "RollbackProbeError"
+}
+
 // Failure injection belongs only to this authenticated test host. The consumer
 // workflow and its rollback policy remain unchanged; no deployment occurs.
 export class RollbackExhaustionWorkflow extends WorkflowEntrypoint<Cloudflare.WorkflowEnvironment, Cloudflare.WorkflowParameters> {
@@ -45,7 +49,7 @@ const second = CI.action<string>("release second", function* () {
 }, { timeout: 1000, rollback: rollbackSecond })
 const health = CI.action<void>("health gate", function* () {
   yield* second()
-  return () => Effect.fail(new Error("expected-health-regression"))
+  return () => Effect.fail(new RollbackProbeError("expected-health-regression"))
 }, { retries: { limit: 1, delay: 0 } })
 
 export const reverseRollbackProbe = CI.workflow("reverse-rollback", () => health())

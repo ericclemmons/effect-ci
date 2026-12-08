@@ -22,7 +22,7 @@ test("the full workflow executes its real commands", async () => {
   try {
     const result = await CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.sync(() => {
+      source: { checkout: Effect.sync(() => {
         checkouts++
         return CI.Workspace.local(root)
       }) },
@@ -41,7 +41,7 @@ test("the full workflow executes its real commands", async () => {
     assert.ok(Object.values(history).every((time) => typeof time === "number" && time > 0))
     const expected = split(files, 2, history)
     // A second run consumes measured history and records another complete run.
-    await CI.runPromise(workflow, { output: "silent", source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) } })
+    await CI.runPromise(workflow, { output: "silent", source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } })
     const assigned = [0, 1].map((index) => JSON.parse(readFileSync(join(root, `app/reports/shard-${index}.json`), "utf8"))
       .results.map((result: { file: string }) => result.file))
     assert.deepEqual(assigned, expected)
@@ -58,7 +58,7 @@ test("a failing branch fails the workflow", async () => {
     writeFileSync(join(root, "app/timings.json"), previous)
     await assert.rejects(CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
     }))
     assert.equal(readFileSync(join(root, "app/timings.json"), "utf8"), previous)
   } finally {
@@ -104,7 +104,7 @@ test("the join receives reports when every action has a separate filesystem", as
   try {
     const result = await CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
       executor: { execute: (request) => Effect.sync(() => {
         const result = spawnSync(request.command, { cwd: directory(request.stepId), shell: true, encoding: "utf8" })
         return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr }

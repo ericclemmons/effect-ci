@@ -12,7 +12,7 @@ test("deployment preview owns both goals and does not run after a failed test", 
   const calls: string[] = [];
   await assert.rejects(CI.runPromise(CI.workflow("deploy", () => actions.deploy()), {
     output: "silent",
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/demo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/demo")) },
     executor: { execute: ({ stepId, command, workspace }) => Effect.suspend(() => {
       calls.push(stepId);
       return stepId === "test" ? Effect.fail(new CI.CommandError(stepId, command, workspace.cwd, 1))
@@ -41,8 +41,7 @@ test(
     const result = await CI.runPromise(workflow, {
       output: "silent",
       source: {
-        checkout: () =>
-          Effect.sync(() => {
+        checkout: Effect.sync(() => {
             checkouts++;
             return CI.Workspace.local("/demo");
           }),
@@ -83,7 +82,7 @@ test("a failed prerequisite prevents both goals; build alone still resolves its 
     await assert.rejects(
       CI.runPromise(workflow, {
         output: "silent",
-        source: { checkout: () => Effect.succeed(CI.Workspace.local("/demo")) },
+        source: { checkout: Effect.sync(() => CI.Workspace.local("/demo")) },
         executor: {
           execute: ({ stepId, command, workspace }) =>
             Effect.suspend(() => {
@@ -102,7 +101,7 @@ test("a failed prerequisite prevents both goals; build alone still resolves its 
     {
       mode: "plan",
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local("/demo")) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local("/demo")) },
     },
   );
   assert.deepEqual(

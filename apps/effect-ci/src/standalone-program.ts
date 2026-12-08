@@ -61,7 +61,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     () =>
       function* () {
         const source = yield* CI.Source;
-        const workspace = yield* source.checkout();
+        const workspace = yield* source.checkout;
         return workspace;
       },
   );

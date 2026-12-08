@@ -45,7 +45,7 @@ export class StaticAssetsWorkflow extends WorkflowEntrypoint<Environment, unknow
       });
     }
     const result = await CI.runPromise({ ...workflow, effect: workflow.effect.pipe(Effect.provideService(StaticAssets, {
-      capture: () => Effect.tryPromise({ try: async () => {
+      capture: Effect.tryPromise({ try: async () => {
         if (input.mode === "build") {
           // Authenticated raw source is durably checkpointed BEFORE compilation.
           // This is bounded public fixture data, never a token or an executable host module.

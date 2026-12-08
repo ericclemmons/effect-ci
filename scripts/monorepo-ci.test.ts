@@ -11,7 +11,7 @@ async function capture(definition: CI.Workflow<unknown>, failure?: string,
   const run = CI.runPromise(definition, {
     output: "silent",
     event,
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/repo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { execute: input => {
       commands.push({ cwd: input.workspace.cwd, command: input.command });
       return Effect.succeed({ exitCode: input.command === failure ? 1 : 0, stdout: "", stderr: "" });
@@ -49,7 +49,7 @@ test("platform deployments get the full Workflows step budget for slow image pre
   await CI.runPromise(workflow, {
     output: "silent",
     event: { type: "push", ref: "refs/heads/main" },
-    source: { checkout: () => Effect.succeed(CI.Workspace.local("/repo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { execute: input => {
       if (input.command === "./node_modules/.bin/cf deploy --prebuilt") budgets.set(input.stepId, input.options?.timeout);
       return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });

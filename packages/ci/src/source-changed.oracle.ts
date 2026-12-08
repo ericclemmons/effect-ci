@@ -75,6 +75,10 @@ import * as Schema from "effect/Schema"
 import * as fc from "fast-check"
 import type * as CI from "./index.ts"
 
+class FixtureError extends Error {
+  readonly _tag = "FixtureError"
+}
+
 /** The production module, loaded inside each driver: a module that fails to load is an observation, not a broken file. */
 const loadCI = () => import("./index.ts")
 const LOAD_FAILED = "the module failed to load"
@@ -115,7 +119,7 @@ const BASE = "a".repeat(40), HEAD = "b".repeat(40)
 const provider = (comparison: Comparison) => {
   switch (comparison.kind) {
     case "known": return () => Effect.succeed({ status: "known", base: BASE, head: HEAD, paths: comparison.paths } as CI.SourceChanges)
-    case "fails": return () => Effect.fail(new Error("provider offline"))
+    case "fails": return () => Effect.fail(new FixtureError("provider offline"))
     case "dies": return () => Effect.die(new Error("provider defect"))
     case "throws": return () => { throw new Error("provider callback throws") }
     case "interrupted": return () => Effect.interrupt
@@ -137,7 +141,7 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
   const workflow = ci.workflow("changed-oracle", function* () {
     const source = yield* ci.Source
     if (plan.query === "source")
-      return { reference: source.reference ?? null, workspace: yield* source.checkout(), report: yield* source.changes(plan.explicit) }
+      return { reference: source.reference ?? null, workspace: yield* source.checkout, report: yield* source.changes(plan.explicit) }
     return plan.query === "changes" ? yield* source.changes() : yield* source.changed(plan.patterns)
   })
   try {
@@ -146,7 +150,7 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
       ...(plan.comparison.kind === "plan" ? { mode: "plan" as const } : {}),
       ...(event ? { event: { type: "push" as const, ...event } as never } : {}),
       source: {
-        checkout: () => { checkouts++; return plan.workspace ? Effect.succeed(plan.workspace as never) : Effect.die("changed() must not check out source") },
+        checkout: Effect.suspend(() => { checkouts++; return plan.workspace ? Effect.succeed(plan.workspace as never) : Effect.die("changed() must not check out source") }),
         ...(reference ? { reference } : {}),
         ...(changes ? { changes } : {}),
       },
@@ -390,7 +394,7 @@ oracleProperty({
     })
     try {
       await ci.runPromise(workflow, { output: "silent", source: {
-        checkout: () => Effect.die("cancellation must not check out source"),
+        checkout: Effect.die("cancellation must not check out source"),
         changes: provider({ kind: history.kind })!,
       } })
       observe("outcome", "finished")
@@ -790,7 +794,7 @@ const resolveSelection = (h: typeof selections[number]): Plan => ({
 oracleProperty({
   id: "source-changes/selection",
   law: {
-    statement: "For every call of changes(comparison?), the provider is asked for the explicit comparison if one is given, else the event's comparison, else { base: \"refs/remotes/origin/HEAD\", mergeBase: true } when the source is local and the event names no revision, else for none; source.checkout() returns the provider's workspace and source.reference is the provider's reference.",
+    statement: "For every call of changes(comparison?), the provider is asked for the explicit comparison if one is given, else the event's comparison, else { base: \"refs/remotes/origin/HEAD\", mergeBase: true } when the source is local and the event names no revision, else for none; source.checkout returns the provider's workspace and source.reference is the provider's reference.",
     authority: "packages/ci/SOURCE.md § changed: \"The host's event normally chooses the comparison; an explicit { base, head?, mergeBase? } can override it.\" packages/ci/README.md: \"local runs use the remote default branch\". SOURCE.md § checkout. No default when the event names a revision: " + DECISION + ".",
     limits: "Only a provider with its own changes() is driven; the Git query that runs without one is the Git oracle's.",
   },

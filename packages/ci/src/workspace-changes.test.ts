@@ -27,7 +27,7 @@ test("unknown/failing workspace comparisons run work; planning does no compariso
   const workspace = CI.Workspace.local("/project")
   const workflow = CI.workflow("unknown-output", function* () { return yield* workspace.changed("dist/**") })
   for (const provider of [undefined,
-    { changed: () => Effect.succeed(undefined) },
+    { changed: () => Effect.undefined },
     { changed: () => Effect.fail(Error("offline")) },
     { changed: () => Effect.die(Error("defect")) },
     { changed: () => { throw Error("callback throws") } },

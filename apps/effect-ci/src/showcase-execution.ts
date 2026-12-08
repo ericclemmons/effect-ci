@@ -41,7 +41,7 @@ export function showcaseExecutionVersion(environment: unknown): string {
 }
 
 export function showcaseExecutionSubject(revision: string) {
-  Schema.decodeUnknownSync(ShowcaseRevision)(revision);
+  Schema.decodeSync(ShowcaseRevision)(revision);
   return { issuer, repository: showcaseRepository, revision };
 }
 
@@ -50,7 +50,7 @@ export function showcaseExecutionSubject(revision: string) {
 export async function showcaseExecutionIdentity(input: unknown, hostVersion: string): Promise<ExecutionIdentity> {
   try {
     const context = Schema.encodeSync(Context)(Schema.decodeUnknownSync(Context)(input));
-    Schema.decodeUnknownSync(ShowcaseVersion)(hostVersion);
+    Schema.decodeSync(ShowcaseVersion)(hostVersion);
     const runtime = await showcaseBuildIdentity(context.revision, hostVersion);
     return { ...showcaseExecutionSubject(context.revision), workflowId: context.purpose ? "demo-repair" : "demo", runtimeDigest: runtime.runtimeDigest,
       policyDigest: await digest(["showcase-execution-observation-v1", hostVersion,

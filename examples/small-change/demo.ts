@@ -22,7 +22,7 @@ export function smallChangeExample(host: {
   const code = Glob.make("**/*.{ts,tsx,json}", { dot: true })
   const policy = (input: SmallChangeEvidence) => !input.files.some(file => Glob.match(code, file.path))
   const source: CI.SourceService = {
-    checkout: () => Effect.die("This example reads the PR diff through the App"),
+    checkout: Effect.die("This example reads the PR diff through the App"),
     changes: () => Effect.tryPromise(async (): Promise<CI.SourceChanges> => {
       const input = await read()
       return smallChange(input, () => true).eligible

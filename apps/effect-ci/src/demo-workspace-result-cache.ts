@@ -5,12 +5,19 @@ import { runnerWorkspaceResultCache, type RunnerStepAuthority, type RunnerStepId
 import { syntaxWorkflow } from "@effect-ci-testbed/cloudflare/node-syntax-check";
 import { demoBuildIdentity } from "./demo-runner-policy.ts";
 
+class DemoWorkspaceResultCacheError extends Error {
+  readonly _tag = "DemoWorkspaceResultCacheError"
+  static from(cause: unknown): DemoWorkspaceResultCacheError {
+    return new DemoWorkspaceResultCacheError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 export function demoWorkspaceResultCache(runner: Runner, runId: string, authority: RunnerStepAuthority, hostVersion?: string,
   enrollment = { workflowId: syntaxWorkflow, cwd: "/workspace/repository/test/fixtures/demo", identity: demoBuildIdentity as (revision: string, version: string) => Promise<RunnerStepIdentity> }): CI.StepResultCache {
   const checkpoint = async <A>(stepId: string, operation: () => Promise<A>): Promise<A> => {
     const result = await Effect.runPromise(runner.actionExecutor.execute({ stepId,
       options: { retries: { limit: 0, delay: 0, backoff: "constant" } },
-      run: () => Effect.tryPromise({ try: async () => ({ value: await operation(), commands: [] }), catch: error => error }),
+      run: () => Effect.tryPromise({ try: async () => ({ value: await operation(), commands: [] }), catch: DemoWorkspaceResultCacheError.from }),
     }) as Effect.Effect<CI.ActionExecutionResult, unknown>);
     return result.value as A;
   };

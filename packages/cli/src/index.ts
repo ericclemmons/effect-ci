@@ -1030,7 +1030,7 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
         : {}),
     },
     source: {
-      checkout: () => Effect.succeed(CI.Workspace.local(projectRoot(workflowPath))),
+      checkout: Effect.sync(() => CI.Workspace.local(projectRoot(workflowPath))),
       reference: { kind: "local", path: projectRoot(workflowPath) },
     },
   }

@@ -79,7 +79,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
             command: `git fetch --no-tags origin refs/notes/effect-ci-hosted-checks-v1:refs/notes/effect-ci-hosted-checks-v1 >&2 && git rev-parse refs/notes/effect-ci-hosted-checks-v1 && git notes --ref=refs/notes/effect-ci-hosted-checks-v1 show ${revision} | head -c 24577`,
             workspace: request.workspace, workflowId: request.workflowId, stepId: "proof-note",
             options: { retries: { limit: 0, delay: "1 second" }, timeout: "30 seconds" }, onOutput() {},
-          }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+          }).pipe(Effect.orElseSucceed(() => undefined))
           if (fetched) {
             const [notesCommit, ...lines] = fetched.stdout.split("\n")
             if (/^[a-f0-9]{40}$/.test(notesCommit!)) {

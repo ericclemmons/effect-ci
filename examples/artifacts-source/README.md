@@ -29,7 +29,7 @@ Create `.cloudflare/ci/workflow.ts`:
 ## Supply the source from a Worker
 
 Create `src/worker.ts`. The Workflow entrypoint validates the repository name,
-full commit SHA, and optional directory. Its `source.checkout()` reads the files
+full commit SHA, and optional directory. Its `source.checkout` reads the files
 from Artifacts and writes them into the workspace container:
 
 [`src/worker.ts`](./src/worker.ts#symbol=ArtifactsSourceWorkflow "source 'this.env.ARTIFACTS.get' 'readArtifactSource' 'materializeSource'")

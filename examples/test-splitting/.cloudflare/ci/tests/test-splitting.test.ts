@@ -22,7 +22,7 @@ test("the full workflow executes its real commands", async () => {
   try {
     const result = await CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.sync(() => {
+      source: { checkout: Effect.sync(() => {
         checkouts++
         return CI.Workspace.local(root)
       }) },
@@ -47,7 +47,7 @@ test("a failing branch fails the workflow", async () => {
     writeFileSync(join(root, "app/tests/a.test.mjs"), 'throw new Error("Intentional shard failure")\n')
     await assert.rejects(CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
     }))
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -85,7 +85,7 @@ test("the join receives reports when every action has a separate filesystem", as
   try {
     const result = await CI.runPromise(workflow, {
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
       executor: { execute: (request) => Effect.sync(() => {
         const result = spawnSync(request.command, { cwd: directory(request.stepId), shell: true, encoding: "utf8" })
         return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr }

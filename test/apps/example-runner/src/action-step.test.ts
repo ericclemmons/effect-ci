@@ -9,6 +9,10 @@ import { makeActionExecutor } from "../../../../packages/cloudflare/src/action-s
 import { ActionCheckpointError } from "../../../../packages/cloudflare/src/action-checkpoint-error.ts"
 import rollbackWorkflow from "../../../../examples/rollback-compensation/.cloudflare/ci/workflow.ts"
 
+class FixtureError extends Error {
+  readonly _tag = "FixtureError"
+}
+
 test("lost native ACK after a side effect stays failed and never reexecutes the body", async () => {
   let writes = 0, boundaries = 0
   const active = new Set<string>()
@@ -120,7 +124,7 @@ test("pure Effect bodies retry natively and replay without repeating work", asyn
     calls++
     const attempt = yield* CI.Attempt
     assert.ok(active.has("flaky"))
-    if (attempt < 3) return yield* Effect.fail(new Error("transient"))
+    if (attempt < 3) return yield* Effect.fail(new FixtureError("transient"))
   }, { retries: { limit: 2, delay: 0, backoff: "constant" } })
   const workflow = CI.workflow("pure-policy", () => flaky())
   const options = { output: "silent" as const, actionExecutor: makeActionExecutor(step, active) }
@@ -221,7 +225,7 @@ test("a failed final checkpoint recomputes lost files instead of caching incompl
         if (++commits === 1) {
           assert.equal(liveOutput, "built-1")
           liveOutput = undefined
-          return Effect.fail(new Error("snapshot unavailable after filesystem loss"))
+          return Effect.fail(new FixtureError("snapshot unavailable after filesystem loss"))
         }
         assert.equal(liveOutput, "built-2", "the body must rebuild before committing")
         return Effect.succeed(workspace.withRevision({ provider: "fixture", value: { id: "snapshot", output: liveOutput } }))
@@ -273,7 +277,7 @@ test("the consumer rollback runs once outside the exhausted native body and pres
   let rollbacks = 0
   await assert.rejects(CI.runPromise(rollbackWorkflow, {
     output: "silent", actionExecutor: makeActionExecutor(step, active),
-    source: { checkout: () => Effect.succeed(CI.Workspace.remote("fixture", "/workspace")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.remote("fixture", "/workspace")) },
     executor: {
       handlesStepOptions: true,
       execute: ({ command, stepId, workspace }) => Effect.suspend(() => {
@@ -304,7 +308,7 @@ test("native policy bodies unwind completed actions in reverse order after a lat
   }, { timeout: 1000, rollback: secondRollback })
   const health = CI.action<void>("health", function* () {
     yield* second()
-    return () => Effect.fail(new Error("health regression"))
+    return () => Effect.fail(new FixtureError("health regression"))
   }, { retries: { limit: 1, delay: 0 } })
   await assert.rejects(CI.runPromise(CI.workflow("reverse", () => health()), {
     output: "silent", actionExecutor: makeActionExecutor(step, new Set()),

@@ -33,7 +33,7 @@ test("an untraced cached run is never replayed, and vp cache clean caches the tr
     writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 export const build = CI.action("build", function* () {
   const workspace = yield* checkout()

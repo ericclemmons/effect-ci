@@ -4,7 +4,7 @@ import * as CI from "@effect-ci-testbed/ci"
 // gets its own cloned workspace; these commands never deploy anything.
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 
 const retry = CI.action("retry command", function* () {

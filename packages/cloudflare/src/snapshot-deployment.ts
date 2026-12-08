@@ -7,6 +7,13 @@ import { outputManifestDigest, parseOutputManifest, type OutputManifest } from "
 import type { Runner } from "./index.ts"
 import type { RunnerWorkspaceResult } from "./runner-step-result.ts"
 
+class SnapshotDeploymentError extends Error {
+  readonly _tag = "SnapshotDeploymentError"
+  static from(cause: unknown): SnapshotDeploymentError {
+    return new SnapshotDeploymentError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 interface DeploymentOutput {
   readonly snapshot: RunnerWorkspaceResult
   readonly manifest: OutputManifest
@@ -79,11 +86,11 @@ export function snapshotDeployment(options: {
   const scope = digest(["snapshot-deployment-v1", options.destination, patterns, options.configuration])
   const verify = (receipt: string, manifest: OutputManifest, digest: string) => Effect.tryPromise({
     try: () => options.verifyCurrent({ destination: options.destination, configuration: options.configuration, receipt, manifest, digest }),
-    catch: error => error,
+    catch: SnapshotDeploymentError.from,
   })
   const changes: CI.WorkspaceChangeProvider = { changed: request => Effect.gen(function* () {
     if (JSON.stringify(pathPatterns(request.patterns)) !== JSON.stringify(patterns)) return undefined
-    const baseline = yield* Effect.tryPromise({ try: async () => options.baselines.current(await scope), catch: error => error })
+    const baseline = yield* Effect.tryPromise({ try: async () => options.baselines.current(await scope), catch: SnapshotDeploymentError.from })
     if (!baseline) return true
     // Re-read the saved artifact in a separate inspection workspace. A stored
     // manifest alone cannot establish that the snapshot is still available.

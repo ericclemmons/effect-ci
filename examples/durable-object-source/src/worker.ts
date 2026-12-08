@@ -6,6 +6,13 @@ import { NonRetryableError } from "cloudflare:workflows";
 import { SourceRevisions, readDurableSource } from "@effect-ci-testbed/cloudflare/durable-source";
 import workflow from "../.cloudflare/ci/standalone.ts";
 import { digest, manifest, parameters, sourceId } from "./fixture.ts";
+
+class WorkerError extends Error {
+  readonly _tag = "WorkerError"
+  static from(cause: unknown): WorkerError {
+    return new WorkerError(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
 export { SourceRevisions };
 export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare";
 
@@ -26,14 +33,14 @@ export class DurableSourceWorkflow extends WorkflowEntrypoint<{}, unknown> {
     const runner = Cloudflare.makeRunner({ binding: host.WorkspaceContainer, step, workspaceId: event.instanceId,
       repository: sourceId, revision, container, reuseWorkspace: false });
     const source: CI.SourceService = { reference: { kind: "durable_object", id: sourceId, revision },
-      checkout: () => Effect.tryPromise({ try: async () => {
+      checkout: Effect.tryPromise({ try: async () => {
         await step.do("source:durable-object", policy, async () => {
           const files = await readDurableSource(storage, revision);
           await (host.WorkspaceContainer.getByName(event.instanceId) as unknown as Cloudflare.WorkspaceContainer).materializeSource(files, container);
           return { revision, files: files.length };
         });
         return CI.Workspace.remote(event.instanceId, "/workspace/repository");
-      }, catch: error => error }) };
+      }, catch: WorkerError.from }) };
     const result = await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source,
       actionExecutor: runner.actionExecutor, executor: runner.executor, workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence });
     return { revision, seed, plan: result.plan, verified: true };

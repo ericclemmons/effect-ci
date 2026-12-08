@@ -14,7 +14,7 @@ test("native demo enrollment selects the same package suite as local discovery, 
     mode: "plan",
     output: "silent",
     ci: true,
-    source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
   });
   assert.equal(result.plan.workflowId, "effect-ci-demo");
   assert.deepEqual(
@@ -85,7 +85,7 @@ test("remote test/build goals share preparation and cannot invoke the default pu
     mode: "plan",
     output: "silent",
     ci: true,
-    source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
   });
   assert.deepEqual(
     new Set(result.plan.nodes.map((node) => node.id)),

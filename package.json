@@ -5,7 +5,7 @@
   "scripts": {
     "ci:changed-outputs": "effect-ci run --workflow examples/conditional-deploy/.cloudflare/ci/output-changes.ts --format=text",
     "build": "pnpm --filter @effect-ci-testbed/ci build",
-    "check": "pnpm --filter './packages/*' --filter './apps/*' --filter './test/apps/*' check && node node_modules/typescript/bin/tsc -p .cloudflare/ci/tsconfig.json --noEmit && node scripts/check-examples.ts && pnpm --filter effect-ci-demo check && node scripts/check-example-plans.ts && node --test scripts/example-ergonomics.test.ts",
+    "check": "pnpm check:effect && pnpm --filter './packages/*' --filter './apps/*' --filter './test/apps/*' check && node node_modules/typescript/bin/tsc -p .cloudflare/ci/tsconfig.json --noEmit && node scripts/check-examples.ts && pnpm --filter effect-ci-demo check && node scripts/check-example-plans.ts && node --test scripts/example-ergonomics.test.ts",
     "ci:hitl-deploy": "EFFECT_CI_APPROVAL=approved EFFECT_CI_EVENT=workflow_dispatch effect-ci run --workflow examples/hitl-deploy/.cloudflare/ci/workflow.ts",
     "ci:hitl-deploy:dry-run": "EFFECT_CI_EVENT=workflow_dispatch effect-ci --workflow examples/hitl-deploy/.cloudflare/ci/workflow.ts plan",
     "ci:cloudflare-runner": "EFFECT_CI_EVENT=workflow_dispatch effect-ci run --workflow examples/cloudflare-runner/.cloudflare/ci/workflow.ts",
@@ -17,15 +17,20 @@
     "docs:dev": "pnpm --filter @effect-ci-testbed/docs dev",
     "docs:build": "pnpm --filter @effect-ci-testbed/docs build",
     "docs:preview": "pnpm --filter @effect-ci-testbed/docs preview",
-    "docs:deploy": "pnpm --filter @effect-ci-testbed/docs run deploy"
+    "docs:deploy": "pnpm --filter @effect-ci-testbed/docs run deploy",
+    "prepare": "effect-tsgo patch --typescript --typescript-package effect-typescript",
+    "check:effect": "pnpm run prepare && node --test scripts/effect-validation.test.ts && node scripts/check-effect.ts",
+    "lint": "pnpm check:effect"
   },
   "devDependencies": {
     "@effect-ci-testbed/ci": "workspace:*",
     "@effect-ci-testbed/cli": "workspace:*",
     "@effect-ci-testbed/cloudflare": "workspace:*",
     "@effect-ci-testbed/local-container": "workspace:*",
+    "@effect/tsgo": "0.74.2",
     "@types/node": "^26.6.3",
     "effect": "4.1.2",
+    "effect-typescript": "npm:typescript@7.1.0-beta",
     "typescript": "catalog:"
   },
   "engines": {

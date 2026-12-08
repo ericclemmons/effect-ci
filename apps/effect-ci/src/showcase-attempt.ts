@@ -35,7 +35,7 @@ export const decodeRetainedShowcaseAttempt = (value: unknown): RetainedShowcaseA
  */
 export function retainShowcaseAttempt(attempt: CI.WorkflowAttempt, metadata: MetadataInput): RetainedShowcaseAttempt | undefined {
   try {
-    Schema.decodeUnknownSync(Metadata)(metadata);
+    Schema.decodeSync(Metadata)(metadata);
     if (attempt.workflowId !== "demo" || attempt.plan.workflowId !== "demo" ||
       attempt.plan.mode !== "execute" || attempt.conclusion !== "success") return;
     const outputs: Record<string, unknown> = {};
@@ -61,7 +61,7 @@ export function retainShowcaseAttempt(attempt: CI.WorkflowAttempt, metadata: Met
  */
 export function restoreShowcaseAttempt(value: unknown, metadata: MetadataInput): CI.WorkflowAttempt {
   try {
-    Schema.decodeUnknownSync(Metadata)(metadata);
+    Schema.decodeSync(Metadata)(metadata);
     const previous = Schema.encodeSync(Retained)(Schema.decodeUnknownSync(Retained)(value));
     if (previous.revision !== metadata.revision || previous.version !== metadata.version ||
       previous.instanceId === metadata.instanceId || previous.nodes.some(node => !Object.hasOwn(previous.outputs, node.id))) throw Error();

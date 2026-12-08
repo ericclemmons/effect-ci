@@ -39,7 +39,7 @@ export class SiteWorkflow extends WorkflowEntrypoint<Environment, Parameters> {
     const site = exports.Site.getByName("production")
     const destination = snapshotDeployment({ destination: "site/production", configuration: servingPolicy, patterns, runner,
       baselines: exports.SnapshotDeploymentBaselines.getByName("site"), verifyCurrent: request => site.verifyCurrent(request) })
-    const checkout = CI.action("checkout", function* () { return () => runner.source.checkout() })
+    const checkout = CI.action("checkout", function* () { return () => runner.source.checkout })
     const build = CI.action("build", function* () { const workspace = yield* checkout(); return () => workspace.exec("node build.mjs") })
     const deploy = CI.action<{ receipt: string; baselineRecorded: boolean }>("deploy", function* () {
       const workspace = yield* build()

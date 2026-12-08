@@ -48,7 +48,7 @@ const run = (checkCache: CI.CheckCache, checkout = repository) => CI.runPromise(
   },
   executor,
   output: "silent",
-  source: { checkout: () => Effect.succeed(CI.Workspace.local(checkout)) },
+  source: { checkout: Effect.sync(() => CI.Workspace.local(checkout)) },
 })
 
 await run(writer)
@@ -93,7 +93,7 @@ await CI.runPromise(workflow, {
   },
   executor,
   output: "silent",
-  source: { checkout: () => Effect.succeed(CI.Workspace.local(repository)) },
+  source: { checkout: Effect.sync(() => CI.Workspace.local(repository)) },
 })
 
 assert.equal(executions, 5)

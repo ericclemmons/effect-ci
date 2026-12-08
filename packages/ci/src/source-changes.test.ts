@@ -31,7 +31,7 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     })
     const run = await CI.runPromise(workflow, { output: "silent",
       event: { type: "push", comparison: { base: since, head: git("rev-parse", "HEAD") } },
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) } })
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } })
     assert.equal(run.value, "deployed")
     assert.ok(run.plan.nodes.some(node => node.id === "deploy"))
     assert.ok(!run.plan.nodes.some(node => node.id === "no-deploy"))
@@ -43,7 +43,7 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     })
     const skipped = await CI.runPromise(other, { output: "silent",
       event: { type: "push", comparison: { base: since, head: git("rev-parse", "HEAD") } },
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) } })
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } })
     assert.equal(skipped.value, "unchanged")
     assert.deepEqual(skipped.plan.nodes.map(node => node.id), ["no-deploy"])
     git("update-ref", "refs/remotes/origin/main", since)
@@ -51,12 +51,12 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     // Local affected queries use the recorded remote default branch, not a
     // convention that every repository has a branch named main.
     const local = await CI.runPromise(other, { output: "silent", source: {
-      reference: { kind: "local", path: root }, checkout: () => Effect.succeed(CI.Workspace.local(root)),
+      reference: { kind: "local", path: root }, checkout: Effect.sync(() => CI.Workspace.local(root)),
     } })
     assert.equal(local.value, "unchanged")
     const stale = await CI.runPromise(workflow, { output: "silent",
       event: { type: "push", comparison: { base: since, head: since } },
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
     })
     assert.equal(stale.value, "deployed", "stale event metadata cannot skip changes in the actual checkout")
   } finally { rmSync(root, { recursive: true, force: true }) }
@@ -87,7 +87,7 @@ test("deleted paths, both sides of a rename, and unusual Git filenames remain ma
       }
     })
     const result = await CI.runPromise(workflow, { output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) } })
+      source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } })
     assert.deepEqual(result.value, { changes: { status: "known", base: since, head: git("rev-parse", "HEAD"),
       paths: ["deleted.txt", "new/line\nbreak.txt", "new/renamed.txt", "old/original.txt"] },
       old: true, moved: true, newline: true, deleted: true })
@@ -122,7 +122,7 @@ test("provider changes use root-relative Effect globs, not substring matches", a
       return yield* (yield* CI.Source).changed(pattern)
     })
     const result = await CI.runPromise(workflow, { output: "silent", source: {
-      checkout: () => Effect.die("a provider diff needs no checkout"),
+      checkout: Effect.die("a provider diff needs no checkout"),
       changes: () => Effect.succeed({ status: "known", base: "a".repeat(40), head: "b".repeat(40), paths: [path] }),
     } })
     assert.equal(result.value, expected, `${JSON.stringify(pattern)} against ${JSON.stringify(path)}`)
@@ -135,7 +135,7 @@ test("missing, failed or incomplete comparisons run work; cancellation is not a 
     return yield* source.changed("apps/site/**")
   })
   const missing = await CI.runPromise(workflow, { output: "silent", source: {
-    checkout: () => Effect.die("must not checkout without a baseline"),
+    checkout: Effect.die("must not checkout without a baseline"),
   } })
   assert.equal(missing.value, true)
   for (const changes of [
@@ -146,12 +146,12 @@ test("missing, failed or incomplete comparisons run work; cancellation is not a 
     () => Effect.succeed({ status: "known", base: "a".repeat(40), head: "b".repeat(40), paths: ["../site"] } as CI.SourceChanges),
   ]) {
     const result = await CI.runPromise(workflow, { output: "silent", source: {
-      checkout: () => Effect.die("provider handles changes"), changes,
+      checkout: Effect.die("provider handles changes"), changes,
     } })
     assert.equal(result.value, true)
   }
   await assert.rejects(CI.runPromise(workflow, { output: "silent", source: {
-    checkout: () => Effect.die("provider handles changes"), changes: () => Effect.interrupt,
+    checkout: Effect.die("provider handles changes"), changes: () => Effect.interrupt,
   } }))
 })
 
@@ -161,7 +161,7 @@ test("planning performs no source IO and explicitly reports an unknown branch", 
     return { changes: yield* source.changes({ base: "main" }), matches: yield* source.changed("apps/site/**") }
   })
   const result = await CI.runPromise(workflow, { output: "silent", mode: "plan", source: {
-    checkout: () => Effect.die("plan must not checkout"),
+    checkout: Effect.die("plan must not checkout"),
     changes: () => Effect.die("plan must not query a provider"),
   } })
   assert.deepEqual(result.value, { changes: { status: "unknown", reason: "plan" }, matches: true })
@@ -197,7 +197,7 @@ test("merge-base and direct comparisons differ after base-branch drift; unavaila
     })
     mkdirSync(join(root, "nested"))
     const result = await CI.runPromise(workflow, { output: "silent", source: {
-      checkout: () => Effect.succeed(CI.Workspace.local(join(root, "nested"))),
+      checkout: Effect.sync(() => CI.Workspace.local(join(root, "nested"))),
     } })
     assert.deepEqual(result.value, { direct: true, branch: false, feature: true, missing: true, quoted: true })
     assert.equal(existsSync(join(root, "injected")), false)
@@ -215,7 +215,7 @@ test("a dirty checkout is unknown rather than an empty committed diff", async ()
     const workflow = CI.workflow("dirty", function* () {
       return yield* (yield* CI.Source).changed("site.txt", { base: "HEAD" })
     })
-    const options = { output: "silent" as const, source: { checkout: () => Effect.succeed(CI.Workspace.local(root)) } }
+    const options = { output: "silent" as const, source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } }
     assert.equal((await CI.runPromise(workflow, options)).value, false)
     writeFileSync(join(root, "site.txt"), "after")
     assert.equal((await CI.runPromise(workflow, options)).value, true)
@@ -223,4 +223,22 @@ test("a dirty checkout is unknown rather than an empty committed diff", async ()
     writeFileSync(join(root, "untracked.txt"), "untracked")
     assert.equal((await CI.runPromise(workflow, options)).value, true)
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("checkout effects defer work and execute again when reused", async () => {
+  let checkouts = 0
+  const source: CI.SourceService = {
+    checkout: Effect.sync(() => CI.Workspace.local(`/checkout-${++checkouts}`)),
+  }
+  const workflow = CI.workflow("repeated-checkout", function* () {
+    const service = yield* CI.Source
+    const checkout = service.checkout
+    const first = yield* checkout
+    const second = yield* checkout
+    return [first.cwd, second.cwd]
+  })
+  assert.equal(checkouts, 0)
+  const result = await CI.runPromise(workflow, { output: "silent", source })
+  assert.deepEqual(result.value, ["/checkout-1", "/checkout-2"])
+  assert.equal(checkouts, 2)
 })

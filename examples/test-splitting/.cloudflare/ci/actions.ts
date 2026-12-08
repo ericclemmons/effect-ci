@@ -1,10 +1,14 @@
 import * as CI from "@effect-ci-testbed/ci"
 import * as Effect from "effect/Effect"
 
+class ActionsError extends Error {
+  readonly _tag = "ActionsError"
+}
+
 export const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
   return function* () {
-    const workspace = yield* source.checkout()
+    const workspace = yield* source.checkout
     return workspace.directory("app")
   }
 })
@@ -25,7 +29,7 @@ export const shards = [0, 1].map((index) => CI.action<ShardReport>(
     const tested = yield* workspace.exec(`node scripts/run-shard.mjs ${index} 2`)
     if ((yield* CI.executionMode) === "plan") return { index, total: 2, results: [] }
     const report = yield* tested.readFile(`reports/shard-${index}.json`)
-    if (report === undefined) return yield* Effect.fail(new Error(`Missing shard ${index} report`))
+    if (report === undefined) return yield* Effect.fail(new ActionsError(`Missing shard ${index} report`))
     return JSON.parse(report) as ShardReport
   },
 ))

@@ -41,7 +41,7 @@ test("actual recipe actions tolerate optional formatting failure but block test/
     const commands: string[] = []
     const run = () => CI.runPromise(CI.workflow("recipe-goals", () => build()), {
       output: "silent",
-      source: { checkout: () => Effect.succeed(CI.Workspace.local(resolve("examples/node-pnpm"))) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(resolve("examples/node-pnpm"))) },
       executor: { execute: request => {
         commands.push(request.command)
         return Effect.succeed({ exitCode: new RegExp(`(?:run|pnpm) ["']?${failed}["']?$`).test(request.command) ? 1 : 0, stdout: "", stderr: "" })

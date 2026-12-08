@@ -3,9 +3,13 @@ import * as Cloudflare from "@effect-ci-testbed/cloudflare"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 
+class CheckpointRecoveryProbeError extends Error {
+  readonly _tag = "CheckpointRecoveryProbeError"
+}
+
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 const recover = CI.action("recoverable workspace", function* () {
   const workspace = yield* checkout()
@@ -45,13 +49,13 @@ export class CheckpointRecoveryWorkflow extends WorkflowEntrypoint<Cloudflare.Wo
             ? yield* runner.fileSystem.readFile(request.workspace, ".checkpoint-result", request.stepId)
             : undefined
           if (marker === "attempt-1") {
-            if (!request.workspace.revision) return yield* Effect.fail(new Error("Missing input snapshot"))
+            if (!request.workspace.revision) return yield* Effect.fail(new CheckpointRecoveryProbeError("Missing input snapshot"))
             yield* runner.persistence.restore({
               stepId: request.stepId,
               workflowId: request.workflowId,
               checkpoint: new CI.WorkspaceCheckpoint("input", request.workspace, request.workspace.revision),
             })
-            return yield* Effect.fail(new Error("expected-checkpoint-failure-after-container-replacement"))
+            return yield* Effect.fail(new CheckpointRecoveryProbeError("expected-checkpoint-failure-after-container-replacement"))
           }
           return yield* runner.persistence.commit(request)
         }),

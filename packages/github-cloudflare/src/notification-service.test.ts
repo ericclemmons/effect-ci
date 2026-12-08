@@ -4,6 +4,10 @@ import * as Effect from "effect/Effect"
 import { Notifications, notificationLayer, type Delivery } from "./notification-service.ts"
 import { RunCard } from "./run-card.ts"
 
+class FixtureError extends Error {
+  readonly _tag = "FixtureError"
+}
+
 const card = () => new RunCard({ instanceId: "run", repository: "owner/repo", revision: "abcdef123", slackApprovalsEnabled: true })
 
 test("one Effect service fans out independent presentations and reuses provider receipts", async () => {
@@ -14,7 +18,7 @@ test("one Effect service fans out independent presentations and reuses provider 
       return { message: "same-slack-message" }
     }) },
     { id: "pr-comment", deliver: (run, receipt) => Effect.succeed({ comment: receipt?.comment ?? `comment-${run.identity.instanceId}` }) },
-    { id: "broken", deliver: () => Effect.fail(new Error("secret webhook URL")) },
+    { id: "broken", deliver: () => Effect.fail(new FixtureError("secret webhook URL")) },
   ])
   const publish = (key: string) => Effect.runPromise(Effect.gen(function*() {
     return yield* (yield* Notifications).publish(key, card().snapshot())

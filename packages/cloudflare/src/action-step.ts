@@ -4,7 +4,7 @@ import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers"
 import { nativeCommandError, restoreCommandError } from "./command-error.ts"
-import { actionCheckpointError } from "./action-checkpoint-error.ts"
+import { ActionCheckpointError, actionCheckpointError } from "./action-checkpoint-error.ts"
 
 type HandleData = { readonly provider: string; readonly value: any }
 
@@ -81,7 +81,7 @@ export const makeActionExecutor = (
           // Native timeout owns the retry history; Effect timeout additionally
           // interrupts fibers so an expired attempt cannot later commit a result.
           const timed = request.options.timeout === undefined ? body : body.pipe(Effect.timeout(request.options.timeout))
-          const exit = await Effect.runPromiseExit(timed.pipe(Effect.provideContext(services)))
+          const exit = await Effect.runPromiseExitWith(services)(timed)
           // Preserve original errors, including a provider's NonRetryableError.
           if (Exit.isFailure(exit)) throw nativeCommandError(Cause.squash(exit.cause))
           const result = exit.value
@@ -95,7 +95,12 @@ export const makeActionExecutor = (
           activeBodies.delete(request.stepId)
         }
       }),
-      catch: (error) => actionCheckpointError(restoreCommandError(error, { stepId: request.stepId }), request.stepId),
+      catch: (cause) => {
+        const error = actionCheckpointError(restoreCommandError(cause, { stepId: request.stepId }), request.stepId)
+        return error instanceof CI.CommandError || error instanceof CI.CommandExecutionError ||
+          error instanceof CI.CommandCheckpointError || error instanceof ActionCheckpointError
+          ? error : new Cause.UnknownError(error, error instanceof Error ? error.message : String(error))
+      },
     })
     return {
       commands: result.commands,

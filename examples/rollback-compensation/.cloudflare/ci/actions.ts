@@ -3,7 +3,7 @@ import * as CI from "@effect-ci-testbed/ci"
 const checkout = CI.action("checkout for compensation", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return () => source.checkout
 })
 
 const rollback = CI.action("redeploy previous version", () => function* () {

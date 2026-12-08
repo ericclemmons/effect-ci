@@ -8,7 +8,7 @@ const destination = directoryDeployment({
 })
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return () => source.checkout
 })
 const build = CI.action("build", function* () {
   const workspace = (yield* checkout()).directory("app")

@@ -16,6 +16,10 @@ import {
   type Files,
   type Site,
 } from "./site.ts";
+
+class WorkerError extends Error {
+  readonly _tag = "WorkerError"
+}
 const SITE_ORIGIN = "https://effect-ci-containerless-site.ericclemmons.workers.dev";
 const REVISIONS = "containerless-site-v1";
 export class SiteRevisions extends DurableObject {
@@ -103,14 +107,14 @@ export class ContainerlessSiteWorkflow extends WorkflowEntrypoint<
               throw new NonRetryableError(`Containerless site step failed: ${name}`);
             }
           }),
-        catch: () => new Error(`Containerless site step failed: ${name}`),
+        catch: () => new WorkerError(`Containerless site step failed: ${name}`),
       }).pipe(Effect.map((value) => value as T));
     const result = await CI.runPromise(
       {
         ...workflow,
         effect: workflow.effect.pipe(
           Effect.provideService(SiteHost, {
-            checkout: () => recorded("source", () => store.checkout(revision)),
+            checkout: Effect.suspend(() => recorded("source", () => store.checkout(revision))),
             build: (source) => recorded("build", () => buildSite(this.env.LOADER, source)),
             publish: (source, assets) =>
               recorded("publish", async () =>
@@ -128,7 +132,7 @@ export class ContainerlessSiteWorkflow extends WorkflowEntrypoint<
                     response.headers.get("x-site-digest") !== site.assetDigest ||
                     (await readBounded(response, LIMITS.outputBytes)) !== expected
                   )
-                    throw new Error("Served bytes mismatch");
+                    throw new WorkerError("Served bytes mismatch");
                 }
                 return `${origin}/r/${revision}/index.html`;
               }),

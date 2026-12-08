@@ -10,8 +10,8 @@ test("showcase protocol uses Schema for closed goals, UUIDs and encoded byte ide
   for (const change of [{ revision: "main" }, { revision: "a".repeat(39) }, { digest: "g".repeat(64) }, { digest: "b".repeat(62) }, { url: "not a URL" }]) {
     await assert.rejects(Effect.runPromise(decodeShowcasePublication({ ...receipt, ...change })), /Invalid showcase publication receipt/);
   }
-  assert.deepEqual(Schema.decodeUnknownSync(ShowcaseGoals)(["test", "build"]), ["test", "build"]);
-  assert.throws(() => Schema.decodeUnknownSync(ShowcaseGoals)(["test", "test"]));
+  assert.deepEqual(Schema.decodeSync(ShowcaseGoals)(["test", "build"]), ["test", "build"]);
+  assert.throws(() => Schema.decodeSync(ShowcaseGoals)(["test", "test"]));
   assert.throws(() => Schema.decodeUnknownSync(ShowcaseGoals)(["release"]));
-  assert.throws(() => Schema.decodeUnknownSync(ShowcaseVersion)("not a version"));
+  assert.throws(() => Schema.decodeSync(ShowcaseVersion)("not a version"));
 });
