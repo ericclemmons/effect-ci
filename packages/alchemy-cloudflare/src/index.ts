@@ -8,5 +8,6 @@ export { WorkerProvider } from "./worker-provider.ts"
 export { WriteOnceWorkerSecret, WriteOnceWorkerSecretProvider } from "./write-once-worker-secret.ts"
 export { Workflow, WorkflowProvider } from "./workflow.ts"
 export { WorkerEventTriggers, WorkerEventTriggersProvider } from "./worker-event-triggers.ts"
+export { tokenCredentials, withCredentials } from "./scoped-credentials.ts"
 /** Native Cloudflare providers, with Workflow exports, concurrency and event subscriptions. */
 export const providers = Layer.mergeAll(WorkerProvider, WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider).pipe(Layer.provideMerge(Cloudflare.providers()))

@@ -26,6 +26,9 @@ for replacement by upstream support.
   is reconciled after each upload. Name/jurisdiction changes require a new declaration;
   they never silently replace a Workflow and its instances. Existing Workflows
   require Alchemy adoption. Bind the hosting Worker before updating the Workflow.
+- **withCredentials** runs one resource type's provider with its own Cloudflare
+  credentials. The host creates its token issuer with the `effect-ci-tokens` cf
+  profile, which may manage API tokens, while everything else uses the main login.
 - **WorkerEventTriggers** owns one Worker's complete event-trigger set, including
   Artifacts push subscriptions and Workflow targets. Removing it clears that set.
   Declare targets as dependencies so they exist before registration.

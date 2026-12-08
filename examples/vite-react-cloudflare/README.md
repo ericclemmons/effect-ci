@@ -25,13 +25,13 @@ push the app to it:
 
 ```sh
 cf auth login
-pnpx effect-ci@latest setup    # prints the host URL
+pnpx effect-ci@latest setup     # prints the host URL; rerun it to update the host
 pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push             # lint and build run in a container on your host
 ```
 
 To deploy from `main`, see [step 11](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#on-your-own-host).
-`pnpx effect-ci@latest setup --remove` deletes the host.
+To delete the host, see [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
 ## What is in it
 

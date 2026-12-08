@@ -325,14 +325,17 @@ Cloudflare account on the Workers Paid plan, deploy one from npm:
 
 ```sh
 cf auth login
-pnpx effect-ci@latest setup
+pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
+  effect-ci@latest setup
 ```
 
-Setup deploys the release of the CLI that runs it. With `@latest`, that is the
-newest release; plain `pnpx effect-ci` reuses a copy pnpm cached up to a day ago.
-For a release under a day old, put the flag before the package:
-`pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
-Setup prints the host's URL. Remove it later with `pnpx effect-ci@latest setup --remove`.
+Setup deploys the release of the CLI that runs it. `pnpx` reuses a copy pnpm
+cached up to a day ago, even for `@latest`; `--config.dlx-cache-max-age=0`
+fetches the newest release, and `--config.minimumReleaseAgeExclude=effect-ci`
+allows one under a day old. Setup uses your `cf` login and allows its email to
+sign in (`--email` allows others). Rerun the same command to update the host.
+Setup prints the host's URL. To remove the host, see
+[Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
 1. Sign in once, then push the committed app:
 
@@ -602,12 +605,13 @@ GitHub Actions.
 
 Prerequisite: your host has
 [deploy credentials](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials)
-on. Authorize the token profile once, then rerun setup; it turns deploy
-credentials on whenever the profile exists:
+on. Authorize the token profile once, then rerun setup with
+`--deploy-credentials`, and keep passing it on later deployments:
 
 ```sh
 cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-pnpx effect-ci@latest setup
+pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
+  effect-ci@latest setup --deploy-credentials
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.

@@ -2,14 +2,13 @@
 
 Deploy your own Effect CI host into your Cloudflare account with one command,
 behind Cloudflare Access. Push any project to it from your machine (or from an
-agent) and watch its CI stream back. No GitHub App required. Alchemy tracks infrastructure and keeps credential state between deployments.
+agent) and watch its CI stream back. No GitHub App required.
 Optionally, [deploy from `main`](#deploy-from-main-with-short-lived-credentials)
 with a short-lived Cloudflare token for each run.
 
 ```sh
-# Supply CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and
-# ALCHEMY_STATE_PASSPHRASE from your password manager.
-pnpx effect-ci@latest setup --email you@example.com
+cf auth login
+pnpx effect-ci@latest setup
 ```
 
 That deploys the host from npm: no clone, no build, no Docker. It prints the host URL and the private agent credentials file. Then run:
@@ -19,9 +18,10 @@ pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push        # in your app
 ```
 
-pnpm installs releases at least a day old. For the newest release, put the
-flag before the package and ask for `@latest`: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
-Without `@latest`, `pnpx` reuses the copy it cached up to a day ago, even with the flag, so rerunning setup to update a host can deploy an older release.
+pnpm installs releases at least a day old, and `pnpx` reuses the copy it cached
+up to a day ago, even for `@latest`, so rerunning setup to update a host can
+deploy an older release. For the newest release, put both flags before the
+package: `pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 effect-ci@latest setup`.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
@@ -44,17 +44,34 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Deploy the host
 
 ```sh
-pnpx effect-ci@latest setup --email you@example.com  # Worker effect-ci
-pnpx effect-ci@latest setup --name effect-ci-team --email you@example.com
+cf auth login
+pnpx effect-ci@latest setup                         # Worker effect-ci
+pnpx effect-ci@latest setup --name effect-ci-team   # another host
 ```
 
-The npm package carries the host's prebuilt Worker. The CLI is an argument adapter
-for the same Alchemy stack used by this repository. Alchemy manages the Worker,
+Setup uses your `cf` login: no API token to create, nothing else to configure.
+If you are not logged in, it stops and asks you to run `cf auth login`. With
+`CLOUDFLARE_API_TOKEN` set, it uses that token instead. The login needs the
+permissions for the resources setup manages; setup does not broaden its scopes.
+
+Rerun the same command to update the host: setup updates the resources it
+created before, in place. `--plan` lists the changes without deploying.
+`--adopt` takes over the resources of a host deployed by an older release that
+setup has no record of. Access applications are attached by their existing ID,
+preserving the audience. Existing receipt keys and the local service-token
+credentials are preserved. If that token's secret has been lost, restore the
+private env file or increment `EFFECT_CI_SERVICE_TOKEN_VERSION` to rotate it
+explicitly.
+
+Setup records what it deployed under `~/.config/effect-ci/` and encrypts the
+secret values in that record with a key it generates on the first deployment
+(`alchemy-state-passphrase`). Back up that directory to update the host from
+another machine. It does not belong in Git.
+
+The npm package carries the host's prebuilt Worker. Setup manages the Worker,
 Workflows, container, Artifacts binding, Access, service tokens, receipt key and
-optional token issuer. Reusable providers extend native Alchemy with Workflow
-concurrency, declarative Workflow exports, Worker event subscriptions and
-write-once secret initialization.
-`cloudflare.config.ts` is now only for the separate demo host.
+optional token issuer, with [Alchemy](https://alchemy.run) as its
+infrastructure engine. `cloudflare.config.ts` is only for the separate demo host.
 
 [Host infrastructure](./infrastructure.ts#symbol=hostStack "source")
 
@@ -62,31 +79,8 @@ write-once secret initialization.
 
 [Reusable Cloudflare providers](../../packages/alchemy-cloudflare/README.md)
 
-Use `--plan` to inspect Alchemy's resource and deployment-action plan, and
-`--adopt` for the first deployment of an existing host. Worker-based Access apps
-are attached by their existing ID, preserving the audience. Existing receipt
-keys and the local service-token credentials are preserved. If that token's
-secret has been lost, restore the private env file or increment
-`EFFECT_CI_SERVICE_TOKEN_VERSION` to rotate it explicitly.
-
-Alchemy also supports an existing [Cloudflare profile](https://alchemy.run/cloudflare/setup).
-In the repository, `pnpm exec alchemy profile edit --add Cloudflare` from
-`apps/effect-ci` discovers the provider from `alchemy.run.ts`.
-
-Alchemy uses its own Cloudflare authentication. The `cf` CLI is used for Artifacts
-pushes, not host deployment. A `cf auth login` alone does not configure Alchemy. Use
-Alchemy's Cloudflare profile or the shared Cloudflare environment variables.
-The selected credentials must already have the permissions for the resources
-being managed; deployment does not broaden the login's scopes.
-
-Local state lives at `~/.config/effect-ci/alchemy`, overridable with `ALCHEMY_DIR`.
-Each Worker name is a separate stage. Use separate state directories for separate
-Cloudflare accounts. Set `ALCHEMY_STATE_PASSPHRASE` on every invocation; Alchemy
-encrypts secret values in state. Back up the state directory and keep the
-passphrase in your password manager. Neither belongs in Git.
-
-The Access application allows the explicitly configured operator emails (repeat `--email` to
-allow others: `pnpx effect-ci@latest setup --email you@example.com --email teammate@example.com`)
+The Access application allows your `cf` login's email, or the operator emails you
+pass (repeat `--email` to allow others: `pnpx effect-ci@latest setup --email you@example.com --email teammate@example.com`),
 and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
@@ -96,15 +90,15 @@ The service token's client ID and secret are written to
 `~/.config/effect-ci/<worker>.env` (mode 600). They are never printed.
 
 Working on Effect CI itself? `pnpm run deploy` in `apps/effect-ci` of a clone
-runs Alchemy directly ([`alchemy.run.ts`](./alchemy.run.ts "source")), with the
-Worker built from source, so your changes and `EFFECT_CI_DOCKERFILE` apply.
-Configure source deployments through the environment; the `--name` and `--email`
-flags above belong to `effect-ci setup`. For another host name, set
-`EFFECT_CI_WORKER_NAME` and pass the same name as Alchemy's `--stage`.
+deploys the same stack ([`alchemy.run.ts`](./alchemy.run.ts "source")) with the
+Worker built from source, so your changes and `EFFECT_CI_DOCKERFILE` apply. It
+uses the same `cf` login and state. Configure source deployments through the
+environment; the `--name` and `--email` flags above belong to `effect-ci setup`.
+For another host name, set `EFFECT_CI_WORKER_NAME` and pass the same name as `--stage`.
 
 ### Settings
 
-Operator emails and the state passphrase are required. Other settings are optional. Flags win over the environment. `pnpx effect-ci@latest setup --help`
+All settings are optional. Flags win over the environment. `pnpx effect-ci@latest setup --help`
 lists them.
 
 | Flag | Variable | Default | Meaning |
@@ -112,9 +106,9 @@ lists them.
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-2` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `2` | Runs (and so containers) at once. Further pushes queue. |
-| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | required | Who may sign in (repeat it) |
+| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
-| `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off for new stacks | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
+| `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
 | | `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
@@ -245,15 +239,21 @@ token for `cf deploy`. The token lasts 30 minutes, can only write Workers in
 this account, and is revoked when the run ends. Runs on other branches get no
 token, and neither does a host without this setting. You never copy a token.
 
-1. Configure Alchemy with a Cloudflare identity already authorized to manage user
-   API tokens, in addition to the Worker and Access resources.
-2. Declare the issuer with `pnpx effect-ci@latest setup --email you@example.com --deploy-credentials`,
-   or persist `EFFECT_CI_DEPLOY_CREDENTIALS=true` in the deployment environment.
-   Keep that setting on subsequent deployments: removing a resource from an
-   Alchemy stack schedules its deletion. Alchemy keeps the issuer value in
-   encrypted state and reuses it on redeploy; there is no implicit rotation or
-   fallback to a long-lived deployment token. Existing credentials on adopted
-   Workers remain in place unless explicitly changed.
+1. Authorize a separate `cf` profile that may create API tokens, once (it opens
+   the browser):
+
+   ```sh
+   cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
+   ```
+
+2. Rerun setup with `pnpx effect-ci@latest setup --deploy-credentials`, or
+   persist `EFFECT_CI_DEPLOY_CREDENTIALS=true` in the deployment environment.
+   Setup creates the issuer token with the `effect-ci-tokens` profile
+   (`EFFECT_CI_TOKEN_PROFILE` names another). Keep that setting on later
+   deployments: deploying without it deletes the issuer. Setup keeps the issuer
+   value in its encrypted record and reuses it on redeploy; there is no implicit
+   rotation or fallback to a long-lived deployment token. Existing credentials on
+   adopted Workers remain in place unless explicitly changed.
 3. Gate the deploy in your `.cloudflare/ci/ci.ts`:
 
    ```ts
@@ -290,13 +290,13 @@ redacted.
 | Variable (at setup) | Default | Meaning |
 | --- | --- | --- |
 | `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
-| `EFFECT_CI_DEPLOY_CREDENTIALS` | `false` | Declare the Alchemy-managed token issuer |
+| `EFFECT_CI_DEPLOY_CREDENTIALS` | `false` | Create the token issuer (`--deploy-credentials`) |
 
 Every command in the run's workflow can read the token, including lint and
 build. Only list a deploy ref if you trust its code. To disable deployment,
 delete the Worker's `CLOUDFLARE_TOKEN_ISSUER` and any legacy
-`CLOUDFLARE_DEPLOY_TOKEN` secrets, then deploy without the issuer declaration.
-Alchemy deletes its managed issuer; any legacy tokens remain separately owned.
+`CLOUDFLARE_DEPLOY_TOKEN` secrets, then rerun setup without `--deploy-credentials`.
+Setup deletes the issuer it created; tokens made by older releases remain yours to delete.
 
 ## The workspace image
 
@@ -331,7 +331,7 @@ Push it to your account's registry, then point setup at its digest:
 pnpx effect-ci@latest setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
 ```
 
-Or, from a clone, let Alchemy build it (Docker required) and push it:
+Or, from a clone, let the repository deployment build it (Docker required) and push it:
 
 ```sh
 EFFECT_CI_DOCKERFILE=./Dockerfile.workspace pnpm run deploy   # in apps/effect-ci
@@ -352,20 +352,19 @@ then runs project commands as `node`. The Dockerfile can live anywhere;
 
 ## Remove the host
 
-The old `effect-ci setup --remove` bulk deletion is no longer supported.
-Alchemy owns the Worker, Workflows, event subscriptions, container application,
-Access, service tokens, generated receipt key and any declared token issuer.
-Artifacts repositories are retained. The signing-secret initializer retains its
-binding when removed on its own; deleting the Worker removes the binding too.
+`effect-ci setup --remove` is no longer supported. The record setup keeps in
+`~/.config/effect-ci/` lists the Worker, Workflows, event subscriptions, container
+application, Access, service tokens, generated receipt key and any token issuer.
+Artifacts repositories are retained.
 
-From `apps/effect-ci`, destroy the stack using the same account, state directory,
-passphrase and Worker-name stage:
+From `apps/effect-ci` in a clone, logged in with `cf auth login` to the same
+account, destroy the host by its Worker name:
 
 ```sh
 ALCHEMY_DIR=~/.config/effect-ci/alchemy pnpm exec alchemy destroy --stage effect-ci
 ```
 
-Keep the state until destruction succeeds. Artifacts repositories contain your
+Keep `~/.config/effect-ci/` until destruction succeeds. Artifacts repositories contain your
 pushed code; delete them only when you intend to discard that remote copy.
 The private `~/.config/effect-ci/<worker>.env` file can then be removed.
 

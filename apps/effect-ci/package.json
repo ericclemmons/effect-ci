@@ -22,7 +22,8 @@
     "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1",
     "@effect-ci-testbed/alchemy-cloudflare": "workspace:*",
-    "@distilled.cloud/cloudflare": "1.0.0-rc.23"
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
+    "@cloudflare/workers-auth": "0.19.4"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.9",
@@ -41,6 +42,7 @@
   },
   "files": [
     "infrastructure.ts",
+    "cloudflare-login.ts",
     "host-profile.ts",
     "host-source.ts",
     "src/**/*.ts",
