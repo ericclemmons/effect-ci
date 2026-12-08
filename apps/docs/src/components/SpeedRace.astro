@@ -11,7 +11,7 @@ type Scene = { id: string; title: string; n: number; github: Lane; effect: Lane 
 const scenes = data.scenes as Scene[]
 const lanes = [["github", "GitHub Actions"], ["effect", "Effect CI"]] as const
 const pct = (value: number, max: number) => `${(value / max) * 100}%`
-// One scale and one clock for every lane, so new and retry compare directly.
+// One scale and one clock for every lane, so the branch and the merge compare directly.
 const max = Math.max(...scenes.flatMap(scene => [scene.github.total, scene.effect.total]))
 // Every phase that appears in any lane, in first-seen order.
 const legend = [...new Map(scenes.flatMap(scene => [...scene.github.phases, ...scene.effect.phases]).map(phase => [phase.key, phase])).values()]
@@ -51,7 +51,7 @@ const layout = (lane: Lane) => {
   <ul class="legend" aria-hidden="true">
     {legend.map(phase => <li data-phase={phase.key}><i></i>{phase.label}</li>)}
   </ul>
-  <p class="foot">Median of {scenes[0].n} paired pushes of the same commits; a retry pushes the same commit again, and Effect CI answers with that commit's recorded run. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
+  <p class="foot">Median of {scenes[0].n} paired runs: a commit on a branch, then main fast-forwarded to it. GitHub runs main's workflow again; Effect CI already checked that commit on the branch. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
 </section>
 
 <script>

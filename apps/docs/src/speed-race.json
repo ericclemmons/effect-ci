@@ -2,74 +2,74 @@
  "source": "effect-ci-native-comparison-evidence/paired (median of paired pushes)",
  "scenes": [
   {
-   "id": "changed",
-   "title": "New commit",
+   "id": "branch",
+   "title": "Commit on a branch",
    "n": 10,
    "github": {
-    "total": 34.4,
+    "total": 26.7,
     "phases": [
      {
       "key": "wait",
-      "seconds": 12.75,
+      "seconds": 8.43,
       "label": "Push \u2192 start",
       "note": "push \u00b7 queue \u00b7 VM"
      },
      {
       "key": "setup",
-      "seconds": 13.23,
+      "seconds": 11.67,
       "label": "Setup + checkout",
       "note": "boot \u00b7 setup-node \u00b7 cache download"
      },
      {
       "key": "install",
-      "seconds": 1.2,
+      "seconds": 1.02,
       "label": "Install",
       "note": "pnpm install"
      },
      {
       "key": "checks",
-      "seconds": 1.2,
+      "seconds": 1.02,
       "label": "Checks",
       "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
      },
      {
       "key": "wrapup",
-      "seconds": 6.01,
+      "seconds": 4.57,
       "label": "Report",
       "note": "post steps"
      }
     ]
    },
    "effect": {
-    "total": 11.9,
+    "total": 11.6,
     "phases": [
      {
       "key": "wait",
-      "seconds": 3.9,
+      "seconds": 3.63,
       "label": "Push \u2192 start",
       "note": "push to Artifacts \u00b7 start"
      },
      {
       "key": "setup",
-      "seconds": 2.7,
+      "seconds": 2.69,
       "label": "Setup + checkout",
       "note": "saved environment, keyed to the lockfile"
      },
      {
       "key": "install",
-      "seconds": 1.6,
+      "seconds": 1.66,
       "label": "Install",
       "note": "pnpm install, already warm"
      },
      {
       "key": "checks",
-      "seconds": 2.3,
+      "seconds": 2.38,
       "label": "Checks",
       "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
      },
      {
       "key": "wrapup",
-      "seconds": 1.4,
+      "seconds": 1.24,
       "label": "Report",
       "note": "report"
      }
@@ -77,21 +77,21 @@
    }
   },
   {
-   "id": "same",
-   "title": "Retry, same commit",
+   "id": "merge",
+   "title": "Merge to main",
    "n": 10,
    "github": {
-    "total": 25.5,
+    "total": 23.4,
     "phases": [
      {
       "key": "wait",
-      "seconds": 5.81,
+      "seconds": 5.29,
       "label": "Push \u2192 start",
       "note": "push \u00b7 queue \u00b7 VM"
      },
      {
       "key": "setup",
-      "seconds": 12.8,
+      "seconds": 11.26,
       "label": "Setup + checkout",
       "note": "boot \u00b7 setup-node \u00b7 cache download"
      },
@@ -109,20 +109,20 @@
      },
      {
       "key": "wrapup",
-      "seconds": 4.92,
+      "seconds": 4.9,
       "label": "Report",
       "note": "post steps"
      }
     ]
    },
    "effect": {
-    "total": 3.1,
+    "total": 2.8,
     "phases": [
      {
       "key": "reuse",
-      "seconds": 3.1,
-      "label": "Recorded result",
-      "note": "this commit already passed"
+      "seconds": 2.8,
+      "label": "Already green",
+      "note": "same commit passed on the branch"
      }
     ]
    }
