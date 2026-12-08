@@ -10,7 +10,7 @@ import { assertHmdBudget, HMD_SUBREQUEST_LIMIT, hmdPhases, observationCount, bas
 const baselineVersion = "f8526596-f9b8-4068-87c0-c517844488a8"
 const regressionVersion = "6fc2cbb9-794c-47d5-989b-5c1a4af1342c"
 const healthyVersion = "27fca944-c549-433e-a1d4-15684b1c6cd9"
-const origin = "https://effect-ci-hmd-demo.eclemmons.workers.dev"
+const origin = "https://effect-ci-hmd-demo.ericclemmons.workers.dev"
 const noRetry = { retries: { limit: 0, delay: "1 second" } } as const
 
 /** Trusted dedicated-lab controller. No repo-defined code, token, URL or policy. */

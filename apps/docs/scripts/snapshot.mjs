@@ -32,7 +32,7 @@ async function collect() {
     snapshot = await readSnapshot(sha)
   } else {
     // Local and PR builds reuse the last published snapshot without GitHub credentials.
-    const response = await fetch("https://effect-ci-docs.eclemmons.workers.dev/readiness.json", { redirect: "error", signal: AbortSignal.timeout(15_000) })
+    const response = await fetch("https://effect-ci-docs.ericclemmons.workers.dev/readiness.json", { redirect: "error", signal: AbortSignal.timeout(15_000) })
     if (!response.ok) throw new Error(`Published readiness snapshot unavailable (${response.status})`)
     snapshot = await response.json()
   }
