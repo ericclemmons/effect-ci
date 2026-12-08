@@ -1,6 +1,6 @@
 # Source Git oracle: required executor fields
 
-Evidence for the uncommitted oracle repair on 2026-12-08, based on commit
+Evidence for the oracle repair on 2026-12-08, based on commit
 `9587f9e4f6a824fc4ce732a16b09f8f85da3f309`. Existing worktree edits are retained.
 This record concerns the four gaps left after Effect lint hardening, not a
 before/after claim about that hardening. The earlier overlapping 160/160 run
@@ -112,3 +112,17 @@ values and remote-provider integration are not established by this repair.
 - `source-changes.ts:M129`: `src/source-changes.ts#changes:field-drop:const result = yield * options . executor . execute ( { workspace , command , workflowId : options . workflowId , stepId : "$source-changes" , options : { } , onOutput : ( ) => { } } )~4` — survived → killed by **the committed diff**.
 - `source-changes.ts:M130`: `src/source-changes.ts#changes:field-drop:const result = yield * options . executor . execute ( { workspace , command , workflowId : options . workflowId , stepId : "$source-changes" , options : { } , onOutput : ( ) => { } } )~5` — survived → killed by **the committed diff**.
 - `source-changes.ts:M131`: `src/source-changes.ts#onOutput:field-drop:const result = yield * options . executor . execute ( { workspace , command , workflowId : options . workflowId , stepId : "$source-changes" , options : { } , onOutput : ( ) => { } } )` — setup-error → killed by **the committed diff**.
+
+## Landing validation after updating from main
+
+The branch includes main through `cf600a26`; merge commit
+`88518057c2c274780b84295369aa3fc142ae6740` preserves the shared Vite+
+nested-spawn matcher and the Effect handler. Run `5237a361bdb0`
+revalidated all 424 oracle tests and rejected all 157 mutants with zero gaps.
+The source-query source and oracle hashes above are unchanged.
+
+The combined branch passed `pnpm check`. Two newly merged CLI test fixtures
+were updated from `checkout()` to `checkout`; the 14 targeted tracing, source
+query, and promise-error tests pass. Final CLI typecheck and Effect lint across
+84 projects pass. Artifacts: `/tmp/source-oracle-gaps.NOW5Ks/merged-oracles`,
+`merged-check.log`, `merged-tests-fixed.log`, and `final-lint.log`.

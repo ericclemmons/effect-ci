@@ -22,7 +22,7 @@ test("an effect-ci started by a traced command runs uncached, and says so with -
     writeFileSync(join(root, "input.txt"), "built")
     writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
 export const build = CI.action("build", () => function* () {
-  const workspace = yield* (yield* CI.Source).checkout()
+  const workspace = yield* (yield* CI.Source).checkout
   yield* workspace.exec(\`node -e "require('fs').writeFileSync('out.txt', require('fs').readFileSync('input.txt'))"\`)
 })
 export default CI.workflow("nested", () => build())
@@ -72,7 +72,7 @@ test("a traced command that starts a cached vp run reruns uncached", { skip: !tr
     writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "nested-vite-plus", lockfileVersion: 3, packages: { "": { name: "nested-vite-plus" } } }))
     writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
 export const check = CI.action("check", () => function* () {
-  const workspace = yield* (yield* CI.Source).checkout()
+  const workspace = yield* (yield* CI.Source).checkout
   yield* workspace.exec("npm run check")
 })
 export default CI.workflow("nested", () => check())
