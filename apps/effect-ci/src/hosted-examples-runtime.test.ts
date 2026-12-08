@@ -82,6 +82,7 @@ test(
         async exists(path,cwd){return path==='.'||relative(cwd+'/'+path) in this.env.FILES;}
         async readFile(path,cwd){return this.env.FILES[relative(cwd+'/'+path)];}
         async checkpoint(name){return {id:'snapshot-'+name+'@'+this.ctx.id.name,size:1};}
+        async commitLive(name){return {id:'snapshot-'+name+'@'+this.ctx.id.name,size:1};}
         async restore(snapshot){restores.push({container:this.ctx.id.name,snapshot:snapshot.id});}
         // Platform image digest and a cache store, as the real WorkspaceContainer keeps them.
         async getImageIdentity(options){return options?.image==='repository'?'sha256:'+'1'.repeat(64):undefined;}

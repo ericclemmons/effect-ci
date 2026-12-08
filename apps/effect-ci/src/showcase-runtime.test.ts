@@ -44,6 +44,7 @@ test("native showcase checkpoints authored actions, consumes the checked build a
       async checkout(){}
       async restore(){}
       async checkpoint(name){return{id:'snapshot-'+name,name,size:1}}
+      async commitLive(name){return{id:'snapshot-'+name,name,size:1}}
       async getCachedSnapshot(){throw Error('No whole-container cache is enrolled')}
       async putCachedSnapshot(){throw Error('No whole-container cache is enrolled')}
       async readFile(path,cwd,_step,revision){

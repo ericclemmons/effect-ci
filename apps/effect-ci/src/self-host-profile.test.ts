@@ -32,7 +32,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    instance: "standard-2", maxRuns: 2, deployRefs: "refs/heads/main",
+    instance: "standard-4", maxRuns: 20, deployRefs: "refs/heads/main",
   });
   assert.deepEqual(
     hostProfile({
@@ -66,10 +66,10 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
   assert.equal(config.name, "acme-ci");
   assert.ok(config.main.endsWith("src/standalone-worker.ts"));
   assert.equal(config.root, "apps/web");
-  assert.equal(config.instance, "standard-2");
+  assert.equal(config.instance, "standard-4");
   assert.equal(config.image, "cloudflare/debian-trixie");
   assert.equal(config.dockerfile, undefined);
-  assert.deepEqual(config.concurrency, { limit: 2 });
+  assert.deepEqual(config.concurrency, { limit: 20 });
   assert.equal(config.event, "cf.artifacts.repo.pushed");
   assert.equal(config.namespace, "acme-ci");
   assert.deepEqual(config.services, []);

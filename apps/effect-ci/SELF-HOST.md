@@ -104,8 +104,8 @@ lists them.
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
-| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-2` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
-| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `2` | Runs (and so containers) at once. Further pushes queue. |
+| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-4` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
+| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs (and so containers) at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
@@ -115,18 +115,35 @@ lists them.
 
 ### Instance size
 
-Each run gets one container. The default, `standard-2` (1 vCPU, 6 GiB memory,
-12 GB disk), is the smallest size that runs the walkthrough starter's lint and
-build. On `standard-1` (½ vCPU, 4 GiB), `vp lint` with the starter's
+Each run gets one container. The default, `standard-4` (4 vCPU, 12 GiB memory,
+20 GB disk), matches the CPU of a public GitHub `ubuntu-latest` runner (4 vCPU,
+16 GB), so a default host is not slower than GitHub by construction. The
+smallest size that runs the walkthrough starter's lint and build is
+`standard-2` (1 vCPU, 6 GiB). On `standard-1` (½ vCPU, 4 GiB), `vp lint` with the starter's
 `lint.jsPlugins` aborts (exit 134, `oxc_allocator … fixed_size.rs` panic).
 Oxlint's JS-plugin memory pool does not fit in 4 GiB without swap. Without
 `jsPlugins`, lint passes on `standard-1` too.
 
-A container is billed per running second, mostly by memory size, so a
-`standard-2` run costs about 1.5× a `standard-1` run of the same length. See
+A container is billed per running second, by vCPU and memory size, so a smaller
+size trades speed for cost. See
 [Containers pricing](https://developers.cloudflare.com/containers/pricing/).
-If your projects lint without JS plugins, `EFFECT_CI_INSTANCE_TYPE=standard-1`
-is enough.
+`EFFECT_CI_INSTANCE_TYPE=standard-2` is enough for the starter, and projects
+that lint without JS plugins also fit `standard-1`.
+
+### Environment and snapshots
+
+A run works like a GitHub job: checkout, install and your workflow share one
+live container. The host does not snapshot after each step. It saves the
+prepared environment (tools, dependency stores, task caches) only when a
+lockfile or toolchain file changes (`pnpm-lock.yaml`, `mise.toml`, `.nvmrc`, …),
+like a cache keyed on the lockfile, and each run starts from that saved
+environment. If a container is lost mid-run, the run fails and you rerun it.
+
+Before a run starts, the host plans the workflow (like `effect-ci plan`: action
+bodies run, commands do not) and snapshots only the steps that more than one
+action consumes, so parallel actions can each start from them. Keep action
+bodies free of side effects outside `exec`: they also run during the plan.
+Set `workspaceSnapshots: "every-action"` to snapshot after every step instead.
 
 ## Push a project
 

@@ -243,6 +243,7 @@ function fixture() {
   };
   const ctx = { container, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: {
     get: async (key: string) => stored.get(key),
+    delete: async (key: string) => stored.delete(key),
     put: async (key: string | Record<string, any>, value: any) => {
       if (typeof key === "string") stored.set(key, structuredClone(value));
       else {
@@ -280,8 +281,54 @@ function fixture() {
     outputManifest: (value: unknown) => { outputResponse = JSON.stringify(value); },
     inspect: (id = "checkout") => workspace.inspectOutput({ id, size: 1 }, "/workspace/repository", ["dist/**"]),
     running: () => container.running,
+    workspace: () => workspace,
   };
 }
+
+test("serial actions continue in the live workspace; snapshots are restored only for a fork or lost container", async () => {
+  const f = fixture(), cwd = "/workspace/repository";
+  // Checkout then install in one workspace, as a run's primary container does.
+  await f.workspace().execute("git checkout", cwd, "checkout");
+  const checkout = await f.workspace().checkpoint("checkout-workspace", false, { cwd, stepId: "checkout" });
+  const starts = f.counts().starts;
+  assert.equal(await f.workspace().claimLineage("install", checkout.id), true, "the next serial action continues here");
+  assert.equal(await f.workspace().claimLineage("lint", checkout.id), false, "a parallel consumer of the same revision forks");
+  await f.workspace().execute("npm ci", cwd, "install", checkout);
+  const installed = await f.workspace().checkpoint("install-workspace", false, { cwd, stepId: "install", revision: checkout });
+  assert.equal(f.counts().starts, starts, "no snapshot restore between serial actions");
+  assert.equal(await f.workspace().claimLineage("lint", checkout.id), false, "an older revision is not this workspace any more");
+  assert.equal(await f.workspace().claimLineage("build", installed.id), true);
+  f.restart();
+  assert.equal(await f.workspace().claimLineage("build", installed.id), true, "the claim survives replay");
+  assert.equal(await f.workspace().claimLineage("test", installed.id), false);
+  // A lost container is recovered from the durability snapshot, never by rerunning commands.
+  f.stop();
+  await f.workspace().execute("vp build", cwd, "build", installed);
+  assert.equal(f.counts().starts, starts + 1, "only a lost container restores its snapshot");
+});
+
+test("a live commit snapshots nothing; a fork or output read snapshots it once; a lost one fails instead of restoring an ancestor", async () => {
+  const f = fixture(), cwd = "/workspace/repository";
+  await f.workspace().execute("git checkout", cwd, "checkout");
+  const checkout = await f.workspace().commitLive("checkout-workspace", { cwd, stepId: "checkout" });
+  assert.match(checkout.id, /^live:/);
+  assert.equal(await f.workspace().commitLive("checkout-workspace", { cwd, stepId: "checkout" }).then((value: any) => value.id), checkout.id,
+    "a replayed commit returns the same revision");
+  assert.equal(await f.workspace().claimLineage("install", checkout.id), true, "the next serial action continues here");
+  await f.workspace().execute("npm ci", cwd, "install", checkout);
+  await assert.rejects(f.workspace().realizeLive(checkout.id), /never snapshotted/, "a superseded live revision cannot be forked");
+  const installed = await f.workspace().commitLive("install-workspace", { cwd, stepId: "install", revision: checkout });
+  assert.equal(f.counts().captures, 0, "serial actions take no snapshots");
+  const forked = await f.workspace().realizeLive(installed.id);
+  assert.equal((await f.workspace().realizeLive(installed.id)).id, forked.id, "a fork snapshots a live revision once");
+  assert.equal(f.counts().captures, 1);
+  assert.equal(await f.workspace().claimLineage("build", installed.id), true, "the primary still continues the lineage");
+  await f.workspace().execute("vp build", cwd, "build", installed);
+  const built = await f.workspace().commitLive("build-workspace", { cwd, stepId: "build", revision: installed });
+  f.stop();
+  await assert.rejects(f.workspace().execute("vp test", cwd, "test", built), /never snapshotted/,
+    "a lost live workspace fails; it never restores the older realized snapshot");
+});
 
 test("an unavailable direct exec result remains unknown and never re-executes the command", async () => {
   const f = fixture();

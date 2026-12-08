@@ -31,7 +31,7 @@ for (const logMode of ["inline", "snippet", "lost-ack"] as const) test(`native f
       if(String(url).includes('/chat.getPermalink?')){const u=new URL(url),channel=u.searchParams.get('channel'),ts=u.searchParams.get('message_ts');return Response.json({ok:true,channel,permalink:'https://fixture.slack.com/archives/'+channel+'/p'+ts.replace('.','')+'?thread_ts=1.000001&cid='+channel});}const body=JSON.parse(init.body);sent.push(body);
       return Response.json({ok:true,ts:body.ts??String(++sequence)+'.000001'});};
     export class WorkspaceContainer extends DurableObject{}
-    const action=CI.action('test',()=>function*(){runs++;return yield* Effect.fail(new CI.CommandError('test','pnpm test','/fixture',1,undefined,
+    const action=CI.action('test',()=>function*(){if((yield* CI.executionMode)==='execute')runs++;return yield* Effect.fail(new CI.CommandError('test','pnpm test','/fixture',1,undefined,
       {stdout:'Expected hello\\nReceived goodbye\\n'+'x'.repeat(1600),stderr:'Assertion failed\\nowned-private-value\\n',truncated:false}));},{retries:{limit:0,delay:0}});
     export const Failure=workflowEntrypoint(CI.workflow('effect-ci-demo',()=>action()),{cache:false,slackLayout:'status-thread',slackCommandOutput:'failed',
       ...('${logMode}'==='inline'?{}:{slackCommandLog:({exports,instanceId,stepId,threadTs,text})=>exports.PrivateSlackImages.getByName(instanceId).uploadLog(instanceId,stepId,threadTs,text)})});

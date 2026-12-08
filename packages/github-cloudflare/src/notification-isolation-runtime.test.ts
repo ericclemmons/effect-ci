@@ -130,7 +130,7 @@ test(
         assert.ok(
           status.__LOCAL_DEV_STEP_OUTPUTS.some(
             (output: any) =>
-              output.status === "failed" &&
+              output?.status === "failed" &&
               output.reason === "checkpoint" &&
               output.reconciliationRequired === true,
           ),

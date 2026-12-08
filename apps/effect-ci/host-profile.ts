@@ -43,12 +43,13 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const artifactsNamespace = env.EFFECT_CI_ARTIFACTS_NAMESPACE || name;
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(artifactsNamespace))
     throw Error("Use a lowercase Artifacts namespace of 1–63 letters, numbers, hyphens or underscores");
-  // standard-2 (1 vCPU, 6 GiB): standard-1's 4 GiB cannot fit oxlint's JS-plugin
-  // memory pool (Vite+ `lint.jsPlugins` aborts with exit 134).
-  const instance = (env.EFFECT_CI_INSTANCE_TYPE || "standard-2") as InstanceType;
+  // standard-4 (4 vCPU, 12 GiB): CPU parity with a public GitHub `ubuntu-latest`
+  // runner (4 vCPU, 16 GB), so a default host is never slower by construction.
+  const instance = (env.EFFECT_CI_INSTANCE_TYPE || "standard-4") as InstanceType;
   if (!instanceTypes.includes(instance))
     throw Error(`EFFECT_CI_INSTANCE_TYPE must be one of ${instanceTypes.join(", ")}`);
-  const maxRuns = Number(env.EFFECT_CI_MAX_RUNS || "2");
+  // GitHub Free's concurrent-job limit for standard hosted runners. Further pushes queue.
+  const maxRuns = Number(env.EFFECT_CI_MAX_RUNS || "20");
   if (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 100)
     throw Error("EFFECT_CI_MAX_RUNS must be an integer from 1 to 100");
   const deployRefs = env.EFFECT_CI_DEPLOY_REFS || "refs/heads/main";
