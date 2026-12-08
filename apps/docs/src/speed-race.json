@@ -78,7 +78,7 @@
   },
   {
    "id": "same",
-   "title": "Same commit, re-run",
+   "title": "Retry, same commit",
    "n": 10,
    "github": {
     "total": 36.3,
