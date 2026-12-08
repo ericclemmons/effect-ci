@@ -100,9 +100,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   },
   {
     remoteGitHubCheckout: true,
-    // checkout → install → project workflow is serial: one live container like a
-    // GitHub job. Snapshot only when the lockfiles/toolchain change (the cache).
-    workspaceSnapshots: "when-needed",
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
     slackCommandOutput: "failed",
