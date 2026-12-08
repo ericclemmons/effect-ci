@@ -52,8 +52,8 @@ pnpx effect-ci push             # in your app's Git repository
 
 Rerun setup to update the host. See the self-hosting guide for backups and teardown.
 pnpm installs releases at least a day old, and `pnpx` reuses its cached copy for up to a day, even for `@latest`.
-For the newest release, put both flags before the package:
-`pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 effect-ci@latest setup`.
+For the newest release, put these flags before the package:
+`pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 --allow-build=workerd effect-ci@latest setup`.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):

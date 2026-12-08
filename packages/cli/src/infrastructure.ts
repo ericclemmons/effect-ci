@@ -57,5 +57,23 @@ Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are reta
   const { deployHost } = await import("@effect-ci-testbed/app/infrastructure")
   const result = await deployHost(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false })
   if ((values.format ?? options.format) === "json") console.log(JSON.stringify({ ok: true, command: "setup", ...result }))
-  else console.log(JSON.stringify(result, null, 2))
+  else console.log(setupText(result as SetupResult))
+}
+
+type SetupResult =
+  | { readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }> }
+  | { readonly host: string; readonly url: string; readonly credentialsFile: string }
+
+/** What a person sees after `setup`: the plan's changes, or where the host is and what to run next. */
+export const setupText = (result: SetupResult): string => {
+  if ("plan" in result) {
+    const changes = result.plan.filter(step => step.action !== "noop")
+    const unchanged = result.plan.length - changes.length
+    return [changes.length ? "Planned changes:" : "No changes.",
+      ...changes.map(step => `  ${step.action} ${step.resource}`),
+      ...(changes.length && unchanged ? [`  (${unchanged} unchanged)`] : [])].join("\n")
+  }
+  return [`Effect CI host ${result.host} is deployed at ${result.url}`,
+    `Agent token: ${result.credentialsFile}`, "", "Next:",
+    `  effect-ci login ${result.url}`, "  effect-ci push"].join("\n")
 }
