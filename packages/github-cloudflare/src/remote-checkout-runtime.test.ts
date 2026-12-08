@@ -45,11 +45,13 @@ test(
         async checkpoint(){return{id:'fixture-snapshot',size:1};}
         async getCachedSnapshot(){return undefined;}
         async putCachedSnapshot(){}
+        async readFile(){return '{}';}
       }
       const checkout=CI.action('checkout',()=>function*(){return yield*(yield*CI.Source).checkout;});
       const program=CI.workflow('private-source',function*(){yield*checkout();return'done';});
       export const Enabled=workflowEntrypoint(program,{cache:false,remoteGitHubCheckout:true});
       export const Cached=workflowEntrypoint(program,{cache:{key:'fixture',keyFiles:[],paths:[]},remoteGitHubCheckout:true});
+      export const SourceKeyed=workflowEntrypoint(program,{cache:{key:'fixture',keyFiles:['package.json'],paths:[]},remoteGitHubCheckout:true});
       export const Disabled=workflowEntrypoint(program,{cache:false});
       export default{async fetch(request,env,ctx){const input=await request.json();
         if(input.op==='start'){events.length=0;await ctx.exports[input.name].create({id:input.id,params:{trigger:'remote',repository:'https://github.com/acme/private.git',revision:'a'.repeat(40),installationId:999}});return Response.json({started:true});}
@@ -78,7 +80,7 @@ test(
             exports: {
               WorkspaceContainer: { type: "durable-object", storage: "sqlite" },
               ...Object.fromEntries(
-                ["Enabled", "Cached", "Disabled"].map((name) => [
+                ["Enabled", "Cached", "SourceKeyed", "Disabled"].map((name) => [
                   name,
                   { type: "workflow", name: name.toLowerCase() },
                 ]),
@@ -100,7 +102,7 @@ test(
         })
       ).json();
     try {
-      for (const name of ["Enabled", "Cached", "Disabled"]) {
+      for (const name of ["Enabled", "Cached", "SourceKeyed", "Disabled"]) {
         const id = name.toLowerCase();
         await call({ op: "start", name, id });
         let status: any;
@@ -125,7 +127,9 @@ test(
           events,
           name === "Disabled"
             ? ["anonymous-checkout"]
-            : name === "Cached"
+            // An environment cache checks out once, into the restored workspace;
+            // a source-keyed cache first reads this run's source to choose it.
+            : name === "SourceKeyed"
               ? [...borrowed, ...borrowed]
               : borrowed,
         );

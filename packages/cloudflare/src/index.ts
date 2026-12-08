@@ -137,6 +137,7 @@ interface WorkspaceContainerStub {
     snapshot: ContainerSnapshotValue,
     options?: WorkspaceContainerOptions,
   ) => Promise<void>
+  readonly claimLineage: (stepId: string, revisionId: string) => Promise<boolean>
 }
 
 // Match public GitHub Linux runner CPU capacity for fresh and restored workspaces.
@@ -608,12 +609,35 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
   }
 
+  /** A serial action continues in this live workspace when its input revision
+   * is exactly what this workspace last committed and no other action owns it.
+   * Snapshots stay durability only: they are restored after a lost container,
+   * never between serial actions. A durable claim keeps the choice stable when
+   * the Workflow replays; parallel consumers of the same revision fork. */
+  async claimLineage(stepId: string, revisionId: string): Promise<boolean> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const claim = await this.ctx.storage.get<{ stepId: string; revisionId: string }>("lineageClaim")
+      if (claim) return claim.stepId === stepId && claim.revisionId === revisionId
+      if (await this.workingMutation()) return false
+      const active = await this.ctx.storage.get<ContainerSnapshotValue>("activeCheckpoint")
+      if (active?.id !== revisionId) return false
+      await this.ctx.storage.put("lineageClaim", { stepId, revisionId })
+      return true
+    })
+  }
+
+  private async releaseLineage(stepId: string): Promise<void> {
+    const claim = await this.ctx.storage.get<{ stepId: string }>("lineageClaim")
+    if (claim?.stepId === stepId) await this.ctx.storage.delete("lineageClaim")
+  }
+
   /** Only a fixed Git read is allowed here. Never mark command ownership or
    * checkpoint a query as business work; dirty/lost work remains guarded. */
   async sourceChanges(comparison: CI.SourceComparison, cwd: string, options: WorkspaceContainerOptions = {}): Promise<CI.SourceChanges> {
     const command = gitSourceChangesCommand(comparison)
     if (!command) return { status: "unknown", reason: "unavailable" }
-    await this.materialize("$source-changes", undefined, options)
+    // A read of committed objects; an action continuing in this workspace keeps ownership.
+    if (!(this.container().running && await this.workingMutation())) await this.materialize("$source-changes", undefined, options)
     return parseGitSourceChanges(await this.run(containerShell(command, { ...options, loginShell: false }), cwd))
   }
 
@@ -745,6 +769,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       this.activeStepId = undefined
       this.dirty = false
       this.workingCheckpointId = committed.snapshot.id
+      await this.releaseLineage(commit!.stepId)
       return snapshotValue(committed.snapshot)
     }
     if (commit && !await this.exists(".", commit.cwd, commit.stepId, commit.revision, commit.options)) {
@@ -764,6 +789,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.activeStepId = undefined
     this.dirty = false
     this.workingCheckpointId = snapshot.id
+    if (commit) await this.releaseLineage(commit.stepId)
 
     if (release) {
       await this.container().destroy(`Releasing committed workspace ${snapshot.id}`)
@@ -905,14 +931,24 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   }
   const executeCommand = makeCommandStepExecutor(options.step)
   const primary = options.binding.getByName(options.workspaceId) as unknown as WorkspaceContainerStub
-  const containerFor = (
+  // One route per action: a serial action continues in the run's live workspace
+  // (GitHub's one-workspace job); only a parallel consumer forks from the snapshot.
+  const routes = new Map<string, Promise<string>>()
+  const containerFor = async (
     stepId: string,
     workspace?: CI.Workspace,
-  ): WorkspaceContainerStub => workspace?.revision
-    ? options.binding.getByName(
-        `${options.workspaceId}:step=${stepId}`,
-      ) as unknown as WorkspaceContainerStub
-    : options.binding.getByName(options.workspaceId) as unknown as WorkspaceContainerStub
+  ): Promise<WorkspaceContainerStub> => {
+    const revision = workspace?.revision?.value as ContainerSnapshotValue | undefined
+    if (!revision) return options.binding.getByName(options.workspaceId) as unknown as WorkspaceContainerStub
+    let route = routes.get(stepId)
+    if (!route) {
+      route = Promise.resolve().then(() => primary.claimLineage(stepId, revision.id)).catch(() => false)
+        .then(claimed => claimed ? options.workspaceId : `${options.workspaceId}:step=${stepId}`)
+      routes.set(stepId, route)
+    }
+    // A fresh stub per call, so reconciliation never reuses a broken connection.
+    return options.binding.getByName(await route) as unknown as WorkspaceContainerStub
+  }
   let cache: WorkspaceContainerStub | undefined
   let cachePolicy = options.cache === false ? undefined : options.cache
   const targetDirectory = options.targetDirectory ?? defaultTargetDirectory
@@ -960,18 +996,26 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       }),
       checkout: Effect.tryPromise({
         try: async () => {
+          // Source-keyed caches must read this run's files before choosing a cache.
+          // Otherwise the cache is the project's prepared environment (tools,
+          // dependency stores, previous outputs): restore it first, then check out
+          // once into it, like a warm runner. Install reconciles a changed lockfile.
+          const sourceFirst = (cachePolicy?.keyFiles.length ?? 0) > 0
+          const discoverPaths = cachePolicy?.paths === undefined
           if (cachePolicy) {
-            // Read inputs from this run's source, never from a previous cache snapshot.
-            await options.step.do("workspace-cache:source", async () => {
-              await checkout()
-            })
-            if (cachePolicy.paths === undefined) {
-              cachePolicy = { ...cachePolicy,
-                paths: await options.step.do("workspace-cache:paths", () =>
-                  primary.taskCachePaths(targetDirectory, options.root, options.container)),
+            if (sourceFirst) {
+              // Read inputs from this run's source, never from a previous cache snapshot.
+              await options.step.do("workspace-cache:source", async () => {
+                await checkout()
+              })
+              if (cachePolicy.paths === undefined) {
+                cachePolicy = { ...cachePolicy,
+                  paths: await options.step.do("workspace-cache:paths", () =>
+                    primary.taskCachePaths(targetDirectory, options.root, options.container)),
+                }
               }
             }
-            const identity = await options.step.do("workspace-cache:identity", async () => {
+            const identity = await options.step.do(sourceFirst ? "workspace-cache:identity" : "workspace-cache:environment", async () => {
               const image = await primary.getImageIdentity(options.container)
               if (!image) return undefined
               const files: Array<readonly [string, string | undefined]> = []
@@ -982,7 +1026,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               }
               return cacheIdentity({
                 repository: options.repository,
-                key: cachePolicy!.key,
+                // Without source-read inputs, the project root separates projects sharing a repository.
+                key: sourceFirst ? cachePolicy!.key : JSON.stringify([cachePolicy!.key, options.root ?? "."]),
                 paths: cachePolicy!.paths ?? [],
                 container: { ...options.container, image },
                 files,
@@ -1002,9 +1047,21 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             }
           }
 
+          // Keep the previous run's declared cache paths through the clean; this
+          // run's own paths are read from its source right after checkout.
+          const keepPaths = cachePolicy && !sourceFirst && discoverPaths
+            ? await options.step.do("workspace-cache:previous-paths", () =>
+                primary.taskCachePaths(targetDirectory, options.root, options.container))
+            : cachePolicy?.paths
           await options.step.do("checkout", async () => {
-            await checkout(cachePolicy?.paths)
+            await checkout(keepPaths)
           })
+          if (cachePolicy && !sourceFirst && discoverPaths) {
+            cachePolicy = { ...cachePolicy,
+              paths: await options.step.do("workspace-cache:paths", () =>
+                primary.taskCachePaths(targetDirectory, options.root, options.container)),
+            }
+          }
 
           const cwd = options.root
             ? `${targetDirectory}/${options.root}`
@@ -1033,7 +1090,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             throw new Error(`Cannot materialize ${revision.provider} with Cloudflare`)
           }
 
-          const container = containerFor(stepId, workspace)
+          const container = await containerFor(stepId, workspace)
           if (options.durableCommands && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
@@ -1042,8 +1099,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               revision?.value as ContainerSnapshotValue | undefined, cachePolicy?.paths, targetDirectory, options.container]
             const recorded = await executeRecordedCommandStep(options.step,
               { command, stepId, workspace, options: stepOptions }, `command:${id}`, {
-                launch: () => containerFor(stepId, workspace).launchRecordedCommand(id, args),
-                result: () => containerFor(stepId, workspace).recordedCommandResult(id, args),
+                launch: async () => (await containerFor(stepId, workspace)).launchRecordedCommand(id, args),
+                result: async () => (await containerFor(stepId, workspace)).recordedCommandResult(id, args),
               })
             if (recorded) {
               recordedCommands.add(stepId)
@@ -1095,7 +1152,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             throw new Error(`Cannot materialize ${revision.provider} with Cloudflare`)
           }
 
-          const container = containerFor(stepId, workspace)
+          const container = await containerFor(stepId, workspace)
 
           return fileOperation(stepId, "exists", () =>
             container.exists(
@@ -1119,7 +1176,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             throw new Error(`Cannot materialize ${revision.provider} with Cloudflare`)
           }
 
-          const container = containerFor(stepId, workspace)
+          const container = await containerFor(stepId, workspace)
 
           return fileOperation(stepId, "read", () =>
             container.readFile(
@@ -1146,7 +1203,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const commit = async () => {
             for (let attempt = 0; ; attempt++) {
               try {
-                const snapshot = await containerFor(stepId, workspace).checkpoint(
+                const snapshot = await (await containerFor(stepId, workspace)).checkpoint(
                   `${stepId}-workspace`,
                   options.reuseWorkspace === false,
                   {
@@ -1192,7 +1249,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           if (workspace.revision && workspace.revision.provider !== "cloudflare-container") {
             throw new Error(`Cannot materialize ${workspace.revision.provider} with Cloudflare`)
           }
-          const container = containerFor(stepId, workspace)
+          const container = await containerFor(stepId, workspace)
           const checkpointId = name.replaceAll(/[^a-zA-Z0-9_-]/g, "-")
           const snapshot = await bodyOperation(stepId, `${stepId}:checkpoint-${checkpointId}`, async () => {
             // A publishing action may not have executed a command/read yet.
@@ -1219,7 +1276,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             throw new Error(`Cannot restore ${checkpoint.handle.provider} with Cloudflare`)
           }
 
-          const container = containerFor(stepId, checkpoint.workspace)
+          const container = await containerFor(stepId, checkpoint.workspace)
           await bodyOperation(stepId, `${stepId}:restore`, () =>
             container.restore(
               checkpoint.handle.value as ContainerSnapshotValue,
