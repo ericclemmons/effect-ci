@@ -10,7 +10,7 @@ cd "$APP"
 cp -R "$HERE/overlay/.cloudflare" .
 # Optional: EFFECT_CI_PACKAGE overrides the npm version, e.g. a local .tgz from `pnpm pack`
 # (committed into the app, so every agent worktree resolves the same file).
-PACKAGE=${EFFECT_CI_PACKAGE:-effect-ci@^0.1.3}
+PACKAGE=${EFFECT_CI_PACKAGE:-effect-ci@latest}
 if [ -f "$PACKAGE" ]; then mkdir -p vendor && cp "$PACKAGE" vendor/effect-ci.tgz && PACKAGE=file:vendor/effect-ci.tgz; fi
 pnpm add -D "$PACKAGE" effect@^4.1.2 >/dev/null
 # Lint must go through `vp run --cache` so Vite+ traces what it reads.

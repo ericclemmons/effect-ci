@@ -20,7 +20,8 @@ pnpx effect-ci push        # in your app
 ```
 
 pnpm installs releases at least a day old. For the newest release, put the
-flag before the package: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci setup`.
+flag before the package and ask for `@latest`: `pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest setup`.
+Without `@latest`, `pnpx` reuses the copy it cached up to a day ago, even with the flag, so rerunning setup to update a host can deploy an older release.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)

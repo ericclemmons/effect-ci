@@ -7,24 +7,24 @@ on `main`, CI runs `effect-ci run lint` with only the public key. If main's file
 match an agent's evidence, CI skips lint and marks it verified (`◆`).
 
 ```console
-$ ./demo.sh 100 queue
+$ ./demo.sh 10 queue
 agent 1: lint ✓ (signed)
 …
-agent 100: lint ✓ (signed)
-agents done in 638s; main is 8d0bb6d
-signed records: 20 (adapter keeps the newest 20 per check)
-$ effect-ci run lint   # CI on main 8d0bb6d
+agent 10: lint ✓ (signed)
+agents done in 47s; main is 4921115
+signed records: 10 (adapter keeps the newest 20 per check)
+$ effect-ci run lint   # CI on main 4921115
 CI execution summary: walkthrough/lint
 ✓ checkout
 ✓ install depends on checkout
 ◆ lint depends on install          ← reused, not run
-note 6f95cf10 record 0: 3448 inputs, MATCH
+note 709a75c4 record 0: 101 inputs, MATCH
 ```
 
 ## Run it
 
 Needs: macOS or Linux, Node 24+, pnpm, Vite+ (`vp`) and openssl. `setup.sh`
-adds `effect-ci@^0.1.3` from npm to the app, and the scripts run that copy. To
+adds the latest `effect-ci` from npm to the app, and the scripts run that copy. To
 try an unreleased build, set the optional override
 `EFFECT_CI_PACKAGE=/path/effect-ci-*.tgz` (from `pnpm --filter effect-ci pack`).
 
@@ -48,8 +48,8 @@ deletes the temp dir. Set `KEEP=1` to keep it. To use your own app, run
 ## What reuses, and what doesn't
 
 Evidence matches only if **every** file the check read is byte-identical. For
-`vp lint` that means the root listing, every source file, configs and around
-3,250 `node_modules` files.
+`vp lint` in the starter that means the root listing, every source file and
+configs: about 100 inputs.
 
 - **queue** (each agent rebases onto the latest main, lints, then fast-forwards):
   main always equals the last agent's linted tree. CI reuses. Proven with 10 and
