@@ -978,7 +978,7 @@ export const planWorkspaceFanout = async <A>(
       const { plan } = await Effect.runPromise(CI.run(definition, {
         mode: "plan", output: "silent", ci: true, env: "cloudflare",
         ...(event ? { event } : {}),
-        source: { checkout: () => Effect.succeed(CI.Workspace.local("/plan")) },
+        source: { checkout: Effect.succeed(CI.Workspace.local("/plan")) },
       }))
       return [...workspaceFanoutOf(plan)]
     } catch { return null }
