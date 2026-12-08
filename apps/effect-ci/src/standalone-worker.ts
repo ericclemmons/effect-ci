@@ -4,7 +4,7 @@ import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
 import { selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, dispatchArtifactsPush, startArtifactsRun, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -34,6 +34,10 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_VERSION?: string;
 };
 
+/** The run index lives beside the receipts, in the same Durable Object. */
+const runIndex = (exports: unknown): RunIndex =>
+  (exports as { CheckReceipts: DurableObjectNamespace }).CheckReceipts.getByName("receipts-v1") as unknown as RunIndex;
+
 const effectCIWorkflow = (context: { readonly exports: unknown }) =>
   (context.exports as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
 
@@ -58,7 +62,7 @@ export default {
     // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
-      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context)), verify);
+      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
       const token = environment.EFFECT_CI_API_TOKEN;
@@ -76,7 +80,7 @@ export default {
 export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unknown> {
   override async run(event: Readonly<WorkflowEvent<unknown>>, step: WorkflowStep) {
     return step.do("start run", async () => {
-      const result = await dispatchArtifactsPush(event.payload, this.env, effectCIWorkflow(this.ctx));
+      const result = await dispatchArtifactsPush(event.payload, this.env, effectCIWorkflow(this.ctx), runIndex(this.ctx.exports));
       console.info("[artifacts-push]", result);
       return result;
     });
@@ -119,7 +123,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
 /** The run, then revocation of any deploy token it minted, whatever the outcome. */
 export class EffectCIWorkflow extends RunWorkflow {
   override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
-    try { return await super.run(event, step); }
+    try {
+      const result = await super.run(event, step);
+      // A failed run throws above, so only passing runs are indexed by tree.
+      await step.do("record passing tree", () => recordPassingTree(this.env as unknown as Environment, this.ctx.exports, event));
+      return result;
+    }
     finally {
       const environment = this.env as unknown as Environment;
       if (deployCredentialsEnabled(environment))
@@ -128,3 +137,18 @@ export class EffectCIWorkflow extends RunWorkflow {
     }
   }
 }
+
+/** Index a passing push run by its tree, so a later commit with the same files
+ * (a merge, rebase or squash of this branch) is answered without running again. */
+const recordPassingTree = async (environment: Environment, exports: unknown,
+  event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>): Promise<string | null> => {
+  const parameters = event.payload;
+  // Only whole-project push runs: a run of chosen targets or forced checks does not vouch for the tree.
+  if (parameters.trigger !== "remote" || parameters.targets?.length || parameters.target || parameters.force) return null;
+  const repo = artifactsRepoName(environment, parameters.repository);
+  if (!repo || !environment.ARTIFACTS) return null;
+  const tree = await artifactsTree(environment.ARTIFACTS, repo, parameters.revision);
+  if (!tree) return null;
+  await runIndex(exports).recordPassed(repo, passedRunKey(environment, tree), event.instanceId);
+  return tree;
+};
