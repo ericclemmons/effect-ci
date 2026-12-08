@@ -24,14 +24,16 @@ Deploy an Effect CI host to your Cloudflare account (no clone, no Docker), then
 push the app to it:
 
 ```sh
-cf auth login
-pnpx effect-ci@latest setup    # prints the host URL
+cf auth login                   # for Artifacts pushes
+# setup deploys with Alchemy: supply CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+# and ALCHEMY_STATE_PASSPHRASE (see SELF-HOST.md)
+pnpx effect-ci@latest setup --email you@example.com    # prints the host URL
 pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push             # lint and build run in a container on your host
 ```
 
 To deploy from `main`, see [step 11](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#on-your-own-host).
-`pnpx effect-ci@latest setup --remove` deletes the host.
+To delete the host, see [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
 ## What is in it
 
