@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
+import { artifactsPushToken, artifactsRunId, artifactsTarget, gitSendsArtifactsAuth, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci-testbed/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
@@ -524,13 +524,23 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     }
   }
   const revision = git(root, "rev-parse", "HEAD")
-  let token: string
-  try { token = artifactsPushToken(target) }
-  catch (error) {
-    throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-      `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
+  const pushToken = (fresh: boolean) => {
+    try { return artifactsPushToken(target!, fresh) }
+    catch (error) {
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+        `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
+    }
   }
-  if (pushToArtifacts(root, target, `HEAD:refs/heads/${branch}`, token) !== 0)
+  const refspec = `HEAD:refs/heads/${branch}`
+  // Git configured with its own Authorization header for this remote needs no token.
+  let pushed = gitSendsArtifactsAuth(root, target) && pushToArtifacts(root, target, refspec, undefined) === 0
+  if (!pushed) {
+    const first = pushToken(false)
+    pushed = pushToArtifacts(root, target, refspec, first.token) === 0
+    // A cached token may have been revoked: mint once and retry.
+    if (!pushed && first.cached) pushed = pushToArtifacts(root, target, refspec, pushToken(true).token) === 0
+  }
+  if (!pushed)
     throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; no run was started")
   const instanceId = artifactsRunId(target.repo, revision)
   const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
