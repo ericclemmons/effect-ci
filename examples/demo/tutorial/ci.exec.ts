@@ -12,7 +12,7 @@ const install = CI.action("install", function* () {
 
 export const build = CI.action("build", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("tsc -b && vp build");
+  return () => workspace.exec("pnpm exec tsc -b && pnpm exec vp build");
 });
 
 export default CI.workflow("walkthrough", function* () {

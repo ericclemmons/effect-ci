@@ -231,9 +231,11 @@ Prerequisites: Git, Node 24.11+ or 26+, pnpm, Vite+ 1.9+, `gh`, `cf`, and
 
 ## 5. Cache the build
 
-There is nothing to configure. Effect CI runs every package script with
-`vp run --cache`. Vite+ records the files each
-command reads and writes, then replays the run while those files are unchanged.
+There is nothing to configure. In this Vite+ app, Effect CI runs every package
+script with `vp run --cache`. Vite+ records the files each command reads and
+writes, then replays the run while those files are unchanged. A project without
+Vite+ caches the same way with `effect-ci-trace`, which Effect CI bundles; run
+with `-v` to see its `cache hit` and `cache miss` lines.
 
 1. Run twice to prove unchanged inputs reuse the build:
 
@@ -431,9 +433,11 @@ This job uses push events; fork PR events are not enrolled.
 
    [`.cloudflare/ci/ci.ts`](./tutorial/ci.exec.ts "source")
 
-   An authored workflow runs exactly the commands you write. With Vite+, each
-   `workspace.exec` command is cached like a Vite+ task, so `tsc -b && vp build`
-   stays cached. The install opts out with `{ cache: false }`, as deploys should.
+   An authored workflow runs exactly the commands you write. `pnpm exec` puts
+   the project's `tsc` and `vp` on `PATH`. In a Vite+ project, Effect CI caches
+   package scripts, not other commands, so this build runs every time; the next
+   step runs it as your `build` script to cache it again. The install opts out
+   with `{ cache: false }`, as deploys should.
 
 4. Inspect your graph, then run its default goal:
 
@@ -477,7 +481,8 @@ This job uses push events; fork PR events are not enrolled.
    ```
 
    With Vite+, `workspace.exec("pnpm build")` runs the package.json script as a
-   cached Vite+ script, so the build stays cached.
+   cached Vite+ script, so a second run replays `tsc -b` and `vp build` from the
+   cache.
 
 - [ ] The build runs your package script and stays cached.
 
@@ -622,8 +627,9 @@ pnpx effect-ci setup
    $ git switch -c feat/deploy && git commit -am "ci: Deploy main"
    $ effect-ci push
    …
-   ✓ lint  ✓ build
-   – deploy depends on build
+   ✓ build depends on install
+   ✓ lint depends on install
+   – deploy depends on build, lint
      if: event in [push] and ref in [refs/heads/main]
    ```
 
@@ -633,7 +639,8 @@ pnpx effect-ci setup
    $ git switch main && git merge --no-ff feat/deploy
    $ effect-ci push
    …
-   ✓ deploy depends on build
+   ✓ deploy depends on build, lint
+   …
    https://walkthrough.<subdomain>.workers.dev
    ```
 
