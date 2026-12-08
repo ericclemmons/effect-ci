@@ -75,6 +75,12 @@ Effect CI runs the script without the cache, so a hit can't hide changes, and wa
 Once the tool is traced, as TypeScript 7.1 is, run `vp cache clean` once so the
 script is cached again: Vite+ can't drop a single task's cached run.
 The project's own `vp` in `node_modules/.bin` runs before a global one.
+A traced command can't start another trace (fspy can't nest one), so an
+`effect-ci` started by a cached command runs its commands uncached; `-v` prints
+`cache skipped: already inside a traced command`. A cached command whose own
+script starts a cached `vp run` fails inside the trace on Vite+ 1.9 and earlier
+(`os error 22`), so Effect CI warns and runs it again uncached; give such a
+command `{ cache: false }` to skip the first attempt.
 Without `vp`, and in runner workspaces, scripts run with the package manager.
 Discovered projects install with the manager named by `packageManager`, else by
 the lockfile.

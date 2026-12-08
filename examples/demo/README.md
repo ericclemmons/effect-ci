@@ -281,6 +281,10 @@ with `-v` to see its `cache hit` and `cache miss` lines.
 Cached scripts run with a clean environment: common variables such as `PATH`,
 `HOME`, `CI` and `*_TOKEN` pass through. To opt a script out, define it as a Vite+ task with `cache: false` in `vite.config.ts`, or pass `--force`.
 
+A cached command that starts another traced command, such as `effect-ci` or a
+cached `vp run` inside its script, runs that inner command uncached: one trace
+can't run inside another. `-v` prints `cache skipped: already inside a traced command`.
+
 ## 6. Create a GitHub repository
 
 1. Commit and push:
