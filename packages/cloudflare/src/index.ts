@@ -1101,7 +1101,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
         const value = workspace.revision.value as ContainerSnapshotValue
         // An immutable record needs a real snapshot; take one of a live revision once.
         const immutable = isLive(value) ? yield* Effect.tryPromise({ try: () =>
-          options.step.do(`outputs:realize:${value.id}`, () => primary.realizeLive(value.id)), catch: error => error }) : value
+          options.step.do(`outputs:realize:${value.id}`, () => primary.realizeLive(value.id)), catch: RunnerOperationError.from }) : value
         const snapshot: RunnerWorkspaceResult = { kind: "workspace", provider: "cloudflare-container", cwd: workspace.cwd,
           snapshot: immutable }
         return { snapshot, manifest: yield* runner.outputs.read(snapshot, patterns) }
