@@ -4,72 +4,72 @@
   {
    "id": "branch",
    "title": "Commit on a branch",
-   "n": 10,
+   "n": 16,
    "github": {
-    "total": 26.7,
+    "total": 29.7,
     "phases": [
      {
       "key": "wait",
-      "seconds": 8.43,
+      "seconds": 9.76,
       "label": "Push \u2192 start",
       "note": "push \u00b7 queue \u00b7 VM"
      },
      {
       "key": "setup",
-      "seconds": 11.67,
+      "seconds": 12.59,
       "label": "Setup + checkout",
       "note": "boot \u00b7 setup-node \u00b7 cache download"
      },
      {
       "key": "install",
-      "seconds": 1.02,
+      "seconds": 1.05,
       "label": "Install",
       "note": "pnpm install"
      },
      {
       "key": "checks",
-      "seconds": 1.02,
+      "seconds": 1.05,
       "label": "Checks",
       "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
      },
      {
       "key": "wrapup",
-      "seconds": 4.57,
+      "seconds": 5.25,
       "label": "Report",
       "note": "post steps"
      }
     ]
    },
    "effect": {
-    "total": 11.6,
+    "total": 12.8,
     "phases": [
      {
       "key": "wait",
-      "seconds": 3.63,
+      "seconds": 5.0,
       "label": "Push \u2192 start",
       "note": "push to Artifacts \u00b7 start"
      },
      {
       "key": "setup",
-      "seconds": 2.69,
+      "seconds": 2.3,
       "label": "Setup + checkout",
       "note": "saved environment, keyed to the lockfile"
      },
      {
       "key": "install",
-      "seconds": 1.66,
+      "seconds": 1.6,
       "label": "Install",
       "note": "pnpm install, already warm"
      },
      {
       "key": "checks",
-      "seconds": 2.38,
+      "seconds": 2.3,
       "label": "Checks",
       "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
      },
      {
       "key": "wrapup",
-      "seconds": 1.24,
+      "seconds": 1.6,
       "label": "Report",
       "note": "report"
      }
@@ -78,51 +78,171 @@
   },
   {
    "id": "merge",
-   "title": "Merge to main",
-   "n": 10,
+   "title": "Merge commit",
+   "n": 5,
    "github": {
-    "total": 23.4,
+    "total": 26.6,
     "phases": [
      {
       "key": "wait",
-      "seconds": 5.29,
+      "seconds": 8.11,
       "label": "Push \u2192 start",
       "note": "push \u00b7 queue \u00b7 VM"
      },
      {
       "key": "setup",
-      "seconds": 11.26,
+      "seconds": 11.3,
       "label": "Setup + checkout",
       "note": "boot \u00b7 setup-node \u00b7 cache download"
      },
      {
       "key": "install",
-      "seconds": 0.98,
+      "seconds": 1.03,
       "label": "Install",
       "note": "pnpm install"
      },
      {
       "key": "checks",
-      "seconds": 0.98,
+      "seconds": 1.03,
       "label": "Checks",
       "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
      },
      {
       "key": "wrapup",
-      "seconds": 4.9,
+      "seconds": 5.14,
       "label": "Report",
       "note": "post steps"
      }
     ]
    },
    "effect": {
-    "total": 2.8,
+    "total": 3.3,
     "phases": [
      {
-      "key": "reuse",
+      "key": "wait",
+      "seconds": 2.0,
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 host finds a passing run of these files"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 1.3,
+      "label": "Report",
+      "note": "report"
+     }
+    ]
+   }
+  },
+  {
+   "id": "rebase",
+   "title": "Rebase and merge",
+   "n": 5,
+   "github": {
+    "total": 23.5,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 7.7,
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 queue \u00b7 VM"
+     },
+     {
+      "key": "setup",
+      "seconds": 9.87,
+      "label": "Setup + checkout",
+      "note": "boot \u00b7 setup-node \u00b7 cache download"
+     },
+     {
+      "key": "install",
+      "seconds": 0.99,
+      "label": "Install",
+      "note": "pnpm install"
+     },
+     {
+      "key": "checks",
+      "seconds": 0.99,
+      "label": "Checks",
+      "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 3.95,
+      "label": "Report",
+      "note": "post steps"
+     }
+    ]
+   },
+   "effect": {
+    "total": 4.2,
+    "phases": [
+     {
+      "key": "wait",
       "seconds": 2.8,
-      "label": "Already green",
-      "note": "same commit passed on the branch"
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 host finds a passing run of these files"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 1.4,
+      "label": "Report",
+      "note": "report"
+     }
+    ]
+   }
+  },
+  {
+   "id": "squash",
+   "title": "Squash and merge",
+   "n": 4,
+   "github": {
+    "total": 27.5,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 7.35,
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 queue \u00b7 VM"
+     },
+     {
+      "key": "setup",
+      "seconds": 13.1,
+      "label": "Setup + checkout",
+      "note": "boot \u00b7 setup-node \u00b7 cache download"
+     },
+     {
+      "key": "install",
+      "seconds": 1.01,
+      "label": "Install",
+      "note": "pnpm install"
+     },
+     {
+      "key": "checks",
+      "seconds": 1.01,
+      "label": "Checks",
+      "note": "lint \u00b7 typecheck \u00b7 test \u00b7 build"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 5.04,
+      "label": "Report",
+      "note": "post steps"
+     }
+    ]
+   },
+   "effect": {
+    "total": 4.3,
+    "phases": [
+     {
+      "key": "wait",
+      "seconds": 3.11,
+      "label": "Push \u2192 start",
+      "note": "push \u00b7 host finds a passing run of these files"
+     },
+     {
+      "key": "wrapup",
+      "seconds": 1.19,
+      "label": "Report",
+      "note": "report"
      }
     ]
    }

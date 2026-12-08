@@ -51,7 +51,7 @@ const layout = (lane: Lane) => {
   <ul class="legend" aria-hidden="true">
     {legend.map(phase => <li data-phase={phase.key}><i></i>{phase.label}</li>)}
   </ul>
-  <p class="foot">Median of {scenes[0].n} paired runs: a commit on a branch, then main fast-forwarded to it. GitHub runs main's workflow again; Effect CI already checked that commit on the branch. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
+  <p class="foot">Medians of paired runs: a commit on a branch, then its pull request merged with each of GitHub's merge buttons. Each merge is a new commit with the branch's files: GitHub runs main's workflow again, and Effect CI answers with the passing run of those files. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
 </section>
 
 <script>
