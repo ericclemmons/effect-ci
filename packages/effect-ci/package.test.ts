@@ -45,7 +45,7 @@ test("the built CLI starts and lists login", () => {
   const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "--help"],
     { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
   assert.match(output, /effect-ci login \[url\]/)
-  assert.match(output, /Deploy your Effect CI host with Alchemy\n/)
+  assert.match(output, /Deploy or update your Effect CI host on Cloudflare \(after cf auth login\)\n/)
 })
 
 test("the package ships a standalone Worker bundle without workspace imports", () => {
@@ -61,7 +61,8 @@ test("the built CLI documents setup", () => {
   const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "setup", "--help"],
     { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
   assert.match(output, /--plan/)
-  assert.match(output, /Alchemy/)
+  assert.match(output, /Prerequisite: cf auth login/)
+  assert.doesNotMatch(output, /Alchemy|ALCHEMY/)
 })
 
 test("the built CLI prints this package's version", () => {

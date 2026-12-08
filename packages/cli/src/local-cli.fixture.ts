@@ -53,7 +53,7 @@ export const assertDefersToLocalCli = (bin: string, version: string) => {
     // Host management uses the global (latest) CLI.
     const setup = run(["setup", "--help"])
     assert.equal(setup.status, 0, setup.stderr)
-    assert.match(setup.stdout, /Deploy the Worker, Workflows, container and Access resources with Alchemy/)
+    assert.match(setup.stdout, /Deploy or update your Effect CI host on Cloudflare/)
 
     // Opting out, by flag (which is not passed on) or environment.
     for (const [args, extra] of [[["--no-local", "--version", "--format=text"], {}], [["--version", "--format=text"], { EFFECT_CI_NO_LOCAL: "1" }]] as const) {

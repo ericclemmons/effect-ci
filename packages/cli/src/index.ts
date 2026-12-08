@@ -712,7 +712,7 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
-  effect-ci setup [--name <worker>]  Deploy your Effect CI host with Alchemy
+  effect-ci setup [--name <worker>]  Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   effect-ci setup --plan            Preview infrastructure changes
   effect-ci login [url]             Sign in to your Effect CI host (Cloudflare Access) and remember it
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run

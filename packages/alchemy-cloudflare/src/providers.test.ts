@@ -141,3 +141,20 @@ test("Worker uploads declare local Workflow exports without disturbing DOs or ex
   assert.deepEqual(uploaded.bindings, metadata.bindings)
   assert.equal(await (result.body.formData.get("index.js") as Blob).text(), "export default {}")
 })
+
+test("withCredentials runs one provider with its own Cloudflare credentials", async () => {
+  const { withCredentials, tokenCredentials } = await import("./scoped-credentials.ts")
+  const type = "Test.TokenScoped"
+  const token = Effect.gen(function* () {
+    const credentials = yield* yield* Credentials.Credentials
+    return credentials.type === "apiToken" ? Redacted.value(credentials.apiToken) : credentials.type
+  })
+  const base = Layer.succeed(Provider(type) as never, { reconcile: () => token, list: () => Effect.succeed([]), stables: ["id"] } as never)
+  const scoped = withCredentials(type, base, tokenCredentials("issuer"))
+  const reconcile = (layer: Layer.Layer<never, never, never>) => Effect.runPromise(Effect.gen(function* () {
+    const service = yield* Provider(type) as unknown as Effect.Effect<{ reconcile: () => Effect.Effect<string>; stables: string[] }>
+    return [yield* service.reconcile(), service.stables] as const
+  }).pipe(Effect.provide(layer), Effect.provideService(Credentials.Credentials, tokenCredentials("deployment"))))
+  assert.deepEqual(await reconcile(base as never), ["deployment", ["id"]])
+  assert.deepEqual(await reconcile(scoped as never), ["issuer", ["id"]])
+})

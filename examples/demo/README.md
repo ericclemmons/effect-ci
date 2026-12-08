@@ -324,18 +324,16 @@ Prerequisite: [your own host](../../apps/effect-ci/SELF-HOST.md). With a
 Cloudflare account on the Workers Paid plan, deploy one from npm:
 
 ```sh
-cf auth login   # for Artifacts pushes in this step
-# Setup deploys with Alchemy, which does not use your cf login. Supply
-# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and ALCHEMY_STATE_PASSPHRASE
-# from your password manager.
+cf auth login
 pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
-  effect-ci@latest setup --email you@example.com
+  effect-ci@latest setup
 ```
 
 Setup deploys the release of the CLI that runs it. `pnpx` reuses a copy pnpm
 cached up to a day ago, even for `@latest`; `--config.dlx-cache-max-age=0`
 fetches the newest release, and `--config.minimumReleaseAgeExclude=effect-ci`
-allows one under a day old. Pass `--email` on every run, including redeploys.
+allows one under a day old. Setup uses your `cf` login and allows its email to
+sign in (`--email` allows others). Rerun the same command to update the host.
 Setup prints the host's URL. To remove the host, see
 [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
@@ -607,12 +605,13 @@ GitHub Actions.
 
 Prerequisite: your host has
 [deploy credentials](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials)
-on. Rerun setup with `--deploy-credentials`, using Cloudflare credentials that
-can manage user API tokens, and keep passing it on later deployments:
+on. Authorize the token profile once, then rerun setup with
+`--deploy-credentials`, and keep passing it on later deployments:
 
 ```sh
+cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
 pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
-  effect-ci@latest setup --email you@example.com --deploy-credentials
+  effect-ci@latest setup --deploy-credentials
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.

@@ -1,11 +1,13 @@
 import * as Alchemy from "alchemy"
 import * as Alchemist from "alchemy/Alchemist"
 import { Action } from "alchemy/Action"
+import { SuppressMissingProviderConfig } from "alchemy/Auth/Profile"
 import * as Output from "alchemy/Output"
 import { localState } from "alchemy/State/LocalState"
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
+import { Credentials } from "@distilled.cloud/cloudflare/Credentials"
 import * as Providers from "@effect-ci-testbed/alchemy-cloudflare"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
 import * as User from "@distilled.cloud/cloudflare/user"
@@ -14,15 +16,47 @@ import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
-import { createPrivateKey } from "node:crypto"
+import { createPrivateKey, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseEnv } from "node:util"
+import { cfProfileToken, cloudflareLogin } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
+
+// The deployment state lives under the effect-ci config directory, encrypted with a
+// passphrase generated on first deploy. Keep both to redeploy from another machine.
+const statePassphrase = () => {
+  const file = join(hostConfigDirectory(), "alchemy-state-passphrase")
+  if (existsSync(file)) return readFileSync(file, "utf8").trim()
+  const passphrase = `${randomUUID()}${randomUUID()}`.replaceAll("-", "")
+  mkdirSync(hostConfigDirectory(), { recursive: true, mode: 0o700 })
+  writeFileSync(file, passphrase, { mode: 0o600 })
+  return passphrase
+}
+
+// API tokens are created with a separate cf profile that may manage tokens.
+const tokenProfile = () => process.env.EFFECT_CI_TOKEN_PROFILE || "effect-ci-tokens"
+let issuerToken: string | undefined
+
+/** Authenticate with the cf login and default the operator to the logged-in user. */
+export const prepareDeployment = async () => {
+  const login = await cloudflareLogin()
+  if (process.env.EFFECT_CI_DEPLOY_CREDENTIALS === "true") {
+    issuerToken = await cfProfileToken(tokenProfile())
+    if (!issuerToken) throw Error(`--deploy-credentials creates API tokens with the cf profile ${tokenProfile()}. Authorize it once, then rerun setup:
+  cf auth create ${tokenProfile()} --scopes user-api-tokens.write user:read account:read`)
+  }
+  process.env.CLOUDFLARE_API_TOKEN = login.token
+  process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
+  if (!process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
+  process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
+  process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
+  return login
+}
 
 // Discover the existing Access application once when adopting a host.
 const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
@@ -49,14 +83,19 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
   return file
 }))
 
+// The token issuer is created with the token profile's credentials.
+const providers = () => issuerToken ? Layer.mergeAll(Providers.providers, Providers.withCredentials(
+  "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken),
+).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers : Providers.providers
+
 export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
-  providers: Providers.providers,
+  providers: providers(),
   state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
 }, Effect.gen(function* () {
   const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
   if (profile.profile !== "standalone") throw Error("Expected standalone host")
   const emails = (process.env.EFFECT_CI_OPERATOR_EMAILS ?? "").split(",").map(s => s.trim()).filter(Boolean)
-  if (!emails.length) throw Error("Set EFFECT_CI_OPERATOR_EMAILS, or pass --email")
+  if (!emails.length) throw Error("Pass --email <address>: the Cloudflare login has no email to allow")
   const tokenVersion = Number(process.env.EFFECT_CI_SERVICE_TOKEN_VERSION ?? "1")
   if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) throw Error("EFFECT_CI_SERVICE_TOKEN_VERSION must be a positive integer")
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
@@ -71,14 +110,14 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     ],
   })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
-  const issuer = process.env.EFFECT_CI_DEPLOY_CREDENTIALS === "true" ? yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
+  const issuer = issuerToken ? yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
     const user = yield* User.getUser({})
     const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
     const group = groups.find(group => group.name === "API Tokens Write" && group.scopes?.includes("com.cloudflare.api.user"))
     if (!user.id || !group?.id) throw Error("Cloudflare user token management permission is unavailable")
     return { name: `effect-ci ${profile.name} issuer`, policies: [{ effect: "allow" as const,
       permissionGroups: [{ id: group.id }], resources: { [`com.cloudflare.api.user.${user.id}`]: "*" } }] }
-  }).pipe(Effect.orDie)) : undefined
+  }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(issuerToken)), Effect.orDie)) : undefined
   const workspace = Cloudflare.Container("workspace", {
     schedulingPolicy: "durable_object",
     ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
@@ -127,12 +166,14 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }))
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
+  await prepareDeployment()
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
       operation: "deploy", adopt: options.adopt })
     if (options.plan) return { plan: [...plan.resources, ...plan.actions].map(resource => ({ action: resource.action, resource: resource.fqn })) }
     return yield* Alchemist.apply(plan)
   })
-  return Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped))
+  // Setup supplies the cf login's credentials itself: don't announce them as environment variables.
+  return Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true),
+    Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped))
 }
