@@ -326,13 +326,14 @@ Cloudflare account on the Workers Paid plan, deploy one from npm:
 ```sh
 cf auth login
 pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
-  effect-ci@latest setup
+  --allow-build=workerd effect-ci@latest setup
 ```
 
 Setup deploys the release of the CLI that runs it. `pnpx` reuses a copy pnpm
 cached up to a day ago, even for `@latest`; `--config.dlx-cache-max-age=0`
 fetches the newest release, and `--config.minimumReleaseAgeExclude=effect-ci`
-allows one under a day old. Setup uses your `cf` login and allows its email to
+allows one under a day old. `--allow-build=workerd` lets pnpm run the Workers
+runtime's install script instead of stopping to ask. Setup uses your `cf` login and allows its email to
 sign in (`--email` allows others). Rerun the same command to update the host.
 Setup prints the host's URL. To remove the host, see
 [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
@@ -611,7 +612,7 @@ on. Authorize the token profile once, then rerun setup with
 ```sh
 cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
 pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
-  effect-ci@latest setup --deploy-credentials
+  --allow-build=workerd effect-ci@latest setup --deploy-credentials
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.
