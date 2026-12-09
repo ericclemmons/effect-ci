@@ -114,8 +114,25 @@ async function collect() {
   const commits = recipes().map(recipe => ({ recipe }))
 
   const started = Date.now()
+  // The run's event stream so far (it stays open while the run waits).
+  const pendingApprovals = async instanceId => {
+    const response = await fetch(`${url}/runs/${instanceId}/events`, { headers, redirect: "manual",
+      signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
+    let text = ""
+    try { for await (const chunk of response?.body ?? []) text += Buffer.from(chunk).toString("utf8") } catch {}
+    return text.split("\n").flatMap(line => {
+      try {
+        const event = JSON.parse(line)
+        if (event.type !== "step_completed" || !event.stepName?.startsWith("approval:request:")) return []
+        const output = typeof event.output === "string" ? JSON.parse(event.output) : event.output
+        const approval = output?.approval
+        return typeof approval?.requestId === "string" && /^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(approval.path ?? "") ? [approval] : []
+      } catch { return [] }
+    })
+  }
   const run = async ({ recipe }) => {
     const result = { recipe, revision }
+    const answered = new Set()
     let instanceId
     for (let attempt = 0; attempt < 5 && !instanceId; attempt++) {
       const response = await host("runs", { method: "POST", headers: { "content-type": "application/json" },
@@ -139,6 +156,20 @@ async function collect() {
           seconds: Math.round((Date.now() - started) / 1000) }
       }
       if (Date.now() - started > timeout) return { ...result, status: body?.status ?? "unknown", conclusion: "timed_out" }
+      // A recipe that requests CI.Approval waits on the host, which publishes the
+      // request on the run's event stream. These runs are the docs operator's own,
+      // so it approves as that Access identity, as GitHub's recipe jobs approve
+      // with EFFECT_CI_APPROVAL=approved.
+      if (body?.status === "waiting") {
+        for (const approval of await pendingApprovals(instanceId)) {
+          if (answered.has(approval.requestId)) continue
+          const response = await host(approval.path, {
+            method: "POST", headers: { "content-type": "application/json", origin: url },
+            body: JSON.stringify({ decision: "approved" }) }).catch(() => undefined)
+          if (response?.ok) answered.add(approval.requestId)
+        }
+        if (answered.size) result.approvals = [...answered]
+      }
       await sleep(10_000)
     }
   }

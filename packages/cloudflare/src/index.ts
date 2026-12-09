@@ -648,14 +648,24 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * the Workflow replays; parallel consumers of the same revision fork. */
   async claimLineage(stepId: string, revisionId: string): Promise<boolean> {
     return this.ctx.blockConcurrencyWhile(async () => {
+      // The decision itself is durable: a replay (after a wait that let the container
+      // stop) must route a finished action the same way, not fork it from a live
+      // revision that no longer exists. The current claim has since moved on.
+      const key = `lineageRoute:${JSON.stringify([stepId, revisionId])}`
+      const decided = await this.ctx.storage.get<boolean>(key)
+      if (decided !== undefined) return decided
+      const decide = async (primary: boolean) => {
+        await this.ctx.storage.put(key, primary)
+        return primary
+      }
       const claim = await this.ctx.storage.get<{ stepId: string; revisionId: string }>("lineageClaim")
-      if (claim) return claim.stepId === stepId && claim.revisionId === revisionId
-      if (await this.workingMutation()) return false
+      if (claim) return decide(claim.stepId === stepId && claim.revisionId === revisionId)
+      if (await this.workingMutation()) return decide(false)
       const current = await this.ctx.storage.get<string | null>("liveRevision") ||
         (await this.ctx.storage.get<ContainerSnapshotValue>("activeCheckpoint"))?.id
-      if (current !== revisionId) return false
+      if (current !== revisionId) return decide(false)
       await this.ctx.storage.put("lineageClaim", { stepId, revisionId })
-      return true
+      return decide(true)
     })
   }
 

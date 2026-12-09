@@ -391,8 +391,10 @@ const resolveApproval = async (
     return new Response("Invalid origin", { status: 403 })
   }
 
-  const form = await request.formData()
-  const decision = form.get("decision")
+  // A form from the approval page, or JSON from an operator client (Access-authenticated).
+  const decision = request.headers.get("content-type")?.split(";")[0]?.trim() === "application/json"
+    ? await request.json().then((body) => (body as { decision?: unknown } | null)?.decision, () => undefined)
+    : (await request.formData()).get("decision")
 
   if (decision !== "approved" && decision !== "rejected") {
     return new Response("Invalid decision", { status: 400 })
