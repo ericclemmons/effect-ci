@@ -144,17 +144,18 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
     // A pop of confetti from Effect CI's check mark the moment it goes green (playback only).
     const COLORS = ["#ee7fac", "#338ced", "#f47230", "#00b894", "#f2a600", "#3fb950"]
     const confetti = (term: HTMLElement) => {
-      const from = term.querySelector<HTMLElement>("[data-status]")!.getBoundingClientRect()
+      // From the ✓ of the command's success line (the last line printed).
+      const from = term.querySelector<HTMLElement>('.ln[data-kind="ok"] .tx')!.getBoundingClientRect()
       // Into the section, not the terminal, which clips its overflow.
       const box = root.getBoundingClientRect()
       for (let i = 0; i < 48; i++) {
         const bit = document.createElement("i")
         bit.className = "confetti"
         bit.style.background = COLORS[i % COLORS.length]
-        bit.style.left = `${from.left - box.left + from.width / 2}px`
+        bit.style.left = `${from.left - box.left + 4}px`
         bit.style.top = `${from.top - box.top + from.height / 2}px`
         root.append(bit)
-        const angle = Math.PI * (1.05 + Math.random() * 0.9), speed = 70 + Math.random() * 130
+        const angle = Math.PI * (1.35 + Math.random() * 0.55), speed = 80 + Math.random() * 150
         const x = Math.cos(angle) * speed, y = Math.sin(angle) * speed
         bit.animate([
           { transform: "translate(0, 0) rotate(0deg)", opacity: 1 },
@@ -175,9 +176,11 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
       let last = from
       const tick = (now: number) => {
         const t = (now - began) / 1000
+        const more = paint(t)
+        // After painting, so the success line is on screen to launch from.
         if (last < green && t >= green) confetti(effect)
         last = t
-        if (paint(t)) frame = requestAnimationFrame(tick)
+        if (more) frame = requestAnimationFrame(tick)
         else stop()
       }
       frame = requestAnimationFrame(tick)
