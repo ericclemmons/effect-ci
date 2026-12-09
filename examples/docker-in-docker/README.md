@@ -36,7 +36,7 @@ Run the built image:
 
 Create `.cloudflare/ci/workflow.ts`. Running the image builds it first:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5}")
+[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6,8}")
 
 ## Run it locally
 
@@ -46,6 +46,14 @@ effect-ci run
 ```
 
 Locally, the same actions use the host's Docker daemon; no nested daemon starts.
+
+## Run it on an Effect CI host
+
+`CI.Image` runs the workflow in a container built from
+[`.cloudflare/ci/Dockerfile`](./.cloudflare/ci/Dockerfile), which adds Docker
+Engine, like `runs-on` or a job `container:`. The host's deploy finds the call,
+builds the image and starts the Docker daemon for every run in it. Locally it
+does nothing: the workflow uses your machine's Docker.
 
 ## Run it on Cloudflare
 

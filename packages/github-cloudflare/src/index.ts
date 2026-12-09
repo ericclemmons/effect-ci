@@ -81,10 +81,16 @@ export interface HostFailure extends Omit<HostFinalization<never>, "value" | "pu
   readonly report: CI.RuntimeEventHandler
 }
 
+/** The host image a run was started in again, when its workflow asked for one with CI.Image. */
+export const runImage = (parameters: WorkflowParameters): string | undefined => {
+  const image = (parameters as { readonly image?: unknown }).image
+  return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
+}
+
 export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache" | "container"> {
   /** Workspace container options. A function selects them from the host's
    * deployment-time environment, such as a configured instance type. */
-  readonly container?: Cloudflare.WorkspaceContainerOptions | ((environment: Environment) => Cloudflare.WorkspaceContainerOptions)
+  readonly container?: Cloudflare.WorkspaceContainerOptions | ((environment: Environment, parameters: WorkflowParameters) => Cloudflare.WorkspaceContainerOptions)
   /** Workspace cache transport. A function selects it from trusted run
    * parameters, like `root`; `undefined` keeps the default task cache. */
   readonly cache?: CI.WorkspaceCachePolicy | false |
@@ -282,7 +288,7 @@ export const workflowEntrypoint = <A>(
       binding,
       ...(options.commandEnvironment ? { commandEnvironment: (stepId: string) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId }) } : {}),
       cache: cache ?? { key: "task-cache", keyFiles: [] },
-      ...(options.container ? { container: typeof options.container === "function" ? options.container(this.env) : options.container } : {}),
+      ...(options.container ? { container: typeof options.container === "function" ? options.container(this.env, event.payload) : options.container } : {}),
       repository: event.payload.repository,
       ...(root ? { root } : {}),
       ...(options.reuseWorkspace === undefined
@@ -298,7 +304,8 @@ export const workflowEntrypoint = <A>(
         withCheckoutToken: (checkout: (token: string | undefined) => Promise<void>) =>
           GitHub.withRepositoryCheckoutToken(credentials(this.env), event.payload.repository, checkout),
       } : {}),
-      workspaceId: event.instanceId,
+      // A run again in another host image (CI.Image) gets workspaces of its own.
+      workspaceId: runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId,
     })
     let operation = 0
     const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? detailsUrl(

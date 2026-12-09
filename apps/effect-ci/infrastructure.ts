@@ -27,6 +27,7 @@ import { parseEnv } from "node:util"
 import { cfProfileToken, cloudflareLogin } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
+import { buildContext, workflowImages } from "./workflow-images.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -174,6 +175,11 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     schedulingPolicy: "durable_object",
     ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
   })
+  // The project's workflows choose their images (CI.Image): each Dockerfile is
+  // one more image of the workspace Durable Object, named after its content.
+  const project = join(source.kind === "source" ? join(source.app, "../..") : process.cwd(), profile.root)
+  const found = workflowImages(project)
+  const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
   const cliVersion = source.kind === "prebuilt" ? source.cliVersion :
@@ -190,11 +196,12 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_ACCESS_AUD: access.aud,
       EFFECT_CI_RECEIPT_IDENTITIES: process.env.EFFECT_CI_RECEIPT_IDENTITIES ?? Output.map(agents.clientId, id => [...emails, `service-token:${id}`].join(",")),
       ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
-      WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace] }),
+      WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
+      EFFECT_CI_IMAGES: found.map(image => image.name).join(","),
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
     },
   })

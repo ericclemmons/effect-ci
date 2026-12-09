@@ -412,6 +412,27 @@ EFFECT_CI_DOCKERFILE=./Dockerfile.workspace pnpm run deploy   # in apps/effect-c
 then runs project commands as `node`. The Dockerfile can live anywhere;
 `EFFECT_CI_DOCKERFILE` is its path.
 
+### An image for one workflow
+
+A workflow that needs more than the host's image, such as Docker Engine, names
+its own Dockerfile, like `runs-on` or a job `container:`:
+
+```ts
+const workflow = CI.workflow("docker-in-docker", function* () {
+  yield* CI.Image("./.cloudflare/ci/Dockerfile")
+  return yield* actions.runImage()
+})
+```
+
+The path is relative to the project. Each host deploy finds every `CI.Image` in
+the project's `.cloudflare/ci/*.ts`, builds those Dockerfiles (Docker required)
+and names each image after its content, so identical Dockerfiles share one
+image. A run starts in the host's image; `CI.Image` then stops it at once and
+the host runs the workflow again, from a fresh checkout, in the named image. An
+image with `/usr/sbin/dockerd` gets the Docker daemon after every start, and
+`node` may use it. Edit the Dockerfile and runs need the host deployed again;
+until then they fail and say so. Locally, `CI.Image` does nothing.
+
 ## What runs where
 
 | Piece | Purpose |

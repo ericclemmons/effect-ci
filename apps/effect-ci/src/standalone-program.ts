@@ -73,6 +73,13 @@ export const standaloneContainerOptions = {
   readyCommand: "/usr/local/bin/node -e 'if(process.getuid()!==1000)process.exit(1)'",
 } as const;
 
+/** An image with Docker Engine (a workflow's CI.Image Dockerfile installs it)
+ * gets the daemon like ubuntu-latest: started as root after every start, since
+ * snapshots keep files but not processes. `node` may use it, like the runner user. */
+export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker info >/dev/null 2>&1 && exit 0; " +
+  "rm -f /var/run/docker.pid /var/run/docker.sock /var/run/docker/containerd/containerd.pid; " +
+  "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin setsid /usr/sbin/dockerd --group node >/var/log/dockerd.log 2>&1 </dev/null &";
+
 /** The self-host: the managed image (or a BYO image) provisioned at start.
  * Project commands run as `node` (uid 1000), never as the provisioning root. */
 export const selfHostContainerOptions = (image: string = managedImage, cliVersion = "latest") => ({
@@ -80,6 +87,10 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   image,
   user: "node",
   setupCommand: standaloneSetup(cliVersion),
+  startCommand: startDockerd,
+  readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
+    "{ [ ! -x /usr/sbin/dockerd ] || for i in $(seq 1 150); do docker info >/dev/null 2>&1 && exit 0; sleep 0.2; done; " +
+    "echo 'Docker daemon did not start:' >&2; tail -20 /var/log/dockerd.log >&2; exit 1; }",
 });
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
