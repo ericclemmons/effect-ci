@@ -72,13 +72,20 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const repository = yield* checkout();
         const workspace = root === "." ? repository : repository.directory(root);
         const packageJson = yield* workspace.readFile("package.json");
-        if (packageJson === undefined) return workspace;
-        const own = yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-        if (own || root === ".") return yield* workspace.exec(CI.lockedInstall[own ?? (yield* CI.packageManagerOf(workspace))], { cache: false });
-        // A workspace member without its own lockfile installs from the repository
-        // root's lockfile: pnpm installs only the project and its workspace dependencies.
-        const manager = yield* CI.packageManagerOf(repository);
-        yield* repository.exec(manager === "pnpm" ? `pnpm install --frozen-lockfile --filter ./${root}...` : CI.lockedInstall[manager], { cache: false });
+        const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
+        if (own) return yield* workspace.exec(CI.lockedInstall[own], { cache: false });
+        if (root === "." && packageJson !== undefined) return yield* workspace.exec(CI.lockedInstall[yield* CI.packageManagerOf(workspace)], { cache: false });
+        // A subdirectory without its own lockfile installs from the repository root's
+        // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
+        // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
+        // selector drops the dependencies) plus the root's own dependencies, which it
+        // always links. A directory with no package.json resolves modules through the
+        // root, so it gets the root's closure.
+        if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
+        const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
+        if (!manager) return workspace;
+        yield* repository.exec(manager !== "pnpm" ? CI.lockedInstall[manager]
+          : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, { cache: false });
         return workspace;
       },
   );
