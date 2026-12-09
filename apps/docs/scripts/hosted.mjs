@@ -7,7 +7,7 @@
 // Credentials, all from the environment (never argv, Git config or remote URLs):
 //   EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET  (Access service token)
 //   EFFECT_CI_ARTIFACTS_TOKEN, or a `cf` login that can mint one
-// Without them, the build reuses the published hosted snapshot.
+// Without them, the build reuses the published hosted snapshot (or fails with DOCS_HOSTED_REQUIRED).
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -76,8 +76,14 @@ function artifactsToken(namespace) {
 }
 
 async function collect() {
+  // A snapshot collected earlier in this job (DOCS_HOSTED_SNAPSHOT) is kept as is.
+  if (process.env.DOCS_HOSTED_SNAPSHOT) {
+    validateHosted(JSON.parse(readFileSync(new URL(`../${process.env.DOCS_HOSTED_SNAPSHOT}`, import.meta.url), "utf8")))
+    return console.log(`Hosted: using ${process.env.DOCS_HOSTED_SNAPSHOT}`)
+  }
   const url = process.env.EFFECT_CI_REMOTE_URL?.replace(/\/+$/, "")
   if (!url || !process.env.CF_ACCESS_CLIENT_ID || !process.env.CF_ACCESS_CLIENT_SECRET) {
+    if (process.env.DOCS_HOSTED_REQUIRED) throw new Error("EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are required")
     console.log("Hosted: no host credentials; reusing the published hosted snapshot")
     return reusePublished()
   }

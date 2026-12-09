@@ -2,6 +2,11 @@ name: Documentation
 
 on:
   pull_request:
+  workflow_run:
+    workflows: ["GitHub Actions / Recipe checks", "Effect CI / Monorepo", "Parallel recipes"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -9,6 +14,7 @@ permissions:
 jobs:
   build:
     name: Build documentation
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     concurrency:
       group: docs-pr-${{ github.ref }}
@@ -22,3 +28,63 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm docs:build
+
+  # main only: GitHub checks for the readiness columns, recipe runs on the Effect CI
+  # host for the Hosted column, then a deploy to the personal Cloudflare account.
+  publish:
+    name: Publish documentation
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+    concurrency:
+      group: docs-publish
+      cancel-in-progress: false
+    env:
+      DOCS_READINESS_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      DOCS_READINESS_SNAPSHOT: .cloudflare/state/readiness.json
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      # Only same-repository main pushes reach this job; never execute PR artifacts.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.DOCS_READINESS_SHA }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Collect completed checks for this main commit
+        id: snapshot
+        run: node apps/docs/scripts/snapshot.mjs --wait
+      - uses: pnpm/action-setup@v4
+        if: steps.snapshot.outputs.ready == 'true'
+      - run: pnpm install --frozen-lockfile
+        if: steps.snapshot.outputs.ready == 'true'
+      # Runs every recipe on the host. The build's own hosted step then finds the snapshot.
+      - name: Run recipes on the Effect CI host
+        if: steps.snapshot.outputs.ready == 'true'
+        env:
+          DOCS_HOSTED_REQUIRED: "1"
+          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          EFFECT_CI_ARTIFACTS_TOKEN: ${{ secrets.EFFECT_CI_ARTIFACTS_TOKEN }}
+        run: node apps/docs/scripts/hosted.mjs
+      - run: pnpm docs:build
+        if: steps.snapshot.outputs.ready == 'true'
+        env:
+          DOCS_HOSTED_SNAPSHOT: .cloudflare/state/hosted.json
+      - name: Verify main has not advanced
+        if: steps.snapshot.outputs.ready == 'true'
+        run: node apps/docs/scripts/snapshot.mjs --verify-current
+      - name: Publish static documentation
+        if: steps.snapshot.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DOCS_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0db135ec469e2f216fcea26426f29755
+        run: pnpm --filter @effect-ci-testbed/docs exec cf deploy --prebuilt

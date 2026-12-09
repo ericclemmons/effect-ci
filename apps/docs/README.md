@@ -101,13 +101,25 @@ provided through `DOCS_READINESS_SNAPSHOT`, relative to `apps/docs/` or absolute
 Queued or running checks are rejected.
 
 The docs Worker serves static assets only and has no service bindings or secrets.
-Workers Builds on the personal account publishes `main` with the build and deploy
-commands in `builds.json`. Those builds reuse the last published `/readiness.json`;
-publish a fresh snapshot manually as described above.
+The `Publish documentation` job in `.github/workflows/docs.yml` publishes `main`
+after its checks complete: it collects `/readiness.json`, runs every recipe on the
+Effect CI host for the Hosted column (`/hosted.json`), builds and deploys to the
+personal account. It needs the repository variable `EFFECT_CI_REMOTE_URL` and the
+secrets `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (an Access service token
+for the host), `EFFECT_CI_ARTIFACTS_TOKEN` (write access to the host namespace's
+`effect-ci-recipes` repository) and `DOCS_CLOUDFLARE_API_TOKEN` (deploys
+`effect-ci-docs`). Other builds reuse the last published snapshots.
+
+The Hosted column comes from the host, not from GitHub checks: main's tree is
+pushed once to the host's Artifacts namespace, and each recipe runs from
+`examples/<recipe>` through the host's project selection. A run that fails, times
+out or cannot start is red; a recipe without a run reads "not run".
 
 [Continuous deployment settings](./builds.json "source")
 
 [Snapshot collection](./scripts/snapshot.mjs "source")
+
+[Hosted recipe runs](./scripts/hosted.mjs "source")
 
 [Deployment configuration](./cloudflare.config.ts "source")
 
