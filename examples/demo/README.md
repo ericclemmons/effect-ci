@@ -5,7 +5,7 @@ Terminal output is excerpted; hosted examples are illustrative. `<…>` values v
 - [ ] Build a React app and Worker API.
 - [ ] Inspect, run, and cache the build with no configuration; run it on Cloudflare.
 - [ ] Write `ci.ts`; skip Markdown-only changes and unchanged output.
-- [ ] Deploy with OIDC; notify Slack and gate publication.
+- [ ] Deploy from `main` after you approve it; notify Slack and gate publication.
 - [ ] Lint while you build; publish only from `main`.
 
 ## How a run works
@@ -616,7 +616,8 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
 ```
 
 1. Add a deploy step to `.cloudflare/ci/ci.ts` that only runs for pushes to `main`.
-   It runs `cf deploy` with the token the host grants to that run. It uses `lint`
+   It asks you to approve, then runs `cf deploy` with the token the host grants
+   to that run. It uses `lint`
    from [step 13](#13-lint-while-you-build) and `CI.when` from
    [step 14](#14-publish-only-from-main); if your `ci.ts` already has the local
    publication's `deploy`, replace it, and delete the `effect-ci/directory-deployment`
@@ -627,6 +628,11 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
    const deploy = CI.action("deploy", function* () {
      const workspace = yield* build();
      return function* () {
+       const approval = yield* CI.Approval;
+       yield* approval.request({
+         title: "Deploy the walkthrough?",
+         summary: "Lint and build passed on main.",
+       });
        yield* CI.Secret("CLOUDFLARE_API_TOKEN");
        return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
      };
@@ -653,11 +659,22 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
      if: event in [push] and ref in [refs/heads/main]
    ```
 
-3. Merge to `main` and push. The run deploys with a token that only it holds:
+3. Merge to `main` and push. Lint and build run, then the run pauses for you.
+   `effect-ci push` shows the request and asks; answer `y`:
 
    ```console frame="terminal"
    $ git switch main && git merge --no-ff feat/deploy
    $ effect-ci push
+   …
+   ✓ build depends on install
+   ✓ lint depends on install
+
+   ⏸ Approval requested: Deploy the walkthrough?
+     Lint and build passed on main.
+     Approve: POST https://effect-ci.<subdomain>.workers.dev/runs/<run>/approvals/<request> {"decision":"approved"}
+     Run: <dashboard-url>
+   Deploy the walkthrough? [approve=y / reject=n / leave waiting=Enter] y
+     Approved.
    …
    ✓ deploy depends on build, lint
    …
@@ -667,10 +684,22 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
    Merge with a new commit (`--no-ff`). Each commit runs once per host, so
    pushing the feature branch's own commit to `main` does not start a second run.
 
+   While it waits, the host snapshots the workspace and releases its container;
+   approval restores the snapshot and continues, so nothing rebuilds from
+   scratch. Press Enter to leave it waiting and answer later with the printed
+   `POST` from any signed-in client, or open the **Run** link. Unanswered, the
+   run times out like any other. Answer `n` and the run fails with
+   `CI_APPROVAL_REJECTED`; nothing deploys.
+
+   Running the same workflow with `--local`, approve the step ahead of time with
+   `EFFECT_CI_APPROVAL_DEPLOY=true` (`EFFECT_CI_APPROVAL=approved` approves
+   every step).
+
 4. Open the deployed URL. Click **Name from API**.
 
 - [ ] A feature-branch push builds and lints but does not deploy.
-- [ ] A push to `main` deploys; the host revokes the run's token when the run ends.
+- [ ] A push to `main` waits for your approval, then deploys; the host revokes
+      the run's token when the run ends.
 
 Steps 12–14 build on the local publication from step 10. Restore that `ci.ts`
 before continuing (`HEAD^` is `main` before the merge):
@@ -776,10 +805,11 @@ Token expiry covers interrupted cleanup.
 - [ ] Rejection blocks publication; approval publishes the changed output.
 - [ ] The baseline advances only after publication succeeds.
 
-Live Slack buttons require a host approval adapter with an authorized reviewer
-list and verified callbacks. Generic repository runs on this host do not have
-that adapter. The webhook above only sends notifications; the local environment
-switch previews the gate.
+On your own host the same gate waits for you instead: `effect-ci push` prompts,
+as in [step 11](#on-your-own-host). Approving from Slack buttons needs an
+authorized reviewer list and verified callbacks, which the host does not have
+yet; the webhook above only sends notifications. `EFFECT_CI_APPROVAL_<STEP>`
+answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=approved`.
 
 ## 13. Lint while you build
 
