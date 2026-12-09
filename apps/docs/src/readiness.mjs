@@ -82,7 +82,7 @@ export function hostedResult(hosted, recipe) {
   return {
     passing: run.conclusion === "success",
     failing: run.conclusion !== "success",
-    state: `${run.instanceId}: ${run.conclusion}${run.reused ? " (reused)" : ""}`,
+    state: `${run.instanceId}: ${run.conclusion}`,
     href: run.url,
   }
 }

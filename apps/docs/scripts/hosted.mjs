@@ -10,10 +10,11 @@
 //   EFFECT_CI_ARTIFACTS_TOKEN, or a `cf` login that can mint one
 // Without them, the build reuses the published hosted snapshot.
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { compatibility, environments } from "../src/compatibility.mjs"
 import { hostedPath, validateHosted } from "../src/readiness.mjs"
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
@@ -47,10 +48,16 @@ async function reusePublished() {
   await writeFile(hostedPath, "null")
 }
 
-const recipes = () => readdirSync(join(root, "examples"), { withFileTypes: true })
-  .filter(entry => entry.isDirectory() && existsSync(join(root, "examples", entry.name, ".cloudflare/ci")))
+// Recipes with an Effect CI workflow whose Hosted cell applies (examples/COVERAGE.md).
+function recipes() {
+  const hosted = environments.indexOf("Effect CI on Cloudflare")
+  const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), {})
+    .flatMap(group => group.rows).filter(row => !row.cells[hosted]).map(row => row.recipe))
+  return readdirSync(join(root, "examples"), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && !notApplicable.has(entry.name) && existsSync(join(root, "examples", entry.name, ".cloudflare/ci")))
   .map(entry => entry.name)
   .filter(name => !process.env.DOCS_HOSTED_RECIPES || process.env.DOCS_HOSTED_RECIPES.split(",").includes(name)).sort()
+}
 
 /** One deterministic commit per recipe, whose root is the recipe's directory at `sha`. */
 function recipeCommit(sha, recipe) {
@@ -88,8 +95,7 @@ async function collect() {
 
   const sha = process.env.DOCS_READINESS_SHA || git("rev-parse", "HEAD")
   const commits = recipes().map(recipe => ({ recipe, revision: recipeCommit(sha, recipe) }))
-  const remote = process.env.DOCS_HOSTED_REMOTE ?? JSON.parse(execFileSync("cf", ["artifacts", "namespaces", "repos", "get", repo, "--namespace", namespace],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })).remote
+  const remote = process.env.DOCS_HOSTED_REMOTE ?? `https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/${namespace}/${repo}.git`
   // One push for every recipe branch; the token travels in the environment only.
   const push = spawnSync("git", ["push", "--force", "--quiet", remote, ...commits.map(({ recipe, revision }) => `${revision}:refs/heads/recipes/${recipe}`)], {
     cwd: root, stdio: ["ignore", "inherit", "inherit"],
