@@ -115,11 +115,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // startup, before any project module, and reuses a `reuse: true` check only when
     // this checkout still has every input it names.
     const evidence = trusted && !force ? yield* Effect.promise(trusted) : [];
-    if (evidence.length) {
-      const body = JSON.stringify(evidence);
-      if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
-      yield* workspace.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true });
-    }
+    const body = JSON.stringify(evidence);
+    if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
+    const writeEvidence = (target: CI.Workspace) => evidence.length
+      ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
+      : Effect.succeed(target);
+    yield* writeEvidence(workspace);
     // Explicit local execution cannot recurse into the host's remote endpoint.
     // Images built from Dockerfile.standalone carry the runtime; others have the
     // published CLI from the self-host's setup command. The host's own CLI runs,
@@ -136,19 +137,24 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. Like a GitHub environment gate, the host asks its own approval
     // handler (operator endpoint or Slack), with no container held while it
-    // waits, then runs the workflow again with the decision. Rejection fails here.
+    // waits (a checkpoint keeps the install), then runs the workflow again with the
+    // decision. Rejection fails here.
     return yield* workspace.exec(command()).pipe(Effect.catchIf(
       (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
         approvalUnavailable.test(`${error.details ?? ""}\n${error.output?.stderr ?? ""}\n${error.output?.stdout ?? ""}`),
       error => Effect.gen(function* () {
         const text = `${error.details ?? ""}\n${error.output?.stderr ?? ""}\n${error.output?.stdout ?? ""}`;
         const stepId = approvalUnavailable.exec(text)?.[1] ?? "the project workflow";
+        // The container may stop while the run waits; keep the installed checkout.
+        const saved = yield* workspace.checkpoint("awaiting approval");
         const approval = yield* CI.Approval;
         yield* approval.request({
           title: `Approve ${stepId}?`,
           summary: `The project workflow's ${stepId} action requested approval. Approve to run the workflow again with this decision.`,
         });
-        return yield* workspace.exec(command(true));
+        const restored = yield* saved.restore();
+        yield* writeEvidence(restored);
+        return yield* restored.exec(command(true));
       }),
     ));
   });
