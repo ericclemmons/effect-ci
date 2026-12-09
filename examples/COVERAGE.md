@@ -57,7 +57,7 @@ Select runtimes and OS tools before adding a custom image. A runner image is not
 | [Install Python on Cloudflare](./cloudflare-toolchain) | ✅ | ✅ | ✅ | ✅ |
 | [Customize the CI container](./custom-runner-image) | — | ✅ | — | ✅ |
 | [Build and run Docker in CI](./docker-in-docker) | — | ✅ | — | 🔜 |
-| [Build and publish a container image](./custom-container-image) | ✅ | ✅ | ✅ | 🔜 |
+| [Customize a container](./customize-container) | ✅ | ✅ | ✅ | 🔜 |
 
 ### Runners and execution tiers
 

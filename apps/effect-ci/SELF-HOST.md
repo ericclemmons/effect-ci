@@ -414,24 +414,45 @@ then runs project commands as `node`. The Dockerfile can live anywhere;
 
 ### An image for one workflow
 
-A workflow that needs more than the host's image, such as Docker Engine, names
-its own Dockerfile, like `runs-on` or a job `container:`:
+A workflow that needs more than the host's image, such as Docker Engine or Bun,
+names its own Dockerfile, like `runs-on` or a job `container:`:
 
 ```ts
 const workflow = CI.workflow("docker-in-docker", function* () {
-  yield* CI.Image("./.cloudflare/ci/Dockerfile")
+  yield* CI.Image(new URL("./Dockerfile", import.meta.url))
   return yield* actions.runImage()
 })
 ```
 
-The path is relative to the project. Each host deploy finds every `CI.Image` in
-the project's `.cloudflare/ci/*.ts`, builds those Dockerfiles (Docker required)
-and names each image after its content, so identical Dockerfiles share one
-image. A run starts in the host's image; `CI.Image` then stops it at once and
-the host runs the workflow again, from a fresh checkout, in the named image. An
-image with `/usr/sbin/dockerd` gets the Docker daemon after every start, and
-`node` may use it. Edit the Dockerfile and runs need the host deployed again;
-until then they fail and say so. Locally, `CI.Image` does nothing.
+The path resolves from the workflow file; a missing Dockerfile fails the plan,
+locally too. Each image is named after its Dockerfile's content
+(`image-<sha256[:12]>`), so identical Dockerfiles share one image and an
+unchanged one is never rebuilt. A run starts in the host's image; `CI.Image`
+stops it at once and the host runs the workflow again, from a fresh checkout,
+in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
+after every start, and `node` may use it.
+
+Each host deploy (Docker required) builds every `CI.Image` in the project's
+`.cloudflare/ci/*.ts`, plus every Dockerfile the host's runs have asked for.
+Cloudflare Containers start only images bound to the workspace Durable Object
+when the host deploys, so a run cannot build its image itself. When a pull
+request changes a Dockerfile, its run:
+
+1. records the Dockerfile on the host (`GET /images` lists them),
+2. dispatches the host's GitHub deploy workflow (`host.yml`) for its stage,
+3. waits up to 30 minutes for the image, then runs in it.
+
+On-demand deploys need, at deploy time:
+
+```sh
+EFFECT_CI_IMAGE_DEPLOY_REPOSITORY=owner/repo   # whose host.yml deploys this host
+EFFECT_CI_IMAGE_DEPLOY_TOKEN=github_pat_…      # may dispatch that workflow (Actions: write)
+```
+
+and, for `host.yml`, the `EFFECT_CI_REMOTE_URL` variable and
+`EFFECT_CI_IMAGE_DEPLOY_TOKEN` secret in the stage's GitHub environment. Without
+them, the run fails and says the next deploy builds its image. Locally,
+`CI.Image` only checks the Dockerfile exists.
 
 ## What runs where
 

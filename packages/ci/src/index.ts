@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
@@ -627,23 +628,44 @@ export class ImageRequiredError extends Error {
   readonly _tag = "ImageRequiredError"
   readonly image: string
 
-  constructor(dockerfile: string, image: string, current: string) {
-    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
+  /** The Dockerfile travels with the request (base64) so a host that has not
+   * built this image yet can build it for this run, keyed by its content. */
+  constructor(dockerfile: string, image: string, current: string, content: Uint8Array) {
+    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"\n` +
+      `CI_IMAGE_DOCKERFILE=${Buffer.from(content).toString("base64")}`)
     this.image = image
   }
 }
 
-/** Run this workflow in a container built from `dockerfile` (relative to the
- * project), like `runs-on` or a job `container:`. The host deploy finds the
- * call in `.cloudflare/ci/*.ts`, builds the image and names it after the
- * Dockerfile's content. A host picks the machine before any project code runs,
- * so a run that started elsewhere fails here at once and the host runs it again
- * in that image. A local run uses your machine: no-op. */
-export const Image = (dockerfile: string): Effect.Effect<void, ImageRequiredError> => Effect.suspend(() => {
+export class ImageNotFoundError extends Error {
+  readonly _tag = "ImageNotFoundError"
+  readonly dockerfile: string
+
+  constructor(dockerfile: string) {
+    super(`CI.Image: no Dockerfile at ${dockerfile}. Name it relative to the workflow file: ` +
+      `CI.Image(new URL("./Dockerfile", import.meta.url))`)
+    this.dockerfile = dockerfile
+  }
+}
+
+/** Run this workflow in a container built from `dockerfile`, like `runs-on` or
+ * a job `container:`. Name it relative to the workflow file, so the path is
+ * checked and never guessed: `CI.Image(new URL("./Dockerfile", import.meta.url))`.
+ * A missing Dockerfile fails the workflow when it plans, locally too.
+ *
+ * The image is named after the Dockerfile's content (`imageName`). A host
+ * picks the machine before project code runs, so a run that started elsewhere
+ * fails here at once, and the host runs it again in that image, building it
+ * first when no deploy has yet. A local run uses your machine. */
+export const Image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => Effect.suspend((): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => {
+  const path = dockerfile.protocol === "file:" ? fileURLToPath(dockerfile) : undefined
+  if (!path || !existsSync(path)) return Effect.fail(new ImageNotFoundError(path ?? dockerfile.href))
   const current = process.env.EFFECT_CI_IMAGE
   if (current === undefined) return Effect.void
-  const image = imageName(readFileSync(dockerfile))
-  return current === image ? Effect.void : Effect.fail(new ImageRequiredError(dockerfile, image, current))
+  const content = readFileSync(path)
+  const image = imageName(content)
+  return current === image ? Effect.void
+    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), image, current, content))
 })
 
 export interface SecretResolver {

@@ -1,5 +1,5 @@
 {
-  "name": "effect-ci-custom-container-image-fixture",
+  "name": "effect-ci-customize-container-fixture",
   "version": "0.0.0",
   "private": true,
   "type": "module"

@@ -31,4 +31,19 @@ export class CheckReceipts extends DurableObject {
   async recordPassed(repo: string, key: string, instanceId: string): Promise<void> {
     await this.ctx.storage.put(`#run-tree/${repo}/${key}`, instanceId);
   }
+
+  // Images runs asked for before a deploy built them (CI.Image). `#image/` keys never collide either.
+  /** Remember a Dockerfile a run needs; returns when it was first asked for. */
+  async requestImage(name: string, dockerfile: string, now: number): Promise<number> {
+    const existing = await this.ctx.storage.get<{ dockerfile: string; requestedAt: number }>(`#image/${name}`);
+    if (existing) return existing.requestedAt;
+    await this.ctx.storage.put(`#image/${name}`, { dockerfile, requestedAt: now });
+    return now;
+  }
+  /** Every requested image, newest first, for the host deploy to build. */
+  async requestedImages(): Promise<ReadonlyArray<{ name: string; dockerfile: string }>> {
+    const entries = await this.ctx.storage.list<{ dockerfile: string; requestedAt: number }>({ prefix: "#image/" });
+    return [...entries].sort(([, a], [, b]) => b.requestedAt - a.requestedAt)
+      .map(([key, value]) => ({ name: key.slice("#image/".length), dockerfile: value.dockerfile }));
+  }
 }
