@@ -51,7 +51,7 @@ const layout = (lane: Lane) => {
   <ul class="legend" aria-hidden="true">
     {legend.map(phase => <li data-phase={phase.key}><i></i>{phase.label}</li>)}
   </ul>
-  <p class="foot">Medians of paired runs: a commit on a branch, then its pull request merged with each of GitHub's merge buttons. Each merge is a new commit with the branch's files: GitHub runs main's workflow again, and Effect CI answers with the passing run of those files. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
+  <p class="foot">Medians of paired runs: a commit on a branch, then its pull request merged with each of GitHub's merge buttons. Each merge is a new commit with the branch's files: GitHub runs main's workflow again, while Effect CI's host finds the passing run of those files in one request. GitHub <code>ubuntu-latest</code> vs a Cloudflare <code>standard-4</code> container. <button type="button" data-replay>Replay</button></p>
 </section>
 
 <script>
@@ -101,11 +101,11 @@ const layout = (lane: Lane) => {
 
 <style>
   .race {
-    --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); --ph-reuse: #ee7fac;
+    --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); --ph-reuse: #ee7fac;
     margin: 0 0 2.5rem; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card);
   }
-  :global([data-theme="dark"]) .race { --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; --ph-reuse: #e24d8b; }
-  @media (prefers-color-scheme: dark) { :global(:root:not([data-theme="light"])) .race { --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; --ph-reuse: #e24d8b; } }
+  :global([data-theme="dark"]) .race { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; --ph-reuse: #e24d8b; }
+  @media (prefers-color-scheme: dark) { :global(:root:not([data-theme="light"])) .race { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; --ph-reuse: #e24d8b; } }
   .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
   h2 { margin: 0; font-size: 1.35rem; color: var(--nb-foreground); }
   .clock { font-family: var(--nb-font-mono); font-size: 2rem; font-weight: 700; color: var(--nb-foreground); font-variant-numeric: tabular-nums; }
@@ -117,7 +117,7 @@ const layout = (lane: Lane) => {
   .seg { position: absolute; top: 0; height: 2.2rem; padding-right: 2px; box-sizing: border-box; }
   .seg i { display: block; height: 100%; border-radius: 4px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
   .seg[data-phase="wait"] { --c: var(--ph-wait); } .seg[data-phase="setup"] { --c: var(--ph-setup); }
-  .seg[data-phase="install"] { --c: var(--ph-install); } .seg[data-phase="checks"] { --c: var(--ph-checks); } .seg[data-phase="wrapup"] { --c: var(--ph-wrapup); } .seg[data-phase="reuse"] { --c: var(--ph-reuse); }
+  .seg[data-phase="install"] { --c: var(--ph-install); } .seg[data-phase="checks"] { --c: var(--ph-checks); } .seg[data-phase="wrapup"] { --c: var(--ph-wrapup); } .seg[data-phase="reuse"] { --c: var(--ph-reuse); } .seg[data-phase="push"] { --c: var(--ph-push); }
   .label { position: absolute; left: .1rem; top: 2.35rem; font-size: .72rem; line-height: 1.15; color: var(--nb-foreground); white-space: nowrap; }
   .race[data-live="true"] .label { transition: opacity .3s; }
   .race[data-live="true"] .finish { transition: opacity .3s, transform .3s; }
@@ -130,7 +130,7 @@ const layout = (lane: Lane) => {
   .legend li { display: flex; align-items: center; gap: .35rem; margin: 0; }
   .legend i { width: .75rem; height: .75rem; border-radius: 3px; background: var(--c); }
   .legend [data-phase="wait"] { --c: var(--ph-wait); } .legend [data-phase="setup"] { --c: var(--ph-setup); }
-  .legend [data-phase="install"] { --c: var(--ph-install); } .legend [data-phase="checks"] { --c: var(--ph-checks); } .legend [data-phase="wrapup"] { --c: var(--ph-wrapup); } .legend [data-phase="reuse"] { --c: var(--ph-reuse); }
+  .legend [data-phase="install"] { --c: var(--ph-install); } .legend [data-phase="checks"] { --c: var(--ph-checks); } .legend [data-phase="wrapup"] { --c: var(--ph-wrapup); } .legend [data-phase="reuse"] { --c: var(--ph-reuse); } .legend [data-phase="push"] { --c: var(--ph-push); }
   .foot { margin: .5rem 0 0; font-size: .75rem; color: var(--nb-muted-foreground); }
   .foot button { font: inherit; background: none; border: 0; padding: 0; color: var(--nb-foreground); text-decoration: underline; cursor: pointer; }
   button:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
