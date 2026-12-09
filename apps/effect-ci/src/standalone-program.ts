@@ -4,6 +4,9 @@ import * as Effect from "effect/Effect";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
+/** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval) and message. */
+const approvalExitCode = 4;
+const approvalUnavailable = /CI_APPROVAL_UNAVAILABLE\]?:? No approval handler is available for ([^\s]+)/;
 
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
@@ -121,14 +124,33 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // Images built from Dockerfile.standalone carry the runtime; others have the
     // published CLI from the self-host's setup command. The host's own CLI runs,
     // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
-    return yield* workspace.exec(["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
+    const command = (approved?: true) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
+      ...(approved ? ["EFFECT_CI_APPROVAL=approved"] : []),
       "$r run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),
       // Its stderr logs return in this step's output, in order, on the remote event stream.
       ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []),
       ...(force ? ["--force"] : []),
-      "--local --format=text"].join(" "));
+      "--local --format=text"].join(" ");
+    // The project's workflow asked CI.Approval, which the workspace CLI cannot
+    // answer. Like a GitHub environment gate, the host asks its own approval
+    // handler (operator endpoint or Slack), with no container held while it
+    // waits, then runs the workflow again with the decision. Rejection fails here.
+    return yield* workspace.exec(command()).pipe(Effect.catchIf(
+      (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
+        approvalUnavailable.test(`${error.details ?? ""}\n${error.output?.stderr ?? ""}\n${error.output?.stdout ?? ""}`),
+      error => Effect.gen(function* () {
+        const text = `${error.details ?? ""}\n${error.output?.stderr ?? ""}\n${error.output?.stdout ?? ""}`;
+        const stepId = approvalUnavailable.exec(text)?.[1] ?? "the project workflow";
+        const approval = yield* CI.Approval;
+        yield* approval.request({
+          title: `Approve ${stepId}?`,
+          summary: `The project workflow's ${stepId} action requested approval. Approve to run the workflow again with this decision.`,
+        });
+        return yield* workspace.exec(command(true));
+      }),
+    ));
   });
   return {
     workflow: CI.workflow("hosted-ci", () => run()),

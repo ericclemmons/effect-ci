@@ -114,6 +114,8 @@ async function collect() {
   const commits = recipes().map(recipe => ({ recipe }))
 
   const started = Date.now()
+  // The host's run workflow ("hosted-ci") asks approval from its project workflow step.
+  const approvalRequest = "hosted-ci:project workflow"
   const run = async ({ recipe }) => {
     const result = { recipe, revision }
     let instanceId
@@ -139,6 +141,15 @@ async function collect() {
           seconds: Math.round((Date.now() - started) / 1000) }
       }
       if (Date.now() - started > timeout) return { ...result, status: body?.status ?? "unknown", conclusion: "timed_out" }
+      // A recipe that requests CI.Approval waits on the host's approval event. These
+      // runs are the docs operator's own, so it approves as that Access identity, as
+      // GitHub's recipe jobs approve with EFFECT_CI_APPROVAL=approved.
+      if (body?.status === "waiting" && !result.approved) {
+        const approval = await host(`runs/${instanceId}/approvals/${encodeURIComponent(approvalRequest)}`, {
+          method: "POST", headers: { "content-type": "application/json", origin: url },
+          body: JSON.stringify({ decision: "approved" }) }).catch(() => undefined)
+        if (approval?.ok) result.approved = true
+      }
       await sleep(10_000)
     }
   }
