@@ -11,7 +11,7 @@ export const patterns = [
   "apps/repair-ai/scripts/README.md", "packages/*/*.md", "packages/cloudflare/src/*.md",
 ]
 
-export const documentationId = (path) => path === "examples/demo/README.md" ? "walkthrough" : path.replace(/(^|\/)README\.md$/, "").replace(/\.md$/, "").toLowerCase() || "index"
+export const documentationId = (path) => path === "apps/docs/ABOUT.md" ? "index" : path === "README.md" ? "install" : path === "examples/demo/README.md" ? "walkthrough" : path.replace(/(^|\/)README\.md$/, "").replace(/\.md$/, "").toLowerCase() || "index"
 
 export function pages() {
   return [...new Set(globSync(patterns, { cwd: root }))].filter(path => !path.endsWith("/AGENTS.md")).sort().map((path) => {
@@ -43,8 +43,9 @@ export function sidebar() {
     ] } : { label, link: href(api.id) })
   }
   return [
+    { label: "About", link: "/" },
     { label: "Getting started", items: [
-      { label: "How it works", link: "/" },
+      { label: "Install", link: href("install") },
       { label: "Walkthrough", link: href("walkthrough") },
     ] },
     { label: "Guides", items: [
@@ -70,7 +71,7 @@ export function sidebar() {
       { label: "Packages", collapsed: true, items: docs
         .filter(page => page.path.startsWith("packages/") && !page.title.startsWith("CI.") && !["packages/ci", "packages/cli"].includes(page.id))
         .map(page => ({ label: page.title, link: href(page.id) })).sort(byLabel) },
-      { label: "Hosts and services", collapsed: true, items: docs.filter(page => page.path.startsWith("apps/")).map(page => ({ label: page.title, link: href(page.id) })).sort(byLabel) },
+      { label: "Hosts and services", collapsed: true, items: docs.filter(page => page.path.startsWith("apps/") && page.id !== "index").map(page => ({ label: page.title, link: href(page.id) })).sort(byLabel) },
     ] },
   ]
 }

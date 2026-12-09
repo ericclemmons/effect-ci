@@ -44,7 +44,7 @@ const lastUpdated = entry.data.lastUpdated ??
 // ever sees its options object (or undefined), never `false`.
 const tocConfig = entry.data.tableOfContents;
 const pageHeadings = entry.id === "index"
-  ? [{ depth: 2, slug: "how-it-works", text: "How it works" }, ...headings]
+  ? [{ depth: 2, slug: "how-it-works", text: "How it works" }, { depth: 2, slug: "why-effect-ci", text: "Why Effect CI?" }, ...headings]
   : entry.id === "examples/features"
   ? [{ depth: 2, slug: "readiness-title", text: "Is Effect CI ready yet?" }, ...headings]
   : headings;
