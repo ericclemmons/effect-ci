@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
+import { sidebar } from "../src/repository.mjs"
 
 const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
@@ -32,4 +33,13 @@ test("every linked feature has a built page and section", () => {
     const page = readFileSync(resolve(output, `.${url.pathname}`, "index.html"), "utf8")
     if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), `${title}: ${href}`)
   }
+})
+
+test("feature parity is discoverable under Reference", () => {
+  const navigation = sidebar()
+  assert.ok(navigation.find(group => group.label === "Reference").items.some(item =>
+    item.label === "Feature parity" && item.link === "/examples/features/"))
+  assert.ok(!navigation.find(group => group.label === "Getting started").items.some(item =>
+    item.link === "/examples/features/"))
+  assert.match(features, /<h1[^>]*>Feature parity<\/h1>/)
 })
