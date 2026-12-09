@@ -98,8 +98,9 @@ const githubRepository = () => process.env.CI ? undefined : process.env.EFFECT_C
 const cloudflareProviders = () => issuerToken ? Layer.mergeAll(Providers.providers, Providers.withCredentials(
   "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken),
 ).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers : Providers.providers
-const providers = () => (githubRepository()
-  ? Layer.mergeAll(cloudflareProviders(), GitHub.providers()) : cloudflareProviders()) as typeof Providers.providers
+// Always registered: a CI deploy forgets the retained GitHub rows, which needs the
+// provider but never calls GitHub.
+const providers = () => Layer.mergeAll(cloudflareProviders(), GitHub.providers()) as typeof Providers.providers
 
 /** The issuer may not read /user (CI holds only the issuer), but its own token
  * policy names the user it manages. */
