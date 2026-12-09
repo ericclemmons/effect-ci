@@ -318,24 +318,30 @@ Setup deletes the issuer it created; tokens made by older releases remain yours 
 ## Deploy from CI
 
 [`host.yml`](../../.github/workflows/host.yml) deploys the host on every push to
-main, and a dispatch deploys any stage. CI keeps the deployment state in the
-account's Cloudflare State Store instead of your machine. Move a stage there once
-from a workstation logged in with `cf`:
+main, and a dispatch deploys any stage. Set it up once per stage with one deploy
+from a workstation logged in with `cf` and `gh`:
 
 ```sh
 cd apps/effect-ci
-EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> EFFECT_CI_WORKER_NAME=<stage> \
-  pnpm exec alchemy deploy --stage <stage> --adopt --yes
+GITHUB_TOKEN=$(gh auth token) EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
+  EFFECT_CI_WORKER_NAME=<stage> EFFECT_CI_DEPLOY_CREDENTIALS=true EFFECT_CI_GITHUB_REPOSITORY=<owner/repo> \
+  pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
 ```
 
-The first run also creates the store (Worker `alchemy-state-store` and its Secrets
-Store entries). Then add to the repository's `host` environment:
+That deploy:
 
-| Secret | Value |
-| --- | --- |
-| `EFFECT_CI_HOST_DEPLOY_TOKEN` | Account API token that can deploy the host: Workers Scripts, Containers, Access apps and service tokens, Artifacts, Secrets Store |
-| `EFFECT_CI_OPERATOR_EMAILS` | The Access operators, comma-separated (the deploy rewrites the Access policy from it) |
-| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | The host's agent service token, from `~/.config/effect-ci/<stage>.env` |
+- keeps the deployment state in the account's Cloudflare State Store (Worker
+  `alchemy-state-store`), so CI and workstations share it;
+- creates the token issuer and a deploy token the issuer mints, scoped to the
+  account permissions a host deploy needs;
+- writes the job's secrets into the GitHub environment named after the stage:
+  `EFFECT_CI_HOST_DEPLOY_TOKEN`, `EFFECT_CI_TOKEN_ISSUER`, `EFFECT_CI_OPERATOR_EMAILS`,
+  `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`.
+
+CI deploys with the deploy token and hands the issuer back to the stack, so both
+tokens stay managed instead of being revoked. CI cannot write GitHub secrets: it
+forgets those rows without deleting the secrets, and the next workstation deploy
+writes them again.
 
 ## Secrets
 
