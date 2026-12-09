@@ -101,6 +101,20 @@ const cloudflareProviders = () => issuerToken ? Layer.mergeAll(Providers.provide
 const providers = () => (githubRepository()
   ? Layer.mergeAll(cloudflareProviders(), GitHub.providers()) : cloudflareProviders()) as typeof Providers.providers
 
+/** The issuer may not read /user (CI holds only the issuer), but its own token
+ * policy names the user it manages. */
+const issuerUser = (token: string) => Effect.tryPromise(async () => {
+  const get = async (path: string) => {
+    const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, { headers: { authorization: `Bearer ${token}` } })
+    if (!response.ok) throw Error(`Cloudflare API ${path.split("/").slice(0, 3).join("/")} failed (${response.status})`)
+    return ((await response.json()) as { result: any }).result
+  }
+  const { id } = await get("/user/tokens/verify") as { id: string }
+  const self = await get(`/user/tokens/${id}`) as { policies?: ReadonlyArray<{ resources?: Record<string, unknown> }> }
+  const resource = self.policies?.flatMap(policy => Object.keys(policy.resources ?? {})).find(key => key.startsWith("com.cloudflare.api.user."))
+  return { id: resource?.slice("com.cloudflare.api.user.".length) }
+})
+
 /** Account permissions a host deploy needs (the CI deploy token's scope). */
 const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write",
@@ -136,7 +150,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
   const issuer = issuerToken ? yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
-    const user = yield* User.getUser({})
+    const user = yield* User.getUser({}).pipe(Effect.catch(() => issuerUser(issuerToken!)))
     const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
     const group = groups.find(group => group.name === "API Tokens Write" && group.scopes?.includes("com.cloudflare.api.user"))
     if (!user.id || !group?.id) throw Error("Cloudflare user token management permission is unavailable")
