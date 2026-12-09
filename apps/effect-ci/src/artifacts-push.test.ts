@@ -72,7 +72,8 @@ test("a new commit with a passing run's tree is answered by that run; failures a
     },
     get: async (id: string) => {
       if (!created.has(id)) throw Error("not found");
-      return { status: async () => ({ status: states.get(id) }) };
+      const status = states.get(id);
+      return { status: async () => ({ status, ...(status === "complete" ? { output: { passed: id } } : {}) }) };
     },
   } as unknown as Workflow<never>;
   const ARTIFACTS = {
@@ -98,23 +99,25 @@ test("a new commit with a passing run's tree is answered by that run; failures a
       method: "POST", headers: { authorization: "Bearer t" },
       body: JSON.stringify({ repo: "walkthrough", ref: "refs/heads/main", revision }),
     }), "t", environment, workflow, index);
-    return { status: response.status, ...await response.json() as { instanceId: string; reused?: boolean } };
+    return { http: response.status, ...await response.json() as { instanceId: string; reused?: boolean; output?: unknown } };
   };
   const branchRun = `artifacts-walkthrough-${branch}`;
-  assert.deepEqual(await start(branch), { status: 201, instanceId: branchRun });
+  assert.deepEqual(await start(branch), { http: 201, instanceId: branchRun });
   // The run passes; the workflow indexes it by tree.
   states.set(branchRun, "complete");
   await index.recordPassed("walkthrough", passedRunKey(environment, trees[branch]!), branchRun);
-  assert.deepEqual(await start(squash), { status: 200, instanceId: branchRun, reused: true });
-  assert.deepEqual(await start(squash), { status: 200, instanceId: branchRun }, "the squash commit now points at it");
+  // The passing run's result comes back with the answer: nothing left to stream.
+  const finished = { status: "complete", output: { passed: branchRun } };
+  assert.deepEqual(await start(squash), { http: 200, instanceId: branchRun, reused: true, ...finished });
+  assert.deepEqual(await start(squash), { http: 200, instanceId: branchRun, ...finished }, "the squash commit now points at it");
   // Different files run. When that run fails, pushing the commit again is a new attempt.
   const otherRun = `artifacts-walkthrough-${other}`;
-  assert.deepEqual(await start(other), { status: 201, instanceId: otherRun });
+  assert.deepEqual(await start(other), { http: 201, instanceId: otherRun });
   states.set(otherRun, "errored");
   const retry = await start(other);
-  assert.equal(retry.status, 201);
+  assert.equal(retry.http, 201);
   assert.match(retry.instanceId, new RegExp(`^${otherRun}-[a-z0-9]+$`));
-  assert.deepEqual(await start(other), { status: 200, instanceId: retry.instanceId }, "the attempt is the commit's run now");
+  assert.deepEqual(await start(other), { http: 200, instanceId: retry.instanceId }, "the attempt is the commit's run now");
   // A different toolchain does not reuse the tree's result.
   assert.notEqual(passedRunKey({ ...environment, EFFECT_CI_CLI_VERSION: "2.0.0" }, trees[branch]!), passedRunKey(environment, trees[branch]!));
 });

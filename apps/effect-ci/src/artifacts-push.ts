@@ -86,34 +86,63 @@ const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
   return { remote, head };
 };
 
-type RunStart = { readonly instanceId: string; readonly started: boolean; readonly reused?: true } | { readonly retry: true };
+/** Server-Timing for one request: each step's duration, in order. */
+const stepTimer = () => {
+  const steps: Array<[string, number]> = [];
+  let last = performance.now();
+  return {
+    mark: (name: string) => { const now = performance.now(); steps.push([name, now - last]); last = now; },
+    header: () => steps.map(([name, ms]) => `${name};dur=${Math.round(ms)}`).join(", "),
+  };
+};
+type Mark = (name: string) => void;
+
+/** `output` is the finished run's result, when it passed: the caller needs nothing else. */
+type RunStart = { readonly instanceId: string; readonly started: boolean; readonly reused?: true; readonly output?: unknown } | { readonly retry: true };
 
 /** undefined: no such run. "unknown": it exists, but its status could not be read. */
-const runState = async (workflow: Workflow<WorkflowParameters>, id: string): Promise<string | undefined> => {
+const runStatus = async (workflow: Workflow<WorkflowParameters>, id: string): Promise<{ readonly status: string; readonly output?: unknown } | undefined> => {
   let instance: WorkflowInstance;
   try { instance = await workflow.get(id); } catch { return undefined; }
-  try { return (await instance.status()).status; } catch { return "unknown"; }
+  try { return await instance.status(); } catch { return { status: "unknown" }; }
 };
+const runState = async (workflow: Workflow<WorkflowParameters>, id: string) => (await runStatus(workflow, id))?.status;
+const passedOutput = (status: { readonly status: string; readonly output?: unknown } | undefined) =>
+  status?.status === "complete" && status.output !== undefined ? { output: status.output } : {};
+
+/** What answers this commit now: its own first run, or the attempt or passing
+ * run the index points it at. The two lookups run together. */
+const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string, revision: string, index?: RunIndex) => {
+  const own = artifactsRunId(repo, revision);
+  const [alias, ownStatus] = await Promise.all([index?.runFor(repo, revision).catch(() => undefined), runStatus(workflow, own)]);
+  const status = alias && alias !== own ? await runStatus(workflow, alias) : ownStatus;
+  return { own, current: alias ?? own, state: status?.status, finished: passedOutput(status) };
+};
+type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
 
 /** The run for one pushed commit. In order: the commit's run unless it failed,
  * a passing run of the same tree (a merge, rebase or squash of a checked branch),
  * or a new run. A failed or stopped run is never reused. */
 const startRun = async (
-  workflow: Workflow<WorkflowParameters>, repository: string, repo: string, ref: string, revision: string,
+  workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
+  existing: ExistingRun, repo: string,
   reuse?: { readonly index: RunIndex; readonly key?: string },
+  mark: Mark = () => {},
 ): Promise<RunStart> => {
   const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision };
-  const own = artifactsRunId(repo, revision);
-  const current = (await reuse?.index.runFor(repo, revision).catch(() => undefined)) ?? own;
-  const state = await runState(workflow, current);
+  const { own, current, state, finished } = existing;
   const failed = state === "errored" || state === "terminated";
-  if (state && !(failed && reuse)) return { instanceId: current, started: false };
+  if (state && !(failed && reuse)) return { instanceId: current, started: false, ...finished };
   if (!state && reuse?.key) {
     const passed = await reuse.index.passedRun(repo, reuse.key).catch(() => undefined);
-    if (passed && await runState(workflow, passed) === "complete") {
+    mark("index-tree");
+    const status = passed ? await runStatus(workflow, passed) : undefined;
+    if (passed) mark("passed-status");
+    if (passed && status?.status === "complete") {
       await reuse.index.setRunFor(repo, revision, passed);
+      mark("index-write");
       console.info("[artifacts-run] same tree passed", { revision, passed });
-      return { instanceId: passed, started: false, reused: true };
+      return { instanceId: passed, started: false, reused: true, ...passedOutput(status) };
     }
   }
   const id = failed ? `${own}-${Date.now().toString(36)}` : current;
@@ -121,6 +150,7 @@ const startRun = async (
   if (id !== own) await reuse?.index.setRunFor(repo, revision, id);
   try {
     await workflow.create({ id, params });
+    mark("workflow-create");
     console.info("[artifacts-run]", { id, ref });
     return { instanceId: id, started: true };
   } catch (error) {
@@ -147,8 +177,11 @@ export async function dispatchArtifactsPush(
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
   const { remote: repository } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
   if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
-  const tree = index ? await artifactsTree(environment.ARTIFACTS, event.source.repoName, event.payload.after) : undefined;
-  const result = await startRun(workflow, repository, event.source.repoName, event.payload.ref, event.payload.after,
+  const [tree, existing] = await Promise.all([
+    index ? artifactsTree(environment.ARTIFACTS, event.source.repoName, event.payload.after) : undefined,
+    existingRun(workflow, event.source.repoName, event.payload.after, index),
+  ]);
+  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName,
     index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   return { instanceId: result.instanceId, started: result.started };
@@ -174,21 +207,27 @@ export async function startArtifactsRun(
       typeof ref !== "string" || !/^refs\/heads\/[^\s]{1,200}$/.test(ref) ||
       typeof revision !== "string" || !sha.test(revision) || revision === zero)
     return new Response("Expected { repo, ref: refs/heads/<branch>, revision: <40-character SHA> }", { status: 400 });
-  let repository: string;
-  let head: string | undefined;
-  try {
-    ({ remote: repository, head } = await repositoryAt(environment.ARTIFACTS, repo, ref));
-  } catch {
-    return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
-  }
+  const timer = stepTimer();
+  timer.mark("parse");
+  // Independent reads together: the branch head, the commit's tree, and any run
+  // that already answers the commit. Nothing starts until the head is confirmed.
+  const [at, tree, existing] = await Promise.all([
+    repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined),
+    index ? artifactsTree(environment.ARTIFACTS, repo, revision) : undefined,
+    existingRun(workflow, repo, revision, index),
+  ]);
+  timer.mark("lookups");
+  if (!at) return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
+  const { remote: repository, head } = at;
   if (head !== revision) return new Response(`${ref} is at ${head ?? "no commit"}, not ${revision}`, { status: 409 });
   if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
-  const tree = index ? await artifactsTree(environment.ARTIFACTS, repo, revision) : undefined;
-  const result = await startRun(workflow, repository, repo, ref, revision,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
+  const result = await startRun(workflow, repository, ref, revision, existing, repo,
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined, timer.mark);
   if ("retry" in result) return new Response("Could not start the run; try again", { status: 503 });
-  return Response.json({ instanceId: result.instanceId, ...(result.reused ? { reused: true } : {}) },
-    { status: result.started ? 201 : 200 });
+  // A passing run that already finished comes back whole: no event stream to replay.
+  return Response.json({ instanceId: result.instanceId, ...(result.reused ? { reused: true } : {}),
+    ...("output" in result ? { status: "complete", output: result.output } : {}) },
+    { status: result.started ? 201 : 200, headers: { "server-timing": timer.header() } });
 }
 
 /** Mint a short-lived read token for this run's repository, revoke it after checkout.

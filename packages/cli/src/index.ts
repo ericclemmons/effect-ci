@@ -548,6 +548,10 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   // after a failure; older hosts answer nothing and use the commit's run.
   let instanceId = artifactsRunId(target.repo, revision)
   let reused = false
+  // The host named the run: it exists, no need to wait for it to appear.
+  let named = false
+  // A passing run that already finished comes back with its result.
+  let finished: { output: unknown } | undefined
   if (format === "text") console.log(`Waiting for the run of ${revision.slice(0, 7)} on ${connection.remoteUrl}…`)
   // Start the run now: a new event subscription drops its first pushed events.
   // The pushed event, when it arrives, finds the same run and does nothing.
@@ -560,8 +564,9 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     }).catch(() => undefined)
     const detail = response && !response.ok ? (await response.text().catch(() => "")).trim() : ""
     if (response?.ok) {
-      const body = await response.json().catch(() => undefined) as { instanceId?: unknown; reused?: unknown } | undefined
-      if (typeof body?.instanceId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(body.instanceId)) instanceId = body.instanceId
+      const body = await response.json().catch(() => undefined) as { instanceId?: unknown; reused?: unknown; status?: unknown; output?: unknown } | undefined
+      if (body?.status === "complete" && body.output !== undefined) finished = { output: body.output }
+      if (typeof body?.instanceId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(body.instanceId)) { instanceId = body.instanceId; named = true }
       reused = body?.reused === true
     }
     if (response?.status === 401 || response?.status === 403)
@@ -575,7 +580,7 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
   if (reused && format === "text") console.log(`The same files already passed in ${instanceId}`)
   const deadline = Date.now() + 60_000
-  while (true) {
+  while (!named) {
     const response = await fetch(remoteEventUrl(connection.remoteUrl, run.statusUrl), {
       headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000),
     }).catch(() => undefined)
@@ -590,7 +595,8 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   }
   const started_at = Date.now()
   if (format === "text") console.log(`Remote Workflow ${instanceId}`)
-  const result = await followRemoteRun(connection, format, run)
+  if (finished && format === "text") console.log("✓ Workflow completed")
+  const result = finished ? { ...run, events: [], output: finished.output } : await followRemoteRun(connection, format, run)
   // Where the time went: the git push, the host choosing the run, then the run's result.
   const timings = { pushMs: pushed_at - began, startMs: started_at - pushed_at, resultMs: Date.now() - started_at }
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "push", revision, ...(reused ? { reused } : {}), timings, result }))

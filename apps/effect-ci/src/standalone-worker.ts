@@ -48,7 +48,20 @@ export const accessAuthenticated = (context: ExecutionContext, environment: Oidc
   context.access !== undefined && (!environment.EFFECT_CI_ACCESS_AUD || context.access.aud === environment.EFFECT_CI_ACCESS_AUD);
 
 export default {
+  /** Every response says how long the Worker spent on it (Server-Timing), beside
+   * any step breakdown the route added, so a client can tell host time from network. */
   async fetch(request: Request, environment: Environment, context: ExecutionContext) {
+    const started = performance.now();
+    const response = await route(request, environment, context);
+    const total = `worker;dur=${Math.round(performance.now() - started)}`;
+    const headers = new Headers(response.headers);
+    headers.set("server-timing", [response.headers.get("server-timing"), total].filter(Boolean).join(", "));
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  },
+};
+
+async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
+  {
     // Fail closed: without Access in front (or an explicitly configured API
     // token), this host serves nothing, rather than an open CI endpoint.
     const access = accessAuthenticated(context, environment);
@@ -71,8 +84,8 @@ export default {
       return hostHome(request, environment.EFFECT_CI_CLI_VERSION);
     }
     return new Response("Not found", { status: 404 });
-  },
-};
+  }
+}
 
 /** Started by the Workflow event subscription for every push to the host's
  * namespace. Starts the pushed commit's run under its deterministic ID, so a run
