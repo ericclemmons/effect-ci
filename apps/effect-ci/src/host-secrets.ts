@@ -1,8 +1,9 @@
 // Operator-configured secrets for the standalone host: the GitHub Actions
-// `secrets.*` story. The operator sets each one once on the host Worker:
+// `secrets.*` story. The operator sets each one once on the host Worker
+// (`cf workers secrets bulk-edit`, see SELF-HOST.md), then redeploys:
 //
-//   cf secret put EFFECT_CI_SECRET_GITHUB_TOKEN   # → CI.Secret("GITHUB_TOKEN")
-//   cf secret put EFFECT_CI_OUTBOUND_CREDENTIAL   # → injected for credential.ci
+//   EFFECT_CI_SECRET_GITHUB_TOKEN   → CI.Secret("GITHUB_TOKEN")
+//   EFFECT_CI_OUTBOUND_CREDENTIAL   → injected for credential.ci
 //
 // `EFFECT_CI_SECRET_<NAME>` reaches only the project workflow's command as
 // `<NAME>` (as a GitHub step's `env:`), where `CI.Secret("<NAME>")` resolves it.

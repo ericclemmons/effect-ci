@@ -330,8 +330,17 @@ cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.Secret("<NAME>")` resolves it. Checkout and install never see it. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
+Runs use the Worker version the last host deploy pinned, so deploy the host
+again after adding or changing a secret. Deploys keep these secrets.
+
+An environment variable becomes a secret when `CI.Secret` asks for it: the CLI
+keeps it out of the commands it runs and scrubs its value from their output.
+The host also scrubs every value it injected from command output, whatever the
+variable is called. Scrubbing matches the whole value; a command that prints
+part of a secret, or an encoded form, is not caught.
+
 The host has no automatic `GITHUB_TOKEN`: set `EFFECT_CI_SECRET_GITHUB_TOKEN`
-when a workflow needs one. Host deploys keep these secrets.
+when a workflow needs one.
 
 ## The workspace image
 
