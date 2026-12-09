@@ -8,6 +8,8 @@ const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
 
+export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alpha"] as const;
+
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
@@ -18,6 +20,10 @@ export const standaloneSetup = (cliVersion: string) => [
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
     "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
   `command -v effect-ci >/dev/null || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
+  // The CLI's optional peers for local project checks (workerd via Miniflare). A
+  // project-installed CLI gets them from the project; the host's global CLI resolves
+  // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
+  `[ -d "$(npm root --global)/miniflare" ] || npm install --global --no-fund --no-audit --loglevel=error ${localIsolatePeers.join(" ")}`,
   "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1",
   "mkdir -p /workspace && chown node:node /workspace",
   // The installed vp hands `vp run` to each project's own vite-plus.
@@ -72,13 +78,20 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const repository = yield* checkout();
         const workspace = root === "." ? repository : repository.directory(root);
         const packageJson = yield* workspace.readFile("package.json");
-        if (packageJson === undefined) return workspace;
-        const own = yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-        if (own || root === ".") return yield* workspace.exec(CI.lockedInstall[own ?? (yield* CI.packageManagerOf(workspace))], { cache: false });
-        // A workspace member without its own lockfile installs from the repository
-        // root's lockfile: pnpm installs only the project and its workspace dependencies.
-        const manager = yield* CI.packageManagerOf(repository);
-        yield* repository.exec(manager === "pnpm" ? `pnpm install --frozen-lockfile --filter ./${root}...` : CI.lockedInstall[manager], { cache: false });
+        const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
+        if (own) return yield* workspace.exec(CI.lockedInstall[own], { cache: false });
+        if (root === "." && packageJson !== undefined) return yield* workspace.exec(CI.lockedInstall[yield* CI.packageManagerOf(workspace)], { cache: false });
+        // A subdirectory without its own lockfile installs from the repository root's
+        // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
+        // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
+        // selector drops the dependencies) plus the root's own dependencies, which it
+        // always links. A directory with no package.json resolves modules through the
+        // root, so it gets the root's closure.
+        if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
+        const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
+        if (!manager) return workspace;
+        yield* repository.exec(manager !== "pnpm" ? CI.lockedInstall[manager]
+          : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, { cache: false });
         return workspace;
       },
   );

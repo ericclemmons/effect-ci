@@ -37,8 +37,10 @@ async function write(snapshot) {
 async function reusePublished() {
   try {
     const response = await fetch(published, { redirect: "error", signal: AbortSignal.timeout(15_000) })
-    if (response.ok) return write(await response.json())
-    console.log(`Hosted: published snapshot unavailable (${response.status}); the Hosted column reads "not run"`)
+    // A build without credentials publishes `null`; that is no snapshot either.
+    const snapshot = response.ok ? await response.json() : null
+    if (snapshot) return write(snapshot)
+    console.log(`Hosted: published snapshot unavailable (${response.ok ? "empty" : response.status}); the Hosted column reads "not run"`)
   } catch (error) {
     console.log(`Hosted: published snapshot unavailable (${error.message}); the Hosted column reads "not run"`)
   }
