@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { artifactsPushToken, artifactsRunId, artifactsTarget, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
+import { artifactsPushToken, artifactsRunId, artifactsTarget, gitSendsArtifactsAuth, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci-testbed/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
@@ -524,16 +524,34 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     }
   }
   const revision = git(root, "rev-parse", "HEAD")
-  let token: string
-  try { token = artifactsPushToken(target) }
-  catch (error) {
-    throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-      `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
+  const pushToken = (fresh: boolean) => {
+    try { return artifactsPushToken(target!, fresh) }
+    catch (error) {
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+        `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
+    }
   }
-  if (pushToArtifacts(root, target, `HEAD:refs/heads/${branch}`, token) !== 0)
+  const began = Date.now()
+  const refspec = `HEAD:refs/heads/${branch}`
+  // Git configured with its own Authorization header for this remote needs no token.
+  let pushed = gitSendsArtifactsAuth(root, target) && pushToArtifacts(root, target, refspec, undefined) === 0
+  if (!pushed) {
+    const first = pushToken(false)
+    pushed = pushToArtifacts(root, target, refspec, first.token) === 0
+    // A cached token may have been revoked: mint once and retry.
+    if (!pushed && first.cached) pushed = pushToArtifacts(root, target, refspec, pushToken(true).token) === 0
+  }
+  if (!pushed)
     throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; no run was started")
-  const instanceId = artifactsRunId(target.repo, revision)
-  const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
+  const pushed_at = Date.now()
+  // The host may answer with a passing run of the same files, or a new attempt
+  // after a failure; older hosts answer nothing and use the commit's run.
+  let instanceId = artifactsRunId(target.repo, revision)
+  let reused = false
+  // The host named the run: it exists, no need to wait for it to appear.
+  let named = false
+  // A passing run that already finished comes back with its result.
+  let finished: { output: unknown } | undefined
   if (format === "text") console.log(`Waiting for the run of ${revision.slice(0, 7)} on ${connection.remoteUrl}…`)
   // Start the run now: a new event subscription drops its first pushed events.
   // The pushed event, when it arrives, finds the same run and does nothing.
@@ -545,7 +563,12 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
       redirect: "error", signal: AbortSignal.timeout(15_000),
     }).catch(() => undefined)
     const detail = response && !response.ok ? (await response.text().catch(() => "")).trim() : ""
-    if (response?.ok) await response.body?.cancel().catch(() => {})
+    if (response?.ok) {
+      const body = await response.json().catch(() => undefined) as { instanceId?: unknown; reused?: unknown; status?: unknown; output?: unknown } | undefined
+      if (body?.status === "complete" && body.output !== undefined) finished = { output: body.output }
+      if (typeof body?.instanceId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(body.instanceId)) { instanceId = body.instanceId; named = true }
+      reused = body?.reused === true
+    }
     if (response?.status === 401 || response?.status === 403)
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; the push succeeded, but its run cannot be started or followed")
     if (response?.status === 400)
@@ -554,8 +577,10 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     if (response?.ok || response?.status === 404 || attempt === 4) break
     await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
   }
+  const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
+  if (reused && format === "text") console.log(`The same files already passed in ${instanceId}`)
   const deadline = Date.now() + 60_000
-  while (true) {
+  while (!named) {
     const response = await fetch(remoteEventUrl(connection.remoteUrl, run.statusUrl), {
       headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000),
     }).catch(() => undefined)
@@ -568,9 +593,15 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
         `The push succeeded, but no run started for ${revision} within 60 seconds. Check the Artifacts event subscription for ${target.namespace}/${target.repo}.`, { instanceId })
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
+  const started_at = Date.now()
   if (format === "text") console.log(`Remote Workflow ${instanceId}`)
-  const result = await followRemoteRun(connection, format, run)
-  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "push", revision, result }))
+  // The host answered with a run that already passed for these files (its id names the commit).
+  if (reused && format === "text") console.log(`✓ These files already passed in ${instanceId.split("-").at(-1)?.slice(0, 7)}`)
+  if (finished && format === "text") console.log("✓ Workflow completed")
+  const result = finished ? { ...run, events: [], output: finished.output } : await followRemoteRun(connection, format, run)
+  // Where the time went: the git push, the host choosing the run, then the run's result.
+  const timings = { pushMs: pushed_at - began, startMs: started_at - pushed_at, resultMs: Date.now() - started_at }
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "push", revision, ...(reused ? { reused } : {}), timings, result }))
 }
 
 interface ParsedInvocation {

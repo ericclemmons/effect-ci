@@ -1,0 +1,47 @@
+---
+// After the replay: how a project uses Effect CI, and why.
+const stages = [
+  { n: 1, title: "Describe", body: "Start from package scripts, or write a typed ci.ts graph.", code: "ci.ts" },
+  { n: 2, title: "Inspect", body: "Humans and agents see the same plan before anything runs.", code: "effect-ci plan" },
+  { n: 3, title: "Run anywhere", body: "The same graph runs on your machine, GitHub Actions, or a Cloudflare host.", code: "effect-ci run" },
+  { n: 4, title: "Reuse and report", body: "Cache hits replay, unchanged work is skipped, and checks report back.", code: "gh pr checks" },
+]
+---
+<section class="about">
+  <h2 id="how-it-works">How it works</h2>
+  <ol class="stages">
+    {stages.map(stage => <li><span class="n">{stage.n}</span><strong>{stage.title}</strong><span>{stage.body}</span><code>{stage.code}</code></li>)}
+  </ol>
+
+
+  <section class="advantages" aria-labelledby="why-effect-ci">
+    <h2 id="why-effect-ci">Why Effect CI?</h2>
+    <p>Keep GitHub for pull requests and reviews. Give your CI a graph you can run before you push.</p>
+    <ul class="checklist" role="list">
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/zero-config/"><strong>Shorten the feedback loop</strong></a><p>Run package scripts locally, then use the same graph on GitHub Actions or a Cloudflare host.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/verification-evidence/"><strong>Reuse verified checks</strong></a><p>Skip eligible checks when trusted evidence matches their inputs, instead of repeating work after every commit.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/exported-actions/"><strong>Share prerequisites, parallelize work</strong></a><p>Express dependencies once in TypeScript. Independent actions can run together.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/walkthrough/#3-inspect-before-running"><strong>Inspect before you execute</strong></a><p>Read the plan as text, JSON, or Mermaid. Humans and agents work from the same graph.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/secret-outbound/"><strong>Keep credentials outside workloads</strong></a><p>Attach authentication to outbound requests without handing the secret to the command.</p></div></li>
+    </ul>
+  </section>
+
+</section>
+
+<style>
+  .advantages { margin-block: 2rem; }
+  .checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem 2rem; list-style: none; padding: 0; }
+  .checklist li { display: flex; gap: .75rem; margin: 0; }
+  .checklist li > span { color: var(--nb-success); font-weight: 700; }
+  .checklist p { margin: .25rem 0 0; color: var(--nb-muted-foreground); font-size: .9rem; }
+  .stages { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; counter-reset: none; }
+  .stages li { display: flex; flex-direction: column; gap: .3rem; padding: .8rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); font-size: .82rem; line-height: 1.4; color: var(--nb-muted-foreground); margin: 0; position: relative; }
+  .stages li + li::before { content: "→"; position: absolute; left: -.55rem; top: .9rem; color: var(--nb-muted-foreground); background: var(--nb-background); font-size: .8rem; line-height: 1; }
+  .stages strong { color: var(--nb-foreground); font-size: .92rem; }
+  .stages code { margin-top: auto; align-self: flex-start; font-size: .72rem; }
+  .n { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 999px; background: var(--nb-brand-wash); color: var(--nb-brand); font-weight: 700; font-size: .72rem; }
+  @media (max-width: 40rem) {
+    .stages { grid-template-columns: 1fr 1fr; }
+    .stages li + li::before { display: none; }
+  }
+</style>

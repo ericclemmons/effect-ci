@@ -1,4 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 const artifactsRemote = /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/([a-z0-9][a-z0-9_-]{0,62})\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
 
@@ -26,14 +29,54 @@ export const artifactsTarget = (root: string, name: string): ArtifactsTarget | u
 export const artifactsRunId = (repo: string, revision: string): string =>
   `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`
 
-/** A short-lived write token from the caller's own `cf` login, unless one is supplied. */
-export const artifactsPushToken = (target: ArtifactsTarget): string => {
-  if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return process.env.EFFECT_CI_ARTIFACTS_TOKEN
+/** Push tokens are minted once per machine and repository, then reused until
+ * a day before they expire: minting one costs a `cf` API call (1.5-3 s) on
+ * every push otherwise. The cache is a 0600 file beside the host credentials. */
+const tokenTtlSeconds = 30 * 24 * 60 * 60
+const tokenCachePath = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci", "artifacts-tokens.json")
+type TokenCache = Record<string, { readonly token: string; readonly expiresAt: number }>
+const readTokenCache = (): TokenCache => {
+  try {
+    const parsed = JSON.parse(readFileSync(tokenCachePath(), "utf8")) as unknown
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as TokenCache : {}
+  } catch { return {} }
+}
+const writeTokenCache = (cache: TokenCache) => {
+  const path = tokenCachePath()
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify(cache), { mode: 0o600 })
+  chmodSync(temporary, 0o600)
+  renameSync(temporary, path)
+}
+const tokenKey = (target: ArtifactsTarget) => target.remote
+
+/** Whether Git already sends its own Authorization header to this remote
+ * (`git config http.<url>.extraHeader`); then no token is needed at all. */
+export const gitSendsArtifactsAuth = (root: string, target: ArtifactsTarget): boolean => {
+  try {
+    return execFileSync("git", ["config", "--get-urlmatch", "http.extraHeader", target.remote],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).toLowerCase().includes("authorization:")
+  } catch { return false }
+}
+
+/** A write token: EFFECT_CI_ARTIFACTS_TOKEN, else this machine's cached one, else
+ * one minted with the caller's own `cf` login. `fresh` skips the cache (after a
+ * rejected push). Returns whether the token came from the cache. */
+export const artifactsPushToken = (target: ArtifactsTarget, fresh = false): { readonly token: string; readonly cached: boolean } => {
+  if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return { token: process.env.EFFECT_CI_ARTIFACTS_TOKEN, cached: false }
+  const cache = readTokenCache()
+  const entry = cache[tokenKey(target)]
+  if (!fresh && typeof entry?.token === "string" && entry.token && entry.expiresAt > Date.now() + 24 * 60 * 60 * 1000)
+    return { token: entry.token, cached: true }
   const output = execFileSync("cf", ["artifacts", "namespaces", "tokens", "create", target.namespace,
-    "--repo", target.repo, "--scope", "write", "--ttl", "600"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
-  const token = (JSON.parse(output) as { plaintext?: unknown }).plaintext
+    "--repo", target.repo, "--scope", "write", "--ttl", String(tokenTtlSeconds)], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
+  const parsed = JSON.parse(output) as { plaintext?: unknown; expires_at?: unknown }
+  const token = parsed.plaintext
   if (typeof token !== "string" || !token) throw new Error("cf did not return an Artifacts token")
-  return token
+  const expiresAt = typeof parsed.expires_at === "string" ? Date.parse(parsed.expires_at) : Date.now() + tokenTtlSeconds * 1000
+  try { writeTokenCache({ ...cache, [tokenKey(target)]: { token, expiresAt } }) } catch { /* reuse is an optimization */ }
+  return { token, cached: false }
 }
 
 const cf = (...args: ReadonlyArray<string>): unknown =>
@@ -82,10 +125,10 @@ const subscribeToQueue = (namespace: string, queueName: string, repo: string, lo
 
 /** Push without putting the token in argv, the remote URL or Git config files. */
 export const pushToArtifacts = (root: string, target: ArtifactsTarget, refspecs: string | ReadonlyArray<string>,
-  token: string, quiet = false): number =>
+  token: string | undefined, quiet = false): number =>
   spawnSync("git", ["push", ...(quiet ? ["--quiet"] : []), target.remote, ...[refspecs].flat()], {
     cwd: root,
     stdio: ["ignore", quiet ? "ignore" : "inherit", quiet ? "ignore" : "inherit"],
-    env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
-      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`, GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}` } : {}) },
   }).status ?? 1

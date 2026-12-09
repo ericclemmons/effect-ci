@@ -86,7 +86,7 @@ test("snapshot collection paginates, rejects pending latest checks and retains f
   const passed = cellResult({ ...finished, check_runs: [check(5, "completed", "success")] }, ["node-npm / github"], "github-actions")
   assert.equal(passed.passing, true)
   assert.equal(passed.failing, false)
-  assert.equal(missing.state, "missing check")
+  assert.equal(missing.state, "not run on this commit")
   assert.throws(() => validateSnapshot({ ...finished, sha: "b".repeat(40) }), /complete snapshot/)
   assert.equal(complete({ check_runs: [] }), false)
 })

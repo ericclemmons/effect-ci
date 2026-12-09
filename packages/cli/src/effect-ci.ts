@@ -7,6 +7,31 @@ import "./sdk-loader.ts"
 const local = deferToLocalCli()
 if ("exitCode" in local) process.exit(local.exitCode)
 
+// EFFECT_CI_TRACE=1: every host request's timing on stderr, with the host's
+// own Server-Timing breakdown, so a slow push can be explained step by step.
+if (process.env.EFFECT_CI_TRACE) {
+  const original = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const started = performance.now()
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    const response = await original(input, init)
+    const ms = (value: number) => `${Math.round(value)}ms`
+    console.error(`[trace] at ${ms(started)} ${init?.method ?? "GET"} ${url.pathname}${url.search} → ${response.status} in ${ms(performance.now() - started)}` +
+      (response.headers.get("server-timing") ? ` (host: ${response.headers.get("server-timing")})` : ""))
+    if (!response.body) return response
+    let bytes = 0, chunks = 0
+    const body = response.body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength
+        if (++chunks === 1 || chunks % 20 === 0) console.error(`[trace]   ${url.pathname} chunk ${chunks} at ${ms(performance.now())}`)
+        controller.enqueue(chunk)
+      },
+      flush() { console.error(`[trace]   ${url.pathname} body done at ${ms(performance.now())}, ${bytes} bytes, ${ms(performance.now() - started)} total`) },
+    }))
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers })
+  }
+}
+
 // On an Effect CI host, the host writes the evidence of receipts it signed and
 // verified, and names the file here. Read it before any project module loads, then
 // remove it. Never set this yourself: it vouches for the evidence it lists.

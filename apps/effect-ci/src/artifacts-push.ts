@@ -4,7 +4,41 @@ import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/gi
 export interface ArtifactsEnvironment {
   readonly ARTIFACTS?: Artifacts;
   readonly EFFECT_CI_ARTIFACTS_NAMESPACE?: string;
+  readonly EFFECT_CI_CLI_VERSION?: string;
+  readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
+  readonly EFFECT_CI_INSTANCE_TYPE?: string;
+  readonly EFFECT_CI_PROJECT_ROOT?: string;
 }
+
+/** Which run answers a pushed commit. Only passing runs are reused; a failed
+ * commit pushed again gets a new attempt. */
+export interface RunIndex {
+  runFor(repo: string, revision: string): Promise<string | undefined>;
+  setRunFor(repo: string, revision: string, instanceId: string): Promise<void>;
+  passedRun(repo: string, key: string): Promise<string | undefined>;
+  recordPassed(repo: string, key: string, instanceId: string): Promise<void>;
+}
+
+/** Same files, same toolchain, same result: the tree carries the project's
+ * workflow and lockfile, the host settings carry the toolchain. */
+export const passedRunKey = (environment: ArtifactsEnvironment, tree: string): string =>
+  [tree, environment.EFFECT_CI_CLI_VERSION ?? "", environment.EFFECT_CI_WORKSPACE_IMAGE ?? "",
+    environment.EFFECT_CI_INSTANCE_TYPE ?? "", environment.EFFECT_CI_PROJECT_ROOT ?? ""].join(":");
+
+/** The commit's root tree, read through the binding without a checkout. */
+export const artifactsTree = async (binding: Artifacts, repo: string, revision: string): Promise<string | undefined> => {
+  try {
+    using artifacts = await binding.get(repo);
+    return (await artifacts.readCommit(revision))?.treeHash;
+  } catch { return undefined; }
+};
+
+/** The Artifacts repository name of a run's checkout remote in this host's namespace. */
+export const artifactsRepoName = (environment: ArtifactsEnvironment, repository: string): string | undefined => {
+  const remote = artifactsCheckoutRepository(repository);
+  const [, namespace, name] = remote?.path.match(/^git\/([^/]+)\/(.+)\.git$/) ?? [];
+  return name && namespace === environment.EFFECT_CI_ARTIFACTS_NAMESPACE ? name : undefined;
+};
 
 /** Where `effect-ci push` creates repositories. The host's own Workflow event
  * subscription covers every repository in the namespace: no per-repo setup. */
@@ -52,21 +86,76 @@ const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
   return { remote, head };
 };
 
-type RunStart = { readonly started: boolean } | { readonly retry: true };
+/** Server-Timing for one request: each step's duration, in order. */
+const stepTimer = () => {
+  const steps: Array<[string, number]> = [];
+  let last = performance.now();
+  return {
+    mark: (name: string) => { const now = performance.now(); steps.push([name, now - last]); last = now; },
+    header: () => steps.map(([name, ms]) => `${name};dur=${Math.round(ms)}`).join(", "),
+  };
+};
+type Mark = (name: string) => void;
 
-/** Start the run for one pushed commit unless it already exists. */
+/** `output` is the finished run's result, when it passed: the caller needs nothing else. */
+type RunStart = { readonly instanceId: string; readonly started: boolean; readonly reused?: true; readonly output?: unknown } | { readonly retry: true };
+
+/** undefined: no such run. "unknown": it exists, but its status could not be read. */
+const runStatus = async (workflow: Workflow<WorkflowParameters>, id: string): Promise<{ readonly status: string; readonly output?: unknown } | undefined> => {
+  let instance: WorkflowInstance;
+  try { instance = await workflow.get(id); } catch { return undefined; }
+  try { return await instance.status(); } catch { return { status: "unknown" }; }
+};
+const runState = async (workflow: Workflow<WorkflowParameters>, id: string) => (await runStatus(workflow, id))?.status;
+const passedOutput = (status: { readonly status: string; readonly output?: unknown } | undefined) =>
+  status?.status === "complete" && status.output !== undefined ? { output: status.output } : {};
+
+/** What answers this commit now: its own first run, or the attempt or passing
+ * run the index points it at. The two lookups run together. */
+const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string, revision: string, index?: RunIndex) => {
+  const own = artifactsRunId(repo, revision);
+  const [alias, ownStatus] = await Promise.all([index?.runFor(repo, revision).catch(() => undefined), runStatus(workflow, own)]);
+  const status = alias && alias !== own ? await runStatus(workflow, alias) : ownStatus;
+  return { own, current: alias ?? own, state: status?.status, finished: passedOutput(status) };
+};
+type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
+
+/** The run for one pushed commit. In order: the commit's run unless it failed,
+ * a passing run of the same tree (a merge, rebase or squash of a checked branch),
+ * or a new run. A failed or stopped run is never reused. */
 const startRun = async (
-  workflow: Workflow<WorkflowParameters>, repository: string, repo: string, ref: string, revision: string,
+  workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
+  existing: ExistingRun, repo: string,
+  reuse?: { readonly index: RunIndex; readonly key?: string },
+  mark: Mark = () => {},
 ): Promise<RunStart> => {
   const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision };
-  const id = artifactsRunId(repo, revision);
+  const { own, current, state, finished } = existing;
+  const failed = state === "errored" || state === "terminated";
+  if (state && !(failed && reuse)) return { instanceId: current, started: false, ...finished };
+  if (!state && reuse?.key) {
+    const passed = await reuse.index.passedRun(repo, reuse.key).catch(() => undefined);
+    mark("index-tree");
+    const status = passed ? await runStatus(workflow, passed) : undefined;
+    if (passed) mark("passed-status");
+    if (passed && status?.status === "complete") {
+      await reuse.index.setRunFor(repo, revision, passed);
+      mark("index-write");
+      console.info("[artifacts-run] same tree passed", { revision, passed });
+      return { instanceId: passed, started: false, reused: true, ...passedOutput(status) };
+    }
+  }
+  const id = failed ? `${own}-${Date.now().toString(36)}` : current;
+  // Point the commit at its new attempt first, so a concurrent start finds it.
+  if (id !== own) await reuse?.index.setRunFor(repo, revision, id);
   try {
     await workflow.create({ id, params });
+    mark("workflow-create");
     console.info("[artifacts-run]", { id, ref });
-    return { started: true };
+    return { instanceId: id, started: true };
   } catch (error) {
-    // An existing instance means this commit already has a run.
-    if (await workflow.get(id).then(() => true, () => false)) return { started: false };
+    // An existing instance means another start won.
+    if (await runState(workflow, id)) return { instanceId: id, started: false };
     console.error("[artifacts-run] start failed", { id, error: String(error) });
     return { retry: true };
   }
@@ -78,6 +167,7 @@ export async function dispatchArtifactsPush(
   body: unknown,
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
+  index?: RunIndex,
 ): Promise<{ readonly instanceId: string; readonly started: boolean } | { readonly skipped: string }> {
   let event: PushedEvent | undefined;
   try { event = pushedEvent(body); } catch { event = undefined; }
@@ -87,9 +177,14 @@ export async function dispatchArtifactsPush(
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
   const { remote: repository } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
   if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
-  const result = await startRun(workflow, repository, event.source.repoName, event.payload.ref, event.payload.after);
+  const [tree, existing] = await Promise.all([
+    index ? artifactsTree(environment.ARTIFACTS, event.source.repoName, event.payload.after) : undefined,
+    existingRun(workflow, event.source.repoName, event.payload.after, index),
+  ]);
+  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName,
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
-  return { instanceId: artifactsRunId(event.source.repoName, event.payload.after), started: result.started };
+  return { instanceId: result.instanceId, started: result.started };
 }
 
 /** `POST /artifacts/runs` `{ repo, ref, revision }`: `effect-ci push` starts its
@@ -100,6 +195,7 @@ export async function startArtifactsRun(
   token: string | undefined,
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
+  index?: RunIndex,
 ): Promise<Response> {
   if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
     return new Response("Unauthorized", { status: 401 });
@@ -111,28 +207,35 @@ export async function startArtifactsRun(
       typeof ref !== "string" || !/^refs\/heads\/[^\s]{1,200}$/.test(ref) ||
       typeof revision !== "string" || !sha.test(revision) || revision === zero)
     return new Response("Expected { repo, ref: refs/heads/<branch>, revision: <40-character SHA> }", { status: 400 });
-  let repository: string;
-  let head: string | undefined;
-  try {
-    ({ remote: repository, head } = await repositoryAt(environment.ARTIFACTS, repo, ref));
-  } catch {
-    return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
-  }
+  const timer = stepTimer();
+  timer.mark("parse");
+  // Independent reads together: the branch head, the commit's tree, and any run
+  // that already answers the commit. Nothing starts until the head is confirmed.
+  const [at, tree, existing] = await Promise.all([
+    repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined),
+    index ? artifactsTree(environment.ARTIFACTS, repo, revision) : undefined,
+    existingRun(workflow, repo, revision, index),
+  ]);
+  timer.mark("lookups");
+  if (!at) return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
+  const { remote: repository, head } = at;
   if (head !== revision) return new Response(`${ref} is at ${head ?? "no commit"}, not ${revision}`, { status: 409 });
   if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
-  const result = await startRun(workflow, repository, repo, ref, revision);
+  const result = await startRun(workflow, repository, ref, revision, existing, repo,
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined, timer.mark);
   if ("retry" in result) return new Response("Could not start the run; try again", { status: 503 });
-  return Response.json({ instanceId: artifactsRunId(repo, revision) }, { status: result.started ? 201 : 200 });
+  // A passing run that already finished comes back whole: no event stream to replay.
+  return Response.json({ instanceId: result.instanceId, ...(result.reused ? { reused: true } : {}),
+    ...("output" in result ? { status: "complete", output: result.output } : {}) },
+    { status: result.started ? 201 : 200, headers: { "server-timing": timer.header() } });
 }
 
 /** Mint a short-lived read token for this run's repository, revoke it after checkout.
  * The token reaches only the host Git proxy, never the workspace. */
 export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters: WorkflowParameters) => {
-  const remote = artifactsCheckoutRepository(parameters.repository);
+  const name = artifactsRepoName(environment, parameters.repository);
   const binding = environment.ARTIFACTS;
-  if (!remote || !binding) return undefined;
-  const [, namespace, name] = remote.path.match(/^git\/([^/]+)\/(.+)\.git$/) ?? [];
-  if (!name || namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return undefined;
+  if (!name || !binding) return undefined;
   return async (checkout: (token: string | undefined) => Promise<void>) => {
     using repo = await binding.get(name);
     const token = await repo.createToken("read", 600);
