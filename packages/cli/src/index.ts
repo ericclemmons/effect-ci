@@ -1292,7 +1292,10 @@ export const main = async (
     }
 
     const defaults = defaultLocalOptions(workflowPath)
-    const overrides = typeof program.local === "function"
+    // A host's workspace already is the run's machine (as a GitHub job's runner), so the
+    // project's `local` export, a runner for developer machines, does not apply there.
+    const overrides = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? {}
+      : typeof program.local === "function"
       ? program.local({ root: projectRoot(workflowPath), workflowPath })
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaults, ...overrides }

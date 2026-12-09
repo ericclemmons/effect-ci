@@ -160,7 +160,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
     const command = (approved: ReadonlyArray<string>, legacy: boolean) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
-      "EFFECT_CI_HOSTED_APPROVALS=1",
+      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approved.map(step => `${CI.approvalEnvironmentName(step)}=true`),
       ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
       "$r run", ...goals,
