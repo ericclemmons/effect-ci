@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
-import { selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { localIsolatePeers, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci-testbed/ci";
 import * as Effect from "effect/Effect";
@@ -220,4 +220,10 @@ test("the app package includes deployment sources without private config or gene
       assert.ok(files.includes(`package/${file}`), `Missing deployment source: ${file}`);
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("the host's global CLI gets the local-isolate peers at the versions local checks lock", () => {
+  const { dependencies } = JSON.parse(readFileSync(fileURLToPath(new URL("../../../packages/cloudflare-dynamic-worker/package.json", import.meta.url)), "utf8"));
+  assert.deepEqual([...localIsolatePeers], ["esbuild", "miniflare"].map(name => `${name}@${dependencies[name]}`));
+  assert.match(selfHostContainerOptions().setupCommand, /npm install --global .*esbuild@.* miniflare@/);
 });
