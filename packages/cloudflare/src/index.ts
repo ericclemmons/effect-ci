@@ -168,6 +168,10 @@ export interface WorkspaceContainerOptions {
    * start (not on snapshot restores, which already carry its result), before
    * `readyCommand`. Lets a host use a Cloudflare-managed image with no build. */
   readonly setupCommand?: string
+  /** Trusted host command run as root after every start, fresh or restored
+   * from a snapshot, before `readyCommand`. For daemons: processes do not
+   * survive a workspace snapshot. */
+  readonly startCommand?: string
 }
 
 interface WorkspaceContainerEnvironment {}
@@ -361,6 +365,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 
   private async waitUntilReady(options: WorkspaceContainerOptions): Promise<void> {
+    if (options.startCommand) {
+      const started = await (await this.container().exec(["/bin/sh", "-c", options.startCommand])).output()
+      if (started.exitCode !== 0)
+        throw new Error(`Container start command failed: ${(decoder.decode(started.stderr) || decoder.decode(started.stdout)).slice(-2000)}`)
+    }
     if (!options.readyCommand) return
 
     const ready = await this.run(containerShell(options.readyCommand, options), undefined, options)

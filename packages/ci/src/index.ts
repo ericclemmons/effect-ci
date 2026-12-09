@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -615,6 +616,35 @@ export class SecretError extends Error {
     this.secret = secret
   }
 }
+
+/** The host image name for a Dockerfile: from its content, so the host's deploy
+ * (which finds every `CI.Image` in a project's workflows) and the run agree
+ * without configuration. Edit the Dockerfile and the host deploys a new image. */
+export const imageName = (dockerfile: string | Uint8Array): string =>
+  `image-${createHash("sha256").update(dockerfile).digest("hex").slice(0, 12)}`
+
+export class ImageRequiredError extends Error {
+  readonly _tag = "ImageRequiredError"
+  readonly image: string
+
+  constructor(dockerfile: string, image: string, current: string) {
+    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
+    this.image = image
+  }
+}
+
+/** Run this workflow in a container built from `dockerfile` (relative to the
+ * project), like `runs-on` or a job `container:`. The host deploy finds the
+ * call in `.cloudflare/ci/*.ts`, builds the image and names it after the
+ * Dockerfile's content. A host picks the machine before any project code runs,
+ * so a run that started elsewhere fails here at once and the host runs it again
+ * in that image. A local run uses your machine: no-op. */
+export const Image = (dockerfile: string): Effect.Effect<void, ImageRequiredError> => Effect.suspend(() => {
+  const current = process.env.EFFECT_CI_IMAGE
+  if (current === undefined) return Effect.void
+  const image = imageName(readFileSync(dockerfile))
+  return current === image ? Effect.void : Effect.fail(new ImageRequiredError(dockerfile, image, current))
+})
 
 export interface SecretResolver {
   readonly resolve: (
