@@ -315,6 +315,28 @@ delete the Worker's `CLOUDFLARE_TOKEN_ISSUER` and any legacy
 `CLOUDFLARE_DEPLOY_TOKEN` secrets, then rerun setup without `--deploy-credentials`.
 Setup deletes the issuer it created; tokens made by older releases remain yours to delete.
 
+## Deploy from CI
+
+[`host.yml`](../../.github/workflows/host.yml) deploys the host on every push to
+main, and a dispatch deploys any stage. CI keeps the deployment state in the
+account's Cloudflare State Store instead of your machine. Move a stage there once
+from a workstation logged in with `cf`:
+
+```sh
+cd apps/effect-ci
+EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> EFFECT_CI_WORKER_NAME=<stage> \
+  pnpm exec alchemy deploy --stage <stage> --adopt --yes
+```
+
+The first run also creates the store (Worker `alchemy-state-store` and its Secrets
+Store entries). Then add to the repository's `host` environment:
+
+| Secret | Value |
+| --- | --- |
+| `EFFECT_CI_HOST_DEPLOY_TOKEN` | Account API token that can deploy the host: Workers Scripts, Containers, Access apps and service tokens, Artifacts, Secrets Store |
+| `EFFECT_CI_OPERATOR_EMAILS` | The Access operators, comma-separated (the deploy rewrites the Access policy from it) |
+| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | The host's agent service token, from `~/.config/effect-ci/<stage>.env` |
+
 ## Secrets
 
 Like a GitHub repository secret, set each secret once on the host Worker. Put

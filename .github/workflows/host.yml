@@ -1,0 +1,50 @@
+name: Effect CI host
+
+# CD for the standalone host (apps/effect-ci): every main push deploys it, so
+# hosted runs and the docs' Hosted column measure main. A dispatch deploys any
+# stage, e.g. effect-ci-bench. Deployment state lives in the account's Cloudflare
+# State Store, so the job needs only these secrets; adopt a stage into the store
+# once from a workstation first (SELF-HOST.md, "Deploy from CI").
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Host stage (Worker name) to deploy
+        default: effect-ci
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.stage || 'effect-ci' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: host
+    concurrency:
+      group: host-${{ inputs.stage || 'effect-ci' }}
+      cancel-in-progress: false
+    env:
+      CI: "true"
+      EFFECT_CI_STATE_STORE: cloudflare
+      EFFECT_CI_WORKER_NAME: ${{ inputs.stage || 'effect-ci' }}
+      CLOUDFLARE_ACCOUNT_ID: 0db135ec469e2f216fcea26426f29755
+      CLOUDFLARE_API_TOKEN: ${{ secrets.EFFECT_CI_HOST_DEPLOY_TOKEN }}
+      # The Access policy's operators; without it the deploy fails rather than lock them out.
+      EFFECT_CI_OPERATOR_EMAILS: ${{ secrets.EFFECT_CI_OPERATOR_EMAILS }}
+      # The host's agent service token, the same pair docs.yml uses.
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Deploy the host
+        working-directory: apps/effect-ci
+        run: pnpm exec alchemy deploy --stage "$EFFECT_CI_WORKER_NAME" --yes
