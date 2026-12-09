@@ -34,7 +34,9 @@ const results = groups.map(group => ({ ...group, rows: group.rows.map(row => ({ 
   files: row.recipe ? implementationFiles(row.recipe, Object.keys(sources)) : { github: [], effect: [] },
 })) }))
 const rows = results.flatMap(group => group.rows)
-const cells = rows.flatMap(row => row.results).filter(Boolean)
+// An environment with no checks on this commit was not run, which is not the same as 0% passing.
+const reported = environments.map((_, index) => rows.some(row => row.results[index]?.reported))
+const cells = rows.flatMap(row => row.results.filter((result, index) => result && reported[index]))
 const passed = cells.filter(cell => cell.passing).length
 const percent = (count, total) => Math.round(count / total * 100)
 const environmentCoverage = environments.map((_, index) => rows.filter(row => row.results[index]?.passing).length)
@@ -56,7 +58,8 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
         <span class="environment-percent">{percent(passed, cells.length)}%</span>
         <time hidden datetime={snapshot.fetchedAt}>{checkedAt}</time>
       </a>
-      {environments.map((_, index) => <span class="environment-percent" style={`grid-column: ${index + 2}; grid-row: 3`}>{percent(environmentCoverage[index], rows.length)}%</span>)}
+      {environments.map((environment, index) => <span class="environment-percent" style={`grid-column: ${index + 2}; grid-row: 3`}
+        title={reported[index] ? undefined : `No ${environment} checks were reported for ${snapshot.sha.slice(0, 7)}`}>{reported[index] ? `${percent(environmentCoverage[index], rows.length)}%` : "not run"}</span>)}
     </div>
     {rows.map(row => <details class="feature" data-recipe={row.recipe}>
         <summary>
