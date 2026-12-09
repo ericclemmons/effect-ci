@@ -1,0 +1,140 @@
+// Run every example recipe on the Effect CI host and record one result per recipe
+// for the matrix's Hosted column (apps/docs/.cloudflare/state/hosted.json).
+//
+// Each recipe becomes its own commit whose tree is main's examples/<recipe>, with
+// fixed author dates: an unchanged recipe has the same commit, so the host reuses
+// its earlier run instead of running it again.
+//
+// Credentials, all from the environment (never argv, Git config or remote URLs):
+//   EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET  (Access service token)
+//   EFFECT_CI_ARTIFACTS_TOKEN, or a `cf` login that can mint one
+// Without them, the build reuses the published hosted snapshot.
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, readdirSync } from "node:fs"
+import { mkdir, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { hostedPath, validateHosted } from "../src/readiness.mjs"
+
+const root = fileURLToPath(new URL("../../..", import.meta.url))
+const namespace = process.env.DOCS_HOSTED_NAMESPACE ?? "effect-ci"
+const repo = process.env.DOCS_HOSTED_REPO ?? "effect-ci-recipes"
+const concurrency = Number(process.env.DOCS_HOSTED_CONCURRENCY ?? 12)
+const timeout = Number(process.env.DOCS_HOSTED_TIMEOUT_MINUTES ?? 15) * 60_000
+const published = "https://effect-ci-docs.ericclemmons.workers.dev/hosted.json"
+
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function write(snapshot) {
+  validateHosted(snapshot)
+  await mkdir(dirname(fileURLToPath(hostedPath)), { recursive: true })
+  await writeFile(hostedPath, JSON.stringify(snapshot, null, 2))
+  const counts = Object.groupBy(snapshot.runs, run => run.conclusion ?? run.status)
+  console.log(`Hosted: ${snapshot.runs.length} recipes for ${snapshot.sha.slice(0, 7)} ·`,
+    Object.entries(counts).map(([key, runs]) => `${runs.length} ${key}`).join(", "))
+}
+
+async function reusePublished() {
+  try {
+    const response = await fetch(published, { redirect: "error", signal: AbortSignal.timeout(15_000) })
+    if (response.ok) return write(await response.json())
+    console.log(`Hosted: published snapshot unavailable (${response.status}); the Hosted column reads "not run"`)
+  } catch (error) {
+    console.log(`Hosted: published snapshot unavailable (${error.message}); the Hosted column reads "not run"`)
+  }
+  await mkdir(dirname(fileURLToPath(hostedPath)), { recursive: true })
+  await writeFile(hostedPath, "null")
+}
+
+const recipes = () => readdirSync(join(root, "examples"), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && existsSync(join(root, "examples", entry.name, ".cloudflare/ci")))
+  .map(entry => entry.name)
+  .filter(name => !process.env.DOCS_HOSTED_RECIPES || process.env.DOCS_HOSTED_RECIPES.split(",").includes(name)).sort()
+
+/** One deterministic commit per recipe, whose root is the recipe's directory at `sha`. */
+function recipeCommit(sha, recipe) {
+  const tree = git("rev-parse", `${sha}:examples/${recipe}`)
+  const stamp = "2026-01-01T00:00:00Z"
+  return execFileSync("git", ["commit-tree", tree, "-m", `examples/${recipe}`], {
+    cwd: root, encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "effect-ci docs", GIT_AUTHOR_EMAIL: "docs@effect-ci.invalid",
+      GIT_COMMITTER_NAME: "effect-ci docs", GIT_COMMITTER_EMAIL: "docs@effect-ci.invalid",
+      GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp },
+  }).trim()
+}
+
+const runId = revision => `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`
+
+function artifactsToken() {
+  if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return process.env.EFFECT_CI_ARTIFACTS_TOKEN
+  const output = execFileSync("cf", ["artifacts", "namespaces", "tokens", "create", namespace,
+    "--repo", repo, "--scope", "write", "--ttl", "1800"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
+  return JSON.parse(output).plaintext
+}
+
+async function collect() {
+  const url = process.env.EFFECT_CI_REMOTE_URL?.replace(/\/+$/, "")
+  if (!url || !process.env.CF_ACCESS_CLIENT_ID || !process.env.CF_ACCESS_CLIENT_SECRET) {
+    console.log("Hosted: no host credentials; reusing the published hosted snapshot")
+    return reusePublished()
+  }
+  const headers = { "cf-access-client-id": process.env.CF_ACCESS_CLIENT_ID, "cf-access-client-secret": process.env.CF_ACCESS_CLIENT_SECRET }
+  const host = async (path, init = {}) => fetch(`${url}/${path}`, {
+    ...init, headers: { ...headers, ...init.headers }, redirect: "manual", signal: AbortSignal.timeout(15_000),
+  })
+  const capabilities = await (await host("capabilities")).json()
+  if (capabilities.artifacts?.namespace !== namespace) throw new Error(`Host does not accept Artifacts pushes to ${namespace}`)
+
+  const sha = process.env.DOCS_READINESS_SHA || git("rev-parse", "HEAD")
+  const commits = recipes().map(recipe => ({ recipe, revision: recipeCommit(sha, recipe) }))
+  const remote = process.env.DOCS_HOSTED_REMOTE ?? JSON.parse(execFileSync("cf", ["artifacts", "namespaces", "repos", "get", repo, "--namespace", namespace],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })).remote
+  // One push for every recipe branch; the token travels in the environment only.
+  const push = spawnSync("git", ["push", "--force", "--quiet", remote, ...commits.map(({ recipe, revision }) => `${revision}:refs/heads/recipes/${recipe}`)], {
+    cwd: root, stdio: ["ignore", "inherit", "inherit"],
+    env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${artifactsToken()}`, GIT_TERMINAL_PROMPT: "0" },
+  })
+  if (push.status !== 0) throw new Error("git push to Artifacts failed")
+
+  const started = Date.now()
+  const run = async ({ recipe, revision }) => {
+    const instanceId = runId(revision)
+    const result = { recipe, revision, instanceId, url: `${url}/runs/${instanceId}` }
+    let reused = false
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const response = await host("artifacts/runs", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo, ref: `refs/heads/recipes/${recipe}`, revision }) }).catch(() => undefined)
+      if (response?.ok) { reused = response.status === 200; break }
+      if (response?.status === 400 || response?.status === 401 || response?.status === 403)
+        return { ...result, status: "failed_to_start", conclusion: "startup_failure", detail: await response.text() }
+      await sleep(1000 * (attempt + 1))
+    }
+    for (;;) {
+      const response = await host(`runs/${instanceId}`).catch(() => undefined)
+      const body = response?.ok ? await response.json() : undefined
+      if (body && ["complete", "errored", "terminated"].includes(body.status)) {
+        // A completed Workflow passes only when every required node completed (or was skipped).
+        const failed = body.status !== "complete" || (body.output?.nodes ?? [])
+          .some(node => !node.optional && !["complete", "skipped"].includes(node.status))
+        return { ...result, reused, status: body.status, conclusion: failed ? "failure" : "success", seconds: Math.round((Date.now() - started) / 1000) }
+      }
+      if (Date.now() - started > timeout) return { ...result, reused, status: body?.status ?? "unknown", conclusion: "timed_out" }
+      await sleep(10_000)
+    }
+  }
+  const queue = [...commits], runs = []
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    while (queue.length) {
+      const next = queue.shift()
+      const outcome = await run(next)
+      console.log(`  ${outcome.conclusion.padEnd(15)} ${next.recipe}${outcome.reused ? " (reused)" : ""}`)
+      runs.push(outcome)
+    }
+  }))
+  runs.sort((a, b) => a.recipe.localeCompare(b.recipe))
+  await write({ sha, host: url, repo: `${namespace}/${repo}`, fetchedAt: new Date().toISOString(), runs })
+}
+
+await collect()

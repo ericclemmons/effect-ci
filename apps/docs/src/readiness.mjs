@@ -2,6 +2,17 @@ import { readFile } from "node:fs/promises"
 
 export const snapshotPath = new URL("../.cloudflare/state/readiness.json", import.meta.url)
 
+// Recipe runs on the Effect CI host (scripts/hosted.mjs), or null when none were collected.
+export const hostedPath = new URL("../.cloudflare/state/hosted.json", import.meta.url)
+
+export function validateHosted(snapshot) {
+  if (snapshot === null) return null
+  if (!/^[a-f0-9]{40}$/.test(snapshot?.sha) || !Number.isFinite(Date.parse(snapshot.fetchedAt)) || !Array.isArray(snapshot.runs) ||
+    snapshot.runs.some(run => typeof run.recipe !== "string" || typeof run.conclusion !== "string" || typeof run.instanceId !== "string"))
+    throw new Error("Invalid hosted snapshot")
+  return snapshot
+}
+
 // These checks belong to the publisher itself, not the feature matrix.
 const publicationChecks = new Set(["Build documentation", "Publish documentation"])
 
@@ -61,5 +72,17 @@ export function cellResult(snapshot, names, app) {
     state: check ? `${check.name}: ${check.conclusion ?? "unverified"}` : "missing check",
     href: check ? `https://github.com/ericclemmons/effect-ci/runs/${check.id}` :
       `https://github.com/ericclemmons/effect-ci/commit/${snapshot.sha}/checks`,
+  }
+}
+
+// A Hosted cell: the recipe's run on the Effect CI host, or "not run" when the build collected none.
+export function hostedResult(hosted, recipe) {
+  const run = hosted?.runs.find(run => run.recipe === recipe)
+  if (!run) return { passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)", href: hosted?.host ?? "https://effect-ci.ericclemmons.workers.dev" }
+  return {
+    passing: run.conclusion === "success",
+    failing: run.conclusion !== "success",
+    state: `${run.instanceId}: ${run.conclusion}${run.reused ? " (reused)" : ""}`,
+    href: run.url,
   }
 }
