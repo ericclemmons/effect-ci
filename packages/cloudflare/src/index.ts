@@ -451,6 +451,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     _command: ReadonlyArray<string>, _cwd?: string,
   ): Promise<Record<string, string> | undefined> { return undefined }
 
+  /** Every secret value this host may hand a workspace, scrubbed from all command
+   * output whatever its variable is called. */
+  protected secretValues(): ReadonlyArray<string> { return [] }
+
   /** Host-owned process restrictions. Project commands cannot choose this policy. */
   protected processCommand(command: ReadonlyArray<string>, _cwd: string | undefined,
     _options: WorkspaceContainerOptions): ReadonlyArray<string> { return command }
@@ -472,8 +476,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.configureOutbound()
     const hostEnvironment = await this.processEnvironment(command, cwd)
     const environment = providedEnvironment && Object.keys(providedEnvironment).length ? { ...hostEnvironment, ...providedEnvironment } : hostEnvironment
-    const redact = (text: string) => Object.entries(providedEnvironment ?? {}).reduce((result, [name, value]) =>
-      /TOKEN|SECRET|PASSWORD/.test(name) && value ? result.replaceAll(value, "[REDACTED]") : result, text)
+    const secrets = [...this.secretValues(), ...Object.entries(providedEnvironment ?? {})
+      .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value ? [value] : [])]
+      .filter(value => value.length >= 4).sort((a, b) => b.length - a.length)
+    const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, "[REDACTED]"), text)
     const argv = [...this.processCommand(command, cwd, options)]
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined

@@ -11,19 +11,20 @@
     "deploy:demo": "EFFECT_CI_PROFILE=demo varlock run --inject vars -- cf deploy --secrets-file secrets.env"
   },
   "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/github": "2.0.0-beta.88",
+    "@cloudflare/workers-auth": "0.19.4",
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
+    "@effect-ci-testbed/alchemy-cloudflare": "workspace:*",
     "@effect-ci-testbed/ci": "workspace:*",
     "@effect-ci-testbed/cloudflare": "workspace:*",
     "@effect-ci-testbed/cloudflare-oidc": "workspace:*",
     "@effect-ci-testbed/github-cloudflare": "workspace:*",
-    "@resvg/resvg-wasm": "2.6.2",
-    "jose": "6.2.12",
-    "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@effect/platform-node": "~4.2.1",
+    "@resvg/resvg-wasm": "2.6.2",
     "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1",
-    "@effect-ci-testbed/alchemy-cloudflare": "workspace:*",
-    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
-    "@cloudflare/workers-auth": "0.19.4"
+    "jose": "6.2.12"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.9",

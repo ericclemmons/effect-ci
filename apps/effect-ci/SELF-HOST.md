@@ -315,6 +315,61 @@ delete the Worker's `CLOUDFLARE_TOKEN_ISSUER` and any legacy
 `CLOUDFLARE_DEPLOY_TOKEN` secrets, then rerun setup without `--deploy-credentials`.
 Setup deletes the issuer it created; tokens made by older releases remain yours to delete.
 
+## Deploy from CI
+
+[`host.yml`](../../.github/workflows/host.yml) deploys the host on every push to
+main, and a dispatch deploys any stage. Set it up once per stage with one deploy
+from a workstation logged in with `cf` and `gh`:
+
+```sh
+cd apps/effect-ci
+GITHUB_TOKEN=$(gh auth token) EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
+  EFFECT_CI_WORKER_NAME=<stage> EFFECT_CI_DEPLOY_CREDENTIALS=true EFFECT_CI_GITHUB_REPOSITORY=<owner/repo> \
+  pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
+```
+
+That deploy:
+
+- keeps the deployment state in the account's Cloudflare State Store (Worker
+  `alchemy-state-store`), so CI and workstations share it;
+- creates the token issuer and a deploy token the issuer mints, scoped to the
+  account permissions a host deploy needs;
+- writes the job's secrets into the GitHub environment named after the stage:
+  `EFFECT_CI_HOST_DEPLOY_TOKEN`, `EFFECT_CI_TOKEN_ISSUER`, `EFFECT_CI_OPERATOR_EMAILS`,
+  `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`.
+
+CI deploys with the deploy token and hands the issuer back to the stack, so both
+tokens stay managed instead of being revoked. CI cannot write GitHub secrets: it
+forgets those rows without deleting the secrets, and the next workstation deploy
+writes them again.
+
+## Secrets
+
+Like a GitHub repository secret, set each secret once on the host Worker. Put
+the value in a file rather than on the command line:
+
+```sh
+# {"EFFECT_CI_SECRET_GITHUB_TOKEN": {"type": "secret_text", "text": "<value>"}}
+cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
+```
+
+| Worker secret | What a run gets |
+| --- | --- |
+| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.Secret("<NAME>")` resolves it. Checkout and install never see it. |
+| `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
+
+Runs use the Worker version the last host deploy pinned, so deploy the host
+again after adding or changing a secret. Deploys keep these secrets.
+
+An environment variable becomes a secret when `CI.Secret` asks for it: the CLI
+keeps it out of the commands it runs and scrubs its value from their output.
+The host also scrubs every value it injected from command output, whatever the
+variable is called. Scrubbing matches the whole value; a command that prints
+part of a secret, or an encoded form, is not caught.
+
+The host has no automatic `GITHUB_TOKEN`: set `EFFECT_CI_SECRET_GITHUB_TOKEN`
+when a workflow needs one.
+
 ## The workspace image
 
 Runs use [`cloudflare/debian-trixie`](https://developers.cloudflare.com/containers/guides/image-management/#use-the-cloudflare-managed-image),

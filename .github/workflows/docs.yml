@@ -3,7 +3,7 @@ name: Documentation
 on:
   pull_request:
   workflow_run:
-    workflows: ["GitHub Actions / Recipe checks", "Effect CI / Monorepo", "Parallel recipes"]
+    workflows: ["GitHub Actions / Recipe checks", "Effect CI / Monorepo", "Parallel recipes", "Effect CI host"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
