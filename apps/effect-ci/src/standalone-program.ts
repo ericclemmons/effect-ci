@@ -73,7 +73,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const workspace = root === "." ? repository : repository.directory(root);
         const packageJson = yield* workspace.readFile("package.json");
         if (packageJson === undefined) return workspace;
-        return yield* workspace.exec(CI.lockedInstall[yield* CI.packageManagerOf(workspace)], { cache: false });
+        const own = yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
+        if (own || root === ".") return yield* workspace.exec(CI.lockedInstall[own ?? (yield* CI.packageManagerOf(workspace))], { cache: false });
+        // A workspace member without its own lockfile installs from the repository
+        // root's lockfile: pnpm installs only the project and its workspace dependencies.
+        const manager = yield* CI.packageManagerOf(repository);
+        yield* repository.exec(manager === "pnpm" ? `pnpm install --frozen-lockfile --filter ./${root}...` : CI.lockedInstall[manager], { cache: false });
+        return workspace;
       },
   );
   const run = CI.action("project workflow", () => function* () {

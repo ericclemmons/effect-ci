@@ -1,9 +1,8 @@
 // Run every example recipe on the Effect CI host and record one result per recipe
 // for the matrix's Hosted column (apps/docs/.cloudflare/state/hosted.json).
 //
-// Each recipe becomes its own commit whose tree is main's examples/<recipe>, with
-// fixed author dates: an unchanged recipe has the same commit, so the host reuses
-// its earlier run instead of running it again.
+// main's full tree is pushed once to the host's Artifacts namespace, then each
+// recipe runs from examples/<recipe> (the host's project selection).
 //
 // Credentials, all from the environment (never argv, Git config or remote URLs):
 //   EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET  (Access service token)
@@ -18,7 +17,6 @@ import { compatibility, environments } from "../src/compatibility.mjs"
 import { hostedPath, validateHosted } from "../src/readiness.mjs"
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
-const namespace = process.env.DOCS_HOSTED_NAMESPACE ?? "effect-ci"
 const repo = process.env.DOCS_HOSTED_REPO ?? "effect-ci-recipes"
 const concurrency = Number(process.env.DOCS_HOSTED_CONCURRENCY ?? 12)
 const timeout = Number(process.env.DOCS_HOSTED_TIMEOUT_MINUTES ?? 15) * 60_000
@@ -59,11 +57,10 @@ function recipes() {
   .filter(name => !process.env.DOCS_HOSTED_RECIPES || process.env.DOCS_HOSTED_RECIPES.split(",").includes(name)).sort()
 }
 
-/** One deterministic commit per recipe, whose root is the recipe's directory at `sha`. */
-function recipeCommit(sha, recipe) {
-  const tree = git("rev-parse", `${sha}:examples/${recipe}`)
+/** main's tree as one deterministic, parentless commit. */
+function treeCommit(sha) {
   const stamp = "2026-01-01T00:00:00Z"
-  return execFileSync("git", ["commit-tree", tree, "-m", `examples/${recipe}`], {
+  return execFileSync("git", ["commit-tree", git("rev-parse", `${sha}^{tree}`), "-m", `effect-ci docs: ${sha}`], {
     cwd: root, encoding: "utf8",
     env: { ...process.env, GIT_AUTHOR_NAME: "effect-ci docs", GIT_AUTHOR_EMAIL: "docs@effect-ci.invalid",
       GIT_COMMITTER_NAME: "effect-ci docs", GIT_COMMITTER_EMAIL: "docs@effect-ci.invalid",
@@ -71,9 +68,7 @@ function recipeCommit(sha, recipe) {
   }).trim()
 }
 
-const runId = revision => `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`
-
-function artifactsToken() {
+function artifactsToken(namespace) {
   if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return process.env.EFFECT_CI_ARTIFACTS_TOKEN
   const output = execFileSync("cf", ["artifacts", "namespaces", "tokens", "create", namespace,
     "--repo", repo, "--scope", "write", "--ttl", "1800"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
@@ -91,32 +86,39 @@ async function collect() {
     ...init, headers: { ...headers, ...init.headers }, redirect: "manual", signal: AbortSignal.timeout(15_000),
   })
   const capabilities = await (await host("capabilities")).json()
-  if (capabilities.artifacts?.namespace !== namespace) throw new Error(`Host does not accept Artifacts pushes to ${namespace}`)
+  const namespace = capabilities.artifacts?.namespace
+  if (typeof namespace !== "string" || capabilities.projectSelection !== true)
+    throw new Error("The host must accept Artifacts pushes and select a project directory")
 
+  // Recipes are workspace members: each runs from examples/<recipe> inside main's
+  // full tree, like local and GitHub runs. One parentless commit with fixed dates
+  // works from a shallow clone. An internal ref keeps the host's push dispatcher
+  // from also running the monorepo's own workflow.
   const sha = process.env.DOCS_READINESS_SHA || git("rev-parse", "HEAD")
-  const commits = recipes().map(recipe => ({ recipe, revision: recipeCommit(sha, recipe) }))
+  const revision = treeCommit(sha)
   const remote = process.env.DOCS_HOSTED_REMOTE ?? `https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/${namespace}/${repo}.git`
-  // One push for every recipe branch; the token travels in the environment only.
-  const push = spawnSync("git", ["push", "--force", "--quiet", remote, ...commits.map(({ recipe, revision }) => `${revision}:refs/heads/recipes/${recipe}`)], {
+  const push = spawnSync("git", ["push", "--force", "--quiet", remote, `${revision}:refs/effect-ci/docs/main`], {
     cwd: root, stdio: ["ignore", "inherit", "inherit"],
     env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
-      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${artifactsToken()}`, GIT_TERMINAL_PROMPT: "0" },
+      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${artifactsToken(namespace)}`, GIT_TERMINAL_PROMPT: "0" },
   })
   if (push.status !== 0) throw new Error("git push to Artifacts failed")
+  const commits = recipes().map(recipe => ({ recipe }))
 
   const started = Date.now()
-  const run = async ({ recipe, revision }) => {
-    const instanceId = runId(revision)
-    const result = { recipe, revision, instanceId, url: `${url}/runs/${instanceId}` }
-    let reused = false
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const response = await host("artifacts/runs", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ repo, ref: `refs/heads/recipes/${recipe}`, revision }) }).catch(() => undefined)
-      if (response?.ok) { reused = response.status === 200; break }
-      if (response?.status === 400 || response?.status === 401 || response?.status === 403)
-        return { ...result, status: "failed_to_start", conclusion: "startup_failure", detail: await response.text() }
-      await sleep(1000 * (attempt + 1))
+  const run = async ({ recipe }) => {
+    const result = { recipe, revision }
+    let instanceId
+    for (let attempt = 0; attempt < 5 && !instanceId; attempt++) {
+      const response = await host("runs", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repository: remote, revision, project: { root: `examples/${recipe}` } }) }).catch(() => undefined)
+      if (response?.ok) instanceId = (await response.json()).instanceId
+      else if ([400, 401, 403].includes(response?.status))
+        return { ...result, instanceId: "", status: "failed_to_start", conclusion: "startup_failure", detail: await response.text() }
+      else await sleep(1000 * (attempt + 1))
     }
+    if (!instanceId) return { ...result, instanceId: "", status: "failed_to_start", conclusion: "startup_failure" }
+    Object.assign(result, { instanceId, url: `${url}/runs/${instanceId}` })
     for (;;) {
       const response = await host(`runs/${instanceId}`).catch(() => undefined)
       const body = response?.ok ? await response.json() : undefined
@@ -124,9 +126,11 @@ async function collect() {
         // A completed Workflow passes only when every required node completed (or was skipped).
         const failed = body.status !== "complete" || (body.output?.nodes ?? [])
           .some(node => !node.optional && !["complete", "skipped"].includes(node.status))
-        return { ...result, reused, status: body.status, conclusion: failed ? "failure" : "success", seconds: Math.round((Date.now() - started) / 1000) }
+        return { ...result, status: body.status, conclusion: failed ? "failure" : "success",
+          ...(body.error?.message ? { detail: String(body.error.message).slice(-300) } : {}),
+          seconds: Math.round((Date.now() - started) / 1000) }
       }
-      if (Date.now() - started > timeout) return { ...result, reused, status: body?.status ?? "unknown", conclusion: "timed_out" }
+      if (Date.now() - started > timeout) return { ...result, status: body?.status ?? "unknown", conclusion: "timed_out" }
       await sleep(10_000)
     }
   }
@@ -135,12 +139,12 @@ async function collect() {
     while (queue.length) {
       const next = queue.shift()
       const outcome = await run(next)
-      console.log(`  ${outcome.conclusion.padEnd(15)} ${next.recipe}${outcome.reused ? " (reused)" : ""}`)
+      console.log(`  ${outcome.conclusion.padEnd(15)} ${next.recipe}`)
       runs.push(outcome)
     }
   }))
   runs.sort((a, b) => a.recipe.localeCompare(b.recipe))
-  await write({ sha, host: url, repo: `${namespace}/${repo}`, fetchedAt: new Date().toISOString(), runs })
+  await write({ sha, host: url, repo: `${namespace}/${repo}`, revision, fetchedAt: new Date().toISOString(), runs })
 }
 
 await collect()
