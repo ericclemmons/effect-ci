@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.22",
+  "version": "0.1.27",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/github": "2.0.0-beta.88",
     "@cloudflare/workers-auth": "0.19.4",
     "@distilled.cloud/cloudflare": "1.0.0-rc.23",
     "@effect/platform-node": "~4.2.1",

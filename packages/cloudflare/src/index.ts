@@ -168,6 +168,10 @@ export interface WorkspaceContainerOptions {
    * start (not on snapshot restores, which already carry its result), before
    * `readyCommand`. Lets a host use a Cloudflare-managed image with no build. */
   readonly setupCommand?: string
+  /** Trusted host command run as root after every start, fresh or restored
+   * from a snapshot, before `readyCommand`. For daemons: processes do not
+   * survive a workspace snapshot. */
+  readonly startCommand?: string
 }
 
 interface WorkspaceContainerEnvironment {}
@@ -361,6 +365,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 
   private async waitUntilReady(options: WorkspaceContainerOptions): Promise<void> {
+    if (options.startCommand) {
+      const started = await (await this.container().exec(["/bin/sh", "-c", options.startCommand])).output()
+      if (started.exitCode !== 0)
+        throw new Error(`Container start command failed: ${(decoder.decode(started.stderr) || decoder.decode(started.stdout)).slice(-2000)}`)
+    }
     if (!options.readyCommand) return
 
     const ready = await this.run(containerShell(options.readyCommand, options), undefined, options)
@@ -451,6 +460,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     _command: ReadonlyArray<string>, _cwd?: string,
   ): Promise<Record<string, string> | undefined> { return undefined }
 
+  /** Every secret value this host may hand a workspace, scrubbed from all command
+   * output whatever its variable is called. */
+  protected secretValues(): ReadonlyArray<string> { return [] }
+
   /** Host-owned process restrictions. Project commands cannot choose this policy. */
   protected processCommand(command: ReadonlyArray<string>, _cwd: string | undefined,
     _options: WorkspaceContainerOptions): ReadonlyArray<string> { return command }
@@ -472,8 +485,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.configureOutbound()
     const hostEnvironment = await this.processEnvironment(command, cwd)
     const environment = providedEnvironment && Object.keys(providedEnvironment).length ? { ...hostEnvironment, ...providedEnvironment } : hostEnvironment
-    const redact = (text: string) => Object.entries(providedEnvironment ?? {}).reduce((result, [name, value]) =>
-      /TOKEN|SECRET|PASSWORD/.test(name) && value ? result.replaceAll(value, "[REDACTED]") : result, text)
+    const secrets = [...this.secretValues(), ...Object.entries(providedEnvironment ?? {})
+      .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value ? [value] : [])]
+      .filter(value => value.length >= 4).sort((a, b) => b.length - a.length)
+    const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, "[REDACTED]"), text)
     const argv = [...this.processCommand(command, cwd, options)]
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
@@ -648,14 +663,24 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * the Workflow replays; parallel consumers of the same revision fork. */
   async claimLineage(stepId: string, revisionId: string): Promise<boolean> {
     return this.ctx.blockConcurrencyWhile(async () => {
+      // The decision itself is durable: a replay (after a wait that let the container
+      // stop) must route a finished action the same way, not fork it from a live
+      // revision that no longer exists. The current claim has since moved on.
+      const key = `lineageRoute:${JSON.stringify([stepId, revisionId])}`
+      const decided = await this.ctx.storage.get<boolean>(key)
+      if (decided !== undefined) return decided
+      const decide = async (primary: boolean) => {
+        await this.ctx.storage.put(key, primary)
+        return primary
+      }
       const claim = await this.ctx.storage.get<{ stepId: string; revisionId: string }>("lineageClaim")
-      if (claim) return claim.stepId === stepId && claim.revisionId === revisionId
-      if (await this.workingMutation()) return false
+      if (claim) return decide(claim.stepId === stepId && claim.revisionId === revisionId)
+      if (await this.workingMutation()) return decide(false)
       const current = await this.ctx.storage.get<string | null>("liveRevision") ||
         (await this.ctx.storage.get<ContainerSnapshotValue>("activeCheckpoint"))?.id
-      if (current !== revisionId) return false
+      if (current !== revisionId) return decide(false)
       await this.ctx.storage.put("lineageClaim", { stepId, revisionId })
-      return true
+      return decide(true)
     })
   }
 

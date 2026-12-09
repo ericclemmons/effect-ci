@@ -67,9 +67,10 @@ export async function loadReadiness() {
 export function cellResult(snapshot, names, app) {
   const check = names.map(name => snapshot.check_runs.find(check => check.app.slug === app && check.name === name)).find(Boolean)
   return {
+    reported: Boolean(check),
     passing: check?.conclusion === "success",
     failing: ["failure", "timed_out", "action_required", "startup_failure"].includes(check?.conclusion),
-    state: check ? `${check.name}: ${check.conclusion ?? "unverified"}` : "missing check",
+    state: check ? `${check.name}: ${check.conclusion ?? "unverified"}` : "not run on this commit",
     href: check ? `https://github.com/ericclemmons/effect-ci/runs/${check.id}` :
       `https://github.com/ericclemmons/effect-ci/commit/${snapshot.sha}/checks`,
   }

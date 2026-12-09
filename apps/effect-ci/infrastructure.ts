@@ -5,6 +5,9 @@ import { SuppressMissingProviderConfig } from "alchemy/Auth/Profile"
 import * as Output from "alchemy/Output"
 import { localState } from "alchemy/State/LocalState"
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
+import * as CloudflareState from "@alchemy.run/cloudflare/StateStore"
+import * as GitHub from "@alchemy.run/github"
+import * as RemovalPolicy from "alchemy/RemovalPolicy"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials"
@@ -24,6 +27,7 @@ import { parseEnv } from "node:util"
 import { cfProfileToken, cloudflareLogin } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
+import { buildContext, workflowImages } from "./workflow-images.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -45,7 +49,9 @@ let issuerToken: string | undefined
 /** Authenticate with the cf login and default the operator to the logged-in user. */
 export const prepareDeployment = async () => {
   const login = await cloudflareLogin()
-  if (process.env.EFFECT_CI_DEPLOY_CREDENTIALS === "true") {
+  // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
+  if (process.env.EFFECT_CI_TOKEN_ISSUER) issuerToken = process.env.EFFECT_CI_TOKEN_ISSUER
+  else if (process.env.EFFECT_CI_DEPLOY_CREDENTIALS === "true") {
     issuerToken = await cfProfileToken(tokenProfile())
     if (!issuerToken) throw Error(`--deploy-credentials creates API tokens with the cf profile ${tokenProfile()}. Authorize it once, then rerun setup:
   cf auth create ${tokenProfile()} --scopes user-api-tokens.write user:read account:read`)
@@ -74,7 +80,8 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
 }) => Effect.sync(() => {
   const directory = hostConfigDirectory()
   const file = join(directory, `${name}.env`)
-  const previous = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {}
+  // CI has no host env file: the job's own Access service token is the previous one.
+  const previous = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : process.env
   const secret = clientSecret ? Redacted.value(clientSecret) : previous.CF_ACCESS_CLIENT_ID === clientId ? previous.CF_ACCESS_CLIENT_SECRET : undefined
   if (!secret) throw Error("Restore the host env file, or increment EFFECT_CI_SERVICE_TOKEN_VERSION to rotate the adopted agent token")
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -83,14 +90,48 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
   return file
 }))
 
+/** `owner/repo` whose GitHub environment (named after the stage) receives the
+ * secrets host.yml deploys with. Written from a workstation only: CI's
+ * GITHUB_TOKEN cannot write secrets, and the job already has them. */
+const githubRepository = () => process.env.CI ? undefined : process.env.EFFECT_CI_GITHUB_REPOSITORY
+
 // The token issuer is created with the token profile's credentials.
-const providers = () => issuerToken ? Layer.mergeAll(Providers.providers, Providers.withCredentials(
+const cloudflareProviders = () => issuerToken ? Layer.mergeAll(Providers.providers, Providers.withCredentials(
   "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken),
 ).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers : Providers.providers
+// Always registered: a CI deploy forgets the retained GitHub rows, which needs the
+// provider but never calls GitHub.
+const providers = () => Layer.mergeAll(cloudflareProviders(), GitHub.providers()) as typeof Providers.providers
+
+/** The issuer may not read /user (CI holds only the issuer), but its own token
+ * policy names the user it manages. */
+const issuerUser = (token: string) => Effect.tryPromise(async () => {
+  const get = async (path: string) => {
+    const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, { headers: { authorization: `Bearer ${token}` } })
+    if (!response.ok) throw Error(`Cloudflare API ${path.split("/").slice(0, 3).join("/")} failed (${response.status})`)
+    return ((await response.json()) as { result: any }).result
+  }
+  const { id } = await get("/user/tokens/verify") as { id: string }
+  const self = await get(`/user/tokens/${id}`) as { policies?: ReadonlyArray<{ resources?: Record<string, unknown> }> }
+  const resource = self.policies?.flatMap(policy => Object.keys(policy.resources ?? {})).find(key => key.startsWith("com.cloudflare.api.user."))
+  return { id: resource?.slice("com.cloudflare.api.user.".length) }
+})
+
+/** Account permissions a host deploy needs (the CI deploy token's scope). */
+const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
+  "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write",
+  "Account Settings Read"]
+
+/** `EFFECT_CI_STATE_STORE=cloudflare` keeps deployment state in the account's
+ * Cloudflare State Store (a Worker plus Secrets Store), so CI can deploy the host
+ * with only a Cloudflare API token. Otherwise state is local and passphrase-encrypted. */
+const hostState = () => process.env.EFFECT_CI_STATE_STORE === "cloudflare"
+  ? CloudflareState.state({ ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}) })
+  : localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie)
 
 export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   providers: providers(),
-  state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
+  state: hostState(),
 }, Effect.gen(function* () {
   const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
   if (profile.profile !== "standalone") throw Error("Expected standalone host")
@@ -111,24 +152,41 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
   const issuer = issuerToken ? yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
-    const user = yield* User.getUser({})
+    const user = yield* User.getUser({}).pipe(Effect.catch(() => issuerUser(issuerToken!)))
     const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
     const group = groups.find(group => group.name === "API Tokens Write" && group.scopes?.includes("com.cloudflare.api.user"))
     if (!user.id || !group?.id) throw Error("Cloudflare user token management permission is unavailable")
     return { name: `effect-ci ${profile.name} issuer`, policies: [{ effect: "allow" as const,
       permissionGroups: [{ id: group.id }], resources: { [`com.cloudflare.api.user.${user.id}`]: "*" } }] }
   }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(issuerToken)), Effect.orDie)) : undefined
+  // CI's deploy credential. The issuer mints it, so a CI deploy (which holds the
+  // issuer) reconciles it like a workstation instead of leaving it stale.
+  const deployToken = issuerToken ? yield* Cloudflare.ApiToken.UserApiToken("DeployToken", Effect.gen(function* () {
+    const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
+    const ids = deployPermissions.map(name => {
+      const group = groups.find(group => group.name === name && group.scopes?.includes("com.cloudflare.api.account"))
+      if (!group?.id) throw Error(`Permission group ${name} not found`)
+      return { id: group.id }
+    })
+    return { name: `effect-ci ${profile.name} deploy`, policies: [{ effect: "allow" as const,
+      permissionGroups: ids, resources: { [`com.cloudflare.api.account.${accountId}`]: "*" } }] }
+  }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(issuerToken)), Effect.orDie)) : undefined
   const workspace = Cloudflare.Container("workspace", {
     schedulingPolicy: "durable_object",
     ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
   })
+  // The project's workflows choose their images (CI.Image): each Dockerfile is
+  // one more image of the workspace Durable Object, named after its content.
+  const project = join(source.kind === "source" ? join(source.app, "../..") : process.cwd(), profile.root)
+  const found = workflowImages(project)
+  const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
   const cliVersion = source.kind === "prebuilt" ? source.cliVersion :
     (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
   const worker = yield* Cloudflare.Worker("Host", {
     name: profile.name, workersDev: true,
-    entrypoints: { GitCheckoutOutbound: {} },
+    entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {} },
     main: source.kind === "prebuilt" ? join(source.template, "index.js") : join(source.app, "src/standalone-worker.ts"),
     ...(source.kind === "prebuilt" ? { bundle: false } : {}),
     compatibility: { date: "2026-10-07", flags: ["nodejs_compat"] },
@@ -138,11 +196,12 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_ACCESS_AUD: access.aud,
       EFFECT_CI_RECEIPT_IDENTITIES: process.env.EFFECT_CI_RECEIPT_IDENTITIES ?? Output.map(agents.clientId, id => [...emails, `service-token:${id}`].join(",")),
       ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
-      WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace] }),
+      WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
+      EFFECT_CI_IMAGES: found.map(image => image.name).join(","),
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
     },
   })
@@ -162,6 +221,23 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       targets: [{ type: "workflow", workflowName: push.workflowName, scriptName: worker.workerName }] }],
   })
   const credentialsFile = yield* AgentCredentials({ name: profile.name, url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), clientId: agents.clientId, clientSecret: agents.clientSecret })
+  const repository = githubRepository()
+  if (repository && deployToken && issuer) {
+    const [owner, name] = repository.split("/") as [string, string]
+    const environment = yield* GitHub.Environment("GitHubEnvironment", { owner, repository: name, name: profile.name })
+      .pipe(RemovalPolicy.retain())
+    const agentSecret = Output.map(credentialsFile, file => Redacted.make(parseEnv(readFileSync(file, "utf8")).CF_ACCESS_CLIENT_SECRET ?? ""))
+    const secrets: Record<string, unknown> = {
+      EFFECT_CI_HOST_DEPLOY_TOKEN: deployToken.value, EFFECT_CI_TOKEN_ISSUER: issuer.value,
+      EFFECT_CI_OPERATOR_EMAILS: Redacted.make(emails.join(",")),
+      CF_ACCESS_CLIENT_ID: Output.map(agents.clientId, id => Redacted.make(id)), CF_ACCESS_CLIENT_SECRET: agentSecret,
+    }
+    // Retained: a CI deploy forgets these rows without deleting the secrets; the
+    // next workstation deploy writes them again (by name, so nothing piles up).
+    for (const [secret, value] of Object.entries(secrets))
+      yield* GitHub.Secret(`GitHubSecret-${secret}`, { owner, repository: name, environment, name: secret, value: value as Redacted.Redacted })
+        .pipe(RemovalPolicy.retain())
+  }
   return { host: profile.name, url: worker.url, credentialsFile }
 }))
 

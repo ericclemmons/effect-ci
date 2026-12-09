@@ -16,6 +16,7 @@
     "./static-assets-publish": "./src/static-assets-publish.ts",
     "./static-assets-journal": "./src/static-assets-journal.ts",
     "./check-cache": "./src/check-cache.ts",
+    "./credential-proxy": "./src/credential-proxy.ts",
     "./check-evidence": "./src/check-evidence.ts",
     "./runner-check-receipt": "./src/runner-check-receipt.ts",
     "./runner-step-result": "./src/runner-step-result.ts",

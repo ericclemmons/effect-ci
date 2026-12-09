@@ -23,24 +23,15 @@ The About homepage lives outside Getting started. Its checklist links to runnabl
 examples and distinguishes current capabilities from the simulated future flow.
 Getting started → Install renders the root README's setup instructions at `/install/`.
 
-The homepage's "How it works" section is a continuous software-factory
-simulation. A team of people each work through agents. Agents iterate with
-`effect-ci run --local`, then `effect-ci run check` has the hosted runner check
-and sign the commit; a failing check sends the agent back to fix it. Agents push
-and open a pull request on GitHub, which stays the source of truth. People
-review and merge, and `main` reuses the signed checks and only runs the deploy.
-The hosted runner is split into Workers (lint, format, verify; millisecond
-startup) and Containers (build, test, deploy). Errors in the sample app raise an
-event that dispatches a free agent, which opens a fix for review. Hovering a
-machine selects its tab in the terminal below the diagram. Signed check reuse,
-the Workers/Containers split and the error-to-agent loop are illustrative, not
-shipped features.
+The homepage replays one real run of each scenario (a commit on a branch, then
+each GitHub merge button) at real speed: GitHub's own job log beside what
+`effect-ci push` printed, each line at the moment it appeared, with a phase bar
+over both. The data is `src/run-replay.json`, written by `replay.py` in the
+benchmark evidence (`effect-ci-native-comparison-evidence/paired`), which picks
+the paired sample closest to the medians. The page is rendered finished; the
+browser replays the selected tab when it scrolls into view.
 
-The simulation is deterministic, so the build renders a moment of it into the
-HTML and the browser replays to the same moment before continuing. It pauses off
-screen and starts paused when reduced motion is preferred.
-
-[Factory simulation](./src/factory.mjs#symbol=createFactory "source")
+[Run replay](./src/components/RunReplay.astro "source")
 
 `/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
 matrix compares execution environments. Rows and applicability
