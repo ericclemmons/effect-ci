@@ -1,47 +1,115 @@
 ---
-// After the replay: how a project uses Effect CI, and why.
-const stages = [
-  { n: 1, title: "Describe", body: "Start from package scripts, or write a typed ci.ts graph.", code: "ci.ts" },
-  { n: 2, title: "Inspect", body: "Humans and agents see the same plan before anything runs.", code: "effect-ci plan" },
-  { n: 3, title: "Run anywhere", body: "The same graph runs on your machine, GitHub Actions, or a Cloudflare host.", code: "effect-ci run" },
-  { n: 4, title: "Reuse and report", body: "Cache hits replay, unchanged work is skipped, and checks report back.", code: "gh pr checks" },
+// After the replay: how a project uses Effect CI, and why, shown as files and terminal output.
+// Code comes from the examples (which CI runs). Terminal output was captured from effect-ci 0.1.29
+// running those examples locally, except `effect-ci push`, which is from the replay's recorded run.
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { Code } from "./ui/code"
+import { TabItem, Tabs } from "./ui/tabs"
+import replay from "../run-replay.json"
+
+const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
+const example = (path: string) => readFileSync(join(root, "examples", path), "utf8").trimEnd()
+// One exported action from an actions.ts file, by name.
+const action = (path: string, name: string) => example(path).match(new RegExp(`export const ${name} = [^]*?\\n}\\)`))![0]
+
+const merge = replay.scenes.find(scene => scene.id === "merge")!
+const pushed = merge.effect.lines.map(([, text]) => text).join("\n")
+
+const terminal = {
+  list: `$ effect-ci list
+Workflow: effect-ci-zero-config-fixture
+Run commands:
+  effect-ci run build
+  effect-ci run format
+  effect-ci run lint
+  effect-ci run test`,
+  plan: `$ effect-ci plan build
+CI plan: node-pnpm/build
+Environment: development
+
+○ checkout
+○ install depends on checkout
+  $ pnpm install --ignore-workspace --frozen-lockfile
+○ format depends on install (optional)
+  $ pnpm format
+○ lint depends on install
+  $ pnpm lint
+○ test depends on format, install, lint
+  $ pnpm test
+○ build depends on test
+  $ pnpm build`,
+  hit: `$ effect-ci run build -v
+[lint] pnpm lint: cache hit, replaying
+[format] pnpm format: cache hit, replaying
+[test] pnpm test: cache hit, replaying
+[build] pnpm build: cache hit, replaying
+
+$ echo '// edit' >> src/index.js && effect-ci run build -v
+[lint] pnpm lint: cache miss, 'examples/node-pnpm/src/index.js' changed
+[format] pnpm format: cache miss, 'examples/node-pnpm/src/index.js' changed
+[test] pnpm test: cache miss, 'examples/node-pnpm/src/index.js' changed
+[build] pnpm build: cache miss, 'examples/node-pnpm/src/index.js' changed`,
+  mermaid: `$ effect-ci plan build --format=mermaid
+flowchart LR
+  step_checkout["checkout"]
+  step_install["install"]
+  step_format["format (optional)"]
+  step_lint["lint"]
+  step_test["test"]
+  step_build["build"]
+  step_checkout --> step_install
+  step_install --> step_format
+  step_install --> step_lint
+  step_format --> step_test
+  step_install --> step_test
+  step_lint --> step_test
+  step_test --> step_build`,
+  push: pushed,
+}
+
+const advantages = [
+  { label: "Fast feedback", title: "Shorten the feedback loop", href: "/examples/zero-config/",
+    blocks: [{ code: terminal.hit, lang: "text", meta: 'title="Terminal: unchanged inputs replay, a changed file reruns"' }] },
+  { label: "Reuse checks", title: "Reuse verified checks", href: "/examples/verification-evidence/",
+    blocks: [{ code: terminal.push, lang: "text", meta: 'title="Terminal: a merge commit whose files already passed"' }] },
+  { label: "Parallel", title: "Share prerequisites, parallelize work", href: "/examples/exported-actions/",
+    blocks: [{ code: action("node-pnpm/.cloudflare/ci/actions.ts", "test"), lang: "ts", meta: 'title=".cloudflare/ci/actions.ts"' }] },
+  { label: "Inspect", title: "Inspect before you execute", href: "/walkthrough/#3-inspect-before-running",
+    blocks: [{ code: terminal.mermaid, lang: "text", meta: 'title="Terminal"' }] },
+  { label: "Credentials", title: "Keep credentials outside workloads", href: "/examples/secret-outbound/",
+    blocks: [{ code: example("secret-outbound/.cloudflare/ci/actions.ts").split("\n\n").at(-1)!, lang: "ts", meta: 'title=".cloudflare/ci/actions.ts: the command sends a placeholder; the host adds the credential"' }] },
 ]
 ---
 <section class="about">
   <h2 id="how-it-works">How it works</h2>
-  <ol class="stages">
-    {stages.map(stage => <li><span class="n">{stage.n}</span><strong>{stage.title}</strong><span>{stage.body}</span><code>{stage.code}</code></li>)}
-  </ol>
-
+  <Tabs class="how">
+    <TabItem label="package.json">
+      <Code code={example("zero-config/package.json")} lang="json" meta='title="package.json: no CI config, your scripts are the checks"' />
+      <Code code={terminal.list} lang="text" meta='title="Terminal"' />
+    </TabItem>
+    <TabItem label="vite.config.ts">
+      <Code code={example("vite-plus-cache/app/vite.config.ts")} lang="ts" meta='title="vite.config.ts: a Vite+ task, cached with no input globs"' />
+    </TabItem>
+    <TabItem label=".cloudflare/ci/workflow.ts">
+      <Code code={example("node-pnpm/.cloudflare/ci/workflow.ts")} lang="ts" meta='title=".cloudflare/ci/workflow.ts"' />
+      <Code code={terminal.plan} lang="text" meta='title="Terminal: the plan, before anything runs"' />
+    </TabItem>
+  </Tabs>
 
   <section class="advantages" aria-labelledby="why-effect-ci">
     <h2 id="why-effect-ci">Why Effect CI?</h2>
     <p>Keep GitHub for pull requests and reviews. Give your CI a graph you can run before you push.</p>
-    <ul class="checklist" role="list">
-      <li><span aria-hidden="true">✓</span><div><a href="/examples/zero-config/"><strong>Shorten the feedback loop</strong></a><p>Run package scripts locally, then use the same graph on GitHub Actions or a Cloudflare host.</p></div></li>
-      <li><span aria-hidden="true">✓</span><div><a href="/examples/verification-evidence/"><strong>Reuse verified checks</strong></a><p>Skip eligible checks when trusted evidence matches their inputs, instead of repeating work after every commit.</p></div></li>
-      <li><span aria-hidden="true">✓</span><div><a href="/examples/exported-actions/"><strong>Share prerequisites, parallelize work</strong></a><p>Express dependencies once in TypeScript. Independent actions can run together.</p></div></li>
-      <li><span aria-hidden="true">✓</span><div><a href="/walkthrough/#3-inspect-before-running"><strong>Inspect before you execute</strong></a><p>Read the plan as text, JSON, or Mermaid. Humans and agents work from the same graph.</p></div></li>
-      <li><span aria-hidden="true">✓</span><div><a href="/examples/secret-outbound/"><strong>Keep credentials outside workloads</strong></a><p>Attach authentication to outbound requests without handing the secret to the command.</p></div></li>
-    </ul>
+    <Tabs class="checklist">
+      {advantages.map(item => <TabItem label={item.label}>
+        <p><a href={item.href}><strong>{item.title}</strong></a></p>
+        {item.blocks.map(block => <Code code={block.code} lang={block.lang} meta={block.meta} />)}
+      </TabItem>)}
+    </Tabs>
   </section>
-
 </section>
 
 <style>
   .advantages { margin-block: 2rem; }
-  .checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem 2rem; list-style: none; padding: 0; }
-  .checklist li { display: flex; gap: .75rem; margin: 0; }
-  .checklist li > span { color: var(--nb-success); font-weight: 700; }
-  .checklist p { margin: .25rem 0 0; color: var(--nb-muted-foreground); font-size: .9rem; }
-  .stages { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; counter-reset: none; }
-  .stages li { display: flex; flex-direction: column; gap: .3rem; padding: .8rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); font-size: .82rem; line-height: 1.4; color: var(--nb-muted-foreground); margin: 0; position: relative; }
-  .stages li + li::before { content: "→"; position: absolute; left: -.55rem; top: .9rem; color: var(--nb-muted-foreground); background: var(--nb-background); font-size: .8rem; line-height: 1; }
-  .stages strong { color: var(--nb-foreground); font-size: .92rem; }
-  .stages code { margin-top: auto; align-self: flex-start; font-size: .72rem; }
-  .n { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 999px; background: var(--nb-brand-wash); color: var(--nb-brand); font-weight: 700; font-size: .72rem; }
-  @media (max-width: 40rem) {
-    .stages { grid-template-columns: 1fr 1fr; }
-    .stages li + li::before { display: none; }
-  }
+  .about :global([data-nb-tabs-content] > p) { margin: 0 0 .5rem; }
 </style>

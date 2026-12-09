@@ -44,6 +44,11 @@ Use standalone Markdown links with the title `"source"` for code examples instea
 of copied code fences. Select declarations with `#symbol=name` or JSON properties
 with `#json=key`. See `apps/docs/README.md` for the authoring convention.
 
+Docs are read by developers and agents: show code, terminal output and diffs
+instead of prose that describes a feature, using tabs to save space. Keep every
+comparison apples-to-apples: the same commands and inputs on both sides, with
+real numbers and the real reason for each difference.
+
 ## Effect validation
 
 Run `pnpm lint` for Effect's type-aware lint rules and language-server smoke

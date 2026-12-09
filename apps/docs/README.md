@@ -25,8 +25,12 @@ Getting started → Install renders the root README's setup instructions at `/in
 
 The homepage replays one real run of each scenario (a commit on a branch, then
 each GitHub merge button) at real speed: GitHub's own job log beside what
-`effect-ci push` printed, each line at the moment it appeared, with a phase bar
-over both. The data is `src/run-replay.json`, written by `replay.py` in the
+`effect-ci push` printed, each line at the moment it appeared. Above them, "Effect
+CI vs GitHub" breaks both runs into the same steps (push, start, setup, install,
+checks, report), each with its real duration and the reason for it, read from that
+side's log or naming the mechanism (workspace snapshot, check reuse by tree).
+Opening a step shows the lines each side printed during it. "How it works" and
+"Why Effect CI?" show example files and captured terminal output in tabs. The data is `src/run-replay.json`, written by `replay.py` in the
 benchmark evidence (`effect-ci-native-comparison-evidence/paired`), which picks
 the paired sample closest to the medians. The page is rendered finished; the
 browser replays the selected tab when it scrolls into view.
