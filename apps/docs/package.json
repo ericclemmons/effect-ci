@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/snapshot.mjs && astro dev --host 127.0.0.1",
-    "build": "node scripts/snapshot.mjs && astro build && node --test scripts/*.test.mjs && node scripts/build-output.mjs",
+    "dev": "node scripts/snapshot.mjs && node scripts/hosted.mjs && astro dev --host 127.0.0.1",
+    "build": "node scripts/snapshot.mjs && node scripts/hosted.mjs && astro build && node --test scripts/*.test.mjs && node scripts/build-output.mjs",
     "check": "pnpm run build",
     "preview": "astro preview --host 127.0.0.1",
     "deploy": "pnpm run build && cf deploy --prebuilt"

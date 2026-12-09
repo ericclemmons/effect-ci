@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { getCollection } from "astro:content"
 import { documentationId, href, repository } from "../repository.mjs"
 import coverage from "../../../../examples/COVERAGE.md?raw"
-import { cellResult, validateSnapshot } from "../readiness.mjs"
+import { cellResult, hostedResult, validateHosted, validateSnapshot } from "../readiness.mjs"
 import readiness from "../../.cloudflare/state/readiness.json"
 import { Code } from "./ui/code"
 import { TabItem, Tabs } from "./ui/tabs"
@@ -29,8 +29,13 @@ function featureHref(link) {
   return href(id) + (fragment ? `#${fragment}` : "")
 }
 const snapshot = validateSnapshot(readiness)
+// The Hosted column comes from recipe runs on the Effect CI host, not GitHub checks.
+const hostedFile = join(root, "apps/docs/.cloudflare/state/hosted.json")
+const hosted = validateHosted(existsSync(hostedFile) ? JSON.parse(readFileSync(hostedFile, "utf8")) : null)
 const results = groups.map(group => ({ ...group, rows: group.rows.map(row => ({ ...row,
-  results: row.cells.map((applicable, index) => applicable ? cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index])) : undefined),
+  results: row.cells.map((applicable, index) => !applicable ? undefined :
+    environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
+    cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
   files: row.recipe ? implementationFiles(row.recipe, Object.keys(sources)) : { github: [], effect: [] },
 })) }))
 const rows = results.flatMap(group => group.rows)

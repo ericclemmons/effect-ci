@@ -1,0 +1,156 @@
+// Run every example recipe on the Effect CI host and record one result per recipe
+// for the matrix's Hosted column (apps/docs/.cloudflare/state/hosted.json).
+//
+// main's full tree is pushed once to the host's Artifacts namespace, then each
+// recipe runs from examples/<recipe> (the host's project selection).
+//
+// Credentials, all from the environment (never argv, Git config or remote URLs):
+//   EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET  (Access service token)
+//   EFFECT_CI_ARTIFACTS_TOKEN, or a `cf` login that can mint one
+// Without them, the build reuses the published hosted snapshot (or fails with DOCS_HOSTED_REQUIRED).
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { mkdir, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { compatibility, environments } from "../src/compatibility.mjs"
+import { hostedPath, validateHosted } from "../src/readiness.mjs"
+
+const root = fileURLToPath(new URL("../../..", import.meta.url))
+const repo = process.env.DOCS_HOSTED_REPO ?? "effect-ci-recipes"
+const concurrency = Number(process.env.DOCS_HOSTED_CONCURRENCY ?? 12)
+const timeout = Number(process.env.DOCS_HOSTED_TIMEOUT_MINUTES ?? 15) * 60_000
+const published = "https://effect-ci-docs.ericclemmons.workers.dev/hosted.json"
+
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function write(snapshot) {
+  validateHosted(snapshot)
+  await mkdir(dirname(fileURLToPath(hostedPath)), { recursive: true })
+  await writeFile(hostedPath, JSON.stringify(snapshot, null, 2))
+  const counts = Object.groupBy(snapshot.runs, run => run.conclusion ?? run.status)
+  console.log(`Hosted: ${snapshot.runs.length} recipes for ${snapshot.sha.slice(0, 7)} ·`,
+    Object.entries(counts).map(([key, runs]) => `${runs.length} ${key}`).join(", "))
+}
+
+async function reusePublished() {
+  try {
+    const response = await fetch(published, { redirect: "error", signal: AbortSignal.timeout(15_000) })
+    if (response.ok) return write(await response.json())
+    console.log(`Hosted: published snapshot unavailable (${response.status}); the Hosted column reads "not run"`)
+  } catch (error) {
+    console.log(`Hosted: published snapshot unavailable (${error.message}); the Hosted column reads "not run"`)
+  }
+  await mkdir(dirname(fileURLToPath(hostedPath)), { recursive: true })
+  await writeFile(hostedPath, "null")
+}
+
+// Recipes with an Effect CI workflow whose Hosted cell applies (examples/COVERAGE.md).
+function recipes() {
+  const hosted = environments.indexOf("Effect CI on Cloudflare")
+  const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), {})
+    .flatMap(group => group.rows).filter(row => !row.cells[hosted]).map(row => row.recipe))
+  return readdirSync(join(root, "examples"), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && !notApplicable.has(entry.name) && existsSync(join(root, "examples", entry.name, ".cloudflare/ci")))
+  .map(entry => entry.name)
+  .filter(name => !process.env.DOCS_HOSTED_RECIPES || process.env.DOCS_HOSTED_RECIPES.split(",").includes(name)).sort()
+}
+
+/** main's tree as one deterministic, parentless commit. */
+function treeCommit(sha) {
+  const stamp = "2026-01-01T00:00:00Z"
+  return execFileSync("git", ["commit-tree", git("rev-parse", `${sha}^{tree}`), "-m", `effect-ci docs: ${sha}`], {
+    cwd: root, encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "effect-ci docs", GIT_AUTHOR_EMAIL: "docs@effect-ci.invalid",
+      GIT_COMMITTER_NAME: "effect-ci docs", GIT_COMMITTER_EMAIL: "docs@effect-ci.invalid",
+      GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp },
+  }).trim()
+}
+
+function artifactsToken(namespace) {
+  if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return process.env.EFFECT_CI_ARTIFACTS_TOKEN
+  const output = execFileSync("cf", ["artifacts", "namespaces", "tokens", "create", namespace,
+    "--repo", repo, "--scope", "write", "--ttl", "1800"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
+  return JSON.parse(output).plaintext
+}
+
+async function collect() {
+  // A snapshot collected earlier in this job (DOCS_HOSTED_SNAPSHOT) is kept as is.
+  if (process.env.DOCS_HOSTED_SNAPSHOT) {
+    validateHosted(JSON.parse(readFileSync(new URL(`../${process.env.DOCS_HOSTED_SNAPSHOT}`, import.meta.url), "utf8")))
+    return console.log(`Hosted: using ${process.env.DOCS_HOSTED_SNAPSHOT}`)
+  }
+  const url = process.env.EFFECT_CI_REMOTE_URL?.replace(/\/+$/, "")
+  if (!url || !process.env.CF_ACCESS_CLIENT_ID || !process.env.CF_ACCESS_CLIENT_SECRET) {
+    if (process.env.DOCS_HOSTED_REQUIRED) throw new Error("EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are required")
+    console.log("Hosted: no host credentials; reusing the published hosted snapshot")
+    return reusePublished()
+  }
+  const headers = { "cf-access-client-id": process.env.CF_ACCESS_CLIENT_ID, "cf-access-client-secret": process.env.CF_ACCESS_CLIENT_SECRET }
+  const host = async (path, init = {}) => fetch(`${url}/${path}`, {
+    ...init, headers: { ...headers, ...init.headers }, redirect: "manual", signal: AbortSignal.timeout(15_000),
+  })
+  const capabilities = await (await host("capabilities")).json()
+  const namespace = capabilities.artifacts?.namespace
+  if (typeof namespace !== "string" || capabilities.projectSelection !== true)
+    throw new Error("The host must accept Artifacts pushes and select a project directory")
+
+  // Recipes are workspace members: each runs from examples/<recipe> inside main's
+  // full tree, like local and GitHub runs. One parentless commit with fixed dates
+  // works from a shallow clone. An internal ref keeps the host's push dispatcher
+  // from also running the monorepo's own workflow.
+  const sha = process.env.DOCS_READINESS_SHA || git("rev-parse", "HEAD")
+  const revision = treeCommit(sha)
+  const remote = process.env.DOCS_HOSTED_REMOTE ?? `https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/${namespace}/${repo}.git`
+  const push = spawnSync("git", ["push", "--force", "--quiet", remote, `${revision}:refs/effect-ci/docs/main`], {
+    cwd: root, stdio: ["ignore", "inherit", "inherit"],
+    env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${artifactsToken(namespace)}`, GIT_TERMINAL_PROMPT: "0" },
+  })
+  if (push.status !== 0) throw new Error("git push to Artifacts failed")
+  const commits = recipes().map(recipe => ({ recipe }))
+
+  const started = Date.now()
+  const run = async ({ recipe }) => {
+    const result = { recipe, revision }
+    let instanceId
+    for (let attempt = 0; attempt < 5 && !instanceId; attempt++) {
+      const response = await host("runs", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repository: remote, revision, project: { root: `examples/${recipe}` } }) }).catch(() => undefined)
+      if (response?.ok) instanceId = (await response.json()).instanceId
+      else if ([400, 401, 403].includes(response?.status))
+        return { ...result, instanceId: "", status: "failed_to_start", conclusion: "startup_failure", detail: await response.text() }
+      else await sleep(1000 * (attempt + 1))
+    }
+    if (!instanceId) return { ...result, instanceId: "", status: "failed_to_start", conclusion: "startup_failure" }
+    Object.assign(result, { instanceId, url: `${url}/runs/${instanceId}` })
+    for (;;) {
+      const response = await host(`runs/${instanceId}`).catch(() => undefined)
+      const body = response?.ok ? await response.json() : undefined
+      if (body && ["complete", "errored", "terminated"].includes(body.status)) {
+        // A completed Workflow passes only when every required node completed (or was skipped).
+        const failed = body.status !== "complete" || (body.output?.nodes ?? [])
+          .some(node => !node.optional && !["complete", "skipped"].includes(node.status))
+        return { ...result, status: body.status, conclusion: failed ? "failure" : "success",
+          ...(body.error?.message ? { detail: String(body.error.message).slice(-300) } : {}),
+          seconds: Math.round((Date.now() - started) / 1000) }
+      }
+      if (Date.now() - started > timeout) return { ...result, status: body?.status ?? "unknown", conclusion: "timed_out" }
+      await sleep(10_000)
+    }
+  }
+  const queue = [...commits], runs = []
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    while (queue.length) {
+      const next = queue.shift()
+      const outcome = await run(next)
+      console.log(`  ${outcome.conclusion.padEnd(15)} ${next.recipe}`)
+      runs.push(outcome)
+    }
+  }))
+  runs.sort((a, b) => a.recipe.localeCompare(b.recipe))
+  await write({ sha, host: url, repo: `${namespace}/${repo}`, revision, fetchedAt: new Date().toISOString(), runs })
+}
+
+await collect()
