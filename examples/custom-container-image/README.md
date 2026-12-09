@@ -46,7 +46,7 @@ image name in both actions, and configure registry authentication on the host.
 Create `.cloudflare/ci/workflow.ts`. It publishes the image on pull requests,
 pushes, and manual runs. Publishing runs the checkout and build first.
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {7-8}")
+[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6,9-10}")
 
 ## Run it
 
@@ -56,6 +56,14 @@ With Docker running:
 cd examples/custom-container-image
 effect-ci run
 ```
+
+## Run it on an Effect CI host
+
+`CI.Image` runs the workflow in a container built from
+[`.cloudflare/ci/Dockerfile`](./.cloudflare/ci/Dockerfile), which adds Docker
+Engine, like `runs-on` or a job `container:`. The host's deploy finds the call,
+builds the image and starts the Docker daemon for every run in it. Locally it
+does nothing: the workflow uses your machine's Docker.
 
 ## Compare with GitHub Actions
 
