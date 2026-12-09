@@ -5,6 +5,7 @@ import { SuppressMissingProviderConfig } from "alchemy/Auth/Profile"
 import * as Output from "alchemy/Output"
 import { localState } from "alchemy/State/LocalState"
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
+import * as CloudflareState from "@alchemy.run/cloudflare/StateStore"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials"
@@ -74,7 +75,8 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
 }) => Effect.sync(() => {
   const directory = hostConfigDirectory()
   const file = join(directory, `${name}.env`)
-  const previous = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {}
+  // CI has no host env file: the job's own Access service token is the previous one.
+  const previous = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : process.env
   const secret = clientSecret ? Redacted.value(clientSecret) : previous.CF_ACCESS_CLIENT_ID === clientId ? previous.CF_ACCESS_CLIENT_SECRET : undefined
   if (!secret) throw Error("Restore the host env file, or increment EFFECT_CI_SERVICE_TOKEN_VERSION to rotate the adopted agent token")
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -88,9 +90,16 @@ const providers = () => issuerToken ? Layer.mergeAll(Providers.providers, Provid
   "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken),
 ).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers : Providers.providers
 
+/** `EFFECT_CI_STATE_STORE=cloudflare` keeps deployment state in the account's
+ * Cloudflare State Store (a Worker plus Secrets Store), so CI can deploy the host
+ * with only a Cloudflare API token. Otherwise state is local and passphrase-encrypted. */
+const hostState = () => process.env.EFFECT_CI_STATE_STORE === "cloudflare"
+  ? CloudflareState.state({ ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}) })
+  : localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie)
+
 export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   providers: providers(),
-  state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
+  state: hostState(),
 }, Effect.gen(function* () {
   const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
   if (profile.profile !== "standalone") throw Error("Expected standalone host")
