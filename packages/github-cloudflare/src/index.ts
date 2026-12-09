@@ -200,17 +200,34 @@ const approvalHandler = (
   instanceId: string,
   step: WorkflowStep,
   notify: (requestId: string, url: string) => Promise<void>,
+  details?: string,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
     try: async () => {
       const url = await approvalUrl(environment, instanceId, request.requestId)
+      const name = request.id ? `${request.stepId}:${request.id}` : request.stepId
+
+      // The pending request, on the run's event stream: whoever follows the run
+      // (effect-ci push, run --remote) can show it and answer it.
+      await step.do(`approval:request:${name}`, async () => ({
+        approval: {
+          requestId: request.requestId,
+          stepId: request.stepId,
+          title: request.title,
+          summary: request.summary,
+          ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
+          ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+          path: `runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(request.requestId)}`,
+          ...(details ? { detailsUrl: details } : {}),
+        },
+      }))
 
       if (hasNotificationChannels(environment) && url) {
         await notify(request.requestId, url)
       }
 
       const event = await step.waitForEvent<CI.ApprovalResult>(
-        `approval:${request.stepId}`,
+        `approval:${name}`,
         {
           type: approvalEventType(request.requestId),
           timeout: "7 days",
@@ -530,7 +547,7 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id)),
+          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,

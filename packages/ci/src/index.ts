@@ -558,6 +558,8 @@ export type CommandFailure = CommandError | CommandCheckpointError | CommandExec
 export interface ApprovalRequest {
   readonly title: string
   readonly summary: string
+  /** Distinguishes several approvals one action requests; part of the request id. */
+  readonly id?: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
 }
@@ -568,6 +570,13 @@ export interface ApprovalResult {
   readonly decision: ApprovalDecision
   readonly actor?: string
 }
+
+/** `EFFECT_CI_APPROVAL_DEPLOY=true` answers only the `deploy` action's request. */
+export const approvalEnvironmentName = (stepId: string): string =>
+  `EFFECT_CI_APPROVAL_${stepId.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
+
+/** The stderr line a hosted workspace run writes when it stops for approval. */
+export const approvalRequestMarker = "::effect-ci-approval-request::"
 
 export interface ApprovalRuntimeRequest extends ApprovalRequest {
   readonly requestId: string
@@ -2450,7 +2459,7 @@ const makeRuntime = (
           ))
         }
 
-        const requestId = `${workflowId}:${stepId}`
+        const requestId = request.id ? `${workflowId}:${stepId}:${request.id}` : `${workflowId}:${stepId}`
         const requested = emitEvent({
           type: "approval.requested",
           workflowId,

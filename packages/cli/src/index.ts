@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema"
 import { ProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/local"
 import { remoteEventUrl, remoteOrigin, remoteRecords } from "./remote-protocol.ts"
+import { environmentApprovalHandler, pendingApprovalOf, promptApproval, type PendingApproval } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectOidc, readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -394,6 +395,32 @@ const builtInRemote = async (
   return followRemoteRun(connection, invocation.format, run)
 }
 
+/** The run waits on the host, not on this process: an interactive terminal may
+ * answer; otherwise (or with no answer) it shows where to approve and keeps following. */
+const answerApproval = async (
+  connection: ReturnType<typeof remoteConnection>,
+  format: OutputFormat,
+  approval: PendingApproval,
+): Promise<void> => {
+  const route = new URL(approval.path, connection.remoteUrl)
+  if (route.origin !== new URL(connection.remoteUrl).origin) return
+  if (format === "text") {
+    console.log(`\n⏸ Approval requested by ${approval.stepId}: ${approval.title}\n  ${approval.summary}`)
+    console.log(`  Approve: POST ${route.href} {"decision":"approved"}${approval.detailsUrl ? `\n  Run: ${approval.detailsUrl}` : ""}`)
+  }
+  if (format !== "text" || !process.stdin.isTTY || !process.stdout.isTTY) return
+  const decision = await promptApproval(approval)
+  if (!decision) return console.log("  Left waiting; the run times out as usual.")
+  const headers = new Headers(await connection.requestHeaders())
+  headers.set("content-type", "application/json")
+  headers.set("origin", route.origin)
+  const response = await fetch(route, { method: "POST", headers, body: JSON.stringify({ decision }),
+    redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
+  await response?.body?.cancel().catch(() => {})
+  console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
+    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting.`)
+}
+
 const followRemoteRun = async (
   connection: ReturnType<typeof remoteConnection>,
   format: OutputFormat,
@@ -404,6 +431,7 @@ const followRemoteRun = async (
   const cursor: { value?: number } = {}
   let interruptions = 0
   let completedByStatus = false
+  const answered = new Set<string>()
   while (true) {
     const eventUrl = new URL(remoteEventUrl(remoteUrl, run.eventsUrl))
     if (cursor.value !== undefined) eventUrl.searchParams.set("cursor", String(cursor.value))
@@ -420,6 +448,12 @@ const followRemoteRun = async (
         throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable,
           "The remote service returned an invalid event record", { instanceId: run.instanceId })
       }
+    }
+    for (const event of events.slice(before)) {
+      const approval = pendingApprovalOf(event)
+      if (!approval || answered.has(approval.requestId)) continue
+      answered.add(approval.requestId)
+      await answerApproval(connection, format, approval)
     }
     // Native subscriptions can omit the workflow terminal event after a step
     // fails. Reconcile the same run; a disconnected stream is not a failure.
@@ -1026,7 +1060,6 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
-  const decision = process.env.EFFECT_CI_APPROVAL
   let payload: unknown
   try {
     const path = process.env.GITHUB_EVENT_PATH
@@ -1036,15 +1069,13 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
   const comparison = process.env.EFFECT_CI_BASE_REVISION
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
-  const approval: CI.ApprovalHandler | undefined = decision === "approved" || decision === "rejected"
-    ? { request: () => Effect.succeed({ decision }) }
-    : undefined
+  const approval = environmentApprovalHandler()
 
   const checkCache = environmentCheckCache(projectRoot(workflowPath)) ?? hostTrustedCheckCache() ??
     hostReceipts(projectRoot(workflowPath))
 
   return {
-    ...(approval ? { approval } : {}),
+    approval,
     ...(checkCache ? { checkCache } : {}),
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
     event: {

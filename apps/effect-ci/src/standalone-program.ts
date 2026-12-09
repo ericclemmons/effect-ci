@@ -4,9 +4,40 @@ import * as Effect from "effect/Effect";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
-/** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval) and message. */
+/** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval). */
 const approvalExitCode = 4;
+const maxApprovals = 16;
 const approvalUnavailable = /CI_APPROVAL_UNAVAILABLE\]?:? No approval handler is available for ([^\s]+)/;
+const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() !== "" ? value.slice(0, limit) : undefined;
+
+interface WorkspaceApprovalRequest {
+  readonly stepId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly approveLabel?: string;
+  readonly rejectLabel?: string;
+  /** From a CLI without the request line: only a run-wide decision reaches it. */
+  readonly legacy: boolean;
+}
+
+/** The request the workspace CLI reported on stderr, or (an older CLI) its error. */
+const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
+  const output = `${error.output?.stderr ?? ""}\n${error.details ?? ""}`;
+  const line = output.split("\n").reverse().find(line => line.startsWith(CI.approvalRequestMarker));
+  if (line) {
+    try {
+      const value = JSON.parse(line.slice(CI.approvalRequestMarker.length)) as Record<string, unknown>;
+      const stepId = text(value.stepId, 128), title = text(value.title, 200), summary = text(value.summary, 2000);
+      if (stepId && title && summary && CI.approvalEnvironmentName(stepId) !== "EFFECT_CI_APPROVAL_") {
+        const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
+        return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), legacy: false };
+      }
+    } catch { /* Not a request line; fall back to the error text. */ }
+  }
+  const stepId = approvalUnavailable.exec(`${output}\n${error.output?.stdout ?? ""}`)?.[1];
+  return stepId ? { stepId, title: `Approve ${stepId}?`,
+    summary: `The project workflow's ${stepId} action requested approval.`, legacy: true } : undefined;
+};
 
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
@@ -125,9 +156,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // Images built from Dockerfile.standalone carry the runtime; others have the
     // published CLI from the self-host's setup command. The host's own CLI runs,
     // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
-    const command = (approved?: true) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
+    // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
+    // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
+    const command = (approved: ReadonlyArray<string>, legacy: boolean) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
-      ...(approved ? ["EFFECT_CI_APPROVAL=approved"] : []),
+      "EFFECT_CI_HOSTED_APPROVALS=1",
+      ...approved.map(step => `${CI.approvalEnvironmentName(step)}=true`),
+      ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
       "$r run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),
       // Its stderr logs return in this step's output, in order, on the remote event stream.
@@ -135,28 +170,35 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(force ? ["--force"] : []),
       "--local --format=text"].join(" ");
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
-    // answer. Like a GitHub environment gate, the host asks its own approval
-    // handler (operator endpoint or Slack), with no container held while it
-    // waits (a checkpoint keeps the install), then runs the workflow again with the
-    // decision. Rejection fails here.
-    return yield* workspace.exec(command()).pipe(Effect.catchIf(
-      (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
-        approvalUnavailable.test(`${error.details ?? ""}\n${error.output?.stderr ?? ""}\n${error.output?.stdout ?? ""}`),
-      error => Effect.gen(function* () {
-        const text = `${error.details ?? ""}\n${error.output?.stderr ?? ""}\n${error.output?.stdout ?? ""}`;
-        const stepId = approvalUnavailable.exec(text)?.[1] ?? "the project workflow";
-        // The container may stop while the run waits; keep the installed checkout.
-        const saved = yield* workspace.checkpoint("awaiting approval");
-        const approval = yield* CI.Approval;
-        yield* approval.request({
-          title: `Approve ${stepId}?`,
-          summary: `The project workflow's ${stepId} action requested approval. Approve to run the workflow again with this decision.`,
-        });
-        const restored = yield* saved.restore();
-        yield* writeEvidence(restored);
-        return yield* restored.exec(command(true));
-      }),
-    ));
+    // answer. The host asks its own approval (the run's event stream, so
+    // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
+    // environment gate. The workspace is checkpointed so no container is held
+    // while it waits, and restored to run again with that one step approved.
+    // Rejection fails the run.
+    const attempt = (target: CI.Workspace, approved: ReadonlyArray<string>, legacy: boolean): Effect.Effect<CI.Workspace, unknown, any> =>
+      target.exec(command(approved, legacy)).pipe(Effect.catchIf(
+        (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
+          approvalRequestOf(error) !== undefined,
+        error => Effect.gen(function* () {
+          const request = approvalRequestOf(error)!;
+          if (approved.length >= maxApprovals || approved.includes(request.stepId) || (legacy && request.legacy))
+            return yield* Effect.fail(error);
+          // The container may stop while the run waits; keep the installed checkout.
+          const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
+          const approval = yield* CI.Approval;
+          yield* approval.request({
+            id: request.stepId,
+            title: request.title,
+            summary: request.summary,
+            ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
+            ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+          });
+          const restored = yield* saved.restore();
+          yield* writeEvidence(restored);
+          return yield* attempt(restored, [...approved, request.stepId], legacy || request.legacy);
+        }),
+      ));
+    return yield* attempt(workspace, [], false);
   });
   return {
     workflow: CI.workflow("hosted-ci", () => run()),
