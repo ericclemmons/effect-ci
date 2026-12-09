@@ -11,18 +11,20 @@ type Side = { total: number; phases: Phase[]; lines: Line[]; url?: string }
 type Scene = { id: string; title: string; sample: string; n: number; median: { github: number; effect: number }; github: Side; effect: Side }
 const scenes = data.scenes as Scene[]
 const sides = [
-  ["github", "GitHub Actions", "ubuntu-latest"],
   ["effect", "Effect CI", "effect-ci push"],
+  ["github", "GitHub Actions", "ubuntu-latest"],
 ] as const
 const LABELS: Record<string, string> = { push: "Push", wait: "Start", setup: "Setup + checkout", install: "Install", checks: "Checks", wrapup: "Report" }
 const NOTES: Record<string, Record<string, string>> = {
-  github: { push: "git push, then open the pull request", wait: "run queued, waiting for a runner VM", setup: "boot, setup-node, cache download, checkout", install: "pnpm install", checks: "lint, typecheck, test, build", wrapup: "post steps and job cleanup" },
+  github: { push: "git push, then open the pull request", wait: "run queued, waiting for a runner VM", setup: "boot, setup-node, cache download, checkout", install: "pnpm install", checks: "lint, typecheck, test, build", wrapup: "post steps, then GitHub marks the run complete" },
   effect: { push: "git push to Artifacts", wait: "host starts the run; Workflows queue", setup: "saved environment keyed to the lockfile, then checkout", install: "pnpm install, already warm", checks: "lint, typecheck, test, build", wrapup: "record the result" },
   reused: { push: "git push to Artifacts", wait: "host finds a passing run of these files", wrapup: "record the result" },
 }
 const notes = (scene: Scene, side: string) => side === "effect" && !scene.effect.phases.some(p => p.key === "install") ? NOTES.reused : NOTES[side]
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
 const pct = (n: number, max: number) => `${(n / max) * 100}%`
+// Log-style stamp, from the push: 0:04.56
+const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padStart(5, "0")}`
 ---
 <section class="replay" aria-labelledby="run-replay" data-replay>
   <div class="top">
@@ -30,15 +32,16 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
     <div class="tabs" role="tablist" aria-label="Scenario">
       {scenes.map((scene, index) => <button type="button" role="tab" id={`replay-tab-${scene.id}`} aria-controls={`replay-${scene.id}`}
         aria-selected={index === 0 ? "true" : "false"} tabindex={index === 0 ? 0 : -1} data-tab={scene.id}>
-        {scene.title}<small>{s(scene.github.total)} · <b>{s(scene.effect.total)}</b></small>
+        {scene.title}<small><b>{s(scene.effect.total)}</b> · {s(scene.github.total)}</small>
       </button>)}
     </div>
+    <button type="button" class="play" data-play aria-label="Pause">Pause</button>
   </div>
 
   {scenes.map((scene, index) => {
     const max = Math.max(scene.github.total, scene.effect.total)
     return <div class="scene" role="tabpanel" id={`replay-${scene.id}`} aria-labelledby={`replay-tab-${scene.id}`} data-scene={scene.id} data-max={max} hidden={index !== 0}>
-      <div class="bars">
+      <div class="bars" style={`--max:${max}`}>
         {sides.map(([id, name]) => {
           const side = scene[id]
           return <div class="bar" data-side={id} data-total={side.total}>
@@ -50,6 +53,10 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
             <span class="time" data-time>{s(side.total)}</span>
           </div>
         })}
+        <div class="scrubber">
+          <span class="playhead" data-playhead aria-hidden="true"></span>
+          <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: drag to see what each CI was doing" />
+        </div>
       </div>
 
       <div class="terms">
@@ -63,7 +70,7 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
               <span class="status" data-status>✓ {s(side.total)}</span>
             </div>
             <div class="screen" data-screen tabindex="0" aria-label={`${name} output`}>
-              {side.lines.map(([at, text, kind]) => <div class="ln" data-at={at} data-kind={kind}>{text}</div>)}
+              {side.lines.map(([at, text, kind]) => <div class="ln" data-at={at} data-kind={kind}><span class="ts">{stamp(at)}</span><span class="tx">{text}</span></div>)}
             </div>
             <div class="now" aria-live="off">
               {side.phases.map(phase => <span data-now={phase.key} data-start={phase.start} data-end={phase.end} hidden>
@@ -77,10 +84,9 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
 
       <p class="foot">
         One real run of each, replayed at real speed: run <code>{scene.sample}</code>, near the median of {scene.n} paired runs
-        ({s(scene.median.github)} on GitHub, {s(scene.median.effect)} on Effect CI). The left side is GitHub's own job log
-        {scene.github.url && <>{" "}<a href={scene.github.url}>from the run</a></>}, with groups collapsed as in the Actions UI; the right side is
-        what <code>effect-ci push</code> printed. Times start at the push.{" "}
-        <button type="button" data-again>Replay</button>
+        ({s(scene.median.effect)} on Effect CI, {s(scene.median.github)} on GitHub). Effect CI's side is what <code>effect-ci push</code>
+        printed; GitHub's is its own job log{scene.github.url && <>{" "}<a href={scene.github.url}>from the run</a></>}, with groups
+        collapsed as in the Actions UI. Every line is stamped with its time since the push; drag the timeline to compare any moment.
       </p>
     </div>
   })}
@@ -97,43 +103,58 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
     let scene = root.querySelector<HTMLElement>("[data-scene]:not([hidden])")!
 
     const fmt = (t: number) => `${t < 10 ? t.toFixed(1) : Math.floor(t)}s`
+    const button = root.querySelector<HTMLButtonElement>("[data-play]")!
+    let at = 0
     const paint = (t: number) => {
       const max = Number(scene.dataset.max)
+      at = Math.min(Math.max(t, 0), max)
+      const scrub = scene.querySelector<HTMLInputElement>("[data-scrub]")!
+      scrub.value = String(at)
+      scene.querySelector<HTMLElement>("[data-playhead]")!.style.left = `${(at / max) * 100}%`
       for (const seg of scene.querySelectorAll<HTMLElement>(".seg")) {
         const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
-        seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (t - start) / (end - start || 1)))))
+        seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (at - start) / (end - start || 1)))))
       }
       for (const bar of scene.querySelectorAll<HTMLElement>(".bar")) {
         const total = Number(bar.dataset.total)
-        bar.querySelector("[data-time]")!.textContent = fmt(Math.min(t, total))
-        bar.dataset.done = String(t >= total)
+        bar.querySelector("[data-time]")!.textContent = fmt(Math.min(at, total))
+        bar.dataset.done = String(at >= total)
       }
       for (const term of scene.querySelectorAll<HTMLElement>(".term")) {
         const total = Number(term.dataset.total)
-        const done = t >= total
+        const done = at >= total
         term.dataset.done = String(done)
-        term.querySelector("[data-status]")!.textContent = done ? `✓ ${fmt(total)}` : fmt(t)
+        term.querySelector("[data-status]")!.textContent = done ? `✓ ${fmt(total)}` : fmt(at)
         let changed = false
         for (const line of term.querySelectorAll<HTMLElement>(".ln")) {
-          const on = Number(line.dataset.at) <= t
+          const on = Number(line.dataset.at) <= at
           if (line.hidden === on) { line.hidden = !on; changed = true }
         }
         if (changed) { const screen = term.querySelector<HTMLElement>("[data-screen]")!; screen.scrollTop = screen.scrollHeight }
         for (const now of term.querySelectorAll<HTMLElement>("[data-now]")) {
-          now.hidden = now.dataset.now === "done" ? !done : done || !(Number(now.dataset.start) <= t && t < Number(now.dataset.end))
+          now.hidden = now.dataset.now === "done" ? !done : done || !(Number(now.dataset.start) <= at && at < Number(now.dataset.end))
         }
       }
       return t < max
     }
-    const play = () => {
+    const label = (playing: boolean) => { button.textContent = playing ? "Pause" : at >= Number(scene.dataset.max) ? "Replay" : "Play"; button.setAttribute("aria-label", button.textContent); root.dataset.live = String(playing) }
+    const stop = () => { cancelAnimationFrame(frame); frame = 0; label(false) }
+    // Play from `from` seconds (the start, or wherever the timeline was dragged to).
+    const play = (from = 0) => {
       cancelAnimationFrame(frame)
-      if (reduced) return void paint(Infinity)
-      root.dataset.live = "true"
-      const began = performance.now()
+      if (reduced) { paint(Infinity); return label(false) }
+      if (from >= Number(scene.dataset.max)) from = 0
+      label(true)
+      const began = performance.now() - from * 1000
       const tick = (now: number) => {
         if (paint((now - began) / 1000)) frame = requestAnimationFrame(tick)
+        else stop()
       }
       frame = requestAnimationFrame(tick)
+    }
+    button.addEventListener("click", () => frame ? stop() : play(at))
+    for (const scrub of root.querySelectorAll<HTMLInputElement>("[data-scrub]")) {
+      scrub.addEventListener("input", () => { stop(); paint(Number(scrub.value)); label(false) })
     }
     const select = (tab: HTMLButtonElement) => {
       for (const other of tabs) {
@@ -143,7 +164,7 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
         root.querySelector<HTMLElement>(`#replay-${other.dataset.tab}`)!.hidden = !on
       }
       scene = root.querySelector<HTMLElement>(`#replay-${tab.dataset.tab}`)!
-      play()
+      play(0)
     }
     for (const tab of tabs) {
       tab.addEventListener("click", () => select(tab))
@@ -154,11 +175,10 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
         next.focus(); select(next)
       })
     }
-    for (const again of root.querySelectorAll("[data-again]")) again.addEventListener("click", play)
     // Start when first visible; stop off-screen and start over on return.
     const seen = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting && !visible) play()
-      if (!entry.isIntersecting) cancelAnimationFrame(frame)
+      if (!entry.isIntersecting) stop()
       visible = entry.isIntersecting
     }, { threshold: 0.35 })
     seen.observe(root)
@@ -187,8 +207,14 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
   .tabs button small b { color: var(--nb-success); font-weight: 600; }
   .tabs [aria-selected="true"] { background: var(--nb-card); color: var(--nb-foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
 
-  .bars { display: grid; gap: .45rem; margin-bottom: .9rem; }
-  .bar { display: grid; grid-template-columns: 7.5rem 1fr 3.5rem; align-items: center; gap: .75rem; }
+  .bars { --who: 7.5rem; --num: 3.5rem; --gap: .75rem; position: relative; display: grid; gap: .45rem; margin-bottom: .9rem; }
+  .bar { display: grid; grid-template-columns: var(--who) 1fr var(--num); align-items: center; gap: var(--gap); }
+  /* The scrubber spans both tracks: one playhead, one moment for both CIs. */
+  .scrubber { position: absolute; top: -.35rem; bottom: -.35rem; left: calc(var(--who) + var(--gap)); right: calc(var(--num) + var(--gap)); }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--nb-foreground); pointer-events: none; }
+  .playhead::before { content: ""; position: absolute; top: -.2rem; left: -.3rem; width: .65rem; height: .65rem; border-radius: 50%; background: var(--nb-foreground); }
+  .scrubber input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+  .scrubber:has(input:focus-visible) .playhead { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
   .who { font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); text-align: right; }
   .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
   .seg { position: absolute; top: 0; bottom: 0; padding-right: 2px; box-sizing: border-box; }
@@ -205,11 +231,13 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
   .status { margin-left: auto; font-family: var(--nb-font-mono); font-weight: 700; font-variant-numeric: tabular-nums; color: #9198a1; }
   .term[data-done="true"] .status, .term:not([data-done]) .status { color: #3fb950; }
   .screen { height: 24rem; overflow: auto; padding: .55rem .7rem; font-family: var(--nb-font-mono); font-size: .72rem; line-height: 1.45; scrollbar-width: thin; }
-  .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .ln[data-kind="cmd"] { color: #f0f3f6; font-weight: 600; }
-  .ln[data-kind="meta"] { color: #e3b341; }
-  .ln[data-kind="group"] { color: #9198a1; }
-  .ln[data-kind="ok"] { color: #3fb950; font-weight: 600; }
+  .ln { display: grid; grid-template-columns: 4.2em 1fr; gap: .7em; }
+  .ln .ts { color: #6e7681; font-variant-numeric: tabular-nums; user-select: none; }
+  .ln .tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ln[data-kind="cmd"] .tx { color: #f0f3f6; font-weight: 600; }
+  .ln[data-kind="meta"] .tx { color: #e3b341; }
+  .ln[data-kind="group"] .tx { color: #9198a1; }
+  .ln[data-kind="ok"] .tx { color: #3fb950; font-weight: 600; }
   .now { display: flex; align-items: center; min-height: 2.1rem; padding: .4rem .7rem; border-top: 1px solid rgb(255 255 255 / .08); font-size: .75rem; color: #9198a1; }
   .now span { display: flex; align-items: center; gap: .4rem; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .now b { color: #f0f3f6; font-weight: 600; }
@@ -220,12 +248,13 @@ const pct = (n: number, max: number) => `${(n / max) * 100}%`
   @keyframes pulse { 50% { opacity: .35; } }
 
   .foot { margin: .75rem 0 0; font-size: .75rem; color: var(--nb-muted-foreground); }
+  .play { align-self: center; font: inherit; font-size: .8rem; font-weight: 600; padding: .4rem .8rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); color: var(--nb-foreground); cursor: pointer; }
   .foot button { font: inherit; background: none; border: 0; padding: 0; color: var(--nb-foreground); text-decoration: underline; cursor: pointer; }
   button:focus-visible, .screen:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
   @media (max-width: 48rem) {
     .terms { grid-template-columns: 1fr; }
     .screen { height: 13rem; }
-    .bar { grid-template-columns: 4.5rem 1fr 3rem; gap: .5rem; }
+    .bars { --who: 4.5rem; --num: 3rem; --gap: .5rem; }
     .who { font-size: .78rem; }
   }
 </style>

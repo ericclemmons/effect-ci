@@ -20,6 +20,7 @@ test("the homepage replays a real run of each scenario side by side, finished be
       assert.ok(lines.at(-1)[0] <= scene[side].total + 0.01, `${scene.id} ${side} ends at its total`)
     }
     assert.ok(scene.effect.total < scene.github.total)
+    assert.match(homepage, new RegExp(`id="replay-${scene.id}"[^]*?data-scrub`), `${scene.id} has a scrubbable timeline`)
   }
   assert.match(homepage, /\$ effect-ci push/)
   assert.match(homepage, /These files already passed in/)
