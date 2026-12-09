@@ -6,8 +6,9 @@
 //
 // `EFFECT_CI_SECRET_<NAME>` reaches only the project workflow's command as
 // `<NAME>` (as a GitHub step's `env:`), where `CI.Secret("<NAME>")` resolves it.
-// Never argv, never a snapshot or Workflow checkpoint value; command output is
-// redacted. `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container: the host
+// Never argv, never a snapshot or Workflow checkpoint value; the host scrubs every
+// value from command output (secretValues), and CI.Secret keeps the variable from
+// the commands the CLI runs. `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container: the host
 // substitutes it on outbound requests to the fixed `credential.ci` capability.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci-testbed/github-cloudflare";
@@ -36,6 +37,11 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 }
 
 export class WorkspaceContainer extends Base {
+  protected override secretValues(): ReadonlyArray<string> {
+    const environment = this.env as HostSecretsEnvironment;
+    return [...Object.values(hostSecrets(environment)),
+      ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
+  }
   protected override async configureOutbound(): Promise<void> {
     await super.configureOutbound();
     const outbound = (this.ctx.exports as unknown as { CredentialOutbound: (options?: object) => Fetcher }).CredentialOutbound({});

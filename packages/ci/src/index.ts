@@ -626,6 +626,20 @@ class SecretStore extends Context.Service<SecretStore, SecretResolver>()(
   "@effect-ci-testbed/SecretStore",
 ) {}
 
+/** Names and values `CI.Secret` declared or resolved in this process. A name
+ * marked here leaves the environment local commands inherit, and its value is
+ * scrubbed from their output: an environment variable is only a secret once
+ * `CI.Secret` asks for it. */
+const markedSecrets = { names: new Set<string>(), values: new Set<string>() }
+
+/** Replace every resolved secret value in `text` (values under 4 characters are not scrubbed). */
+export const scrubSecrets = (text: string, values: Iterable<string> = markedSecrets.values): string => {
+  let result = text
+  for (const value of [...values].sort((a, b) => b.length - a.length))
+    if (value.length >= 4) result = result.replaceAll(value, "[redacted]")
+  return result
+}
+
 /**
  * Declares and resolves a secret without making its value plan-serializable.
  * Runners may back this with environment variables, Varlock, Cloudflare's
@@ -640,13 +654,16 @@ export const Secret = (
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     yield* runtime.requireSecret(stepId, name)
+    markedSecrets.names.add(name)
 
     if (runtime.mode === "plan") {
       return Redacted.make("", { label: name })
     }
 
     const store = yield* SecretStore
-    return yield* store.resolve(name)
+    return yield* store.resolve(name).pipe(Effect.tap(secret => Effect.sync(() => {
+      markedSecrets.values.add(Redacted.value(secret))
+    })))
   })
 }
 
@@ -1745,7 +1762,9 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     // Business commands have only stdin/stdout/stderr, not that event pipe.
     // Nested SDK/CLI processes must not write into a stale descriptor or
     // impersonate this workflow's events. The parent's emitter stays required.
-    const { EFFECT_CI_EVENT_FD: _eventPipe, ...commandEnvironment } = process.env
+    // Variables CI.Secret marked stay with this process; commands never inherit them.
+    const { EFFECT_CI_EVENT_FD: _eventPipe, ...inherited } = process.env
+    const commandEnvironment = Object.fromEntries(Object.entries(inherited).filter(([name]) => !markedSecrets.names.has(name))) as NodeJS.ProcessEnv
     const colorDepth = output === "inherit"
       && process.env.FORCE_COLOR === undefined
       && process.env.NO_COLOR === undefined
@@ -1765,7 +1784,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     })
 
     const forward = (stream: "stdout" | "stderr", chunk: Buffer) => {
-      const text = chunk.toString()
+      const text = scrubSecrets(chunk.toString())
       if (stream === "stdout") {
         stdout.push(text)
       } else {
@@ -1779,7 +1798,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
 
     child.once("error", () => resume(Effect.fail(new CommandError(stepId, command, workspace.cwd, 1))))
     child.once("close", (code) => {
-      const stdoutText = stdout.join(""), stderrText = stderr.join("")
+      const stdoutText = scrubSecrets(stdout.join("")), stderrText = scrubSecrets(stderr.join(""))
       // Agent failures need diagnostics from this attempt, not a second execution.
       // Keep only the tail of each stream in the error envelope (32K characters).
       const limit = 32 * 1024
