@@ -20,13 +20,13 @@ export function readmes(): Loader {
         const processor = unified().use(remarkParse).use(remarkGfm).use(repositoryMarkdown).use(remarkStringify)
         for (const page of documents) {
           const data = await parseData({ id: page.id, data: {
-            title: page.title,
+            title: page.id === "install" ? "Install" : page.title,
             searchable: page.id !== "examples/demo",
             ...(page.id === "index" ? {} : { banner: { content: "Prototype. CI experiments by Eric Clemmons." } }),
             sourceUrl: `${repository}/edit/main/${page.path}`,
           } })
           let body = page.body.replace(/^# .+\r?\n/m, "")
-          if (page.id === "index") body = body.replace(/^## Features\n[\s\S]*?(?=^## )/m, "")
+          if (page.id === "install") body = body.replace(/^## Features\n[\s\S]*?(?=^## )/m, "")
           const filePath = resolve(root, page.path)
           body = String(await processor.process({ value: body, path: filePath }))
           store.set({ id: page.id, data, body, filePath: relative(fileURLToPath(config.root), filePath),

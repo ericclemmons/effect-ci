@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
+import { sidebar } from "../src/repository.mjs"
 import { createFactory } from "../src/factory.mjs"
 
 const output = resolve(import.meta.dirname, "../dist")
@@ -37,4 +38,32 @@ test("two minutes of the stream show the team, signed checks, reviews and an age
   assert.match(all, /runner: → dispatch Agent \d/, "an error dispatches an agent")
   assert.match(all, /github: PR #\d+ fix: /, "the agent opens a fix for review")
   assert.match(all, /app: ✓ 5xx rate back to 0\.0%/)
+})
+
+
+test("About is separate from Getting started and Install keeps the setup instructions", () => {
+  const navigation = sidebar()
+  assert.ok(navigation.some(item => item.label === "About" && item.link === "/"))
+  const gettingStarted = navigation.find(item => item.label === "Getting started").items
+  assert.ok(gettingStarted.some(item => item.label === "Install" && item.link === "/install/"))
+  assert.ok(!gettingStarted.some(item => item.link === "/"))
+  const install = readFileSync(resolve(output, "install/index.html"), "utf8")
+  assert.match(install, /id="try-it-locally"/)
+  assert.match(install, /id="run-ci-on-your-own-cloudflare-host"/)
+  assert.doesNotMatch(install, /data-factory/)
+  assert.doesNotMatch(homepage, /id="try-it-locally"/)
+  assert.match(homepage, /href="\/install\/"/)
+})
+
+test("the animation has a linked benefits checklist and distinguishes the illustrative flow", () => {
+  assert.match(homepage, /id="why-effect-ci"/)
+  assert.match(homepage, /That combined flow is illustrative/)
+  const checklist = homepage.match(/<ul class="checklist"[\s\S]*?<\/ul>/)?.[0]
+  assert.ok(checklist)
+  assert.equal([...checklist.matchAll(/<li[ >]/g)].length, 5)
+  for (const [, href] of checklist.matchAll(/href="([^"]+)"/g)) {
+    const url = new URL(href, "https://docs.example")
+    const page = readFileSync(resolve(output, `.${url.pathname}`, "index.html"), "utf8")
+    if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
+  }
 })

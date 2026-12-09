@@ -19,6 +19,10 @@ The loader resolves repository links and source snippets before Nimbus renders
 them, so HTML, search, and Markdown exports share the same content. The committed
 `nimbus.json` records the reviewed starter version; `.nimbus/` is a generated cache.
 
+The About homepage lives outside Getting started. Its checklist links to runnable
+examples and distinguishes current capabilities from the simulated future flow.
+Getting started → Install renders the root README's setup instructions at `/install/`.
+
 The homepage's "How it works" section is a continuous software-factory
 simulation. A team of people each work through agents. Agents iterate with
 `effect-ci run --local`, then `effect-ci run check` has the hosted runner check

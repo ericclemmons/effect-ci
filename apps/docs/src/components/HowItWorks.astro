@@ -23,7 +23,8 @@ const line = (text: string) => tokenize(text)
 <section class="hiw" aria-labelledby="how-it-works" data-hiw>
   <p class="lead">One CI graph you can inspect, run locally, and then run unchanged on a host. It skips work that a change cannot affect.</p>
   <div class="cta">
-    <a class="primary" href="/walkthrough/">Start the walkthrough</a>
+    <a class="primary" href="/install/">Install Effect CI</a>
+    <a href="/walkthrough/">Start the walkthrough</a>
     <a href="/examples/features/">See every feature</a>
   </div>
 
@@ -31,6 +32,19 @@ const line = (text: string) => tokenize(text)
   <ol class="stages">
     {stages.map(stage => <li><span class="n">{stage.n}</span><strong>{stage.title}</strong><span>{stage.body}</span><code>{stage.code}</code></li>)}
   </ol>
+
+  <section class="advantages" aria-labelledby="why-effect-ci">
+    <h2 id="why-effect-ci">Why Effect CI?</h2>
+    <p>Keep GitHub for pull requests and reviews. Give your CI a graph you can run before you push.</p>
+    <ul class="checklist" role="list">
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/zero-config/"><strong>Shorten the feedback loop</strong></a><p>Run package scripts locally, then use the same graph on GitHub Actions or a Cloudflare host.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/verification-evidence/"><strong>Reuse verified checks</strong></a><p>Skip eligible checks when trusted evidence matches their inputs, instead of repeating work after every commit.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/exported-actions/"><strong>Share prerequisites, parallelize work</strong></a><p>Express dependencies once in TypeScript. Independent actions can run together.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/walkthrough/#3-inspect-before-running"><strong>Inspect before you execute</strong></a><p>Read the plan as text, JSON, or Mermaid. Humans and agents work from the same graph.</p></div></li>
+      <li><span aria-hidden="true">✓</span><div><a href="/examples/secret-outbound/"><strong>Keep credentials outside workloads</strong></a><p>Attach authentication to outbound requests without handing the secret to the command.</p></div></li>
+    </ul>
+    <p class="simulation-note">The animation explores the next step: Workers for lightweight checks, Containers for heavier jobs, and errors dispatching repair agents. That combined flow is illustrative. Follow the examples above for what works today.</p>
+  </section>
 
   <div class="factory" data-factory data-snapshot={snapshotAt} data-lines={lines}>
     <div class="scroller">
@@ -307,6 +321,13 @@ const line = (text: string) => tokenize(text)
 </script>
 
 <style>
+  .advantages { margin-block: 2rem; }
+  .checklist { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem 2rem; list-style: none; padding: 0; }
+  .checklist li { display: flex; gap: .75rem; margin: 0; }
+  .checklist li > span { color: var(--nb-success); font-weight: 700; }
+  .checklist p { margin: .25rem 0 0; color: var(--nb-muted-foreground); font-size: .9rem; }
+  .simulation-note { font-size: .85rem; color: var(--nb-muted-foreground); }
+
   .hiw { margin-bottom: 2.5rem; }
   .lead { font-size: 1.15rem; line-height: 1.6; color: var(--nb-foreground); text-wrap: pretty; margin: 0 0 1rem; }
   .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 2.25rem; }
