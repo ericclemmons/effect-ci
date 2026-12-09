@@ -405,7 +405,7 @@ const answerApproval = async (
   const route = new URL(approval.path, connection.remoteUrl)
   if (route.origin !== new URL(connection.remoteUrl).origin) return
   if (format === "text") {
-    console.log(`\n⏸ Approval requested by ${approval.stepId}: ${approval.title}\n  ${approval.summary}`)
+    console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
     console.log(`  Approve: POST ${route.href} {"decision":"approved"}${approval.detailsUrl ? `\n  Run: ${approval.detailsUrl}` : ""}`)
   }
   if (format !== "text" || !process.stdin.isTTY || !process.stdout.isTTY) return
