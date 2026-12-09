@@ -13,7 +13,10 @@ import { deployCredentialsEnabled, revokeRunCredentials, runEnvironment, type De
 import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 
-export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
+import { hostSecrets } from "./host-secrets.ts";
+
+export { GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
+export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
@@ -125,10 +128,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || undefined),
       instance: instance(environment as unknown as Environment),
     }),
-    // Only the project workflow's command sees the push event and, on a deploy
-    // ref with an issuer configured, a short-lived Cloudflare deploy token.
+    // Only the project workflow's command sees the push event, the operator's
+    // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
+    // issuer configured, a short-lived Cloudflare deploy token.
     commandEnvironment: async (environment, parameters, run) => run.stepId === "project workflow"
-      ? runEnvironment(environment as unknown as Environment, { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) })
+      ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
+          { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) }) }
       : {},
   },
 );

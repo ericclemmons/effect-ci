@@ -128,7 +128,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
   const worker = yield* Cloudflare.Worker("Host", {
     name: profile.name, workersDev: true,
-    entrypoints: { GitCheckoutOutbound: {} },
+    entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {} },
     main: source.kind === "prebuilt" ? join(source.template, "index.js") : join(source.app, "src/standalone-worker.ts"),
     ...(source.kind === "prebuilt" ? { bundle: false } : {}),
     compatibility: { date: "2026-10-07", flags: ["nodejs_compat"] },
