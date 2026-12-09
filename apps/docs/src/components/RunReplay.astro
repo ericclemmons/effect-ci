@@ -20,7 +20,9 @@ const NOTES: Record<string, Record<string, string>> = {
   effect: { push: "git push to Artifacts", wait: "host starts the run; Workflows queue", setup: "saved environment keyed to the lockfile, then checkout", install: "pnpm install, already warm", checks: "lint, typecheck, test, build", wrapup: "record the result" },
   reused: { push: "git push to Artifacts", wait: "host finds a passing run of these files", wrapup: "record the result" },
 }
-const notes = (scene: Scene, side: string) => side === "effect" && !scene.effect.phases.some(p => p.key === "install") ? NOTES.reused : NOTES[side]
+const notes = (scene: Scene, side: string) => side === "effect"
+  ? scene.effect.phases.some(p => p.key === "install") ? NOTES.effect : NOTES.reused
+  : scene.id === "branch" ? NOTES.github : { ...NOTES.github, push: "the merge button: GitHub writes the merge commit" }
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
 const pct = (n: number, max: number) => `${(n / max) * 100}%`
 // Log-style stamp, from the push: 0:04.56
@@ -55,7 +57,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
         })}
         <div class="scrubber">
           <span class="playhead" data-playhead aria-hidden="true"></span>
-          <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: drag to see what each CI was doing" />
+          <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: move to see what each CI was doing" />
         </div>
       </div>
 
@@ -86,7 +88,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
         One real run of each, replayed at real speed: run <code>{scene.sample}</code>, near the median of {scene.n} paired runs
         ({s(scene.median.effect)} on Effect CI, {s(scene.median.github)} on GitHub). Effect CI's side is what <code>effect-ci push</code>
         printed; GitHub's is its own job log{scene.github.url && <>{" "}<a href={scene.github.url}>from the run</a></>}, with groups
-        collapsed as in the Actions UI. Every line is stamped with its time since the push; drag the timeline to compare any moment.
+        collapsed as in the Actions UI. Every line is stamped with its time since the push; hover the timeline to compare any moment.
       </p>
     </div>
   })}
@@ -139,6 +141,28 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
     }
     const label = (playing: boolean) => { button.textContent = playing ? "Pause" : at >= Number(scene.dataset.max) ? "Replay" : "Play"; button.setAttribute("aria-label", button.textContent); root.dataset.live = String(playing) }
     const stop = () => { cancelAnimationFrame(frame); frame = 0; label(false) }
+    // A pop of confetti from Effect CI's check mark the moment it goes green (playback only).
+    const COLORS = ["#ee7fac", "#338ced", "#f47230", "#00b894", "#f2a600", "#3fb950"]
+    const confetti = (term: HTMLElement) => {
+      const from = term.querySelector<HTMLElement>("[data-status]")!.getBoundingClientRect()
+      // Into the section, not the terminal, which clips its overflow.
+      const box = root.getBoundingClientRect()
+      for (let i = 0; i < 48; i++) {
+        const bit = document.createElement("i")
+        bit.className = "confetti"
+        bit.style.background = COLORS[i % COLORS.length]
+        bit.style.left = `${from.left - box.left + from.width / 2}px`
+        bit.style.top = `${from.top - box.top + from.height / 2}px`
+        root.append(bit)
+        const angle = Math.PI * (1.05 + Math.random() * 0.9), speed = 70 + Math.random() * 130
+        const x = Math.cos(angle) * speed, y = Math.sin(angle) * speed
+        bit.animate([
+          { transform: "translate(0, 0) rotate(0deg)", opacity: 1 },
+          { transform: `translate(${x}px, ${y}px) rotate(${Math.random() * 540}deg)`, opacity: 1, offset: 0.55 },
+          { transform: `translate(${x * 1.3}px, ${y + 140}px) rotate(${Math.random() * 900}deg)`, opacity: 0 },
+        ], { duration: 1100 + Math.random() * 500, easing: "cubic-bezier(.2,.7,.3,1)" }).finished.then(() => bit.remove())
+      }
+    }
     // Play from `from` seconds (the start, or wherever the timeline was dragged to).
     const play = (from = 0) => {
       cancelAnimationFrame(frame)
@@ -146,15 +170,46 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
       if (from >= Number(scene.dataset.max)) from = 0
       label(true)
       const began = performance.now() - from * 1000
+      const effect = scene.querySelector<HTMLElement>('.term[data-side="effect"]')!
+      const green = Number(effect.dataset.total)
+      let last = from
       const tick = (now: number) => {
-        if (paint((now - began) / 1000)) frame = requestAnimationFrame(tick)
+        const t = (now - began) / 1000
+        if (last < green && t >= green) confetti(effect)
+        last = t
+        if (paint(t)) frame = requestAnimationFrame(tick)
         else stop()
       }
       frame = requestAnimationFrame(tick)
     }
     button.addEventListener("click", () => frame ? stop() : play(at))
     for (const scrub of root.querySelectorAll<HTMLInputElement>("[data-scrub]")) {
-      scrub.addEventListener("input", () => { stop(); paint(Number(scrub.value)); label(false) })
+      // Keyboard and touch: the range input moves the playhead and pins it there.
+      scrub.addEventListener("input", () => { hover = undefined; stop(); paint(Number(scrub.value)); label(false) })
+    }
+    // Mouse: hovering the timeline shows that moment; leaving returns to the replay
+    // where it was; a click pins the hovered moment.
+    let hover: { at: number; playing: boolean } | undefined
+    for (const area of root.querySelectorAll<HTMLElement>(".scrubber")) {
+      const moment = (event: PointerEvent) => {
+        const box = area.getBoundingClientRect()
+        return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * Number(scene.dataset.max)
+      }
+      area.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "mouse") return
+        if (!hover) { hover = { at, playing: frame !== 0 }; stop() }
+        paint(moment(event)); label(false)
+      })
+      area.addEventListener("pointerleave", (event) => {
+        if (event.pointerType !== "mouse" || !hover) return
+        const { at: back, playing } = hover
+        hover = undefined
+        if (playing) play(back); else { paint(back); label(false) }
+      })
+      area.addEventListener("click", (event) => {
+        if (event.pointerType && event.pointerType !== "mouse") return
+        event.preventDefault(); hover = undefined; stop(); paint(moment(event)); label(false)
+      })
     }
     const select = (tab: HTMLButtonElement) => {
       for (const other of tabs) {
@@ -190,6 +245,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   /* Two terminals side by side need more than the prose column, like the features matrix. */
   :global(#main-content > div:has([data-replay])) { max-width: min(100%, 80rem); }
   .replay {
+    position: relative;
     --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong);
     margin: 0 0 2.5rem; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card);
   }
@@ -213,7 +269,9 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   .scrubber { position: absolute; top: -.35rem; bottom: -.35rem; left: calc(var(--who) + var(--gap)); right: calc(var(--num) + var(--gap)); }
   .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--nb-foreground); pointer-events: none; }
   .playhead::before { content: ""; position: absolute; top: -.2rem; left: -.3rem; width: .65rem; height: .65rem; border-radius: 50%; background: var(--nb-foreground); }
-  .scrubber input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+  .scrubber { cursor: crosshair; }
+  .scrubber input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: crosshair; }
+  @media (hover: hover) and (pointer: fine) { .scrubber input { pointer-events: none; } }
   .scrubber:has(input:focus-visible) .playhead { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
   .who { font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); text-align: right; }
   .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
@@ -223,7 +281,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   .bar[data-side="effect"][data-done="true"] .time, .bar[data-side="effect"]:not([data-done]) .time { color: var(--nb-success); }
 
   .terms { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-  .term { display: flex; flex-direction: column; min-width: 0; border-radius: var(--nb-radius); overflow: hidden; background: #0d1117; color: #d1d7e0; border: 1px solid #262c36; }
+  .term { position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: var(--nb-radius); overflow: hidden; background: #0d1117; color: #d1d7e0; border: 1px solid #262c36; }
   .term[data-side="effect"] { background: #101014; border-color: #2a2a33; }
   .chrome { display: flex; align-items: center; gap: .6rem; padding: .45rem .7rem; border-bottom: 1px solid rgb(255 255 255 / .08); font-size: .78rem; }
   .dots { display: flex; gap: .3rem; } .dots i { width: .55rem; height: .55rem; border-radius: 50%; background: rgb(255 255 255 / .18); }
@@ -245,6 +303,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   .replay[data-live="true"] .now span:not([data-now="done"]) i { animation: pulse 1s ease-in-out infinite; }
   .now i.ok { background: #3fb950; }
   [hidden] { display: none !important; }
+  .replay :global(.confetti) { position: absolute; z-index: 2; width: 7px; height: 11px; margin: -5px 0 0 -3px; border-radius: 1px; pointer-events: none; }
   @keyframes pulse { 50% { opacity: .35; } }
 
   .foot { margin: .75rem 0 0; font-size: .75rem; color: var(--nb-muted-foreground); }
