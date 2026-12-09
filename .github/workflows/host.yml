@@ -3,8 +3,9 @@ name: Effect CI host
 # CD for the standalone host (apps/effect-ci): every main push deploys it, so
 # hosted runs and the docs' Hosted column measure main. A dispatch deploys any
 # stage, e.g. effect-ci-bench. Deployment state lives in the account's Cloudflare
-# State Store, so the job needs only these secrets; adopt a stage into the store
-# once from a workstation first (SELF-HOST.md, "Deploy from CI").
+# State Store. A workstation deploy with EFFECT_CI_GITHUB_REPOSITORY writes this
+# job's secrets into the GitHub environment named after the stage
+# (SELF-HOST.md, "Deploy from CI").
 on:
   push:
     branches: [main]
@@ -22,7 +23,7 @@ jobs:
     name: Deploy ${{ inputs.stage || 'effect-ci' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: host
+    environment: ${{ inputs.stage || 'effect-ci' }}
     concurrency:
       group: host-${{ inputs.stage || 'effect-ci' }}
       cancel-in-progress: false
@@ -31,10 +32,12 @@ jobs:
       EFFECT_CI_STATE_STORE: cloudflare
       EFFECT_CI_WORKER_NAME: ${{ inputs.stage || 'effect-ci' }}
       CLOUDFLARE_ACCOUNT_ID: 0db135ec469e2f216fcea26426f29755
+      # Minted by the stack's issuer; the issuer lets CI reconcile both tokens.
       CLOUDFLARE_API_TOKEN: ${{ secrets.EFFECT_CI_HOST_DEPLOY_TOKEN }}
+      EFFECT_CI_TOKEN_ISSUER: ${{ secrets.EFFECT_CI_TOKEN_ISSUER }}
       # The Access policy's operators; without it the deploy fails rather than lock them out.
       EFFECT_CI_OPERATOR_EMAILS: ${{ secrets.EFFECT_CI_OPERATOR_EMAILS }}
-      # The host's agent service token, the same pair docs.yml uses.
+      # The host's agent service token.
       CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
       CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
