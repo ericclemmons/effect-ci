@@ -1,0 +1,231 @@
+---
+// Real runs, replayed at real speed. For each scenario, the paired sample closest to
+// the medians: GitHub's own job log beside what `effect-ci push` printed, each line at
+// the moment it appeared. Data: src/run-replay.json, written by the benchmark's
+// replay.py. Server-rendered finished; the client replays the selected tab.
+import data from "../run-replay.json"
+
+type Line = [number, string, string]
+type Phase = { key: string; start: number; end: number }
+type Side = { total: number; phases: Phase[]; lines: Line[]; url?: string }
+type Scene = { id: string; title: string; sample: string; n: number; median: { github: number; effect: number }; github: Side; effect: Side }
+const scenes = data.scenes as Scene[]
+const sides = [
+  ["github", "GitHub Actions", "ubuntu-latest"],
+  ["effect", "Effect CI", "effect-ci push"],
+] as const
+const LABELS: Record<string, string> = { push: "Push", wait: "Start", setup: "Setup + checkout", install: "Install", checks: "Checks", wrapup: "Report" }
+const NOTES: Record<string, Record<string, string>> = {
+  github: { push: "git push, then open the pull request", wait: "run queued, waiting for a runner VM", setup: "boot, setup-node, cache download, checkout", install: "pnpm install", checks: "lint, typecheck, test, build", wrapup: "post steps and job cleanup" },
+  effect: { push: "git push to Artifacts", wait: "host starts the run; Workflows queue", setup: "saved environment keyed to the lockfile, then checkout", install: "pnpm install, already warm", checks: "lint, typecheck, test, build", wrapup: "record the result" },
+  reused: { push: "git push to Artifacts", wait: "host finds a passing run of these files", wrapup: "record the result" },
+}
+const notes = (scene: Scene, side: string) => side === "effect" && !scene.effect.phases.some(p => p.key === "install") ? NOTES.reused : NOTES[side]
+const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
+const pct = (n: number, max: number) => `${(n / max) * 100}%`
+---
+<section class="replay" aria-labelledby="run-replay" data-replay>
+  <div class="top">
+    <h2 id="run-replay">Push to green, replayed</h2>
+    <div class="tabs" role="tablist" aria-label="Scenario">
+      {scenes.map((scene, index) => <button type="button" role="tab" id={`replay-tab-${scene.id}`} aria-controls={`replay-${scene.id}`}
+        aria-selected={index === 0 ? "true" : "false"} tabindex={index === 0 ? 0 : -1} data-tab={scene.id}>
+        {scene.title}<small>{s(scene.github.total)} · <b>{s(scene.effect.total)}</b></small>
+      </button>)}
+    </div>
+  </div>
+
+  {scenes.map((scene, index) => {
+    const max = Math.max(scene.github.total, scene.effect.total)
+    return <div class="scene" role="tabpanel" id={`replay-${scene.id}`} aria-labelledby={`replay-tab-${scene.id}`} data-scene={scene.id} data-max={max} hidden={index !== 0}>
+      <div class="bars">
+        {sides.map(([id, name]) => {
+          const side = scene[id]
+          return <div class="bar" data-side={id} data-total={side.total}>
+            <span class="who">{id === "github" ? "GitHub" : name}</span>
+            <div class="track" role="img" aria-label={`${name}: ${s(side.total)}. ${side.phases.map(p => `${LABELS[p.key]} ${s(p.end - p.start)}`).join(", ")}.`}>
+              {side.phases.map(phase => <div class="seg" data-phase={phase.key} data-start={phase.start} data-end={phase.end}
+                style={`left:${pct(phase.start, max)};width:${pct(phase.end - phase.start, max)}`}><i></i></div>)}
+            </div>
+            <span class="time" data-time>{s(side.total)}</span>
+          </div>
+        })}
+      </div>
+
+      <div class="terms">
+        {sides.map(([id, name, subtitle]) => {
+          const side = scene[id]
+          const n = notes(scene, id)
+          return <div class="term" data-side={id} data-total={side.total}>
+            <div class="chrome">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="title">{name} <small>{subtitle}</small></span>
+              <span class="status" data-status>✓ {s(side.total)}</span>
+            </div>
+            <div class="screen" data-screen tabindex="0" aria-label={`${name} output`}>
+              {side.lines.map(([at, text, kind]) => <div class="ln" data-at={at} data-kind={kind}>{text}</div>)}
+            </div>
+            <div class="now" aria-live="off">
+              {side.phases.map(phase => <span data-now={phase.key} data-start={phase.start} data-end={phase.end} hidden>
+                <i data-phase={phase.key}></i><b>{LABELS[phase.key]}</b> {n[phase.key]}
+              </span>)}
+              <span data-now="done"><i class="ok"></i><b>Green</b> in {s(side.total)}</span>
+            </div>
+          </div>
+        })}
+      </div>
+
+      <p class="foot">
+        One real run of each, replayed at real speed: run <code>{scene.sample}</code>, near the median of {scene.n} paired runs
+        ({s(scene.median.github)} on GitHub, {s(scene.median.effect)} on Effect CI). The left side is GitHub's own job log
+        {scene.github.url && <>{" "}<a href={scene.github.url}>from the run</a></>}, with groups collapsed as in the Actions UI; the right side is
+        what <code>effect-ci push</code> printed. Times start at the push.{" "}
+        <button type="button" data-again>Replay</button>
+      </p>
+    </div>
+  })}
+</section>
+
+<script>
+  import { mount } from "@cloudflare/nimbus-docs/client"
+
+  mount("[data-replay]", (root) => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-tab]")]
+    let frame = 0
+    let visible = false
+    let scene = root.querySelector<HTMLElement>("[data-scene]:not([hidden])")!
+
+    const fmt = (t: number) => `${t < 10 ? t.toFixed(1) : Math.floor(t)}s`
+    const paint = (t: number) => {
+      const max = Number(scene.dataset.max)
+      for (const seg of scene.querySelectorAll<HTMLElement>(".seg")) {
+        const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
+        seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (t - start) / (end - start || 1)))))
+      }
+      for (const bar of scene.querySelectorAll<HTMLElement>(".bar")) {
+        const total = Number(bar.dataset.total)
+        bar.querySelector("[data-time]")!.textContent = fmt(Math.min(t, total))
+        bar.dataset.done = String(t >= total)
+      }
+      for (const term of scene.querySelectorAll<HTMLElement>(".term")) {
+        const total = Number(term.dataset.total)
+        const done = t >= total
+        term.dataset.done = String(done)
+        term.querySelector("[data-status]")!.textContent = done ? `✓ ${fmt(total)}` : fmt(t)
+        let changed = false
+        for (const line of term.querySelectorAll<HTMLElement>(".ln")) {
+          const on = Number(line.dataset.at) <= t
+          if (line.hidden === on) { line.hidden = !on; changed = true }
+        }
+        if (changed) { const screen = term.querySelector<HTMLElement>("[data-screen]")!; screen.scrollTop = screen.scrollHeight }
+        for (const now of term.querySelectorAll<HTMLElement>("[data-now]")) {
+          now.hidden = now.dataset.now === "done" ? !done : done || !(Number(now.dataset.start) <= t && t < Number(now.dataset.end))
+        }
+      }
+      return t < max
+    }
+    const play = () => {
+      cancelAnimationFrame(frame)
+      if (reduced) return void paint(Infinity)
+      root.dataset.live = "true"
+      const began = performance.now()
+      const tick = (now: number) => {
+        if (paint((now - began) / 1000)) frame = requestAnimationFrame(tick)
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    const select = (tab: HTMLButtonElement) => {
+      for (const other of tabs) {
+        const on = other === tab
+        other.setAttribute("aria-selected", String(on))
+        other.tabIndex = on ? 0 : -1
+        root.querySelector<HTMLElement>(`#replay-${other.dataset.tab}`)!.hidden = !on
+      }
+      scene = root.querySelector<HTMLElement>(`#replay-${tab.dataset.tab}`)!
+      play()
+    }
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => select(tab))
+      tab.addEventListener("keydown", (event) => {
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0
+        if (!step) return
+        const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length]
+        next.focus(); select(next)
+      })
+    }
+    for (const again of root.querySelectorAll("[data-again]")) again.addEventListener("click", play)
+    // Start when first visible; stop off-screen and start over on return.
+    const seen = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && !visible) play()
+      if (!entry.isIntersecting) cancelAnimationFrame(frame)
+      visible = entry.isIntersecting
+    }, { threshold: 0.35 })
+    seen.observe(root)
+    return () => { cancelAnimationFrame(frame); seen.disconnect() }
+  })
+</script>
+
+<style>
+  /* Two terminals side by side need more than the prose column, like the features matrix. */
+  :global(#main-content > div:has([data-replay])) { max-width: min(100%, 80rem); }
+  .replay {
+    --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong);
+    margin: 0 0 2.5rem; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card);
+  }
+  :global([data-theme="dark"]) .replay { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  @media (prefers-color-scheme: dark) { :global(:root:not([data-theme="light"])) .replay { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; } }
+  [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); }
+  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1rem; }
+  h2 { margin: 0; font-size: 1.35rem; color: var(--nb-foreground); }
+  .tabs { display: flex; flex-wrap: wrap; gap: .25rem; padding: .25rem; border-radius: calc(var(--nb-radius) * 1.2); background: var(--nb-muted); }
+  .tabs button { display: flex; flex-direction: column; align-items: flex-start; gap: .05rem; font: inherit; font-size: .82rem; font-weight: 600; line-height: 1.2;
+    padding: .4rem .7rem; border: 0; border-radius: var(--nb-radius); background: none; color: var(--nb-muted-foreground); cursor: pointer; }
+  .tabs button small { font-family: var(--nb-font-mono); font-size: .7rem; font-weight: 500; }
+  .tabs button small b { color: var(--nb-success); font-weight: 600; }
+  .tabs [aria-selected="true"] { background: var(--nb-card); color: var(--nb-foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+
+  .bars { display: grid; gap: .45rem; margin-bottom: .9rem; }
+  .bar { display: grid; grid-template-columns: 7.5rem 1fr 3.5rem; align-items: center; gap: .75rem; }
+  .who { font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); text-align: right; }
+  .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
+  .seg { position: absolute; top: 0; bottom: 0; padding-right: 2px; box-sizing: border-box; }
+  .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .time { font-family: var(--nb-font-mono); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .bar[data-side="effect"][data-done="true"] .time, .bar[data-side="effect"]:not([data-done]) .time { color: var(--nb-success); }
+
+  .terms { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+  .term { display: flex; flex-direction: column; min-width: 0; border-radius: var(--nb-radius); overflow: hidden; background: #0d1117; color: #d1d7e0; border: 1px solid #262c36; }
+  .term[data-side="effect"] { background: #101014; border-color: #2a2a33; }
+  .chrome { display: flex; align-items: center; gap: .6rem; padding: .45rem .7rem; border-bottom: 1px solid rgb(255 255 255 / .08); font-size: .78rem; }
+  .dots { display: flex; gap: .3rem; } .dots i { width: .55rem; height: .55rem; border-radius: 50%; background: rgb(255 255 255 / .18); }
+  .title { font-weight: 600; color: #f0f3f6; } .title small { margin-left: .35rem; font-weight: 400; font-family: var(--nb-font-mono); color: #9198a1; }
+  .status { margin-left: auto; font-family: var(--nb-font-mono); font-weight: 700; font-variant-numeric: tabular-nums; color: #9198a1; }
+  .term[data-done="true"] .status, .term:not([data-done]) .status { color: #3fb950; }
+  .screen { height: 24rem; overflow: auto; padding: .55rem .7rem; font-family: var(--nb-font-mono); font-size: .72rem; line-height: 1.45; scrollbar-width: thin; }
+  .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ln[data-kind="cmd"] { color: #f0f3f6; font-weight: 600; }
+  .ln[data-kind="meta"] { color: #e3b341; }
+  .ln[data-kind="group"] { color: #9198a1; }
+  .ln[data-kind="ok"] { color: #3fb950; font-weight: 600; }
+  .now { display: flex; align-items: center; min-height: 2.1rem; padding: .4rem .7rem; border-top: 1px solid rgb(255 255 255 / .08); font-size: .75rem; color: #9198a1; }
+  .now span { display: flex; align-items: center; gap: .4rem; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .now b { color: #f0f3f6; font-weight: 600; }
+  .now i { flex: none; width: .6rem; height: .6rem; border-radius: 2px; background: var(--c); }
+  .replay[data-live="true"] .now span:not([data-now="done"]) i { animation: pulse 1s ease-in-out infinite; }
+  .now i.ok { background: #3fb950; }
+  [hidden] { display: none !important; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  .foot { margin: .75rem 0 0; font-size: .75rem; color: var(--nb-muted-foreground); }
+  .foot button { font: inherit; background: none; border: 0; padding: 0; color: var(--nb-foreground); text-decoration: underline; cursor: pointer; }
+  button:focus-visible, .screen:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  @media (max-width: 48rem) {
+    .terms { grid-template-columns: 1fr; }
+    .screen { height: 13rem; }
+    .bar { grid-template-columns: 4.5rem 1fr 3rem; gap: .5rem; }
+    .who { font-size: .78rem; }
+  }
+</style>

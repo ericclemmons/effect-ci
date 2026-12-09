@@ -1,6 +1,7 @@
 ---
-import HowItWorks from "../components/HowItWorks.astro";
-import SpeedRace from "../components/SpeedRace.astro";
+import HomeAbout from "../components/HomeAbout.astro";
+import HomeIntro from "../components/HomeIntro.astro";
+import RunReplay from "../components/RunReplay.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
 import {
@@ -45,7 +46,7 @@ const lastUpdated = entry.data.lastUpdated ??
 // ever sees its options object (or undefined), never `false`.
 const tocConfig = entry.data.tableOfContents;
 const pageHeadings = entry.id === "index"
-  ? [{ depth: 2, slug: "how-it-works", text: "How it works" }, { depth: 2, slug: "why-effect-ci", text: "Why Effect CI?" }, ...headings]
+  ? [{ depth: 2, slug: "run-replay", text: "Push to green, replayed" }, { depth: 2, slug: "how-it-works", text: "How it works" }, { depth: 2, slug: "why-effect-ci", text: "Why Effect CI?" }, ...headings]
   : entry.id === "examples/features"
   ? [{ depth: 2, slug: "readiness-title", text: "Is Effect CI ready yet?" }, ...headings]
   : headings;
@@ -75,8 +76,9 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   collection={entry.collection}
   entryId={entry.id}
 >
-  {entry.id === "index" && <SpeedRace />}
-  {entry.id === "index" && <HowItWorks />}
+  {entry.id === "index" && <HomeIntro />}
+  {entry.id === "index" && <RunReplay />}
+  {entry.id === "index" && <HomeAbout />}
   <Content components={components} />
   {entry.id === "examples/features" && <ReadinessMatrix />}
 </DocsLayout>

@@ -595,6 +595,8 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   }
   const started_at = Date.now()
   if (format === "text") console.log(`Remote Workflow ${instanceId}`)
+  // The host answered with a run that already passed for these files (its id names the commit).
+  if (reused && format === "text") console.log(`✓ These files already passed in ${instanceId.split("-").at(-1)?.slice(0, 7)}`)
   if (finished && format === "text") console.log("✓ Workflow completed")
   const result = finished ? { ...run, events: [], output: finished.output } : await followRemoteRun(connection, format, run)
   // Where the time went: the git push, the host choosing the run, then the run's result.
