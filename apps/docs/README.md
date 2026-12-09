@@ -38,8 +38,8 @@ screen and starts paused when reduced motion is preferred.
 
 [Factory simulation](./src/factory.mjs#symbol=createFactory "source")
 
-`/examples/features/` (`examples/FEATURES.md`) is a static feature compatibility
-matrix. Rows and applicability
+`/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
+matrix compares execution environments. Rows and applicability
 come from `examples/COVERAGE.md`; new example directories are included automatically.
 Colors come from a completed GitHub check snapshot for one `main` commit. The
 commit link and UTC capture time identify the evidence. The browser makes no
@@ -75,7 +75,7 @@ Guides covers GitHub, self-hosting, the ecosystem, and execution evidence. Examp
 lists all recipes alphabetically, including newly added examples; the walkthrough
 stays under Getting started.
 
-Reference contains the SDK overview, CLI, and `CI.*` APIs. API groups come from the
+Reference contains Feature parity, the SDK overview, CLI, and `CI.*` APIs. API groups come from the
 `CI.*` headings in `examples/README.md`. Each group has a matching page beside the
 SDK under `packages/ci/`; its title matches the group and its method headings
 become direct links after Overview. APIs without methods link straight to their
