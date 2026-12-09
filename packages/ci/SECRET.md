@@ -14,3 +14,11 @@ when workloads should not receive the credential.
 
 [Redaction](../../examples/secure-secrets) ·
 [Host-authenticated requests](../../examples/secret-outbound)
+
+## scrubSecrets
+
+`CI.scrubSecrets(text)` replaces every resolved secret value (4 characters or
+longer) with `[redacted]`. Runners apply it to command output; use it for any
+text you log yourself.
+
+[Scrub secrets](./src/index.ts#symbol=scrubSecrets "source")

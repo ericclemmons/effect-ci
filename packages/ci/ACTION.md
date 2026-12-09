@@ -23,3 +23,21 @@ order. Cancellation does not promise that an external side effect was undone.
 
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
+
+## step
+
+`CI.step(id, body, options?)` runs one named, policy-bearing unit inside an
+action without making it a reusable target. `CI.isAction(value)` tells whether a
+module export is an action the CLI can run.
+
+[Step](./src/index.ts#symbol=step "source")
+
+## Runtime context
+
+Inside an action, `yield* CI.Attempt` is the one-based attempt number under a
+retry policy, `yield* CI.executionMode` is `"plan"` or `"execute"`, and
+`yield* CI.force` says the run skips cache reuse. When a rollback
+fails after the original failure, the action fails with `RollbackError`, which
+keeps both causes.
+
+[Execution mode and force](./src/index.ts#symbol=executionMode "source")

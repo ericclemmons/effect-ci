@@ -26,6 +26,11 @@ deleted or untracked files is unknown too.
 
 [Inspect the comparison](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=compare "source")
 
+The optional comparison is a `CI.SourceComparison`, such as `{ base: "main", mergeBase: true }`
+for a pull request's branch-point diff.
+
+[Comparison](./src/source-changes.ts#symbol=SourceComparison "source")
+
 [Result contract](./src/source-changes.ts#symbol=SourceChanges "source")
 
 ## checkout

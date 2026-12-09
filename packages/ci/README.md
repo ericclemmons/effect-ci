@@ -6,7 +6,7 @@ Actions own prerequisites. Workflows select goals and coordinate events, paralle
 work, decisions and recovery.
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
-[CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) ·
+[CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.Image](./IMAGE.md) ·
 [CI.Secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
@@ -143,3 +143,22 @@ a successful native step. Optional actions may recover a command failure; requir
 actions may not.
 
 [Examples](../../examples/README.md) · [Execution model source](./src/index.ts)
+
+## Subpath exports
+
+Hosts and adapters import lower-level pieces from subpaths. Workflows rarely
+need them.
+
+| Import | Exports |
+| --- | --- |
+| `effect-ci/command-diagnostics` | Command error encoding, also on `CI` |
+| `effect-ci/directory-deployment` | `directoryDeployment`: local filesystem deployment destination with byte comparison |
+| `effect-ci/input-evidence` | `traceRun`, `inputEvidenceCheckCache`: reuse checks by traced inputs |
+| `effect-ci/paths` | `pathPatterns`, `pathFilter`, `pathsMatch`, `pathPrefixes` |
+| `effect-ci/source-changes` | `SourceComparison`, `SourceChanges`, `makeSourceQueries` |
+| `effect-ci/task-cache` | `taskCacheProgram`, `taskCachePaths`: discover task-runner cache paths |
+| `effect-ci/vite-plus` | `parseRunPlan`, `cacheLog`: read `vp run` plans |
+
+[Observers](./OBSERVERS.md) cover `CI.makeRuntimeObservers`, for optional
+run-event subscribers.
+
