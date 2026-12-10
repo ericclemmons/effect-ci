@@ -204,8 +204,8 @@ importers:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.11)
       effect-ci:
-        specifier: ^0.1.20
-        version: 0.1.20(@cloudflare/workers-types@5.20261205.1)(@types/node@26.6.11)(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(redis@6.4.0)(typescript@7.1.1-rc)(vite-plus@1.9.0(@types/node@26.6.11)(@vitest/ui@5.1.2)(typescript@7.1.1-rc)(yaml@2.9.1))(vitest@5.1.2)(ws@8.23.1)
+        specifier: ^0.1.35
+        version: 0.1.35(@cloudflare/workers-types@5.20261205.1)(@types/node@26.6.11)(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(redis@6.4.0)(typescript@7.1.1-rc)(vite-plus@1.9.0(@types/node@26.6.11)(@vitest/ui@5.1.2)(typescript@7.1.1-rc)(yaml@2.9.1))(vitest@5.1.2)(ws@8.23.1)
       typescript:
         specifier: ~7.1.1-rc
         version: 7.1.1-rc
@@ -272,6 +272,12 @@ packages:
     peerDependenciesMeta:
       '@effect/platform-bun':
         optional: true
+
+  '@alchemy.run/github@2.0.0-beta.88':
+    resolution: {integrity: sha512-jhxITTqMH0nFgR2Gbs1NUWtS7/L1hHDzT3BwPZApTwgVwzrWCaJewZ4J/pwsQQjKJJy/6m21Uec8kzmPe36r7g==}
+    peerDependencies:
+      alchemy: 2.0.0-beta.88
+      effect: ~4.2.0
 
   '@alchemy.run/node-utils@2.0.0-beta.88':
     resolution: {integrity: sha512-0E47MUF4WMUVf7QFlTyGRXLnKcc6+dwQCmi11pyWnTX6nGwp+utWsoFJtzlrHWoiaqpsQZ9DaBsI3YyA1fvqwg==}
@@ -500,6 +506,11 @@ packages:
 
   '@distilled.cloud/core@1.0.0-rc.23':
     resolution: {integrity: sha512-l5ZY88rb4gU8DT2gyg/yXBz6QTgfK8LzogavFLpe4b04dJ8eZXKRpBPGMtytAa15TltT3wRfEZJQn5Qd1ieNQw==}
+    peerDependencies:
+      effect: ~4.1.7
+
+  '@distilled.cloud/github@1.0.0-rc.23':
+    resolution: {integrity: sha512-28tQqxFycxpSblzT0K+KO3+MsupVZk/GDPASIDIl2SfHNODBxxYGMl4Q/j5uuYg3r4GrQyAMotqEZaTPKB7skg==}
     peerDependencies:
       effect: ~4.1.7
 
@@ -1663,8 +1674,8 @@ packages:
     resolution: {integrity: sha512-IPzF4w4/Rd94bA9imS68tZBaYyBWSCE47V1RGuMrB94iyTOIEwRmVL2x/4An+6mETpLrKJ5hQkB8W4kFAadeIQ==}
     engines: {node: '>=12'}
 
-  effect-ci@0.1.20:
-    resolution: {integrity: sha512-KvBVqBcIBlbUZ2c58Ukl+gclBwgycS4Y/gVWWtpq7J9XjjvRZ8VkscLgkv2M6OCLFvjUdDIqa1SGw3pZ1lFDZw==}
+  effect-ci@0.1.35:
+    resolution: {integrity: sha512-dL4oolpvaqfsyVvjm8DlvC5WdHJG8eeFzCszh5MQJwe+3DhP2TUJdOnQRVA0VwY2I5s6CuHkbxv3N5wrXX/ykw==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -1736,6 +1747,12 @@ packages:
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
+
+  libsodium-wrappers@0.8.4:
+    resolution: {integrity: sha512-mu8aAWucZjTB5O/BtGXtW4e1agy7uHxNYG7zPthmmD1jU43LCDmSWZLN4JhflbdPXj3yDO4lxM1O9hLDgIOXDw==}
+
+  libsodium@0.8.4:
+    resolution: {integrity: sha512-lMcYaRi0zcs7tarATsQUYC7rstliIXZuoq0c6zXSgNtSNtdvBgkSegjWhpMJAXzKX3SUSwIp7+zEsob+j3LuRw==}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -2255,6 +2272,14 @@ snapshots:
       effect: 4.2.1
       rolldown: 1.2.16
 
+  '@alchemy.run/github@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1))(effect@4.2.1)':
+    dependencies:
+      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.1)
+      '@distilled.cloud/github': 1.0.0-rc.23(effect@4.2.1)
+      alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1)
+      effect: 4.2.1
+      libsodium-wrappers: 0.8.4
+
   '@alchemy.run/node-utils@2.0.0-beta.88(effect@4.2.1)':
     dependencies:
       chokidar: 5.0.0
@@ -2432,6 +2457,11 @@ snapshots:
 
   '@distilled.cloud/core@1.0.0-rc.23(effect@4.2.1)':
     dependencies:
+      effect: 4.2.1
+
+  '@distilled.cloud/github@1.0.0-rc.23(effect@4.2.1)':
+    dependencies:
+      '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.1)
       effect: 4.2.1
 
   '@distilled.cloud/iceberg@1.0.0-rc.23(effect@4.2.1)':
@@ -3160,9 +3190,10 @@ snapshots:
 
   dotenv@16.3.1: {}
 
-  effect-ci@0.1.20(@cloudflare/workers-types@5.20261205.1)(@types/node@26.6.11)(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(redis@6.4.0)(typescript@7.1.1-rc)(vite-plus@1.9.0(@types/node@26.6.11)(@vitest/ui@5.1.2)(typescript@7.1.1-rc)(yaml@2.9.1))(vitest@5.1.2)(ws@8.23.1):
+  effect-ci@0.1.35(@cloudflare/workers-types@5.20261205.1)(@types/node@26.6.11)(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(redis@6.4.0)(typescript@7.1.1-rc)(vite-plus@1.9.0(@types/node@26.6.11)(@vitest/ui@5.1.2)(typescript@7.1.1-rc)(yaml@2.9.1))(vitest@5.1.2)(ws@8.23.1):
     dependencies:
       '@alchemy.run/cloudflare': 2.0.0-beta.88(@cloudflare/workers-types@5.20261205.1)(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@types/node@26.6.11)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1))(effect@4.2.1)(typescript@7.1.1-rc)
+      '@alchemy.run/github': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@types/react@19.3.3)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@26.6.11)(tsrs@7.1.0-beta.tsrs7)(typescript@7.1.1-rc)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1))(effect@4.2.1)
       '@cloudflare/workers-auth': 0.19.4(vitest@5.1.2)
       '@distilled.cloud/cloudflare': 1.0.0-rc.23(effect@4.2.1)
       '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.4.0)
@@ -3230,6 +3261,12 @@ snapshots:
   js-tokens@4.0.0: {}
 
   kleur@4.1.5: {}
+
+  libsodium-wrappers@0.8.4:
+    dependencies:
+      libsodium: 0.8.4
+
+  libsodium@0.8.4: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

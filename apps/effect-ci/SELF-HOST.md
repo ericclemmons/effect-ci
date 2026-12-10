@@ -18,10 +18,12 @@ pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push        # in your app
 ```
 
-pnpm installs releases at least a day old, and `pnpx` reuses the copy it cached
-up to a day ago, even for `@latest`, so rerunning setup to update a host can
-deploy an older release. For the newest release, put these flags before the
-package: `pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 --allow-build=workerd effect-ci@latest setup`.
+pnpm skips releases younger than a day, so setup can deploy an older release.
+For the newest one, put the exemption before the package:
+`pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup`.
+pnpm 12 ignores the camelCase `--config.minimumReleaseAgeExclude`. `pnpx` also
+reuses the copy it downloaded for `effect-ci@latest` for up to a day; name the
+version (`effect-ci@0.1.35`) to skip that copy.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
