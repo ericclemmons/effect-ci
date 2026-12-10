@@ -68,9 +68,9 @@ const host = () => {
     }), "t", environment, workflow, index);
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
-  // The branch tip passed on its own push.
+  // These files already passed as a main run (the run of the branch tip on main).
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
-  store.set(`t/walkthrough/${passedRunKey(environment, "t1")}`, artifactsRunId("walkthrough", branchTip));
+  store.set(`t/walkthrough/${passedRunKey(environment, "t1", "refs/heads/main")}`, artifactsRunId("walkthrough", branchTip));
   // What Artifacts delivers after a plain `git push cloudflare main`.
   const push = async (after: string) => {
     const before = refs.get("refs/heads/main")!;
@@ -79,10 +79,10 @@ const host = () => {
       payload: { ref: "refs/heads/main", before, after } }, environment, workflow, index);
   };
   const land = (revision: string) => landPendingMerge(environment, index, "walkthrough", revision);
-  return { refs, states, updates, merge, push, land, restore: () => { globalThis.fetch = realFetch; } };
+  return { refs, states, store, environment, updates, merge, push, land, restore: () => { globalThis.fetch = realFetch; } };
 };
 
-test("a squash of a branch that passed lands at once: same files, nothing runs, main moves by compare-and-swap", async t => {
+test("a commit whose files already passed on main lands at once: nothing runs, main moves by compare-and-swap", async t => {
   const { refs, states, updates, merge, restore } = host();
   t.after(restore);
   const answer = await merge({ revision: squash });
@@ -159,5 +159,19 @@ test("a plain git push whose files already passed stays on main; a failing one n
   assert.equal(refs.get("refs/heads/main"), base);
   states.set(artifactsRunId("walkthrough", broken), "errored");
   // landPendingMerge runs only after a passing run; a failed run never reaches it.
+  assert.equal(refs.get("refs/heads/main"), base);
+});
+
+test("a squash of a branch that passed only on its branch gets its own main run", async t => {
+  const { refs, states, store, environment, merge, restore } = host();
+  t.after(restore);
+  // The same files (t2) passed on refs/heads/feature only.
+  states.set("artifacts-walkthrough-feature-run", "complete");
+  store.set(`t/walkthrough/${passedRunKey(environment, "t2", "refs/heads/feature")}`, "artifacts-walkthrough-feature-run");
+  // Main runs its own steps (a deploy only on main); its reuse checks replay from receipts.
+  const answer = await merge({ revision: fresh });
+  assert.equal(answer.body.instanceId, artifactsRunId("walkthrough", fresh));
+  assert.equal(answer.status, 202);
+  assert.equal(answer.body.reused, undefined);
   assert.equal(refs.get("refs/heads/main"), base);
 });

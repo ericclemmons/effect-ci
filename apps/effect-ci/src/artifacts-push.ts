@@ -27,10 +27,13 @@ export interface RunIndex {
 
 export interface PendingMerge { readonly branch: string; readonly base: string }
 
-/** Same files, same toolchain, same result: the tree carries the project's
- * workflow and lockfile, the host settings carry the toolchain. */
-export const passedRunKey = (environment: ArtifactsEnvironment, tree: string): string =>
-  [tree, environment.EFFECT_CI_CLI_VERSION ?? "", environment.EFFECT_CI_WORKSPACE_IMAGE ?? "",
+/** Same files, same ref, same toolchain, same result: the tree carries the project's
+ * workflow and lockfile, the host settings carry the toolchain. The ref is part of
+ * the key because a workflow runs different steps per ref (a deploy only on main):
+ * a squash to main gets its own run, where each `reuse: true` check replays from a
+ * receipt and main-only steps still run. */
+export const passedRunKey = (environment: ArtifactsEnvironment, tree: string, ref: string): string =>
+  [tree, ref, environment.EFFECT_CI_CLI_VERSION ?? "", environment.EFFECT_CI_WORKSPACE_IMAGE ?? "",
     environment.EFFECT_CI_INSTANCE_TYPE ?? "", environment.EFFECT_CI_PROJECT_ROOT ?? ""].join(":");
 
 /** The commit's root tree, read through the binding without a checkout. */
@@ -190,10 +193,10 @@ export async function dispatchArtifactsPush(
     existingRun(workflow, event.source.repoName, event.payload.after, index),
   ]);
   const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch, existing,
-    tree ? passedRunKey(environment, tree) : undefined);
+    tree ? passedRunKey(environment, tree, event.payload.ref) : undefined);
   if (gated) return gated;
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree, event.payload.ref) } : {}) } : undefined);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   return { instanceId: result.instanceId, started: result.started };
 }
@@ -233,7 +236,7 @@ export async function startArtifactsRun(
   if (head !== revision) return new Response(`${ref} is at ${head ?? "no commit"}, not ${revision}`, { status: 409 });
   if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
   const result = await startRun(workflow, repository, ref, revision, existing, repo,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined, timer.mark);
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree, ref) } : {}) } : undefined, timer.mark);
   if ("retry" in result) return new Response("Could not start the run; try again", { status: 503 });
   // A passing run that already finished comes back whole: no event stream to replay.
   return Response.json({ instanceId: result.instanceId, ...(result.reused ? { reused: true } : {}),
@@ -369,7 +372,7 @@ export async function mergeArtifactsRun(
   } else {
     const tree = index ? await artifactsTree(environment.ARTIFACTS, repo, revision) : undefined;
     const started = await startRun(workflow, repository, ref, revision, existing, repo,
-      index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined, timer.mark);
+      index ? { index, ...(tree ? { key: passedRunKey(environment, tree, ref) } : {}) } : undefined, timer.mark);
     if ("retry" in started) return new Response("Could not start the run; try again", { status: 503 });
     answer = { instanceId: started.instanceId, started: started.started, ...(started.reused ? { reused: true as const } : {}),
       state: started.started ? "queued" : await runState(workflow, started.instanceId) };

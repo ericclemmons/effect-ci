@@ -88,6 +88,8 @@ const internalEnvironment = {
   EFFECT_CI_EXTERNAL_ID: "set by the repository's GitHub workflows to name a check run",
   EFFECT_CI_HOST_NAME: "set on the host Worker by its deploy: names its registry repository for images runs build",
   EFFECT_CI_HOST_WORKSPACE: "set by the host on workspace commands",
+  EFFECT_CI_HOST_EVIDENCE: "set by the host: where a hosted run reports its passing checks for receipts",
+  EFFECT_CI_CLI_PACKAGE: "testing only: a host deploy (host.yml cli_package) runs an unreleased CLI tarball",
   EFFECT_CI_HOSTED_APPROVALS: "set by the host so the CLI reports approvals instead of prompting",
   EFFECT_CI_IMAGE: "set by the host: the image a run is in, for CI.image",
   EFFECT_CI_IMAGES: "set on the host Worker by its deploy: the images it built",
