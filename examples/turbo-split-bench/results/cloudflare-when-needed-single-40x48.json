@@ -1,0 +1,92 @@
+[
+ {
+  "id": "cf_895700700f63687a6bec7099f5d852c4076cd878c521e00a62f386ec7a37278c",
+  "size": "40x48",
+  "mode": "single",
+  "revision": "c236423a7d61e4794051f80a11b619ab935196bf",
+  "status": "complete",
+  "metrics": {
+   "total": 235938,
+   "setup": 19572,
+   "containers": 1,
+   "tasks": 120,
+   "graph": 216197,
+   "commit": 64,
+   "taskWork": 2007130,
+   "criticalPathWork": 73126,
+   "peak": 10
+  }
+ },
+ {
+  "id": "cf_8c57fd5f5ad5d8dfa1e00d62f259915e8a7364f8800dafb07ad3542f68927d3f",
+  "size": "40x48",
+  "mode": "single",
+  "revision": "c236423a7d61e4794051f80a11b619ab935196bf",
+  "status": "complete",
+  "metrics": {
+   "total": 238261,
+   "setup": 18451,
+   "containers": 1,
+   "tasks": 120,
+   "graph": 219676,
+   "commit": 59,
+   "taskWork": 2028101,
+   "criticalPathWork": 74171,
+   "peak": 11
+  }
+ },
+ {
+  "id": "cf_ed44e7fefe2b7eb22cfddd0ba800e9aaa501cd9dedb771099740fb72883467d8",
+  "size": "40x48",
+  "mode": "single",
+  "revision": "c236423a7d61e4794051f80a11b619ab935196bf",
+  "status": "complete",
+  "metrics": {
+   "total": 232714,
+   "setup": 23331,
+   "containers": 1,
+   "tasks": 120,
+   "graph": 209253,
+   "commit": 55,
+   "taskWork": 1934218,
+   "criticalPathWork": 70957,
+   "peak": 10
+  }
+ },
+ {
+  "id": "cf_bf8f880e6521ae8ecb43f3b1d3c101106b935a929c7c9b12294d136d0fdf2f16",
+  "size": "40x48",
+  "mode": "single",
+  "revision": "c236423a7d61e4794051f80a11b619ab935196bf",
+  "status": "complete",
+  "metrics": {
+   "total": 209530,
+   "setup": 16586,
+   "containers": 1,
+   "tasks": 120,
+   "graph": 192799,
+   "commit": 57,
+   "taskWork": 1795797,
+   "criticalPathWork": 65397,
+   "peak": 10
+  }
+ },
+ {
+  "id": "cf_2e829f6b962aa6e0a9379e1dddef22e69c1138cc15b3e6ef46f69d0802029ad5",
+  "size": "40x48",
+  "mode": "single",
+  "revision": "c236423a7d61e4794051f80a11b619ab935196bf",
+  "status": "complete",
+  "metrics": {
+   "total": 222387,
+   "setup": 18654,
+   "containers": 1,
+   "tasks": 120,
+   "graph": 203614,
+   "commit": 51,
+   "taskWork": 1882516,
+   "criticalPathWork": 71028,
+   "peak": 11
+  }
+ }
+]

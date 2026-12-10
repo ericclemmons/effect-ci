@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -78,6 +78,7 @@
     "@vercel/detect-agent": "^1.2.5",
     "alchemy": "2.0.0-beta.88",
     "effect": "^4.2.1",
+    "jose": "6.2.12",
     "picomatch": "^4.0.7",
     "yaml": "^2.9.1"
   },

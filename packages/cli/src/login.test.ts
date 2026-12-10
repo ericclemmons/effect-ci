@@ -35,9 +35,9 @@ test("effect-ci login signs in, verifies the host and remembers it privately", a
   const directory = scratch(), configPath = join(directory, "effect-ci", "config.json")
   try {
     await withEnv(noAccessEnv, async () => {
-      const logins: string[] = [], requests: Array<{ url: string; token: string | null }> = []
+      const logins: string[] = [], requests: Array<{ url: string; token: string | null }> = [], helpers: string[] = []
       await runLogin(["https://ci.example/"], {
-        configPath, log: () => {},
+        configPath, log: () => {}, installHelper: origin => (helpers.push(origin), true),
         login: origin => { logins.push(origin); return "cf" },
         token: () => "header.payload.signature",
         fetch: (async (url: URL, init: RequestInit) => {
@@ -46,12 +46,13 @@ test("effect-ci login signs in, verifies the host and remembers it privately", a
         }) as typeof fetch,
       })
       assert.deepEqual(logins, ["https://ci.example"])
+      assert.deepEqual(helpers, ["https://ci.example"], "plain git signs in through effect-ci from now on")
       assert.deepEqual(requests, [{ url: "https://ci.example/capabilities", token: "header.payload.signature" }])
       assert.deepEqual(readUserConfig(configPath), { remoteUrl: "https://ci.example" })
       assert.equal(statSync(configPath).mode & 0o777, 0o600)
 
       // No URL: reuse the remembered host.
-      await runLogin([], { configPath, log: () => {}, login: () => "cf", token: () => "header.payload.signature",
+      await runLogin([], { configPath, log: () => {}, installHelper: () => false, login: () => "cf", token: () => "header.payload.signature",
         fetch: (async () => new Response("{}")) as unknown as typeof fetch })
       assert.equal(JSON.parse(readFileSync(configPath, "utf8")).remoteUrl, "https://ci.example")
     })

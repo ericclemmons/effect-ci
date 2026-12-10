@@ -85,7 +85,11 @@ async function collect() {
   const host = async (path, init = {}) => fetch(`${url}/${path}`, {
     ...init, headers: { ...headers, ...init.headers }, redirect: "manual", signal: AbortSignal.timeout(15_000),
   })
-  const capabilities = await (await host("capabilities")).json()
+  const answer = await host("capabilities")
+  // Access skips /git/*, so Git sends the JWT Access issued for the service token.
+  const accessJwt = answer.headers.getSetCookie().map(cookie => /^CF_Authorization=([^;]+)/.exec(cookie)?.[1]).find(Boolean)
+  if (!accessJwt) throw new Error("Access returned no CF_Authorization token for the service token")
+  const capabilities = await answer.json()
   const namespace = capabilities.artifacts?.namespace
   if (typeof namespace !== "string" || capabilities.projectSelection !== true)
     throw new Error("The host must accept Artifacts pushes and select a project directory")
@@ -101,9 +105,8 @@ async function collect() {
   const remote = process.env.DOCS_HOSTED_REMOTE ?? `https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/${namespace}/${repo}.git`
   const push = spawnSync("git", ["push", "--force", "--quiet", `${url}/git/${repo}.git`, `${revision}:refs/effect-ci/docs/main`], {
     cwd: root, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "2",
-      GIT_CONFIG_KEY_0: `http.${url}/.extraHeader`, GIT_CONFIG_VALUE_0: `cf-access-client-id: ${headers["cf-access-client-id"]}`,
-      GIT_CONFIG_KEY_1: `http.${url}/.extraHeader`, GIT_CONFIG_VALUE_1: `cf-access-client-secret: ${headers["cf-access-client-secret"]}` },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `http.${url}/.extraHeader`, GIT_CONFIG_VALUE_0: `cf-access-token: ${accessJwt}` },
   })
   if (push.status !== 0) throw new Error("git push to the host failed")
   const commits = recipes().map(recipe => ({ recipe }))

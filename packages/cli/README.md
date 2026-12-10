@@ -5,8 +5,8 @@ Cloudflare CI app. Run `effect-ci --help` for execution and planning commands.
 
 ```sh
 pnpm add -D effect-ci@latest                       # CLI + SDK (import * as CI from "effect-ci")
-pnpm exec effect-ci login https://<your-host>      # optional: sign in to your host via Cloudflare Access
-pnpm exec effect-ci push                           # push HEAD to Cloudflare Artifacts and follow its run
+pnpm exec effect-ci login https://<your-host>      # sign in (Cloudflare Access); plain git signs in too
+pnpm exec effect-ci push                           # or: git push cloudflare <branch>
 ```
 
 ## Remote host and authentication
@@ -25,7 +25,7 @@ and `CF_ACCESS_CLIENT_SECRET`.
 | --- | --- |
 | `effect-ci setup [--name <worker>]` | Deploy or update your Effect CI host on Cloudflare (after `cf auth login`). See [self-hosting](../../apps/effect-ci/SELF-HOST.md). |
 | `effect-ci setup --plan` | Preview the host's infrastructure changes. |
-| `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
+| `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`), remember the host, and make it Git's credential helper for the host. |
 | `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. On the default branch, the branch moves only once the commit passed (see [Protected main](#protected-main)). |
 | `effect-ci merge [--squash] [-m <message>] [--into <branch>]` | Land the current branch on the default branch (or `--into`) once it passed: a fast-forward, or with `--squash` one new commit. Main runs its own checks; each check replays from a signed receipt when its inputs already passed. |
 | `effect-ci list` | Runnable project goals. |
@@ -47,28 +47,91 @@ and `CF_ACCESS_CLIENT_SECRET`.
 ## Push to your host
 
 Your host is the Git remote. `effect-ci push` adds `cloudflare` →
-`https://<host>/git/<repo>.git` on first use and runs `git push` to it with your
-host sign-in (an Access login or service token) as request headers. The host keeps
+`https://<host>/git/<repo>.git` on first use and runs `git push` to it. Plain Git
+works the same after `effect-ci login`:
+
+```console
+$ effect-ci login https://<host>
+git now signs in to https://<host> with effect-ci (credential.https://<host>.helper)
+$ git clone https://<host>/git/my-app.git && cd my-app
+$ git push origin my-branch
+remote: effect-ci: my-branch 5df4365: run https://<host>/runs/artifacts-my-app-5df4365…
+remote: effect-ci: ✓ my-branch 5df4365: checks passed
+ * [new branch]      my-branch -> my-branch
+```
+
+Login (and `effect-ci push`, if it's missing) adds this to `~/.gitconfig`:
+
+```ini
+[credential "https://<host>"]
+	helper =
+	helper = !'/path/to/node' '/path/to/effect-ci' git-credential
+```
+
+The empty entry keeps other helpers (a keychain) away from the host. Git asks
+`effect-ci git-credential get` for each push and sends the answer as HTTP Basic:
+
+```console
+$ printf 'protocol=https\nhost=<host>\n\n' | effect-ci git-credential get
+username=effect-ci
+password=eyJhbGciOiJSUzI1NiIs…        # your Access JWT for the host (cf access token)
+password_expiry_utc=1796893591
+```
+
+| Signed in with | Password |
+| --- | --- |
+| `effect-ci login` (browser) | The Access session's JWT; an expired one runs `cf access login` again. |
+| `CF_ACCESS_CLIENT_ID` + `CF_ACCESS_CLIENT_SECRET` | The JWT Access issues for the service token. |
+| `CF_ACCESS_TOKEN` | That JWT. |
+| `EFFECT_CI_REMOTE_TOKEN` | The host API token. |
+
+`store` and `erase` do nothing: the Access session owns the token. An expired
+session opens a browser login only from a terminal, never in CI. The host checks
+the JWT's signature, its issuer (your Access team, pinned at setup), and that its
+audience is the host's Access app
+([git-auth.ts](../../apps/effect-ci/src/git-auth.ts#symbol=verifyGitSignIn "source")).
+
+The host keeps
 the repository in its own Cloudflare Artifacts namespace and mints storage tokens
 itself; you never hold one. Each pushed commit's run streams back as `remote:`
 lines, and the push waits for it.
 
-The repository's default branch is protected. A push to it is parked on
-`refs/effect-ci/candidates/<sha>` while the commit's run decides, and the host
-moves the branch only when the commit passed and the branch is still where you
-saw it (a compare-and-swap). Otherwise Git reports why:
+The repository's default branch is protected, and pushes to it wait in line
+instead of racing. The host keeps one merge queue per repository and branch. Your
+commit is parked on `refs/effect-ci/candidates/<sha>` and stacked on the commits
+ahead of it. When you built on an older main, the host rebases your commit itself.
+Each stacked commit gets its own run: checks replay from receipts, and steps
+without one (a deploy) run. The queue then lands the commits in order with a
+compare-and-swap. Your `git push` waits and says `ok` once your change is on main.
+When main got a rebased commit, the host prints that commit's sha:
 
 ```console
-$ git push cloudflare main
-remote: effect-ci: checking 4397bc6 before main moves (main is at ea47ad2)
-remote: effect-ci: ✗ main 4397bc6: checks failed
- ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-app-4397bc6…))
+$ git push cloudflare main          # 8 agents at once; this one was 6th in line
+remote: effect-ci: queued for main: 5 ahead of ec4ddec
+remote: effect-ci: rebased ec4ddec onto 0080a97 (the queue ahead) as 4a40242; checking it
+remote: effect-ci: ✓ main → 4a40242
+remote: effect-ci: ec4ddec landed as 4a40242fad8e5fd783908a9a63e39a2c8f6adbc5; git fetch to see it
+   f97332d..ec4ddec  main -> main
+```
+
+A commit that fails leaves the line, and the commits behind it are rebuilt
+without it. The host merges per file, not per line: a file that you and a commit
+ahead of you both changed waits until that commit lands (or fails), then is
+refused only when it conflicts with the branch itself. Git reports why:
+
+```console
+remote: effect-ci: ✖ queue race: broken on purpose (1.03754ms)
+remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
+ ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-gate-demo-4f4e1e6…))
+
+remote: effect-ci: waiting: README.md conflicts with the queue ahead; deciding when it lands
+ ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
 `effect-ci merge` lands the current branch on the default branch the same way:
-a fast-forward, or with `--squash` one new commit with the branch's files. If
-another push landed first, the push is refused; fetch, rebase and push again.
+a fast-forward, or with `--squash` one new commit with the branch's files.
 
+[Merge queue](../../apps/effect-ci/src/merge-queue.ts#symbol=BranchQueue "source")
 [Git endpoint](../../apps/effect-ci/src/git-endpoint.ts#symbol=gitEndpoint "source")
 
 ## Environment

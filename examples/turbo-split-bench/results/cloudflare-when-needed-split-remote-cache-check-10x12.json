@@ -1,0 +1,151 @@
+[
+ {
+  "id": "cf_16d7babd96d244ef1dc34ba8528b88fc588a96a8c60bb1fedf611dc29f7733e8",
+  "size": "10x12",
+  "mode": "split-remote-cache-check",
+  "revision": "bb12afe6fa5ad51735a1b3b9cdc26ec8d4ce00e5",
+  "status": "complete",
+  "metrics": {
+   "total": 49365,
+   "setup": 19245,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 30101,
+   "taskWork": 37426,
+   "containerTime": 87964,
+   "chain": {
+    "tasks": 5,
+    "turbo": 6017,
+    "exec": 20431,
+    "commit": 0,
+    "waiting": 9670,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-1#build",
+     "@bench/domain-1#build",
+     "@bench/feature-1#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ },
+ {
+  "id": "cf_e6842ce5b810b5f6603e0daaee95b3d17ddade2387c9961c388d3ab7029e3442",
+  "size": "10x12",
+  "mode": "split-remote-cache-check",
+  "revision": "bb12afe6fa5ad51735a1b3b9cdc26ec8d4ce00e5",
+  "status": "complete",
+  "metrics": {
+   "total": 50654,
+   "setup": 17306,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 33330,
+   "taskWork": 36462,
+   "containerTime": 95370,
+   "chain": {
+    "tasks": 5,
+    "turbo": 5672,
+    "exec": 24679,
+    "commit": 0,
+    "waiting": 8651,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-2#build",
+     "@bench/domain-2#build",
+     "@bench/feature-1#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ },
+ {
+  "id": "cf_bac382869bac3fe3bc2aefbba3d07484164c717d9c056beade9d56abad93c8c6",
+  "size": "10x12",
+  "mode": "split-remote-cache-check",
+  "revision": "bb12afe6fa5ad51735a1b3b9cdc26ec8d4ce00e5",
+  "status": "complete",
+  "metrics": {
+   "total": 55053,
+   "setup": 19000,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 36040,
+   "taskWork": 35192,
+   "containerTime": 109365,
+   "chain": {
+    "tasks": 5,
+    "turbo": 5329,
+    "exec": 25890,
+    "commit": 0,
+    "waiting": 10150,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-2#build",
+     "@bench/domain-2#build",
+     "@bench/feature-1#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ },
+ {
+  "id": "cf_d1f60171c0d6b48dc6d37e805ccf73ed89892af651ab12720869007f8de5d230",
+  "size": "10x12",
+  "mode": "split-remote-cache-check",
+  "revision": "bb12afe6fa5ad51735a1b3b9cdc26ec8d4ce00e5",
+  "status": "complete",
+  "metrics": {
+   "total": 50902,
+   "setup": 19951,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 30933,
+   "taskWork": 37388,
+   "containerTime": 86878,
+   "chain": {
+    "tasks": 4,
+    "turbo": 4935,
+    "exec": 18725,
+    "commit": 0,
+    "waiting": 12208,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-1#build",
+     "@bench/feature-3#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ },
+ {
+  "id": "cf_ee0a5d1fb4d3141af797f9c33e4ba8de15a27adba30be38b4943fbe134f28b6a",
+  "size": "10x12",
+  "mode": "split-remote-cache-check",
+  "revision": "bb12afe6fa5ad51735a1b3b9cdc26ec8d4ce00e5",
+  "status": "complete",
+  "metrics": {
+   "total": 56802,
+   "setup": 19978,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 36806,
+   "taskWork": 37513,
+   "containerTime": 173390,
+   "chain": {
+    "tasks": 5,
+    "turbo": 5825,
+    "exec": 26528,
+    "commit": 0,
+    "waiting": 10278,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-1#build",
+     "@bench/domain-1#build",
+     "@bench/feature-1#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ }
+]

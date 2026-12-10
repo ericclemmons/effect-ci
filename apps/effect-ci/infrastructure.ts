@@ -28,6 +28,7 @@ import { cfProfileToken, cloudflareLogin } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, workflowImages } from "./workflow-images.ts"
+import { accessIssuerFromLogin } from "./src/git-auth.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -88,6 +89,18 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
   writeFileSync(file, `EFFECT_CI_REMOTE_URL=${url}\nCF_ACCESS_CLIENT_ID=${clientId}\nCF_ACCESS_CLIENT_SECRET=${secret}\n`, { mode: 0o600 })
   chmodSync(file, 0o600)
   return file
+}))
+
+/** The Access team that signs this host's JWTs (`https://<team>.cloudflareaccess.com`),
+ * read from where Access sends an unauthenticated visitor, so no extra API permission is needed. */
+const AccessIssuer = Action("AccessIssuer", ({ url }: { url: string; aud: string }) => Effect.promise(async () => {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
+    const issuer = accessIssuerFromLogin(response?.headers.get("location"))
+    if (issuer) return issuer
+    await new Promise(resolve => setTimeout(resolve, 2000))
+  }
+  throw Error(`${url} did not redirect to a Cloudflare Access login; is the Access application attached?`)
 }))
 
 /** `owner/repo` whose GitHub environment (named after the stage) receives the
@@ -199,6 +212,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
+      // One merge queue per repository and protected branch (merge-queue.ts).
+      MergeQueueObject: Cloudflare.DurableObject("MergeQueueObject", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
@@ -209,6 +224,19 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       ...(process.env.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: process.env.EFFECT_CI_CLI_PACKAGE } : {}),
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
     },
+  })
+  // Plain `git push` can't do Access's browser login, so Access skips /git/* (as it
+  // skips the OIDC and webhook paths); the Worker verifies the token Git sends
+  // (an Access JWT for this app's audience, or the API token) in git-auth.ts.
+  yield* Cloudflare.Access.Application("GitAccess", {
+    name: `${profile.name}-git`, type: "self_hosted", appLauncherVisible: false,
+    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
+    policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
+  })
+  // git-auth.ts accepts JWTs from this team only.
+  const accessIssuer = yield* AccessIssuer({ url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), aud: access.aud })
+  yield* Providers.WriteOnceWorkerSecret("AccessIssuerBinding", {
+    scriptName: worker.workerName, name: "EFFECT_CI_ACCESS_ISSUER", value: Output.map(accessIssuer, value => Redacted.make(value)),
   })
   yield* Providers.WriteOnceWorkerSecret("ReceiptKeyBinding", {
     scriptName: worker.workerName, name: "EFFECT_CI_RECEIPT_KEY",
