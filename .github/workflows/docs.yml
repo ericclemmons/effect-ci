@@ -73,7 +73,6 @@ jobs:
           EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          EFFECT_CI_ARTIFACTS_TOKEN: ${{ secrets.EFFECT_CI_ARTIFACTS_TOKEN }}
         run: node apps/docs/scripts/hosted.mjs
       - run: pnpm docs:build
         if: steps.snapshot.outputs.ready == 'true'

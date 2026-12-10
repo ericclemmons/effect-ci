@@ -1,16 +1,17 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { operatorRemote } from "./remote-identity.ts";
+import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { issueHostReceipts, issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
@@ -43,6 +44,8 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_HOST_NAME?: string;
   /** The published effect-ci CLI version runs install in the workspace. */
   readonly EFFECT_CI_CLI_VERSION?: string;
+  /** Testing only: an npm spec (a tarball URL) the project workflow runs instead. */
+  readonly EFFECT_CI_CLI_PACKAGE?: string;
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -91,8 +94,27 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
-    if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
-      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
+    // The host is the Git remote (git-endpoint.ts): Access, or the configured API token.
+    if (isGitRoute(path)) {
+      const token = environment.EFFECT_CI_API_TOKEN;
+      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
+        return new Response("Sign in: Cloudflare Access (service token headers) or the host API token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
+      if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+      const origin = new URL(request.url).origin;
+      return gitEndpoint(request, {
+        environment: environment as Environment & { ARTIFACTS: Artifacts },
+        workflow: effectCIWorkflow(context),
+        index: runIndex(context.exports),
+        runUrl: id => `${origin}/runs/${id}`,
+        events: (id, cursor) => {
+          // The host's own event stream, under a one-request API token (as operatorRemote does).
+          const internal = crypto.randomUUID();
+          const target = new URL(`/runs/${id}/events`, origin);
+          if (cursor !== undefined) target.searchParams.set("cursor", String(cursor));
+          return ci.fetch(new Request(target, { headers: { authorization: `Bearer ${internal}` } }), { ...environment, EFFECT_CI_API_TOKEN: internal }, context);
+        },
+      });
+    }
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
       const token = environment.EFFECT_CI_API_TOKEN;
@@ -130,7 +152,7 @@ const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): Required
 };
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
-  (environment, parameters, exports) => {
+  (environment, parameters, exports, instanceId) => {
     const build = buildRequest(parameters);
     if (build) return imageBuildProgram(build);
     const root =
@@ -140,7 +162,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
-      () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters)).workflow;
+      () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters),
+      // The run's own passing checks become receipts: the next run of the same files replays them.
+      lines => issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines)
+        .then(signed => console.info("[host-receipts]", { instanceId, signed }))).workflow;
   },
   {
     remoteGitHubCheckout: true,
@@ -170,7 +195,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       : run.stepId === "project workflow"
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) }),
-        EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default" }
+        EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
+        ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
   },
 );
@@ -251,8 +277,9 @@ export class EffectCIWorkflow extends RunWorkflow {
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, build), event, step, root,
         (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
-      // A failed run throws above, so only passing runs are indexed by tree.
-      await step.do("record passing tree", () => recordPassingTree(this.env as unknown as Environment, this.ctx.exports, event));
+      // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
+      const repo = artifactsRepoName(environment, event.payload.repository);
+      if (repo) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision));
       return result;
     }
     finally {
@@ -264,17 +291,3 @@ export class EffectCIWorkflow extends RunWorkflow {
   }
 }
 
-/** Index a passing push run by its tree, so a later commit with the same files
- * (a merge, rebase or squash of this branch) is answered without running again. */
-const recordPassingTree = async (environment: Environment, exports: unknown,
-  event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>): Promise<string | null> => {
-  const parameters = event.payload;
-  // Only whole-project push runs: a run of chosen targets or forced checks does not vouch for the tree.
-  if (parameters.trigger !== "remote" || parameters.targets?.length || parameters.target || parameters.force) return null;
-  const repo = artifactsRepoName(environment, parameters.repository);
-  if (!repo || !environment.ARTIFACTS) return null;
-  const tree = await artifactsTree(environment.ARTIFACTS, repo, parameters.revision);
-  if (!tree) return null;
-  await runIndex(exports).recordPassed(repo, passedRunKey(environment, tree), event.instanceId);
-  return tree;
-};

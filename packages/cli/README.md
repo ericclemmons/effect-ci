@@ -26,7 +26,8 @@ and `CF_ACCESS_CLIENT_SECRET`.
 | `effect-ci setup [--name <worker>]` | Deploy or update your Effect CI host on Cloudflare (after `cf auth login`). See [self-hosting](../../apps/effect-ci/SELF-HOST.md). |
 | `effect-ci setup --plan` | Preview the host's infrastructure changes. |
 | `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
-| `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. |
+| `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. On the default branch, the branch moves only once the commit passed (see [Protected main](#protected-main)). |
+| `effect-ci merge [--squash] [-m <message>] [--into <branch>]` | Land the current branch on the default branch (or `--into`) once it passed: a fast-forward, or with `--squash` one new commit. Main runs its own checks; each check replays from a signed receipt when its inputs already passed. |
 | `effect-ci list` | Runnable project goals. |
 | `effect-ci plan test build --format=mermaid` | Dependency graph; no execution. |
 | `effect-ci plan test build --format=dot` | Graphviz DOT graph; no execution. |
@@ -42,6 +43,33 @@ and `CF_ACCESS_CLIENT_SECRET`.
 
 `AI_AGENT=demo` selects agent-friendly JSON. `--format=text|json` overrides detection;
 `plan` also supports `--format=mermaid|dot`.
+
+## Push to your host
+
+Your host is the Git remote. `effect-ci push` adds `cloudflare` →
+`https://<host>/git/<repo>.git` on first use and runs `git push` to it with your
+host sign-in (an Access login or service token) as request headers. The host keeps
+the repository in its own Cloudflare Artifacts namespace and mints storage tokens
+itself; you never hold one. Each pushed commit's run streams back as `remote:`
+lines, and the push waits for it.
+
+The repository's default branch is protected. A push to it is parked on
+`refs/effect-ci/candidates/<sha>` while the commit's run decides, and the host
+moves the branch only when the commit passed and the branch is still where you
+saw it (a compare-and-swap). Otherwise Git reports why:
+
+```console
+$ git push cloudflare main
+remote: effect-ci: checking 4397bc6 before main moves (main is at ea47ad2)
+remote: effect-ci: ✗ main 4397bc6: checks failed
+ ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-app-4397bc6…))
+```
+
+`effect-ci merge` lands the current branch on the default branch the same way:
+a fast-forward, or with `--squash` one new commit with the branch's files. If
+another push landed first, the push is refused; fetch, rebase and push again.
+
+[Git endpoint](../../apps/effect-ci/src/git-endpoint.ts#symbol=gitEndpoint "source")
 
 ## Environment
 

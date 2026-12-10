@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import type { InputEvidence, ReceiptSubject } from "@effect-ci/ci/input-evidence-match";
-import { artifactsRepoName, receiptIdentityAllowed, signReceipt, verifyReceipt } from "./check-receipts.ts";
+import { artifactsRepoName, issueHostReceipts, receiptIdentityAllowed, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
 
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });
 const subject: ReceiptSubject = { repo: "app", workflowId: "walkthrough", stepId: "lint", task: "lint",
@@ -43,4 +43,22 @@ test("only listed identities may submit evidence; unset means none", () => {
   assert.equal(receiptIdentityAllowed(environment, "contractor@example.com"), false);
   assert.equal(receiptIdentityAllowed(environment, "service-token:other.access"), false);
   assert.equal(receiptIdentityAllowed({}, "ops@example.com"), false);
+});
+
+test("a host run's own passing checks become receipts the next run of the same files trusts", async () => {
+  const added: unknown[] = [];
+  const exports = { CheckReceipts: { getByName: () => ({
+    add: async (_repo: string, _key: string, receipt: unknown) => { added.push(receipt); },
+    forRepository: async () => added,
+  }) } };
+  const environment = { ...key(), EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" };
+  const parameters = { repository: "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/effect-ci/app.git" };
+  const { repo: _, ...check } = subject;
+  const report = [JSON.stringify({ subject: check, evidence }), "not json", JSON.stringify({ subject: { scope: "other" }, evidence }), ""].join("\n");
+  assert.equal(await issueHostReceipts(environment, exports, parameters, "artifacts-app-abc", report), 1, "only well-formed lines are signed");
+  const trusted = await trustedEvidence(environment, exports, parameters);
+  assert.deepEqual(trusted.map(entry => [entry.agent, entry.subject.stepId]), [["host-run:artifacts-app-abc", "lint"]]);
+  // Another repository's run, or a host without a key, signs nothing.
+  assert.equal(await issueHostReceipts(environment, exports, { repository: "https://example.com/acme/app" }, "x", report), 0);
+  assert.equal(await issueHostReceipts({ EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" }, exports, parameters, "x", report), 0);
 });

@@ -1,12 +1,11 @@
 // Run every example recipe on the Effect CI host and record one result per recipe
 // for the matrix's Hosted column (apps/docs/.cloudflare/state/hosted.json).
 //
-// main's full tree is pushed once to the host's Artifacts namespace, then each
+// main's full tree is pushed once to the host's Git endpoint, then each
 // recipe runs from examples/<recipe> (the host's project selection).
 //
 // Credentials, all from the environment (never argv, Git config or remote URLs):
 //   EFFECT_CI_REMOTE_URL, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET  (Access service token)
-//   EFFECT_CI_ARTIFACTS_TOKEN, or a `cf` login that can mint one
 // Without them, the build reuses the published hosted snapshot (or fails with DOCS_HOSTED_REQUIRED).
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
@@ -70,13 +69,6 @@ function treeCommit(sha) {
   }).trim()
 }
 
-function artifactsToken(namespace) {
-  if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return process.env.EFFECT_CI_ARTIFACTS_TOKEN
-  const output = execFileSync("cf", ["artifacts", "namespaces", "tokens", "create", namespace,
-    "--repo", repo, "--scope", "write", "--ttl", "1800"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
-  return JSON.parse(output).plaintext
-}
-
 async function collect() {
   // A snapshot collected earlier in this job (DOCS_HOSTED_SNAPSHOT) is kept as is.
   if (process.env.DOCS_HOSTED_SNAPSHOT) {
@@ -104,13 +96,16 @@ async function collect() {
   // from also running the monorepo's own workflow.
   const sha = process.env.DOCS_READINESS_SHA || git("rev-parse", "HEAD")
   const revision = treeCommit(sha)
+  // The host is the Git remote: the Access service token is the only credential.
+  // Runs check out the same repository from the host's Artifacts namespace.
   const remote = process.env.DOCS_HOSTED_REMOTE ?? `https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/${namespace}/${repo}.git`
-  const push = spawnSync("git", ["push", "--force", "--quiet", remote, `${revision}:refs/effect-ci/docs/main`], {
+  const push = spawnSync("git", ["push", "--force", "--quiet", `${url}/git/${repo}.git`, `${revision}:refs/effect-ci/docs/main`], {
     cwd: root, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
-      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${artifactsToken(namespace)}`, GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: `http.${url}/.extraHeader`, GIT_CONFIG_VALUE_0: `cf-access-client-id: ${headers["cf-access-client-id"]}`,
+      GIT_CONFIG_KEY_1: `http.${url}/.extraHeader`, GIT_CONFIG_VALUE_1: `cf-access-client-secret: ${headers["cf-access-client-secret"]}` },
   })
-  if (push.status !== 0) throw new Error("git push to Artifacts failed")
+  if (push.status !== 0) throw new Error("git push to the host failed")
   const commits = recipes().map(recipe => ({ recipe }))
 
   const started = Date.now()
