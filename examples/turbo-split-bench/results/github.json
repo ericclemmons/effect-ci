@@ -1,0 +1,564 @@
+[
+ {
+  "size": "10x12",
+  "run": 3,
+  "commandMs": 14808,
+  "turbo": {
+   "tasks": 30,
+   "cached": 0,
+   "wallMs": 14769,
+   "taskMs": 109708,
+   "slowestTaskMs": 10698,
+   "criticalPathMs": 13404,
+   "criticalPath": [
+    "@bench/foundation-1#build",
+    "@bench/data-2#build",
+    "@bench/domain-2#build",
+    "@bench/feature-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 27000
+ },
+ {
+  "size": "20x12",
+  "run": 3,
+  "commandMs": 44175,
+  "turbo": {
+   "tasks": 60,
+   "cached": 0,
+   "wallMs": 44129,
+   "taskMs": 391915,
+   "slowestTaskMs": 18324,
+   "criticalPathMs": 24601,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-3#build",
+    "@bench/domain-1#build",
+    "@bench/app-3#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 65000
+ },
+ {
+  "size": "10x12",
+  "run": 5,
+  "commandMs": 21059,
+  "turbo": {
+   "tasks": 30,
+   "cached": 0,
+   "wallMs": 21008,
+   "taskMs": 161397,
+   "slowestTaskMs": 15975,
+   "criticalPathMs": 18908,
+   "criticalPath": [
+    "@bench/foundation-1#build",
+    "@bench/data-2#build",
+    "@bench/domain-2#build",
+    "@bench/feature-1#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 40000
+ },
+ {
+  "size": "20x12",
+  "run": 2,
+  "commandMs": 29326,
+  "turbo": {
+   "tasks": 60,
+   "cached": 0,
+   "wallMs": 29287,
+   "taskMs": 260233,
+   "slowestTaskMs": 12550,
+   "criticalPathMs": 17287,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-2#build",
+    "@bench/domain-1#build",
+    "@bench/feature-4#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 41000
+ },
+ {
+  "size": "10x12",
+  "run": 1,
+  "commandMs": 14369,
+  "turbo": {
+   "tasks": 30,
+   "cached": 0,
+   "wallMs": 14331,
+   "taskMs": 107468,
+   "slowestTaskMs": 10721,
+   "criticalPathMs": 12906,
+   "criticalPath": [
+    "@bench/foundation-1#build",
+    "@bench/data-2#build",
+    "@bench/domain-2#build",
+    "@bench/feature-1#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 27000
+ },
+ {
+  "size": "10x12",
+  "run": 2,
+  "commandMs": 14665,
+  "turbo": {
+   "tasks": 30,
+   "cached": 0,
+   "wallMs": 14628,
+   "taskMs": 110130,
+   "slowestTaskMs": 10586,
+   "criticalPathMs": 12965,
+   "criticalPath": [
+    "@bench/foundation-1#build",
+    "@bench/data-2#build",
+    "@bench/domain-2#build",
+    "@bench/feature-3#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 27000
+ },
+ {
+  "size": "20x12",
+  "run": 4,
+  "commandMs": 32871,
+  "turbo": {
+   "tasks": 60,
+   "cached": 0,
+   "wallMs": 32831,
+   "taskMs": 292203,
+   "slowestTaskMs": 13703,
+   "criticalPathMs": 19023,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-2#build",
+    "@bench/domain-5#build",
+    "@bench/feature-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 48000
+ },
+ {
+  "size": "20x12",
+  "run": 1,
+  "commandMs": 27511,
+  "turbo": {
+   "tasks": 60,
+   "cached": 0,
+   "wallMs": 27475,
+   "taskMs": 242037,
+   "slowestTaskMs": 11801,
+   "criticalPathMs": 15452,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-3#build",
+    "@bench/domain-1#build",
+    "@bench/app-3#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 52000
+ },
+ {
+  "size": "40x12",
+  "run": 1,
+  "commandMs": 56436,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 56401,
+   "taskMs": 530671,
+   "slowestTaskMs": 13592,
+   "criticalPathMs": 18160,
+   "criticalPath": [
+    "@bench/foundation-5#build",
+    "@bench/data-5#build",
+    "@bench/domain-4#build",
+    "@bench/feature-6#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 69000
+ },
+ {
+  "size": "40x12",
+  "run": 4,
+  "commandMs": 69473,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 69432,
+   "taskMs": 656517,
+   "slowestTaskMs": 15888,
+   "criticalPathMs": 22993,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-9#build",
+    "@bench/domain-2#build",
+    "@bench/feature-8#build",
+    "@bench/app-3#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 84000
+ },
+ {
+  "size": "20x12",
+  "run": 5,
+  "commandMs": 29073,
+  "turbo": {
+   "tasks": 60,
+   "cached": 0,
+   "wallMs": 29038,
+   "taskMs": 258246,
+   "slowestTaskMs": 12743,
+   "criticalPathMs": 17354,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-3#build",
+    "@bench/domain-1#build",
+    "@bench/app-3#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 42000
+ },
+ {
+  "size": "40x12",
+  "run": 2,
+  "commandMs": 58302,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 58265,
+   "taskMs": 550764,
+   "slowestTaskMs": 13334,
+   "criticalPathMs": 19237,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-5#build",
+    "@bench/domain-7#build",
+    "@bench/feature-4#build",
+    "@bench/app-4#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 76000
+ },
+ {
+  "size": "40x48",
+  "run": 4,
+  "commandMs": 223346,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 223309,
+   "taskMs": 2069543,
+   "slowestTaskMs": 68133,
+   "criticalPathMs": 74848,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-9#build",
+    "@bench/domain-2#build",
+    "@bench/feature-8#build",
+    "@bench/app-3#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 235000
+ },
+ {
+  "size": "40x48",
+  "run": 2,
+  "commandMs": 324356,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 324305,
+   "taskMs": 3000303,
+   "slowestTaskMs": 102698,
+   "criticalPathMs": 110750,
+   "criticalPath": [
+    "@bench/foundation-1#build",
+    "@bench/data-8#build",
+    "@bench/domain-4#build",
+    "@bench/feature-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 342000
+ },
+ {
+  "size": "40x48",
+  "run": 5,
+  "commandMs": 278911,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 278867,
+   "taskMs": 2596574,
+   "slowestTaskMs": 80964,
+   "criticalPathMs": 90462,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-7#build",
+    "@bench/domain-6#build",
+    "@bench/feature-5#build",
+    "@bench/app-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 296000
+ },
+ {
+  "size": "40x12",
+  "run": 3,
+  "commandMs": 59347,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 59696,
+   "taskMs": 563918,
+   "slowestTaskMs": 14492,
+   "criticalPathMs": 19977,
+   "criticalPath": [
+    "@bench/foundation-4#build",
+    "@bench/data-7#build",
+    "@bench/domain-6#build",
+    "@bench/feature-5#build",
+    "@bench/app-2#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 84000
+ },
+ {
+  "size": "40x12",
+  "run": 5,
+  "commandMs": 84769,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 84717,
+   "taskMs": 798677,
+   "slowestTaskMs": 20398,
+   "criticalPathMs": 28287,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-1#build",
+    "@bench/domain-1#build",
+    "@bench/feature-5#build",
+    "@bench/app-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 100000
+ },
+ {
+  "size": "10x12",
+  "run": 4,
+  "commandMs": 14493,
+  "turbo": {
+   "tasks": 30,
+   "cached": 0,
+   "wallMs": 13863,
+   "taskMs": 109495,
+   "slowestTaskMs": 10420,
+   "criticalPathMs": 12268,
+   "criticalPath": [
+    "@bench/foundation-1#build",
+    "@bench/data-1#build",
+    "@bench/domain-1#build",
+    "@bench/feature-1#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 25000
+ },
+ {
+  "size": "40x48",
+  "run": 3,
+  "commandMs": 238494,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 238458,
+   "taskMs": 2206057,
+   "slowestTaskMs": 75075,
+   "criticalPathMs": 81870,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-5#build",
+    "@bench/domain-4#build",
+    "@bench/feature-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 257000
+ },
+ {
+  "size": "40x48",
+  "run": 1,
+  "commandMs": 235326,
+  "turbo": {
+   "tasks": 120,
+   "cached": 0,
+   "wallMs": 234613,
+   "taskMs": 2194958,
+   "slowestTaskMs": 69817,
+   "criticalPathMs": 80286,
+   "criticalPath": [
+    "@bench/foundation-4#build",
+    "@bench/data-7#build",
+    "@bench/domain-1#build",
+    "@bench/feature-5#build",
+    "@bench/app-2#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 248000
+ },
+ {
+  "size": "80x24",
+  "run": 1,
+  "commandMs": 385867,
+  "turbo": {
+   "tasks": 240,
+   "cached": 0,
+   "wallMs": 385033,
+   "taskMs": 3720541,
+   "slowestTaskMs": 57118,
+   "criticalPathMs": 73048,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-1#build",
+    "@bench/domain-18#build",
+    "@bench/feature-21#build",
+    "@bench/app-2#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 400000
+ },
+ {
+  "size": "80x24",
+  "run": 4,
+  "commandMs": 227628,
+  "turbo": {
+   "tasks": 240,
+   "cached": 0,
+   "wallMs": 227590,
+   "taskMs": 2214188,
+   "slowestTaskMs": 33932,
+   "criticalPathMs": 43426,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-1#build",
+    "@bench/domain-18#build",
+    "@bench/feature-21#build",
+    "@bench/app-2#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 244000
+ },
+ {
+  "size": "80x24",
+  "run": 3,
+  "commandMs": 218362,
+  "turbo": {
+   "tasks": 240,
+   "cached": 0,
+   "wallMs": 218325,
+   "taskMs": 2110894,
+   "slowestTaskMs": 34310,
+   "criticalPathMs": 44434,
+   "criticalPath": [
+    "@bench/foundation-7#build",
+    "@bench/data-15#build",
+    "@bench/domain-2#build",
+    "@bench/feature-21#build",
+    "@bench/app-10#test"
+   ],
+   "peakConcurrency": 11
+  },
+  "githubRun": "48473396996",
+  "jobMs": 229000
+ },
+ {
+  "size": "80x24",
+  "run": 2,
+  "commandMs": 343278,
+  "turbo": {
+   "tasks": 240,
+   "cached": 0,
+   "wallMs": 342799,
+   "taskMs": 3314998,
+   "slowestTaskMs": 49135,
+   "criticalPathMs": 63886,
+   "criticalPath": [
+    "@bench/foundation-3#build",
+    "@bench/data-7#build",
+    "@bench/domain-3#build",
+    "@bench/feature-18#build",
+    "@bench/app-12#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 356000
+ },
+ {
+  "size": "80x24",
+  "run": 5,
+  "commandMs": 272865,
+  "turbo": {
+   "tasks": 240,
+   "cached": 0,
+   "wallMs": 272816,
+   "taskMs": 2634929,
+   "slowestTaskMs": 44063,
+   "criticalPathMs": 56005,
+   "criticalPath": [
+    "@bench/foundation-2#build",
+    "@bench/data-14#build",
+    "@bench/domain-5#build",
+    "@bench/feature-18#build",
+    "@bench/app-12#test"
+   ],
+   "peakConcurrency": 10
+  },
+  "githubRun": "48473396996",
+  "jobMs": 290000
+ }
+]

@@ -49,7 +49,14 @@ export const tutorial = CI.check("test and build tutorial", function* () {
   };
 });
 
-const validate = () => CI.parallel([check(), test(), oracles(), build(), tutorial()]);
+// Independent checks: each starts as soon as its own prerequisites are ready.
+function* validate() {
+  yield* check();
+  yield* test();
+  yield* oracles();
+  yield* build();
+  yield* tutorial();
+}
 
 const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function* () {
   yield* validate();

@@ -124,7 +124,9 @@ export const makeTurboToolchain = <Environment>(
         const parents = task.dependencies.map(dependency => ({ task: tasks.get(dependency)!, run: factory(dependency) }))
         const run = CI.action(`${prefix}:${id}`, function* () {
           if (!parents.length) yield* discover()
-          yield* CI.parallel(parents.map(parent => parent.run()))
+          // This graph exists only at execution time, so plan discovery cannot
+          // start it early. Start the memoized parents together; read them below.
+          yield* Effect.forEach(parents, parent => Effect.exit(parent.run()), { concurrency: "unbounded", discard: true })
           const results = yield* Effect.forEach(parents, parent => parent.run())
           const files = yield* filesFrom(parents.map((parent, index) => ({ task: parent.task, workspace: results[index]! })))
           return () => planned.exec(command({
@@ -136,7 +138,7 @@ export const makeTurboToolchain = <Environment>(
       }
       const dependencies = new Set(plan.tasks.flatMap(task => task.dependencies))
       const sinks = plan.tasks.filter(task => !dependencies.has(task.taskId))
-      yield* CI.parallel(sinks.map(task => factory(task.taskId)()))
+      yield* Effect.forEach(sinks, task => Effect.exit(factory(task.taskId)()), { concurrency: "unbounded", discard: true })
       const outputs = yield* Effect.forEach(sinks, task => factory(task.taskId)())
       const files = yield* filesFrom(sinks.map((task, index) => ({ task, workspace: outputs[index]! })))
       return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { cache: false })

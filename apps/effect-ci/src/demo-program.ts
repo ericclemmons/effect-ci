@@ -47,6 +47,14 @@ const verifyBuild = CI.action(
       return yield* workspace.exec("node .cloudflare/ci/verify-build.ts");
     },
 );
+/** The package suite a publication is gated on. */
+function* demoSuite() {
+  yield* syntax();
+  for (const name of ["lint", "check", "typecheck", "test", "build"]) {
+    if (name === "test") yield* testSuite();
+    else yield* inferred.actions[name]!();
+  }
+}
 export function makeDemoProgram(
   publisher?: {
     revision: string;
@@ -59,6 +67,8 @@ export function makeDemoProgram(
   const publish = CI.action<{ revision: string; digest: string; url: string }>(
     "publish site",
     function* () {
+      // Publication depends on the whole suite, so the plan shows it.
+      yield* demoSuite();
       const workspace = yield* verifyBuild();
       return function* () {
         const assets = {} as DemoAssets;
@@ -125,17 +135,12 @@ export function makeDemoProgram(
       if (selection) {
         // Explicit goals are computation-only. Do not reach the default suite,
         // syntax policy, publisher, candidate creation or release finalizer.
-        return yield* CI.parallel(
-          selection.map((target) =>
-            target === "test" ? testSuite() : inferred.actions[target]!(),
-          ),
-        );
+        for (const target of selection) {
+          yield* target === "test" ? testSuite() : inferred.actions[target]!();
+        }
+        return;
       }
-      yield* syntax();
-      for (const name of ["lint", "check", "typecheck", "test", "build"]) {
-        if (name === "test") yield* testSuite();
-        else yield* inferred.actions[name]!();
-      }
+      yield* demoSuite();
       return publisher?.prepare
         ? yield* prepare()
         : publisher

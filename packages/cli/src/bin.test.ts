@@ -154,7 +154,8 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
   }
 
   const advisory = CI.action<void>("a-b", () => () => Effect.void)
-  const required = CI.action<void>("a_b", () => () => Effect.void)
+  // Sequential yields alone add no order; an ordered action follows its predecessors.
+  const required = CI.action<void>("a_b", () => () => Effect.void, { ordered: true })
   const ordering = await CI.runPromise(CI.workflow("ordering", function* () {
     yield* CI.optional(advisory())
     yield* required()
@@ -180,7 +181,10 @@ test("an empty ci.ts infers conventional package scripts", () => {
   const planned = run(["plan", "--format=mermaid"], zeroConfig)
   assert.equal(planned.status, 0, planned.stderr)
   assert.match(planned.stdout, /step_checkout --> step_install/)
-  assert.match(planned.stdout, /step_test --> step_build/)
+  // Package scripts are independent goals: each waits only for install.
+  for (const script of ["build", "format", "lint", "test"]) {
+    assert.match(planned.stdout, new RegExp(`step_install --> step_${script}\\n`))
+  }
 })
 
 test("--version and version print the effect-ci package version as text or JSON", () => {

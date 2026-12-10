@@ -43,7 +43,8 @@ Replace that command with your own check.
 
 ## Run the combinations in parallel
 
-Create `.cloudflare/ci/workflow.ts`. `CI.parallel` runs every combination:
+Create `.cloudflare/ci/workflow.ts`. Each combination is independent, so they
+all run at once:
 
 [`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5}")
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, generateKeyPairSync } from "node:crypto"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -68,4 +68,25 @@ test("`reuse: { agents: false }` never reuses or submits an agent's pass", async
     (async () => { submitted = true; return new Response(null, { status: 201 }) }) as typeof fetch)
   await Effect.runPromise(client.record(request))
   assert.equal(submitted, false)
+})
+
+test("a monorepo package never borrows a sibling package's receipt for the same check", async t => {
+  // pnpm packages share one Vite+ workspace root, so evidence from packages/a and
+  // packages/b both resolve to it, and their checks have the same subject.
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-sibling-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const name of ["a", "b"]) mkdirSync(join(root, "packages", name), { recursive: true })
+  writeFileSync(join(root, "packages/a/a.ts"), "export {}\n")
+  const subject = { workflowId: "ci", stepId: "test", task: "test", command: "vp run test", scope: "inputs" as const }
+  const inputs = { "packages/a/a.ts": { type: "file" as const, sha256: createHash("sha256").update("export {}\n").digest("hex") } }
+  const lookup = (directory: string, evidence: Parameters<typeof trustedEvidenceCheckCache>[0][number]["evidence"]) =>
+    Effect.runPromise(trustedEvidenceCheckCache([{ subject, evidence, agent: "host-run:a", issuedAt: "now" }]).lookup({
+      command: "vp run test", event: { type: "push" as const }, policy: { scope: "inputs" as const }, stepId: "test",
+      trace: { tool: "vite-plus" as const, task: "test" }, workflowId: "ci", workspace: CI.Workspace.local(join(root, directory)),
+    }))
+  const fromA = { root: "../..", directory: "packages/a", inputs, env: {} }
+  assert.equal(await lookup("packages/a", fromA), true)
+  assert.equal(await lookup("packages/b", fromA), false)
+  // Evidence that does not say where it ran stands for the workspace root only.
+  assert.equal(await lookup("packages/b", { root: "../..", inputs, env: {} }), false)
 })

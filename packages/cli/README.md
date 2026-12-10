@@ -94,22 +94,42 @@ the repository in its own Cloudflare Artifacts namespace and mints storage token
 itself; you never hold one. Each pushed commit's run streams back as `remote:`
 lines, and the push waits for it.
 
-The repository's default branch is protected. A push to it is parked on
-`refs/effect-ci/candidates/<sha>` while the commit's run decides, and the host
-moves the branch only when the commit passed and the branch is still where you
-saw it (a compare-and-swap). Otherwise Git reports why:
+The repository's default branch is protected, and pushes to it wait in line
+instead of racing. The host keeps one merge queue per repository and branch. Your
+commit is parked on `refs/effect-ci/candidates/<sha>` and stacked on the commits
+ahead of it. When you built on an older main, the host rebases your commit itself.
+Each stacked commit gets its own run: checks replay from receipts, and steps
+without one (a deploy) run. The queue then lands the commits in order with a
+compare-and-swap. Your `git push` waits and says `ok` once your change is on main.
+When main got a rebased commit, the host prints that commit's sha:
 
 ```console
-$ git push cloudflare main
-remote: effect-ci: checking 4397bc6 before main moves (main is at ea47ad2)
-remote: effect-ci: ✗ main 4397bc6: checks failed
- ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-app-4397bc6…))
+$ git push cloudflare main          # 8 agents at once; this one was 6th in line
+remote: effect-ci: queued for main: 5 ahead of ec4ddec
+remote: effect-ci: rebased ec4ddec onto 0080a97 (the queue ahead) as 4a40242; checking it
+remote: effect-ci: ✓ main → 4a40242
+remote: effect-ci: ec4ddec landed as 4a40242fad8e5fd783908a9a63e39a2c8f6adbc5; git fetch to see it
+   f97332d..ec4ddec  main -> main
+```
+
+A commit that fails leaves the line, and the commits behind it are rebuilt
+without it. The host merges per file, not per line: a file that you and a commit
+ahead of you both changed waits until that commit lands (or fails), then is
+refused only when it conflicts with the branch itself. Git reports why:
+
+```console
+remote: effect-ci: ✖ queue race: broken on purpose (1.03754ms)
+remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
+ ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-gate-demo-4f4e1e6…))
+
+remote: effect-ci: waiting: README.md conflicts with the queue ahead; deciding when it lands
+ ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
 `effect-ci merge` lands the current branch on the default branch the same way:
-a fast-forward, or with `--squash` one new commit with the branch's files. If
-another push landed first, the push is refused; fetch, rebase and push again.
+a fast-forward, or with `--squash` one new commit with the branch's files.
 
+[Merge queue](../../apps/effect-ci/src/merge-queue.ts#symbol=BranchQueue "source")
 [Git endpoint](../../apps/effect-ci/src/git-endpoint.ts#symbol=gitEndpoint "source")
 
 ## Environment

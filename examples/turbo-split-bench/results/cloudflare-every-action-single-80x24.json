@@ -1,0 +1,72 @@
+[
+ {
+  "id": "cf_841a7480b00779b08a58a48ef71676e5902feab7d65f50ac72c296358f323f31",
+  "size": "80x24",
+  "mode": "single",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 287694,
+   "setup": 50720,
+   "containers": 1,
+   "graph": 220576,
+   "commit": 16304
+  }
+ },
+ {
+  "id": "cf_b3e85c7fe605f2a8cf50c77a8d708e2a0249b0876259d88ef43668239f11d5b6",
+  "size": "80x24",
+  "mode": "single",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 248165,
+   "setup": 36457,
+   "containers": 1,
+   "graph": 199964,
+   "commit": 11683
+  }
+ },
+ {
+  "id": "cf_66ec84e15a305111fa829b00d84ac6ba564d383054a1b6669e7106b44744b825",
+  "size": "80x24",
+  "mode": "single",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 252848,
+   "setup": 42685,
+   "containers": 1,
+   "graph": 197399,
+   "commit": 12683
+  }
+ },
+ {
+  "id": "cf_0479f6e9c4a81f10aa9c577e70d38c8967b08961ec963a430eab07f88b70f1cb",
+  "size": "80x24",
+  "mode": "single",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 269574,
+   "setup": 40202,
+   "containers": 1,
+   "graph": 216740,
+   "commit": 12568
+  }
+ },
+ {
+  "id": "cf_e2517f0da87dcd44ae6304190464c915be785cb1d8631fe5fe658d346a9a37ff",
+  "size": "80x24",
+  "mode": "single",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 256751,
+   "setup": 43386,
+   "containers": 1,
+   "graph": 202090,
+   "commit": 11184
+  }
+ }
+]

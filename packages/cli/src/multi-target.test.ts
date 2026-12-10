@@ -7,8 +7,10 @@ import { main, type Invocation } from "./index.ts"
 const capture = async (run: () => Promise<number>) => {
   const lines: string[] = []
   const old = process.stdout.write
-  process.stdout.write = ((line: string | Uint8Array) => {
-    lines.push(String(line))
+  process.stdout.write = ((line: string | Uint8Array, ...rest: unknown[]) => {
+    // node:test reports through stdout in binary frames; let those through.
+    if (typeof line !== "string") return (old as (...args: unknown[]) => boolean).call(process.stdout, line, ...rest)
+    lines.push(line)
     return true
   }) as typeof process.stdout.write
   try { return { code: await run(), output: JSON.parse(lines.join("")) } }

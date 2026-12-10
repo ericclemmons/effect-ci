@@ -31,7 +31,7 @@ export const test = CI.action("test", () => function* () {
 })
 
 export const build = CI.action("build", () => function* () {
-  const workspace = yield* install()
+  const workspace = yield* test()
 
   return yield* workspace.exec("echo build")
 })

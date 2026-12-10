@@ -52,7 +52,10 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     },
     { reuse: { scope: "commit" } },
   );
-  const validate = () => CI.parallel([lint(), test()]);
+  function* validate() {
+    yield* lint();
+    yield* test();
+  }
   const build = CI.action("build", function* () {
     yield* validate();
     const workspace = yield* prepared();

@@ -164,8 +164,9 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   const lockfile = dependencies ? lockfileEvidence(plan.workspaceRoot) : undefined
   if (dependencies && !lockfile) return undefined
   // Vite+ reports a resolved root, as macOS /private/var for /var.
-  return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", inputs, env,
-    ...(lockfile ? { lockfile } : {}) }
+  const directory = relative(realpathSync(plan.workspaceRoot), realpathSync(cwd))
+  return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", ...(directory ? { directory } : {}),
+    inputs, env, ...(lockfile ? { lockfile } : {}) }
 }
 
 /** A local checkout as the matcher sees it. */
@@ -185,8 +186,13 @@ export const localEvidenceFileSystem = (root: string): EvidenceFileSystem => ({
 })
 
 /** Why the checkout no longer has every input as the passing run read it, if it does not. */
-export const inputEvidenceMismatchAt = (cwd: string, evidence: InputEvidence): string | undefined =>
-  inputEvidenceMismatch(evidence, localEvidenceFileSystem(resolve(cwd, evidence.root)))
+export const inputEvidenceMismatchAt = (cwd: string, evidence: InputEvidence): string | undefined => {
+  const root = resolve(cwd, evidence.root)
+  const directory = relative(root, resolve(cwd)) || "."
+  if (directory !== (evidence.directory ?? "."))
+    return `the check ran in ${evidence.directory ?? "the workspace root"}, not ${directory === "." ? "the workspace root" : directory}`
+  return inputEvidenceMismatch(evidence, localEvidenceFileSystem(root))
+}
 
 /** Whether the workspace still has every input exactly as the passing run read it. */
 export const matchesInputEvidence = (cwd: string, evidence: InputEvidence): boolean =>

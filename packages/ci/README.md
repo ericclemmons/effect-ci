@@ -2,8 +2,8 @@
 
 > How do actions keep workflows small?
 
-Actions own prerequisites. Workflows select goals and coordinate events, parallel
-work, decisions and recovery.
+Actions own prerequisites. Workflows select goals and coordinate events,
+decisions and recovery. Independent actions run concurrently by default.
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
@@ -18,7 +18,9 @@ import * as actions from "./actions.ts"
 export { test, build } from "./actions.ts"
 
 export default CI.workflow("project", function* () {
-  return yield* CI.parallel([actions.test(), actions.build()])
+  // test and build run concurrently: neither yields the other.
+  yield* actions.test()
+  yield* actions.build()
 })
 ```
 

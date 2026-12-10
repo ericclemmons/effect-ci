@@ -41,14 +41,16 @@ export interface HostedExample {
 // never reads repository files, so it builds the same actions from the
 // committed manifest and selects every script, like the effect-on-github job.
 const zeroConfig = CI.fromPackageJson(zeroConfigManifest);
-const zeroConfigWorkflow = CI.workflow("zero-config", () =>
-  CI.parallel(Object.keys(zeroConfigManifest.scripts).map(name => zeroConfig.actions[name]!())));
+const zeroConfigWorkflow = CI.workflow("zero-config", function* () {
+  for (const name of Object.keys(zeroConfigManifest.scripts)) yield* zeroConfig.actions[name]!();
+});
 
 // The demo row runs the walkthrough project in test/fixtures/demo, discovered
 // the same way and with the same goals as its local and effect-on-github runs.
 const demo = CI.fromPackageJson(demoManifest);
-const demoWorkflow = CI.workflow("demo", () =>
-  CI.parallel(["lint", "check", "typecheck", "test", "build"].map(name => demo.actions[name]!())));
+const demoWorkflow = CI.workflow("demo", function* () {
+  for (const name of ["lint", "check", "typecheck", "test", "build"]) yield* demo.actions[name]!();
+});
 
 /** Example workflows the owned App runs beside `monorepo` for each check suite.
  * Walkthrough order. Add a recipe here only after it runs locally from its own

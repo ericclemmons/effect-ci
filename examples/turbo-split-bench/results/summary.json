@@ -1,0 +1,218 @@
+[
+ {
+  "size": "10x12",
+  "snapshots": "when-needed",
+  "mode": "single",
+  "runs": 5,
+  "total": 31166,
+  "graph": 12727
+ },
+ {
+  "size": "10x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache-check",
+  "runs": 5,
+  "total": 50902,
+  "graph": 33330
+ },
+ {
+  "size": "10x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 75368,
+  "graph": 58079
+ },
+ {
+  "size": "10x12",
+  "snapshots": "every-action",
+  "mode": "single",
+  "runs": 5,
+  "total": 57460,
+  "graph": 13782
+ },
+ {
+  "size": "10x12",
+  "snapshots": "every-action",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 88028,
+  "graph": 45440
+ },
+ {
+  "size": "20x12",
+  "snapshots": "when-needed",
+  "mode": "single",
+  "runs": 5,
+  "total": 45604,
+  "graph": 26383
+ },
+ {
+  "size": "20x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache-check",
+  "runs": 5,
+  "total": 54406,
+  "graph": 33847
+ },
+ {
+  "size": "20x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 88096,
+  "graph": 60065
+ },
+ {
+  "size": "20x12",
+  "snapshots": "every-action",
+  "mode": "single",
+  "runs": 5,
+  "total": 70103,
+  "graph": 27083
+ },
+ {
+  "size": "20x12",
+  "snapshots": "every-action",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 90979,
+  "graph": 48405
+ },
+ {
+  "size": "30x12",
+  "snapshots": "when-needed",
+  "mode": "single",
+  "runs": 10,
+  "total": 58732.5,
+  "graph": 40437
+ },
+ {
+  "size": "30x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache-check",
+  "runs": 10,
+  "total": 48410,
+  "graph": 30755.5
+ },
+ {
+  "size": "40x12",
+  "snapshots": "when-needed",
+  "mode": "single",
+  "runs": 5,
+  "total": 71742,
+  "graph": 54374
+ },
+ {
+  "size": "40x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache-check",
+  "runs": 5,
+  "total": 61826,
+  "graph": 42202
+ },
+ {
+  "size": "40x12",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 93334,
+  "graph": 71840
+ },
+ {
+  "size": "40x12",
+  "snapshots": "every-action",
+  "mode": "single",
+  "runs": 5,
+  "total": 102137,
+  "graph": 51130
+ },
+ {
+  "size": "40x12",
+  "snapshots": "every-action",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 108681,
+  "graph": 51338
+ },
+ {
+  "size": "40x48",
+  "snapshots": "when-needed",
+  "mode": "single",
+  "runs": 5,
+  "total": 232714,
+  "graph": 209253
+ },
+ {
+  "size": "40x48",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache-check",
+  "runs": 5,
+  "total": 74096,
+  "graph": 54018
+ },
+ {
+  "size": "40x48",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 95405,
+  "graph": 77604
+ },
+ {
+  "size": "40x48",
+  "snapshots": "every-action",
+  "mode": "single",
+  "runs": 5,
+  "total": 259840,
+  "graph": 213726
+ },
+ {
+  "size": "40x48",
+  "snapshots": "every-action",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 127956,
+  "graph": 62202
+ },
+ {
+  "size": "80x24",
+  "snapshots": "when-needed",
+  "mode": "single",
+  "runs": 5,
+  "total": 229172,
+  "graph": 210305
+ },
+ {
+  "size": "80x24",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache-check",
+  "runs": 5,
+  "total": 66212,
+  "graph": 44820
+ },
+ {
+  "size": "80x24",
+  "snapshots": "when-needed",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 103588,
+  "graph": 83669
+ },
+ {
+  "size": "80x24",
+  "snapshots": "every-action",
+  "mode": "single",
+  "runs": 5,
+  "total": 256751,
+  "graph": 202090
+ },
+ {
+  "size": "80x24",
+  "snapshots": "every-action",
+  "mode": "split-remote-cache",
+  "runs": 5,
+  "total": 103146,
+  "graph": 57484
+ }
+]

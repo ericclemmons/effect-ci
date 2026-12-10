@@ -31,7 +31,8 @@ test("a linear chain snapshots nothing: each action continues in the live worksp
 
 test("a workspace several actions consume is snapshotted, even when they only read it", async () => {
   const workflow = CI.workflow("checks", function* () {
-    yield* CI.parallel([check("lint")(), check("test")()])
+    yield* check("lint")()
+    yield* check("test")()
   })
   assert.deepEqual(workspaceFanout(await plan(workflow)), ["install"])
 })

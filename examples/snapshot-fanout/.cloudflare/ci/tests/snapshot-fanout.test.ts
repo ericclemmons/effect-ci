@@ -52,8 +52,7 @@ test("both branches preserve their own result and leave the prepared snapshot un
   try {
     const proof = CI.workflow("fanout-snapshot-proof", function* () {
       const prepared = yield* actions.prepare()
-      yield* CI.parallel([actions.left(), actions.right()])
-      // Reading completed action values reuses them; it must not execute again.
+      // Independent branches start together; yielding each one reads its result.
       const left = yield* actions.left()
       const right = yield* actions.right()
       return { prepared, left, right }

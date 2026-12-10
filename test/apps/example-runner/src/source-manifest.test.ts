@@ -16,8 +16,9 @@ test("hosted inference pins discovery to the requested source and shares the CLI
   assert.deepEqual(Object.keys(inferred.actions), ["lint", "build", "deploy"])
   await assert.rejects(CI.runPromise(inferred.workflow, { output: "silent" }), /require an explicit action/)
   const result = await CI.runPromise(inferred.workflow, { mode: "plan", output: "silent" })
-  assert.deepEqual(result.plan.nodes.map((node) => node.id), ["checkout", "install", "lint", "build", "deploy"])
-  assert.ok(result.plan.nodes.find((node) => node.id === "build")?.dependencies.includes("lint"))
+  assert.deepEqual(result.plan.nodes.map((node) => node.id), ["checkout", "install", "build", "deploy", "lint"])
+  // Scripts are independent goals; none is ordered after another.
+  assert.deepEqual(result.plan.nodes.find((node) => node.id === "build")?.dependencies, ["install"])
 })
 
 test("hosted manifest discovery rejects mutable revisions and unsafe sources before fetching", async () => {

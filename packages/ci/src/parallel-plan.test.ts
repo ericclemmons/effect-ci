@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import * as CI from "./index.ts"
 
-test("reading a parallel result does not make it depend on its siblings", async () => {
+test("sequential yields add no dependency between independent actions", async () => {
   const install = CI.action<void>("install", () => function* () {})
   const lint = CI.check("lint", function* () {
     yield* install()
@@ -17,7 +17,8 @@ test("reading a parallel result does not make it depend on its siblings", async 
     return function* () {}
   })
   const workflow = CI.workflow("parallel-read", function* () {
-    yield* CI.parallel([lint(), build()])
+    yield* lint()
+    yield* build()
     assert.equal(yield* build(), "output")
     return yield* deploy()
   })
@@ -28,7 +29,7 @@ test("reading a parallel result does not make it depend on its siblings", async 
       install: [],
       lint: ["install"],
       build: ["install"],
-      deploy: ["build", "lint"],
+      deploy: ["build"],
     })
   }
 })

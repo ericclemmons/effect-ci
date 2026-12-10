@@ -17,8 +17,9 @@ test("native demo enrollment selects the same package suite as local discovery, 
     source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
   });
   assert.equal(result.plan.workflowId, "effect-ci-demo");
+  // The package suite runs concurrently, so compare the plan as a set.
   assert.deepEqual(
-    result.plan.nodes.map((node) => node.id),
+    result.plan.nodes.map((node) => node.id).sort(),
     [
       "checkout",
       "install",
@@ -29,10 +30,10 @@ test("native demo enrollment selects the same package suite as local discovery, 
       "test",
       "build",
       "verify build",
-    ],
+    ].sort(),
   );
   assert.deepEqual(
-    result.plan.nodes.flatMap((node) => node.commands.map((command) => command.command)),
+    result.plan.nodes.flatMap((node) => node.commands.map((command) => command.command)).sort(),
     [
       "npm ci",
       syntaxCommand,
@@ -42,7 +43,7 @@ test("native demo enrollment selects the same package suite as local discovery, 
       testCommand,
       'npm run build',
       "node .cloudflare/ci/verify-build.ts",
-    ],
+    ].sort(),
   );
   assert.ok(result.plan.nodes.every((node) => !node.approval));
 });
