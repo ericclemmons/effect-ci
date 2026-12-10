@@ -17,14 +17,14 @@ assert.deepEqual(CIInternal.planRerun(plan, ["test"]), {
 
 assert.deepEqual(CIInternal.planRerun(plan, ["install"]), {
   requested: ["install"],
-  rerun: ["install", "format", "lint", "test", "build"],
+  rerun: ["install", "test", "build", "format", "lint"],
   reuse: ["checkout"],
 })
 
 assert.deepEqual(CIInternal.planRerun(plan, ["format"]), {
   requested: ["format"],
   rerun: ["format"],
-  reuse: ["checkout", "install", "lint", "test", "build"],
+  reuse: ["checkout", "install", "test", "build", "lint"],
 })
 
 assert.throws(

@@ -33,10 +33,10 @@ Lint and format each run a package script on the installed workspace:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=format "source")
 
-Test waits for both checks in parallel. `CI.optional` keeps a format failure from
-blocking the test:
+Test waits for both checks, which run at once. `CI.optional` keeps a format
+failure from blocking the test:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=test "source 'CI.parallel([lint(), CI.optional(format())])'")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=test "source 'CI.optional(format())'")
 
 Build runs after test:
 

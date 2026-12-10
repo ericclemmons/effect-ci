@@ -639,7 +639,7 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
    });
 
    export default CI.workflow("walkthrough", function* () {
-     yield* CI.parallel([lint(), build()]);
+     yield* lint();
      return yield* CI.when(
        CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
        deploy(),
@@ -655,7 +655,7 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
    …
    ✓ build depends on install
    ✓ lint depends on install
-   – deploy depends on build, lint
+   – deploy depends on build after lint
      if: event in [push] and ref in [refs/heads/main]
    ```
 
@@ -817,8 +817,9 @@ answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=app
 
    [`.cloudflare/ci/ci.ts`](./tutorial/parallel.diff "source")
 
-2. Inspect the graph. Lint and build both wait only for install, and publication
-   waits for both:
+2. Inspect the graph. Lint and build both wait only for install, so they run
+   together. Publication waits for build, and the workflow reaches it only after
+   lint passes:
 
    ```console frame="terminal"
    $ effect-ci plan
@@ -826,7 +827,7 @@ answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=app
    ○ install depends on checkout
    ○ build depends on install
    ○ lint depends on install
-   ○ publish local site depends on build, lint
+   ○ publish local site depends on build
    ```
 
 3. Change the API response, then run. Both commands start together:
@@ -840,7 +841,7 @@ answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=app
 
    ✓ lint depends on install
 
-   ✓ publish local site depends on build, lint
+   ✓ publish local site depends on build
    ```
 
 4. Leave a `debugger` statement in the Worker, change the API response again

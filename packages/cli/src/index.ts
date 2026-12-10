@@ -1180,7 +1180,7 @@ const selectedWorkflow = (
     return action
   })
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
-    actions.length === 1 ? actions[0]! : () => CI.parallel(actions.map(action => action())))
+    actions.length === 1 ? actions[0]! : function* () { for (const action of actions) yield* action() })
 }
 
 const list = (program: Program, format: OutputFormat): void => {

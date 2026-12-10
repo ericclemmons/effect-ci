@@ -26,7 +26,9 @@ export const typecheck = script("typecheck");
 // Each goal owns its prerequisites. Callers request goals, not their setup order.
 export const test = CI.check("test", function* () {
   const workspace = yield* install();
-  yield* CI.parallel([lint(), check(), typecheck()]);
+  yield* lint();
+  yield* check();
+  yield* typecheck();
   return function* () {
     yield* workspace.exec("npm run test");
   };
@@ -34,14 +36,16 @@ export const test = CI.check("test", function* () {
 
 export const build = CI.action("build", function* () {
   const workspace = yield* install();
-  yield* CI.parallel([lint(), check(), typecheck()]);
+  yield* lint();
+  yield* check();
+  yield* typecheck();
   return () => workspace.exec("npm run build");
 });
 
 /** Local deployment preview: consume the checked build, print its real byte
  * identities, and do not upload or claim an external deployment. */
 export const deploy = CI.action("deploy preview", function* () {
-  yield* CI.parallel([test(), build()]);
+  yield* test();
   const workspace = yield* build();
   return () => workspace.exec("node .cloudflare/ci/deploy.ts", { cache: false });
 });

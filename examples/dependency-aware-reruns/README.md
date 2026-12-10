@@ -30,17 +30,18 @@ Each check yields `install`, so a rerun of `install` also reruns every check:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=lint "source 'yield* install()'")
 
-`format`, `test`, and `build` follow the same shape:
+`format` and `test` follow the same shape. `build` yields `test`, so build
+depends on test:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=test "source")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source 'yield* test()'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Lint and the optional format check run in
-parallel, then test, then build. Build runs after test, so rerunning `test` also
-reruns `build`:
+Create `.cloudflare/ci/workflow.ts`. Lint, the optional format check and build
+(with its test) start together once install is ready. Build depends on test, so
+rerunning `test` also reruns `build`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6-10}")
+[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6-9}")
 
 ## Plan a rerun
 

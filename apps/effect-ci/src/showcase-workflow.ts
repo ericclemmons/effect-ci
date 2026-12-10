@@ -34,7 +34,9 @@ const Base = GitHubCloudflare.workflowEntrypoint<unknown>((environment, paramete
   });
   if (!selection) return program.workflow;
   // Explicit computation goals cannot reach publication or release finalization.
-  return CI.workflow("demo", () => CI.parallel(selection.map(goal => program[goal]())));
+  return CI.workflow("demo", function* () {
+    for (const goal of selection) yield* program[goal]();
+  });
 }, {
   root: "examples/demo",
   detailsUrl: showcaseDetailsUrl,

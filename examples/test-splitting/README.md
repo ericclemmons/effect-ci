@@ -76,8 +76,8 @@ script as one shell-quoted argument:
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs both shards with `CI.parallel`,
-then verifies them:
+Create `.cloudflare/ci/workflow.ts`. The shards are independent, so they run at
+once; the verifier yields every shard, so it runs after them:
 
 [`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5}")
 

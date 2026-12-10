@@ -28,10 +28,10 @@ Nothing in the checks says which one is optional. The workflow decides that.
 
 ## Mark a check optional in the workflow
 
-Create `.cloudflare/ci/workflow.ts`. `CI.parallel` runs both checks at once, and
-`CI.optional` turns a format failure into a warning:
+Create `.cloudflare/ci/workflow.ts`. The two checks are independent, so they run
+at once, and `CI.optional` turns a format failure into a warning:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {8}")
+[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {7}")
 
 ## Run it
 

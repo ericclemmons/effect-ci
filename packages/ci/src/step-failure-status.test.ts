@@ -35,12 +35,12 @@ test("thrown and typed failures mark their origin failed and blocked dependents 
   }
 });
 
-test("interrupted parallel siblings are skipped, not falsely left queued or marked as failures", async () => {
+test("interrupted concurrent siblings are skipped, not falsely left queued or marked as failures", async () => {
   let attempt: CI.WorkflowAttempt | undefined, completed = false;
   const broken = CI.action<void>("broken", () => function* () { yield* Effect.sleep(10); throw Error("original failure"); });
   const sibling = CI.action<void>("sibling", () => function* () { yield* Effect.sleep(1000); completed = true; });
   await assert.rejects(CI.runPromise(CI.workflow("parallel-failure", function* () {
-    yield* CI.parallel([broken(), sibling()]);
+    yield* broken(); yield* sibling();
   }), { output: "silent", onAttempt: value => { attempt = value; } }), /original failure/);
   assert.ok(attempt);
   assert.equal(attempt.plan.nodes.find(n => n.id === "broken")!.status, "failed");

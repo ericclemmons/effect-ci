@@ -23,7 +23,8 @@ export const format = CI.action("format", () => function* () {
 
 export const test = CI.action("test", function* () {
   const workspace = yield* install()
-  yield* CI.parallel([lint(), CI.optional(format())])
+  yield* lint()
+  yield* CI.optional(format())
   return () => workspace.exec("pnpm test")
 })
 
