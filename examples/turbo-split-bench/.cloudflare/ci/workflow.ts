@@ -98,11 +98,11 @@ export const benchWorkflow = (options: BenchOptions) => {
         const run: Task = options.mode === "split-remote-cache-check"
           // Dependents read the remote cache, never this workspace.
           ? CI.check(`task:${id}`, function* () {
-            if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
+            for (const parent of parents) yield* parent()
             return () => Effect.asVoid(planned.exec(command, { cache: false }))
           })
           : CI.action(`task:${id}`, function* () {
-            if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
+            for (const parent of parents) yield* parent()
             return () => planned.exec(command, { cache: false })
           })
         factories.set(id, run)
@@ -110,7 +110,8 @@ export const benchWorkflow = (options: BenchOptions) => {
       }
       const dependencies = new Set([...graph.values()].flat())
       const sinks = [...graph.keys()].filter(id => !dependencies.has(id))
-      yield* CI.parallel(sinks.map(id => factory(id)()))
+      // Independent actions start concurrently by default (#543).
+      for (const id of sinks) yield* factory(id)()
       return planned
     })
   })
