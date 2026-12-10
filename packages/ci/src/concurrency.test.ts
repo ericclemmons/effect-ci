@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Logger from "effect/Logger"
 import * as CI from "./index.ts"
 
 // An executor that records which commands overlap in time.
@@ -69,6 +71,35 @@ test("an ordered action waits for everything yielded before it", async () => {
   assert.ok(order.indexOf("start deploy") > order.indexOf("end lint"))
   assert.ok(order.indexOf("start deploy") > order.indexOf("end test"))
   assert.deepEqual(run.plan.nodes.find(node => node.id === "deploy")?.after, ["lint", "test"])
+})
+
+test("actions started early see the services the runner provides on the workflow", async () => {
+  // The CLI provides its runner services (Vite+ detection, log level, step logger)
+  // on `workflow.effect`; an action started concurrently must still see them.
+  const Runner = Context.Reference<string>("test/Runner", { defaultValue: () => "missing" })
+  const seen: Record<string, string> = {}
+  const logged: string[] = []
+  const command = (id: string) => CI.action<void>(id, () => function* () {
+    yield* checkout()
+    yield* Effect.sleep(20)
+    seen[id] = yield* Runner
+    yield* Effect.logInfo(id)
+  })
+  const lint = command("lint"), build = command("build")
+  const deploy = CI.action<void>("deploy", function* () {
+    yield* build()
+    return function* () { seen.deploy = yield* Runner }
+  })
+  const workflow = CI.workflow("provided", function* () {
+    yield* lint()
+    yield* deploy()
+  })
+  await CI.runPromise({ ...workflow, effect: workflow.effect.pipe(
+    Effect.provideService(Runner, "provided"),
+    Effect.provide(Logger.layer([Logger.make(({ message }) => { logged.push(String(message)) })])),
+  ) }, { output: "silent" })
+  assert.deepEqual(seen, { lint: "provided", build: "provided", deploy: "provided" })
+  assert.deepEqual(logged.sort(), ["build", "lint"])
 })
 
 test("a failed check does not start an ordered deploy; independent checks still finish", async () => {
