@@ -16,7 +16,8 @@ git init --initial-branch=main && git add . && git commit -m "feat: Create the a
 ```
 
 [The template](../vite-react-cloudflare/README.md) is a Vite+ React app, a Worker
-under `/api/`, and `effect-ci` as a dev dependency. It has no CI configuration.
+under `/api/`, and `effect-ci` as a dev dependency. It has no CI configuration
+and no lockfile, so `pnpm install` gets the latest `effect-ci`.
 
 ## 2. See your CI before it runs
 

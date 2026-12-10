@@ -20,7 +20,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "cf": "1.0.0-rc.7",
-    "effect-ci": "^0.1.35",
+    "effect-ci": "latest",
     "typescript": "~7.1.1-rc",
     "vite": "catalog:",
     "vite-plus": "catalog:"

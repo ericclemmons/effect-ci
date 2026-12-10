@@ -19,7 +19,7 @@ test("the tiged starter installs, checks and builds outside the monorepo; lint k
     return result;
   };
   assert.ok(!readdirSync(root).some(name => /^wrangler\./.test(name)), "cloudflare.config.ts replaces Wrangler configuration");
-  run("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"]);
+  run("pnpm", ["install", "--no-frozen-lockfile", "--prefer-offline"]);
   run("pnpm", ["exec", "vp", "check"]);
   run("pnpm", ["exec", "vp", "build"]);
   const output = join(root, ".cloudflare/output");
