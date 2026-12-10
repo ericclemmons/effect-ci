@@ -44,38 +44,32 @@ and `CF_ACCESS_CLIENT_SECRET`.
 `AI_AGENT=demo` selects agent-friendly JSON. `--format=text|json` overrides detection;
 `plan` also supports `--format=mermaid|dot`.
 
-## Protected main
+## Push to your host
 
-The repository's default branch only moves to a commit that passed. `effect-ci
-push` on `main` and `effect-ci merge` push the commit to
-`refs/effect-ci/candidates/<sha>`, and the host moves `main` with a
-compare-and-swap once a passing run answers it: the commit's own run, or a run
-of the same files. A squash of a branch whose last push passed has those files,
-so it lands without running anything:
+Your host is the Git remote. `effect-ci push` adds `cloudflare` →
+`https://<host>/git/<repo>.git` on first use and runs `git push` to it with your
+host sign-in (an Access login or service token) as request headers. The host keeps
+the repository in its own Cloudflare Artifacts namespace and mints storage tokens
+itself; you never hold one. Each pushed commit's run streams back as `remote:`
+lines, and the push waits for it.
 
-```console
-$ effect-ci push                 # on feature/greeting
-✓ Workflow completed
-$ effect-ci merge --squash
-Checking 9f3c2a1 before main moves (main is at 41d07e2)…
-✓ main → 9f3c2a1 (these files already passed in artifacts-app-5be1…; nothing ran)
-```
-
-A commit that fails never reaches `main`. If `main` moved first (another agent
-landed), the merge is refused and nothing changes: rebase and run it again.
+The repository's default branch is protected. A push to it is parked on
+`refs/effect-ci/candidates/<sha>` while the commit's run decides, and the host
+moves the branch only when the commit passed and the branch is still where you
+saw it (a compare-and-swap). Otherwise Git reports why:
 
 ```console
-$ effect-ci merge --squash
-✗ main moved to 7c1e9b0 while 9f3c2a1 was checked; main was not updated. Rebase onto it and try again.
-$ git pull --rebase cloudflare main && effect-ci merge --squash
+$ git push cloudflare main
+remote: effect-ci: checking 4397bc6 before main moves (main is at ea47ad2)
+remote: effect-ci: ✗ main 4397bc6: checks failed
+ ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-app-4397bc6…))
 ```
 
-[Host side](../../apps/effect-ci/src/artifacts-push.ts#symbol=mergeArtifactsRun "source")
+`effect-ci merge` lands the current branch on the default branch the same way:
+a fast-forward, or with `--squash` one new commit with the branch's files. If
+another push landed first, the push is refused; fetch, rebase and push again.
 
-A plain `git push cloudflare main` can't be refused (Artifacts has no branch
-protection), so the host takes it back: an unchecked commit leaves `main` within
-a second or two and lands when its run passes. `effect-ci push` waits for that
-answer; `git push` returns before it.
+[Git endpoint](../../apps/effect-ci/src/git-endpoint.ts#symbol=gitEndpoint "source")
 
 ## Environment
 

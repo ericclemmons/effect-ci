@@ -101,12 +101,11 @@ after its checks complete: it collects `/readiness.json`, runs every recipe on t
 Effect CI host for the Hosted column (`/hosted.json`), builds and deploys to the
 personal account. It needs the repository variable `EFFECT_CI_REMOTE_URL` and the
 secrets `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (an Access service token
-for the host), `EFFECT_CI_ARTIFACTS_TOKEN` (write access to the host namespace's
-`effect-ci-recipes` repository) and `DOCS_CLOUDFLARE_API_TOKEN` (deploys
+for the host, which it also pushes with) and `DOCS_CLOUDFLARE_API_TOKEN` (deploys
 `effect-ci-docs`). Other builds reuse the last published snapshots.
 
 The Hosted column comes from the host, not from GitHub checks: main's tree is
-pushed once to the host's Artifacts namespace, and each recipe runs from
+pushed once to the host's Git endpoint, and each recipe runs from
 `examples/<recipe>` through the host's project selection. A run that fails, times
 out or cannot start is red; a recipe without a run reads "not run".
 
