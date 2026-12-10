@@ -369,7 +369,8 @@ export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanc
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
   branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
-  if (moved === "stale ref") return "moved";
+  // Any refusal while the branch is no longer at `base` means another push landed first.
+  if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   if (moved === "ok") await dropCandidate(environment, repo, revision);
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
