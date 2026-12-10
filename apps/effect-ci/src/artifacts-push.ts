@@ -80,6 +80,10 @@ const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
   return { remote, head, defaultBranch };
 };
 
+/** The commit `branch` is at in Artifacts, or all zeros when it does not exist yet. */
+export const branchHead = async (environment: ArtifactsEnvironment, repo: string, branch: string) =>
+  (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`)).head ?? zero;
+
 /** `output` is the finished run's result, when it passed: the caller needs nothing else. */
 type RunStart = { readonly instanceId: string; readonly started: boolean; readonly output?: unknown } | { readonly retry: true };
 
@@ -167,10 +171,10 @@ export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters:
 };
 
 // ── Gated branches ──────────────────────────────────────────────────────────
-// A protected branch moves only through the host: `effect-ci push` (on the
-// branch) or `effect-ci merge` pushes the commit to a candidate ref, the host
-// answers it with the commit's own passing run, then moves
-// the branch with a compare-and-swap. Main is never at a commit that has not passed.
+// A protected branch moves only through the host: a push parks the commit on a
+// candidate ref, the branch's merge queue (merge-queue.ts) answers it with its
+// own passing run, then moves the branch with a compare-and-swap. Main is never
+// at a commit that has not passed.
 
 /** Where `effect-ci` parks a commit while the host checks it. Internal refs start no run. */
 export const candidateRef = (revision: string) => `refs/effect-ci/candidates/${revision}`;
@@ -194,9 +198,9 @@ const emptyPack = async () => {
  * longer at `before`. All-zero `before` creates the ref; all-zero `after` deletes it.
  * Returns "ok" or the reason Artifacts gave. */
 export const updateRef = async (remote: string, token: string, ref: string, before: string, after: string,
-  fetcher: typeof fetch = fetch): Promise<"ok" | string> => {
+  fetcher: typeof fetch = fetch, pack?: Uint8Array<ArrayBuffer>): Promise<"ok" | string> => {
   const parts = [pktLine(`${before} ${after} ${ref}\0 report-status\n`), new TextEncoder().encode("0000")];
-  if (after !== zero) parts.push(await emptyPack());
+  if (after !== zero) parts.push(pack ?? await emptyPack());
   const body = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
   parts.reduce((offset, part) => (body.set(part, offset), offset + part.length), 0);
   const response = await fetcher(`${remote}/git-receive-pack`, {
@@ -211,7 +215,7 @@ export const updateRef = async (remote: string, token: string, ref: string, befo
 };
 
 /** Whether `ancestor` is `revision` or one of its first `limit` ancestors. */
-const descends = async (artifacts: ArtifactsRepo, revision: string, ancestor: string, limit = 500): Promise<boolean> => {
+export const descends = async (artifacts: ArtifactsRepo, revision: string, ancestor: string, limit = 500): Promise<boolean> => {
   const seen = new Set<string>();
   const queue = [revision];
   while (queue.length && seen.size < limit) {
@@ -223,31 +227,6 @@ const descends = async (artifacts: ArtifactsRepo, revision: string, ancestor: st
     if (commit) queue.push(...commit.parents);
   }
   return false;
-};
-
-/** What answers `revision` for a gated `branch` that the pusher saw at `base`. */
-export type GateAnswer =
-  | { readonly kind: "already" }
-  | { readonly kind: "moved"; readonly head: string }
-  | { readonly kind: "not-fast-forward" }
-  | { readonly kind: "run"; readonly instanceId: string; readonly started: boolean; readonly state: string | undefined };
-
-/** The run that decides whether `branch` may move from `base` to `revision`: the commit's own. Nothing moves here. */
-export const gateRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
-  repo: string, branch: string, revision: string, base: string): Promise<GateAnswer> => {
-  const ref = `refs/heads/${branch}`;
-  const binding = environment.ARTIFACTS!;
-  const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
-  if (at.head === revision) return { kind: "already" };
-  if ((at.head ?? zero) !== base) return { kind: "moved", head: at.head ?? zero };
-  if (base !== zero) {
-    using artifacts = await binding.get(repo);
-    if (!await descends(artifacts, revision, base)) return { kind: "not-fast-forward" };
-  }
-  const started = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
-  if ("retry" in started) throw Error(`Could not start the run for ${revision}`);
-  return { kind: "run", instanceId: started.instanceId, started: started.started,
-    state: started.started ? "queued" : await runState(workflow, started.instanceId) };
 };
 
 /** A pushed branch commit's run. */
