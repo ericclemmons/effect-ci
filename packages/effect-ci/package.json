@@ -78,6 +78,7 @@
     "@vercel/detect-agent": "^1.2.5",
     "alchemy": "2.0.0-beta.88",
     "effect": "^4.2.1",
+    "jose": "6.2.12",
     "picomatch": "^4.0.7",
     "yaml": "^2.9.1"
   },
