@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import { worker, type GitHubClient, type WorkerEnvironment } from "@effect-ci-testbed/github-cloudflare/worker";
+import { worker, type GitHubClient, type WorkerEnvironment } from "@effect-ci/github-cloudflare/worker";
 import { demoGitHubRun } from "./demo-policy.ts";
 import { monorepoGitHubRun } from "./monorepo-policy.ts";
 import { showcaseCheckSuiteRun, showcaseGitHubRun } from "./showcase-policy.ts";

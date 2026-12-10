@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/docs",
+  "name": "@effect-ci/docs",
   "private": true,
   "type": "module",
   "scripts": {

@@ -14,7 +14,7 @@ From a managed checkout:
 ```sh
 pnpm install --frozen-lockfile
 node --test packages/cloudflare/src/demo-site.test.ts test/apps/demo-site/src/site-runtime.test.ts
-pnpm --filter @effect-ci-testbed/demo-site check
+pnpm --filter @effect-ci/demo-site check
 cd test/apps/demo-site
 cf build
 cf deploy --prebuilt
@@ -23,7 +23,7 @@ cf deploy --prebuilt
 The fixed public origin is
 `https://effect-ci-demo-site.ericclemmons.workers.dev`. For another account, change
 the host-selected name/origin together in this config and the shared
-`@effect-ci-testbed/cloudflare/demo-site` protocol. No account credentials, secrets,
+`@effect-ci/cloudflare/demo-site` protocol. No account credentials, secrets,
 AI binding, outbound service, or public write endpoint are installed in this app.
 
 The existing CI host config binds only `DemoSitePublisher` as `DEMO_SITE`.

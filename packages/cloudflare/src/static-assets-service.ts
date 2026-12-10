@@ -7,7 +7,7 @@ export interface StaticAssetsService {
   readonly verify: (revision: string) => Effect.Effect<StaticAssetReceipt, unknown>
 }
 /** Host provides the closed capability. No token, account, target or module input. */
-export class StaticAssets extends Context.Service<StaticAssets, StaticAssetsService>()("@effect-ci-testbed/StaticAssets") {}
+export class StaticAssets extends Context.Service<StaticAssets, StaticAssetsService>()("@effect-ci/StaticAssets") {}
 
 export class StaticAssetHostError extends Error {
   readonly _tag = "StaticAssetHostError"

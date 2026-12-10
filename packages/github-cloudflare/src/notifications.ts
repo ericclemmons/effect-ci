@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from "@effect-ci-testbed/ci"
+import type { RuntimeEvent } from "@effect-ci/ci"
 import type { SlackBlock } from "./run-card.ts"
 
 export interface NotificationChannels {

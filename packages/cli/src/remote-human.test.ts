@@ -6,7 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 
 test("remote human output matches the executed local build without native bookkeeping", async () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-human-"))
@@ -79,7 +80,7 @@ test("remote human output matches the executed local build without native bookke
     commandOutput = agent.stdout
     const legacy = await remote()
     assert.equal(legacy.code, 0, legacy.stdout + legacy.stderr)
-    assert.ok(legacy.stdout.includes(CI.formatPlan(JSON.parse(agent.stdout).plan)))
+    assert.ok(legacy.stdout.includes(CIInternal.formatPlan(JSON.parse(agent.stdout).plan)))
     assert.doesNotMatch(legacy.stdout, /"schemaVersion"/)
     const json = await remote("json")
     assert.equal(json.code, 0, json.stdout + json.stderr)

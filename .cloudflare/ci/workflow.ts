@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 
 // App runtime deployments. Public docs publish from main through Workers Builds
 // (apps/docs/builds.json). Test hosts in test/apps and

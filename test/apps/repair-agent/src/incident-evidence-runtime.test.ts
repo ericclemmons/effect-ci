@@ -6,14 +6,14 @@ import {
   INCIDENT_IDENTITY,
   INCIDENT_ADMITTED_AT,
   INCIDENT_PROPOSAL_INSTANCE,
-} from "@effect-ci-testbed/github/incident-proposal";
+} from "@effect-ci/github/incident-proposal";
 import {
   INCIDENT_MODEL_RESERVATION,
   INCIDENT_MODEL_RUN,
   INCIDENT_MODEL_TEXT,
   INCIDENT_SUBMISSION,
   INCIDENT_AGENT_UID,
-} from "@effect-ci-testbed/github/incident-evidence";
+} from "@effect-ci/github/incident-evidence";
 
 test(
   "actual local private evidence RPC and Workflow serialization read fake completed incident history without AI",

@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/flue-budget-provider",
+  "name": "@effect-ci/flue-budget-provider",
   "version": "0.0.0",
   "private": true,
   "type": "module",

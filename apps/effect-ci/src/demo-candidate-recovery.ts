@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import {
   demoCandidatePolicy,
   type DemoCandidateReceipt,
-} from "@effect-ci-testbed/cloudflare/demo-candidate";
+} from "@effect-ci/cloudflare/demo-candidate";
 
 // Operator recovery of the ONE retained upload, not a new build or actor-selected target.
 export const originalCandidate = Object.freeze({

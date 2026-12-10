@@ -8,7 +8,7 @@
     "ci": "npm --prefix app run ci"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*"
+    "@effect-ci/ci": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.3",

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { realpathSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { showcaseTestCommand } from "./showcase-check-policy.ts";
-import { verifyExecutionReceipt } from "@effect-ci-testbed/cloudflare/execution-receipt";
+import { verifyExecutionReceipt } from "@effect-ci/cloudflare/execution-receipt";
 
 test("the same hosted app verifies its OFF-mode proposal independently while original CI remains failed", { timeout: 30_000 }, async () => {
   const require = createRequire(import.meta.url);

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as Effect from "effect/Effect";
-import * as CI from "@effect-ci-testbed/ci";
-import { syntaxCommand, syntaxPaths } from "@effect-ci-testbed/cloudflare/node-syntax-check";
+import * as CI from "@effect-ci/ci";
+import { syntaxCommand, syntaxPaths } from "@effect-ci/cloudflare/node-syntax-check";
 import { demoCheckCache } from "./demo-check-cache.ts";
 import {
   testCommand,
   testFixedInputs,
   testPaths,
-} from "@effect-ci-testbed/cloudflare/demo-test-check";
+} from "@effect-ci/cloudflare/demo-test-check";
 
 for (const suite of [false, true])
   test(`${suite ? "test suite" : "syntax"} evidence reads run inside a durable action, after workspace inspection`, async () => {

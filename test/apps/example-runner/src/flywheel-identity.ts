@@ -1,4 +1,4 @@
-import type { CheckCacheRequest } from "@effect-ci-testbed/ci"
+import type { CheckCacheRequest } from "@effect-ci/ci"
 import type { HostedCheckIdentity } from "../../../../packages/cloudflare/src/check-evidence.ts"
 
 export const repository = "https://github.com/ericclemmons/effect-ci"

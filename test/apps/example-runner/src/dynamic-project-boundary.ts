@@ -1,6 +1,6 @@
 import { NonRetryableError } from "cloudflare:workflows"
 import { WorkflowEntrypoint, type WorkflowStep } from "cloudflare:workers"
-import { projectPolicy, runProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/project"
+import { projectPolicy, runProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project"
 
 /** Fixed administrative probes, not arbitrary operator code or additional child capabilities. */
 export class DynamicProjectBoundaryWorkflow extends WorkflowEntrypoint<{ LOADER: WorkerLoader }> {

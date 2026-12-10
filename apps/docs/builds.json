@@ -5,7 +5,7 @@
   "branch": "main",
   "rootDirectory": "/",
   "buildCommand": "pnpm docs:build",
-  "deployCommand": "pnpm --filter @effect-ci-testbed/docs exec cf deploy --prebuilt",
+  "deployCommand": "pnpm --filter @effect-ci/docs exec cf deploy --prebuilt",
   "environment": {
     "NODE_VERSION": "24",
     "PNPM_VERSION": "12.8.1"

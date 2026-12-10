@@ -7,7 +7,7 @@ import {
   siteRevision,
   siteResponse,
   type DemoSite,
-} from "@effect-ci-testbed/cloudflare/demo-site";
+} from "@effect-ci/cloudflare/demo-site";
 
 export class DemoSiteRevisions extends DurableObject {
   async inspect(revision: string) {

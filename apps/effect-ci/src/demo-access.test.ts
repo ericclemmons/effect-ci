@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { demoAccessRequest, demoRemoteAccessRoute } from "./demo-access.ts";
 import { demoAccessOrigin } from "./demo-access-policy.ts";
-import { accessIdentityVerifier } from "@effect-ci-testbed/github-cloudflare/access-identity";
-import { worker, type WorkerEnvironment } from "@effect-ci-testbed/github-cloudflare/worker";
+import { accessIdentityVerifier } from "@effect-ci/github-cloudflare/access-identity";
+import { worker, type WorkerEnvironment } from "@effect-ci/github-cloudflare/worker";
 import { demoRunAllowed, demoRemoteTargets } from "./demo-policy.ts";
 
 const request = (path: string, method = "GET", headers: Record<string, string> = {}) =>

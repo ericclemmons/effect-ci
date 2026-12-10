@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 
 // Hosted adapter regression probes, not consumer SDK examples. Every instance
 // gets its own cloned workspace; these commands never deploy anything.

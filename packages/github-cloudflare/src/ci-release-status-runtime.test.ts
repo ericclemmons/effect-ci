@@ -11,7 +11,7 @@ test("split reporting preserves successful CI when release fails, without claimi
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
   const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
-    import{DurableObject}from'cloudflare:workers';import{NonRetryableError}from'cloudflare:workflows';import*as CI from'@effect-ci-testbed/ci';
+    import{DurableObject}from'cloudflare:workers';import{NonRetryableError}from'cloudflare:workflows';import*as CI from'@effect-ci/ci';
     import{workflowEntrypoint}from'./index.ts';
     const calls=[];let mode='',restored=false,finalized=false,summaryAtFinalization;
     globalThis.fetch=async(input,init)=>{

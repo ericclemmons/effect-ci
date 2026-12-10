@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   RECORDED_INSTANCE,
   recordedProposalFromHistory,
-} from "@effect-ci-testbed/github/recorded-proposal";
+} from "@effect-ci/github/recorded-proposal";
 import type { BudgetInspection } from "./proposal.ts";
 interface Environment {
   REPAIR_AI: BudgetInspection;

@@ -63,7 +63,7 @@ async function latest(request: ReturnType<typeof api>) {
   return allocation(value.deployments[0])
 }
 const repositoryUrl = "https://github.com/ericclemmons/effect-ci"
-const previousRepositoryUrl = "https://github.com/ericclemmons/effect-ci-testbed"
+const previousRepositoryUrl = "https://github.com/ericclemmons/effect-ci"
 
 async function checkVersion(request: ReturnType<typeof api>, prepared: Prepared, version: string, moduleDigest: string, allowPreviousRepository = false) {
   const { value } = await request(`${script}/versions/${version}`)

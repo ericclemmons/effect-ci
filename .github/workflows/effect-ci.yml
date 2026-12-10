@@ -48,7 +48,7 @@ on:
         type: string
         default: ""
       bun:
-        description: Install Bun on the runner (a workflow whose CI.Image adds it runs locally here)
+        description: Install Bun on the runner (a workflow whose CI.image adds it runs locally here)
         required: false
         type: boolean
         default: false

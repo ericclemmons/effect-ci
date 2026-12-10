@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Effect from "effect/Effect"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { Reporter } from "./reporter.ts"
 import type { UpdateCheckOptions } from "./index.ts"
 
@@ -20,7 +21,7 @@ for (const mode of ["exit", "unavailable"] as const) test(`GitHub retains ${mode
       return Effect.fail(mode === "exit"
         ? new CI.CommandError("test", "node --test", "/fixture", 7, undefined,
           { stdout: "Expected hello\nReceived goodbye\nprivate-fixture-token", stderr: "assertion failed\n```\nnot a heading", truncated: false })
-        : new CI.CommandExecutionError("test", "node --test", "/fixture"))
+        : new CIInternal.CommandExecutionError("test", "node --test", "/fixture"))
     } },
   }))
   const final = updates.filter(update => update.conclusion === "failure").at(-1)!

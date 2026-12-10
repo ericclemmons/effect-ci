@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { main } from "./index.ts"
 
@@ -52,7 +53,7 @@ test("agent JSON distinguishes checkpoint uncertainty from a verified process ex
   const writes: string[] = [], original = process.stdout.write
   process.stdout.write = ((value: string | Uint8Array) => { writes.push(String(value)); return true }) as typeof process.stdout.write
   try {
-    const workflow = CI.workflow("unknown-command-fixture", () => Effect.fail(new CI.CommandCheckpointError("install", "pnpm install", "/workspace")))
+    const workflow = CI.workflow("unknown-command-fixture", () => Effect.fail(new CIInternal.CommandCheckpointError("install", "pnpm install", "/workspace")))
     const code = await main({ workflow }, ["run", "--local", "--format=json"])
     assert.equal(code, 1, "CLI failure is not an observed child exit 1")
     const value = JSON.parse(writes.join(""))
@@ -69,7 +70,7 @@ test("agent JSON does not invent an exit code for a missing container result", a
   const writes: string[] = [], original = process.stdout.write
   process.stdout.write = ((value: string | Uint8Array) => { writes.push(String(value)); return true }) as typeof process.stdout.write
   try {
-    const workflow = CI.workflow("unknown-container-fixture", () => Effect.fail(new CI.CommandExecutionError("test", "node --test", "/workspace")))
+    const workflow = CI.workflow("unknown-container-fixture", () => Effect.fail(new CIInternal.CommandExecutionError("test", "node --test", "/workspace")))
     assert.equal(await main({ workflow }, ["run", "--local", "--format=json"]), 1)
     const value = JSON.parse(writes.join(""))
     assert.equal(value.error.code, "CI_COMMAND_OUTCOME_UNKNOWN")

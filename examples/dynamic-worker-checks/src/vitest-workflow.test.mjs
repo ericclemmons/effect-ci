@@ -23,7 +23,7 @@ test("actual local Workflow preserves failed assertions and requires real succes
       return Response.json(await(await ctx.exports.AssertionWorkflow.get(p.id)).status());
     }};`, loader: "ts", resolveDir: new URL(".", import.meta.url).pathname }, bundle: true, write: false, format: "esm", platform: "neutral",
     external: ["cloudflare:workers", "cloudflare:workflows"], plugins: [{ name: "local-trusted-tool-preparation", setup(b) {
-      b.onResolve({ filter: /^@effect-ci-testbed\/cloudflare-dynamic-worker\/tests$/ }, () => ({ path: "prepared", namespace: "owned-preparation" }));
+      b.onResolve({ filter: /^@effect-ci\/cloudflare-dynamic-worker\/tests$/ }, () => ({ path: "prepared", namespace: "owned-preparation" }));
       b.onLoad({ filter: /.*/, namespace: "owned-preparation" }, () => ({ loader: "js", resolveDir: root,
         contents: `import*as Effect from'effect/Effect';import{runPreparedProjectTests}from${JSON.stringify(root + "packages/cloudflare-dynamic-worker/src/prepared-tests.ts")};
           const trusted=${JSON.stringify(trusted)};export const makeProjectTests=(loader,host)=>({run:input=>Effect.tryPromise(()=>runPreparedProjectTests(loader,trusted,input,host))});` }));

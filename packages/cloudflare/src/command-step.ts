@@ -1,4 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers"
 import { commandFailure, nativeCommandError, restoreCommandError } from "./command-error.ts"
 import { commandCheckpointError } from "./action-checkpoint-error.ts"
@@ -36,7 +37,7 @@ export const executeCommandStep = async (
   }).catch((error: unknown) => {
     error = restoreCommandError(error, { stepId: request.stepId, command: request.command, cwd: request.workspace.cwd })
     error = commandCheckpointError(error, { ...request, checkpoint: checkpointName })
-    if (error instanceof CI.CommandError || error instanceof CI.CommandCheckpointError || error instanceof CI.CommandExecutionError) throw error
+    if (error instanceof CI.CommandError || error instanceof CIInternal.CommandCheckpointError || error instanceof CIInternal.CommandExecutionError) throw error
     // Workflow failures cross a serialization boundary. Restore command error
     // metadata from our own exact message format rather than replacing exit 7
     // (or its stderr) with a generic exit 1.

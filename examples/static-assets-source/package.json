@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": { "check": "tsc --noEmit" },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*",
-    "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*",
+    "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

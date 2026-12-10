@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { traceBinary } from "@effect-ci-testbed/ci/trace"
+import { traceBinary } from "@effect-ci/ci/trace"
 
 const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
 const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))

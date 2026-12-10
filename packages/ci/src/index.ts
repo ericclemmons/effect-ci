@@ -16,6 +16,11 @@ import * as Trace from "./trace.ts"
 import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
+import {
+  actionFactories, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  formatCondition, formatPlan, imageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
+  TraceBinary, VitePlusAvailable, WorkflowPlanError,
+} from "./internal.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
@@ -32,8 +37,8 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export { SourceComparison, SourceChanges } from "./source-changes.ts"
 export type { SourceQueries } from "./source-changes.ts"
-export { makeRuntimeObservers, type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
-export { boundedCommandOutput, commandDiagnosticLimit, encodeCommandDiagnostics, decodeCommandDiagnostics, type CommandDiagnostics } from "./command-diagnostics.ts"
+export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
+export type { CommandDiagnostics } from "./command-diagnostics.ts"
 
 export type WorkflowDuration =
   | number
@@ -212,60 +217,6 @@ export interface WorkflowAttempt {
 export interface WorkflowRerun {
   readonly previous: WorkflowAttempt
   readonly steps: ReadonlyArray<string>
-}
-
-export class WorkflowPlanError extends Error {
-  readonly _tag = "WorkflowPlanError"
-
-  constructor(message: string) {
-    super(message)
-  }
-}
-
-/**
- * Selects the requested nodes and everything that transitively consumes them.
- * Ordering-only `after` edges do not carry values and therefore do not
- * invalidate downstream work.
- */
-export const planRerun = (
-  plan: WorkflowPlan,
-  requested: ReadonlyArray<string>,
-): WorkflowRerunPlan => {
-  const nodes = new Map(plan.nodes.map((node) => [node.id, node]))
-  const requestedIds = new Set(requested)
-  const uniqueRequested = [...requestedIds]
-
-  for (const id of uniqueRequested) {
-    if (!nodes.has(id)) {
-      throw new WorkflowPlanError(`Unknown workflow node: ${id}`)
-    }
-  }
-
-  const dependents = new Map<string, Set<string>>()
-  for (const node of plan.nodes) {
-    for (const dependency of node.dependencies) {
-      const children = dependents.get(dependency) ?? new Set<string>()
-      children.add(node.id)
-      dependents.set(dependency, children)
-    }
-  }
-
-  const affected = new Set(uniqueRequested)
-  const pending = [...uniqueRequested]
-  for (let index = 0; index < pending.length; index += 1) {
-    const id = pending[index]!
-    for (const dependent of dependents.get(id) ?? []) {
-      if (affected.has(dependent)) continue
-      affected.add(dependent)
-      pending.push(dependent)
-    }
-  }
-
-  return {
-    requested: plan.nodes.filter((node) => requestedIds.has(node.id)).map((node) => node.id),
-    rerun: plan.nodes.filter((node) => affected.has(node.id)).map((node) => node.id),
-    reuse: plan.nodes.filter((node) => !affected.has(node.id)).map((node) => node.id),
-  }
 }
 
 export type RuntimeEvent =
@@ -453,15 +404,15 @@ const publishAttempt = (
 })
 
 class Runtime extends Context.Service<Runtime, RuntimeShape>()(
-  "@effect-ci-testbed/Runtime",
+  "@effect-ci/Runtime",
 ) {}
 
 class CurrentStep extends Context.Service<CurrentStep, string>()(
-  "@effect-ci-testbed/CurrentStep",
+  "@effect-ci/CurrentStep",
 ) {}
 
 /** One-based attempt supplied by the local or durable policy interpreter. */
-export class Attempt extends Context.Service<Attempt, number>()("@effect-ci-testbed/Attempt") {}
+export class Attempt extends Context.Service<Attempt, number>()("@effect-ci/Attempt") {}
 
 /** Capability-backed actions must be able to declare dependencies without executing during planning. */
 export const executionMode = Effect.gen(function* () {
@@ -469,10 +420,10 @@ export const executionMode = Effect.gen(function* () {
 })
 
 /** Whether this run skips cache reuse, so toolchains can bypass their own caches too. */
-export const force = Effect.gen(function* () {
+export const forced = Effect.gen(function* () {
   return (yield* Runtime).force
 })
-class PolicyBody extends Context.Service<PolicyBody, boolean>()("@effect-ci-testbed/PolicyBody") {}
+class PolicyBody extends Context.Service<PolicyBody, boolean>()("@effect-ci/PolicyBody") {}
 
 export interface ActionExecutionResult {
   readonly value: unknown
@@ -517,44 +468,6 @@ export class CommandError extends Error {
   }
 }
 
-/** The provider did not acknowledge the checkpoint; no process exit is known. */
-export class CommandCheckpointError extends Error {
-  readonly _tag = "CommandCheckpointError"
-  readonly stage = "checkpoint-ack"
-  readonly processExitCode = null
-  readonly effects = "unknown"
-  readonly stepId: string
-  readonly command: string
-  readonly cwd: string
-  readonly checkpoint: string | undefined
-  constructor(stepId: string, command: string, cwd: string, checkpoint?: string) {
-    super(`Native command checkpoint acknowledgement failed (stage=checkpoint-ack; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically`)
-    this.name = "CommandCheckpointError"
-    this.stepId = stepId
-    this.command = command
-    this.cwd = cwd
-    this.checkpoint = checkpoint
-  }
-}
-
-/** The container executor returned no process result. This is not an exit 1. */
-export class CommandExecutionError extends Error {
-  readonly _tag = "CommandExecutionError"
-  readonly stage = "container-execution"
-  readonly processExitCode = null
-  readonly effects = "unknown"
-  readonly stepId: string
-  readonly command: string
-  readonly cwd: string
-  constructor(stepId: string, command: string, cwd: string) {
-    super(`Container command result unavailable (stage=container-execution; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically`)
-    this.name = "CommandExecutionError"
-    this.stepId = stepId
-    this.command = command
-    this.cwd = cwd
-  }
-}
-
 export type CommandFailure = CommandError | CommandCheckpointError | CommandExecutionError
 
 export interface ApprovalRequest {
@@ -572,13 +485,6 @@ export interface ApprovalResult {
   readonly decision: ApprovalDecision
   readonly actor?: string
 }
-
-/** `EFFECT_CI_APPROVAL_DEPLOY=true` answers only the `deploy` action's request. */
-export const approvalEnvironmentName = (stepId: string): string =>
-  `EFFECT_CI_APPROVAL_${stepId.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
-
-/** The stderr line a hosted workspace run writes when it stops for approval. */
-export const approvalRequestMarker = "::effect-ci-approval-request::"
 
 export interface ApprovalRuntimeRequest extends ApprovalRequest {
   readonly requestId: string
@@ -618,54 +524,35 @@ export class SecretError extends Error {
   }
 }
 
-/** The host image name for a Dockerfile: from its content, so the host's deploy
- * (which finds every `CI.Image` in a project's workflows) and the run agree
- * without configuration. Edit the Dockerfile and the host deploys a new image. */
-export const imageName = (dockerfile: string | Uint8Array): string =>
-  `image-${createHash("sha256").update(dockerfile).digest("hex").slice(0, 12)}`
-
-export class ImageRequiredError extends Error {
-  readonly _tag = "ImageRequiredError"
-  readonly image: string
-
-  /** The Dockerfile travels with the request (base64) so a host that has not
-   * built this image yet can build it for this run, keyed by its content. */
-  constructor(dockerfile: string, image: string, current: string, content: Uint8Array) {
-    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"\n` +
-      `CI_IMAGE_DOCKERFILE=${Buffer.from(content).toString("base64")}`)
-    this.image = image
-  }
-}
-
 export class ImageNotFoundError extends Error {
   readonly _tag = "ImageNotFoundError"
   readonly dockerfile: string
 
   constructor(dockerfile: string) {
-    super(`CI.Image: no Dockerfile at ${dockerfile}. Name it relative to the workflow file: ` +
-      `CI.Image(new URL("./Dockerfile", import.meta.url))`)
+    super(`CI.image: no Dockerfile at ${dockerfile}. Name it relative to the workflow file: ` +
+      `CI.image(new URL("./Dockerfile", import.meta.url))`)
     this.dockerfile = dockerfile
   }
 }
 
 /** Run this workflow in a container built from `dockerfile`, like `runs-on` or
  * a job `container:`. Name it relative to the workflow file, so the path is
- * checked and never guessed: `CI.Image(new URL("./Dockerfile", import.meta.url))`.
+ * checked and never guessed: `CI.image(new URL("./Dockerfile", import.meta.url))`.
  * A missing Dockerfile fails the workflow when it plans, locally too.
  *
  * The image is named after the Dockerfile's content (`imageName`). A host
  * picks the machine before project code runs, so a run that started elsewhere
  * fails here at once, and the host runs it again in that image, building it
  * first when no deploy has yet. A local run uses your machine. */
-export const Image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => Effect.suspend((): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => {
+export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => Effect.suspend((): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => {
   const path = dockerfile.protocol === "file:" ? fileURLToPath(dockerfile) : undefined
   if (!path || !existsSync(path)) return Effect.fail(new ImageNotFoundError(path ?? dockerfile.href))
   const current = process.env.EFFECT_CI_IMAGE
   if (current === undefined) return Effect.void
   const content = readFileSync(path)
-  const image = imageName(content)
-  return current === image ? Effect.void
-    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), image, current, content))
+  const name = imageName(content)
+  return current === name ? Effect.void
+    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), name, current, content))
 })
 
 export interface SecretResolver {
@@ -675,13 +562,13 @@ export interface SecretResolver {
 }
 
 class SecretStore extends Context.Service<SecretStore, SecretResolver>()(
-  "@effect-ci-testbed/SecretStore",
+  "@effect-ci/SecretStore",
 ) {}
 
-/** Names and values `CI.Secret` declared or resolved in this process. A name
+/** Names and values `CI.secret` declared or resolved in this process. A name
  * marked here leaves the environment local commands inherit, and its value is
  * scrubbed from their output: an environment variable is only a secret once
- * `CI.Secret` asks for it. */
+ * `CI.secret` asks for it. */
 const markedSecrets = { names: new Set<string>(), values: new Set<string>() }
 
 /** Replace every resolved secret value in `text` (values under 4 characters are not scrubbed). */
@@ -697,7 +584,7 @@ export const scrubSecrets = (text: string, values: Iterable<string> = markedSecr
  * Runners may back this with environment variables, Varlock, Cloudflare's
  * secret store, or an RPC capability that never enters the workload container.
  */
-export const Secret = (
+export const secret = (
   name: string,
 ): Effect.Effect<Redacted.Redacted<string>, SecretError, Runtime | CurrentStep | SecretStore> => {
   if (!name.trim()) throw new Error("CI secret name cannot be empty")
@@ -713,8 +600,8 @@ export const Secret = (
     }
 
     const store = yield* SecretStore
-    return yield* store.resolve(name).pipe(Effect.tap(secret => Effect.sync(() => {
-      markedSecrets.values.add(Redacted.value(secret))
+    return yield* store.resolve(name).pipe(Effect.tap(value => Effect.sync(() => {
+      markedSecrets.values.add(Redacted.value(value))
     })))
   })
 }
@@ -746,7 +633,7 @@ export interface ApprovalService {
 }
 
 export class Approval extends Context.Service<Approval, ApprovalService>()(
-  "@effect-ci-testbed/Approval",
+  "@effect-ci/Approval",
 ) {}
 
 export type WorkspaceKind = "local" | "remote"
@@ -969,37 +856,6 @@ export const Artifact = {
   }),
 } as const
 
-/**
- * Package-manager caches under `.effect-ci/cache`, which remote runners persist between runs.
- * Remote runners set these on every command, relative to its directory, so a plain
- * `npm ci` or `pnpm install` reuses the downloads. Local commands keep the user's caches.
- */
-export const packageCacheEnvironment: Readonly<Record<string, string>> = {
-  npm_config_cache: ".effect-ci/cache/npm",
-  npm_config_store_dir: ".effect-ci/cache/pnpm",
-  pnpm_config_store_dir: ".effect-ci/cache/pnpm",
-  YARN_CACHE_FOLDER: ".effect-ci/cache/yarn",
-  BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
-}
-
-/**
- * The `effect-ci-trace` binary that caches local commands by the files they touch (see trace.ts).
- * Undefined turns tracing off. The CLI provides it for local runs.
- */
-export const TraceBinary = Context.Reference<() => string | undefined>(
-  "@effect-ci-testbed/TraceBinary",
-  { defaultValue: () => () => undefined },
-)
-
-/**
- * Whether the host can run `vp` in a workspace. When it can, `workspace.exec` runs a
- * package.json script such as `pnpm lint` through Vite+. The CLI enables it for local workspaces where `vp` resolves.
- */
-export const VitePlusAvailable = Context.Reference<(workspace: Workspace) => boolean>(
-  "@effect-ci-testbed/VitePlusAvailable",
-  { defaultValue: () => () => false },
-)
-
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
 // Prefer the project's own vp, which matches its vite-plus and cache format; fall back to the global one.
@@ -1017,8 +873,8 @@ const vitePlusRun = (
   // For a `workspace.exec` command: what the plan shows.
   adHoc?: { readonly command: string },
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
-  let noCache = (yield* force) ? " --no-cache" : cache ? " --cache" : ""
-  let traced = !(yield* force)
+  let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
+  let traced = !(yield* forced)
   if ((yield* executionMode) === "execute") {
     // Always -vv: the cached run's inputs show whether its trace can be trusted.
     // In node_modules, so the plan is never an input of the task it describes.
@@ -1083,7 +939,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     const key = Trace.traceKey(root, cwd, command, env)
     const base = join(Trace.cacheDirectory(root), key)
     const shown = { cache: false, [displayedCommand]: command } as const
-    const record = (yield* force) ? undefined : Trace.readRecord(root, key)
+    const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
     const changed = record && Trace.changedInput(root, record)
     if (record && changed === undefined) {
       yield* Effect.logInfo(`${command}: cache hit, replaying`)
@@ -1194,7 +1050,7 @@ const nodeVersion = (packageJson: string | undefined): string | undefined => {
   return runtime?.name === "node" ? runtime.version : undefined
 }
 
-const Node = (
+const node = (
   workspace: Workspace,
 ): Effect.Effect<NodeToolchain, ToolchainError, Runtime | CurrentStep> =>
   Effect.gen(function* () {
@@ -1242,7 +1098,7 @@ const Node = (
       : new ToolchainError(workspace.cwd, String(error))),
   )
 
-const Mise = (
+const mise = (
   workspace: Workspace,
 ): Effect.Effect<MiseToolchain, ToolchainError, Runtime | CurrentStep> =>
   Effect.gen(function* () {
@@ -1280,7 +1136,7 @@ const Mise = (
       : new ToolchainError(workspace.cwd, String(error))),
   )
 
-const Turbo = (workspace: Workspace) => Effect.gen(function* () {
+const turbo = (workspace: Workspace) => Effect.gen(function* () {
   const runtime = yield* Runtime
   const owner = yield* CurrentStep
   const dependencies = [...runtime.edges]
@@ -1292,7 +1148,7 @@ const Turbo = (workspace: Workspace) => Effect.gen(function* () {
   }))
 })
 
-export const Toolchain = { Node, Mise, Turbo } as const
+export const Toolchain = { node, mise, turbo } as const
 
 export interface SourceService {
   /** Acquire the repository and immutable revision selected by the initiating event. */
@@ -1314,7 +1170,7 @@ export interface WorkspaceChangeProvider {
 }
 
 export class Source extends Context.Service<Source, SourceQueries>()(
-  "@effect-ci-testbed/Source",
+  "@effect-ci/Source",
 ) {}
 
 const localSource: SourceService = {
@@ -1503,7 +1359,7 @@ export interface WorkflowEventShape {
 }
 
 export class WorkflowEvent extends Context.Service<WorkflowEvent, WorkflowEventShape>()(
-  "@effect-ci-testbed/WorkflowEvent",
+  "@effect-ci/WorkflowEvent",
 ) {}
 
 /** A serializable predicate that can be rendered in a plan before it runs. */
@@ -1533,30 +1389,6 @@ export const Condition = {
   }),
   not: (condition: Condition): Condition => ({ _tag: "not", condition }),
 } as const
-
-export const matchesCondition = (
-  condition: Condition,
-  event: WorkflowEventShape,
-): boolean => {
-  const payloadRef = event.payload && typeof event.payload === "object" &&
-      "ref" in event.payload && typeof event.payload.ref === "string"
-    ? event.payload.ref
-    : undefined
-  const ref = event.ref ?? payloadRef
-
-  switch (condition._tag) {
-    case "event":
-      return condition.oneOf.includes(event.type)
-    case "ref":
-      return ref !== undefined && condition.oneOf.includes(ref)
-    case "all":
-      return condition.conditions.every((child) => matchesCondition(child, event))
-    case "any":
-      return condition.conditions.some((child) => matchesCondition(child, event))
-    case "not":
-      return !matchesCondition(condition.condition, event)
-  }
-}
 
 const actionDefinitions = new WeakMap<object, StepDefinition>()
 
@@ -1633,7 +1465,6 @@ const runStep = <A>(
 }
 
 const actionIds = new WeakMap<object, string>()
-const actionFactories = new WeakSet<Function>()
 const actionFactoryIds = new WeakMap<Function, string>()
 const optionalEffects = new WeakSet<object>()
 
@@ -1794,10 +1625,6 @@ export const check = <Args extends ReadonlyArray<unknown> = ReadonlyArray<never>
   action<void, Args>(id, bodyToEffect(construction).pipe(Effect.map((handler) =>
     (...args: Args) => Effect.asVoid(bodyToEffect(() => handler(...args))))), options as ActionOptions)
 
-/** Identifies action factories exported as direct CLI targets. */
-export const isAction = (value: unknown): value is ActionTarget =>
-  typeof value === "function" && actionFactories.has(value)
-
 export const workflow = <A>(
   id: string,
   body: WorkflowBody<A>,
@@ -1814,7 +1641,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     // Business commands have only stdin/stdout/stderr, not that event pipe.
     // Nested SDK/CLI processes must not write into a stale descriptor or
     // impersonate this workflow's events. The parent's emitter stays required.
-    // Variables CI.Secret marked stay with this process; commands never inherit them.
+    // Variables CI.secret marked stay with this process; commands never inherit them.
     const { EFFECT_CI_EVENT_FD: _eventPipe, ...inherited } = process.env
     const commandEnvironment = Object.fromEntries(Object.entries(inherited).filter(([name]) => !markedSecrets.names.has(name))) as NodeJS.ProcessEnv
     const colorDepth = output === "inherit"
@@ -2663,75 +2490,6 @@ const toPlan = (
       status: node.status,
     })),
   }
-}
-
-export const formatCondition = (condition: Condition): string => {
-  switch (condition._tag) {
-    case "event":
-      return `event in [${condition.oneOf.join(", ")}]`
-    case "ref":
-      return `ref in [${condition.oneOf.join(", ")}]`
-    case "all":
-      return condition.conditions.map(formatCondition).join(" and ")
-    case "any":
-      return `(${condition.conditions.map(formatCondition).join(" or ")})`
-    case "not":
-      return `not (${formatCondition(condition.condition)})`
-  }
-}
-
-export const formatPlan = (plan: WorkflowPlan): string => {
-  const lines = [
-    `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,
-    `Environment: ${plan.environment}`,
-  ]
-
-  for (const node of plan.nodes) {
-    const after = node.after.length > 0 ? ` after ${node.after.join(", ")}` : ""
-    const dependencies = node.dependencies.length > 0
-      ? ` depends on ${node.dependencies.join(", ")}`
-      : ""
-    const optional = node.optional ? " (optional)" : ""
-    const rollback = node.rollbackFor
-      ? ` rolls back ${node.rollbackFor}`
-      : ""
-    const suffix = `${dependencies}${after}${rollback}${optional}`
-    const status = node.status === "complete"
-      ? "✓"
-      : node.status === "reused"
-      ? "↻"
-      : node.status === "verified"
-      ? "◆"
-      : node.status === "warning"
-      ? "⚠"
-      : node.status === "failed"
-      ? "×"
-      : node.status === "skipped"
-      ? "–"
-      : "○"
-    lines.push("", `${status} ${node.id}${suffix}`)
-    if (node.condition) {
-      lines.push(`  if: ${formatCondition(node.condition)}`)
-    }
-    if (plan.mode === "plan") {
-      if (node.approval) {
-        lines.push(`  approval: ${node.approval.title}`)
-      }
-      if (node.secrets.length > 0) {
-        lines.push(`  secrets: ${node.secrets.join(", ")}`)
-      }
-      for (const artifact of node.artifacts) {
-        lines.push(
-          `  artifact ${artifact.direction}: ${artifact.name} (${artifact.paths.join(", ")})`,
-        )
-      }
-      for (const entry of node.commands) {
-        lines.push(`  $ ${entry.command}`, `    cwd: ${entry.cwd}`)
-      }
-    }
-  }
-
-  return lines.join("\n")
 }
 
 const interpret = <A>(

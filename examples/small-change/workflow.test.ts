@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import { evidence, smallChangeExample } from "./demo.ts"
 
 const run = (host: Parameters<typeof smallChangeExample>[0], mode: "plan" | "execute" = "execute") => {

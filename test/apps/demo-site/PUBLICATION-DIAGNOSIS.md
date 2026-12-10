@@ -48,7 +48,7 @@ released revision present and failed preview absent. Its Workflow version is
 `3dcc6cee-2dfa-4625-ba54-011444644419` and 32/32 result remain unchanged.
 No old publication was retried, overwritten, evicted or relabeled successful.
 
-[Publication acceptance and current status](https://github.com/ericclemmons/effect-ci-testbed/pull/311)
+[Publication acceptance and current status](https://github.com/ericclemmons/effect-ci/pull/311)
 records the separate ordinary source-triggered preview and independent byte
 verification. Metadata readback alone does not prove that publication succeeds.
 

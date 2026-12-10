@@ -1,6 +1,6 @@
-# CI.Secret
+# CI.secret
 
-Use `CI.Secret(name)` to declare a secret requirement without putting its value
+Use `CI.secret(name)` to declare a secret requirement without putting its value
 in the workflow plan. Execution returns an Effect `Redacted<string>`; missing
 values fail with `SecretError`.
 

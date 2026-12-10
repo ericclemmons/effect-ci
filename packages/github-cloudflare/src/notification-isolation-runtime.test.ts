@@ -19,7 +19,7 @@ test(
         loader: "ts",
         contents: `
       import {DurableObject} from 'cloudflare:workers';
-      import * as CI from '@effect-ci-testbed/ci';
+      import * as CI from '@effect-ci/ci';
       import * as Effect from 'effect/Effect';
       import {workflowEntrypoint} from './index.ts';
       const observations=[];let posts=0,attempts=0,providerAttempts=0;const policies=[],providerPolicies=[];

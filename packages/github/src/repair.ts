@@ -80,7 +80,7 @@ async function request(fetcher: typeof fetch, url: string, token: string, method
   let response: Response
   try { response = await fetcher(url, { method, redirect: "manual", signal: AbortSignal.timeout(10_000),
     headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`,
-      "user-agent": "effect-ci-testbed", "x-github-api-version": "2026-03-10", "content-type": "application/json" },
+      "user-agent": "effect-ci", "x-github-api-version": "2026-03-10", "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }) } catch { throw new Error("Repair API transport failed; reconcile before retrying") }
   if (response.status === 404 && missing) { await response.body?.cancel().catch(() => undefined); return undefined }

@@ -4,7 +4,7 @@ Publish a local workspace into a versioned directory. Compare against the last
 successful publication, not the latest build or source revision.
 
 ```ts
-import { directoryDeployment } from "@effect-ci-testbed/ci/directory-deployment"
+import { directoryDeployment } from "@effect-ci/ci/directory-deployment"
 
 const destination = directoryDeployment({
   directory: "/var/lib/my-site",

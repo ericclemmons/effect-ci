@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import { fileURLToPath } from "node:url";
 import { demoProgram, makeDemoProgram } from "./demo-program.ts";
 import { demoRouteAllowed, demoRunAllowed } from "./demo-policy.ts";
-import { syntaxCommand } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testCommand } from "@effect-ci-testbed/cloudflare/demo-test-check";
+import { syntaxCommand } from "@effect-ci/cloudflare/node-syntax-check";
+import { testCommand } from "@effect-ci/cloudflare/demo-test-check";
 
 test("native demo enrollment selects the same package suite as local discovery, without release or approval", async () => {
   const root = fileURLToPath(new URL("../../../test/fixtures/demo", import.meta.url));

@@ -1,7 +1,7 @@
 "use agent";
 import { useModel, useResponseFinish } from "@flue/runtime";
 import { getCloudflareContext } from "@flue/runtime/cloudflare";
-import { MODEL } from "@effect-ci-testbed/flue-budget-provider/protocol";
+import { MODEL } from "@effect-ci/flue-budget-provider/protocol";
 export function OwnedRepairProposal() {
   useModel(`cloudflare/${MODEL}`, { compaction: false });
   useResponseFinish(() => {

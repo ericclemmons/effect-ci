@@ -1,4 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import type { WorkflowStep } from "cloudflare:workers"
 import type { RecordedCommandResult } from "./index.ts"
 import { commandFailure, nativeCommandError, restoreCommandError } from "./command-error.ts"
@@ -19,7 +20,7 @@ export async function executeRecordedCommandStep(step: Pick<WorkflowStep, "do">,
     const supported = await step.do(`${name}:launch`, policy, () => backend.launch())
     if (!supported) return undefined
   } catch (error) {
-    if (error instanceof CI.CommandExecutionError) throw error
+    if (error instanceof CIInternal.CommandExecutionError) throw error
     // Lost launch ACK is not proof of no launch. Only read/reconcile below;
     // a missing launch identity fails closed and never falls back to execute.
   }
@@ -37,15 +38,15 @@ export async function executeRecordedCommandStep(step: Pick<WorkflowStep, "do">,
       })
     } catch (cause) {
       const error = restoreCommandError(cause, { stepId: request.stepId, command: request.command, cwd: request.workspace.cwd })
-      if (error instanceof CI.CommandError || error instanceof CI.CommandExecutionError) throw error
+      if (error instanceof CI.CommandError || error instanceof CIInternal.CommandExecutionError) throw error
       if (connection === 2) {
         const checkpoint = commandCheckpointError(error, { ...request, checkpoint: name })
-        throw checkpoint instanceof CI.CommandCheckpointError ? checkpoint :
-          new CI.CommandExecutionError(request.stepId, request.command, request.workspace.cwd)
+        throw checkpoint instanceof CIInternal.CommandCheckpointError ? checkpoint :
+          new CIInternal.CommandExecutionError(request.stepId, request.command, request.workspace.cwd)
       }
       // Repeating a read on a fresh stub is safe even when the preceding
       // Workflow read checkpoint lost its ACK. Never call launch here.
     }
   }
-  throw new CI.CommandExecutionError(request.stepId, request.command, request.workspace.cwd)
+  throw new CIInternal.CommandExecutionError(request.stepId, request.command, request.workspace.cwd)
 }

@@ -1,6 +1,6 @@
 import type { WorkflowStep } from "cloudflare:workers";
-import { demoCandidatePolicy } from "@effect-ci-testbed/cloudflare/demo-candidate";
-import { probeRelease, type ReviewedReleaseBroker, type ReleaseView } from "@effect-ci-testbed/cloudflare/reviewed-release";
+import { demoCandidatePolicy } from "@effect-ci/cloudflare/demo-candidate";
+import { probeRelease, type ReviewedReleaseBroker, type ReleaseView } from "@effect-ci/cloudflare/reviewed-release";
 
 // ONE already-completed candidate from the retained failed cedd7e6 build.
 // No caller-selected candidate, build, upload, target or approval capability.

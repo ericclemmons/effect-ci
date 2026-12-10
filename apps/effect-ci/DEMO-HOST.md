@@ -280,6 +280,9 @@ Skip this section if the host will only run tests/builds, not deploy application
    creating/updating Workers throughout the configured account, not just one Worker.
 3. In `.env.production`, add `CLOUDFLARE_TOKEN_ISSUER=op(op://effect-ci-production/host/CLOUDFLARE_TOKEN_ISSUER)`.
    Add `EFFECT_CI_OIDC_SCOPES='...'` with the completed policy JSON on one line.
+   Set `EFFECT_CI_PUBLIC_URL` to the host's URL (the OIDC issuer) and
+   `EFFECT_CI_OIDC_OWNER_IDS` to the numeric GitHub user or organization IDs
+   whose repositories may enroll, comma-separated.
    Run the deploy command again.
 4. For deployment from a hosted workflow, run `effect-ci oidc -- cf deploy` in the
    app directory. For GitHub Actions, give the job `id-token: write` and `contents: read`

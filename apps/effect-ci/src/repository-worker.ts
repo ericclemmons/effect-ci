@@ -1,5 +1,5 @@
 import { commandEnvironment } from "./oidc.ts";
-import * as Hosted from "@effect-ci-testbed/github-cloudflare";
+import * as Hosted from "@effect-ci/github-cloudflare";
 import { standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 

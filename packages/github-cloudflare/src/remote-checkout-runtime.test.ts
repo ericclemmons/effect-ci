@@ -25,7 +25,7 @@ test(
         loader: "ts",
         contents: `
       import{DurableObject}from'cloudflare:workers';
-      import*as CI from'@effect-ci-testbed/ci';
+      import*as CI from'@effect-ci/ci';
       import{workflowEntrypoint}from'./index.ts';
       const events=[];
       globalThis.fetch=async(input,init)=>{

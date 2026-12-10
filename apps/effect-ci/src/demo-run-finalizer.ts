@@ -1,5 +1,5 @@
-import type { HostFinalization } from "@effect-ci-testbed/github-cloudflare";
-import { demoSiteUrl } from "@effect-ci-testbed/cloudflare/demo-site";
+import type { HostFinalization } from "@effect-ci/github-cloudflare";
+import { demoSiteUrl } from "@effect-ci/cloudflare/demo-site";
 import { demoGitHubAllowed, demoProductionAllowed } from "./demo-policy.ts";
 import { demoReviewedReleaseEnabled, finalizeDemoRelease } from "./demo-release.ts";
 

@@ -1,6 +1,6 @@
-import type * as CI from "@effect-ci-testbed/ci";
-import type { Runner } from "@effect-ci-testbed/cloudflare";
-import { runnerCheckCache, type RunnerCheckAuthority } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
+import type * as CI from "@effect-ci/ci";
+import type { Runner } from "@effect-ci/cloudflare";
+import { runnerCheckCache, type RunnerCheckAuthority } from "@effect-ci/cloudflare/runner-check-receipt";
 import * as Effect from "effect/Effect";
 import { showcaseCheckIdentity, showcaseInspectCommand, showcaseTestCommand } from "./showcase-check-policy.ts";
 import { showcaseRepository, showcaseRoot } from "./showcase-runner-policy.ts";

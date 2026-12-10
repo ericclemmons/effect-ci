@@ -1,4 +1,4 @@
-# Customize the CI container
+# Use a custom runner image
 
 Bake tools into the runner image instead of installing them on every run.
 
@@ -43,7 +43,7 @@ builds this Dockerfile as its `workspace` image:
 With Docker and an authorized Cloudflare account:
 
 ```sh
-pnpm --filter @effect-ci-testbed/example-runner exec cf deploy
+pnpm --filter @effect-ci/example-runner exec cf deploy
 cf workflows instances create effect-ci-example-custom-runner-image --body '{"instance_id":"custom-image-1","params":{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"FULL_COMMIT_SHA"}}'
 ```
 

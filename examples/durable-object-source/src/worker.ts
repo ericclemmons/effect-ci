@@ -1,9 +1,9 @@
-import * as Cloudflare from "@effect-ci-testbed/cloudflare";
-import * as CI from "@effect-ci-testbed/ci";
+import * as Cloudflare from "@effect-ci/cloudflare";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { SourceRevisions, readDurableSource } from "@effect-ci-testbed/cloudflare/durable-source";
+import { SourceRevisions, readDurableSource } from "@effect-ci/cloudflare/durable-source";
 import workflow from "../.cloudflare/ci/standalone.ts";
 import { digest, manifest, parameters, sourceId } from "./fixture.ts";
 
@@ -14,7 +14,7 @@ class WorkerError extends Error {
   }
 }
 export { SourceRevisions };
-export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare";
+export { WorkspaceContainer } from "@effect-ci/cloudflare";
 
 const policy = { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" } as const;
 type Host = { WorkspaceContainer: DurableObjectNamespace; SourceRevisions: DurableObjectNamespace<SourceRevisions>;

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
 class LocalError extends Error {

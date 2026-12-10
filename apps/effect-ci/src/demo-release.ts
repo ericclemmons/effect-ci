@@ -1,10 +1,10 @@
-import type { HostFinalization } from "@effect-ci-testbed/github-cloudflare";
-import { deliverReviewPresentation } from "@effect-ci-testbed/github-cloudflare/notification-delivery";
+import type { HostFinalization } from "@effect-ci/github-cloudflare";
+import { deliverReviewPresentation } from "@effect-ci/github-cloudflare/notification-delivery";
 import {
   runReviewedRelease,
   type ReviewedReleaseBroker,
-} from "@effect-ci-testbed/cloudflare/reviewed-release";
-import type { DemoCandidateReceipt } from "@effect-ci-testbed/cloudflare/demo-candidate";
+} from "@effect-ci/cloudflare/reviewed-release";
+import type { DemoCandidateReceipt } from "@effect-ci/cloudflare/demo-candidate";
 import type { HmdApprovals } from "./hmd-approval.ts";
 import type { HealthChartRenderer } from "./health-renderer.ts";
 import type { PrivateSlackImages } from "./private-images.ts";

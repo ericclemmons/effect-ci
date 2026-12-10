@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import { approveSmallChanges } from "../../workflow.ts"
 
 const checkout = CI.action("checkout", function* () {

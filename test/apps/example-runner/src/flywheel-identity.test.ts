@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import { identifyFlywheel, repository, command, buildBytes, verifyBuild, digest } from "./flywheel-identity.ts"
 import trust from "./flywheel-trust.ts"
 import { verifyEnrolledCheckEvidence, type HostedCheckIdentity } from "../../../../packages/cloudflare/src/check-evidence.ts"
@@ -48,10 +48,10 @@ test("recorded native journey retains a valid exact-input signature, four health
     source: { kind: "git", repository, revision: sourceRevision } } }, read,
     async () => JSON.stringify(record.local.toolchain), trust.sourceDigest)
   assert.ok(liveIdentity)
-  // The original repository URL was part of both the signed identity and the v1 policy.
+  // The repository's URL before its rename was part of both the signed identity and the v1 policy.
   const recordedIdentity = {
     ...liveIdentity,
-    repository: "https://github.com/ericclemmons/effect-ci-testbed",
+    repository: record.evidence.envelope.identity.repository,
     policyDigest: "9cb93cfc27b4ac6d7a178df73423bec3faa6d4ba34f0f0cfb7f00481ccf067b5",
   }
   const key = await crypto.subtle.importKey("jwk", trust.publicKey, "Ed25519", false, ["verify"])

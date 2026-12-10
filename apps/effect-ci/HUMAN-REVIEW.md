@@ -25,7 +25,7 @@ Native cleanup restored version `f8526596-f9b8-4068-87c0-c517844488a8` at 100%,
 deployment `1f00c667-9977-493f-b5ac-5efa8cb84642`. Independent deployment and
 health GETs confirmed the exact captured allocation and healthy baseline.
 The deployed host version was `f4665dc6-a1f6-48f3-8ee0-d8d4c46d04d1`;
-its deployment annotation identifies [unmerged PR #441](https://github.com/ericclemmons/effect-ci-testbed/pull/441).
+its deployment annotation identifies [unmerged PR #441](https://github.com/ericclemmons/effect-ci/pull/441).
 Source inspected for this run was `6ea26405d920f79d665953fd160b0ec01a0a7316`.
 No screenshot or independent human click is claimed.
 
@@ -40,7 +40,7 @@ authorized deployment or another human window.
 Eric subsequently authorized the narrow deployment and coordination with the two
 other chats sharing the host. Both owners held host deployments and merges.
 The deployment used exact live source `e87d9626a08f11e996d0d950fa9ebc9142b0b0aa`
-from [PR #412](https://github.com/ericclemmons/effect-ci-testbed/pull/412), plus only
+from [PR #412](https://github.com/ericclemmons/effect-ci/pull/412), plus only
 the runtime timeout hunk from `6f74b9d426cf20928d8a7372ec0791513d12c394`.
 A full archive comparison confirmed the sole changed source file was
 `test/apps/example-runner/src/hmd-review-runner.ts`; migrated account and version
@@ -129,7 +129,7 @@ The temporary diagnostic statements are absent from the ready source.
 ## Historical reconciliation — October 26, 2026
 
 **Status, October 26, 2026:** implementation and signed execution evidence exist;
-the independent human walkthrough for [#141](https://github.com/ericclemmons/effect-ci-testbed/issues/141)
+the independent human walkthrough for [#141](https://github.com/ericclemmons/effect-ci/issues/141)
 is not established by the inspected records. Keep the issue open. No rollout,
 decision, permission change or restoration was performed for this reconciliation.
 
@@ -145,7 +145,7 @@ the deployed host or its approval policy.
 | [Signed Slack handler](./src/hmd-slack.ts) and [private approval ledger](./src/hmd-approval.ts) | HMAC freshness; app/team/channel/reviewer checks; owner, phase, snapshot, token and expiry binding; consumption before delivery; no blind resend | Who physically clicked a control in an earlier run |
 | [Showcase continuation](./src/showcase-release.ts) and [phase continuation](./src/demo-release.ts) | Wakeup events are not authority: the continuation reads the consumed private decision before candidate preparation or phase acceptance | Independent human participation inferred from a `slack:` actor string |
 | [October 16 main release](../../test/fixtures/demo/test/main-release-20261016.md) | Real build, four signed delegated decisions at 10/25/75/100, uncertain health retained, terminal commit | Independent human review, or restoration after success |
-| [Merged signed-route tests, PR #389](https://github.com/ericclemmons/effect-ci-testbed/pull/389) | Actual local Workerd, SQLite and HMAC composition; rejection, timeout, stale/replayed capabilities and rollback with fake external transports | Real Slack clicks or live deployment acceptance |
+| [Merged signed-route tests, PR #389](https://github.com/ericclemmons/effect-ci/pull/389) | Actual local Workerd, SQLite and HMAC composition; rejection, timeout, stale/replayed capabilities and rollback with fake external transports | Real Slack clicks or live deployment acceptance |
 | [October 24 flywheel](../../examples/release-flywheel/proof/README.md) and [restoration readback](../../examples/release-flywheel/proof/restoration.json) | Real hosted progression and exact historical cleanup; approval explicitly records `agent-on-user-delegation` | Four independent human Slack decisions, native WOBS completeness, or today's allocation |
 | [Retained timeout assertions](./src/live-hmd-timeout.test.ts) and [routing diagnostic history](./DEMO-RELEASE.md#bounded-routing-diagnostic-private-operator-only) | Timeout/diagnostic restoration evidence remains available | Human Reject, or permission to reset to those historical versions |
 

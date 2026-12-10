@@ -1,7 +1,7 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import workflow, { SiteHost } from "../.cloudflare/ci/workflow.ts";
 import {

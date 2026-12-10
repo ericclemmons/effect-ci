@@ -10,7 +10,7 @@ test("a private failed-attempt continuation cannot turn the original native fail
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const output = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject} from 'cloudflare:workers';
-    import * as CI from '@effect-ci-testbed/ci';
+    import * as CI from '@effect-ci/ci';
     import * as Effect from 'effect/Effect';
     import {workflowEntrypoint} from './index.ts';
     const observed=[],followups=[];

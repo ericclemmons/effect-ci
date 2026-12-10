@@ -1,16 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
-import type { HostedCheckIdentity } from "@effect-ci-testbed/cloudflare/check-evidence";
+import type { HostedCheckIdentity } from "@effect-ci/cloudflare/check-evidence";
 import { runnerCheckFingerprint, signRunnerCheckReceipt, verifyRunnerCheckReceipt,
-  type RunnerCheckClaim } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
-import { syntaxCommand, syntaxRepository, syntaxWorkflow } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testCommand } from "@effect-ci-testbed/cloudflare/demo-test-check";
+  type RunnerCheckClaim } from "@effect-ci/cloudflare/runner-check-receipt";
+import { syntaxCommand, syntaxRepository, syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
+import { testCommand } from "@effect-ci/cloudflare/demo-test-check";
 import { demoRunnerPolicyDigest, demoBuildIdentity } from "./demo-runner-policy.ts";
 import { showcaseBuildIdentity, showcaseRoot } from "./showcase-runner-policy.ts";
 import { showcaseTestCommand, showcaseTestPolicyDigest } from "./showcase-check-policy.ts";
 import { runnerStepFingerprint, signRunnerStepReceipt, verifyRunnerStepReceipt,
-  type RunnerStepIdentity, type RunnerStepClaim } from "@effect-ci-testbed/cloudflare/runner-step-result";
-import { ExecutionJournalState } from "@effect-ci-testbed/cloudflare/execution-journal";
-import { signExecutionClaim, type ExecutionClaim } from "@effect-ci-testbed/cloudflare/execution-receipt";
+  type RunnerStepIdentity, type RunnerStepClaim } from "@effect-ci/cloudflare/runner-step-result";
+import { ExecutionJournalState } from "@effect-ci/cloudflare/execution-journal";
+import { signExecutionClaim, type ExecutionClaim } from "@effect-ci/cloudflare/execution-receipt";
 import { showcaseExecutionIdentity, showcaseExecutionSubject, showcaseExecutionVersion,
   type ShowcaseExecutionContext } from "./showcase-execution.ts";
 import { decodeRetainedShowcaseAttempt, type RetainedShowcaseAttempt } from "./showcase-attempt.ts";

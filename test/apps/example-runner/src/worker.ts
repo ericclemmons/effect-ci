@@ -1,5 +1,5 @@
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
-import * as CI from "@effect-ci-testbed/ci"
+import * as Cloudflare from "@effect-ci/cloudflare"
+import * as CI from "@effect-ci/ci"
 export { FlywheelWorkflow } from "./flywheel-workflow.ts"
 import { readSourceManifest } from "./source-manifest.ts"
 import executionPolicy from "../../../../examples/execution-policy/.cloudflare/ci/workflow.ts"
@@ -47,7 +47,7 @@ import portableArtifacts from "../../../../examples/portable-artifacts/.cloudfla
 import artifactPolicyProbe from "./artifact-policy-probe.ts"
 import { commandRetryProbe, commandFailureProbe, commandSequenceProbe } from "./command-policy-probe.ts"
 
-export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare"
+export { WorkspaceContainer } from "@effect-ci/cloudflare"
 export { DynamicFormatterWorkflow } from "./dynamic-formatter.ts"
 export const ExecutionPolicyWorkflow = Cloudflare.workflowEntrypoint(executionPolicy)
 export const RetryWorkflow = Cloudflare.workflowEntrypoint(retry)
@@ -135,7 +135,7 @@ export const PackageManagerCacheWorkflow = Cloudflare.workflowEntrypoint(package
   container: { instance: "standard-1" },
   reuseWorkspace: false,
   cache: {
-    key: "ericclemmons-effect-ci-testbed-package-manager-cache-npm-v1",
+    key: "ericclemmons-effect-ci-package-manager-cache-npm-v1",
     keyFiles: ["examples/package-manager-cache/app/package-lock.json"],
     paths: ["examples/package-manager-cache/app/.effect-ci/cache/npm"],
   },
@@ -146,7 +146,7 @@ export const VitePlusCacheWorkflow = Cloudflare.workflowEntrypoint(vitePlusCache
   container: { instance: "standard-1" },
   reuseWorkspace: false,
   cache: {
-    key: "ericclemmons-effect-ci-testbed-vite-plus-task-cache-v1",
+    key: "ericclemmons-effect-ci-vite-plus-task-cache-v1",
     keyFiles: ["examples/vite-plus-cache/app/package-lock.json"],
     paths: [
       "node_modules/.vite/task-cache",
@@ -160,7 +160,7 @@ export const TurborepoCacheWorkflow = Cloudflare.workflowEntrypoint(turborepoCac
   container: { instance: "standard-1" },
   reuseWorkspace: false,
   cache: {
-    key: "ericclemmons-effect-ci-testbed-turborepo-task-cache-v1",
+    key: "ericclemmons-effect-ci-turborepo-task-cache-v1",
     keyFiles: ["examples/turborepo-cache/app/package-lock.json"],
     paths: ["examples/turborepo-cache/app/.turbo/cache"],
   },

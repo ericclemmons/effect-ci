@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type * as CI from "@effect-ci-testbed/ci";
+import type * as CI from "@effect-ci/ci";
 import type { WorkflowStep } from "cloudflare:workers";
 import { makeHostAttemptHandler } from "./host-attempt.ts";
 

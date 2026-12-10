@@ -13,7 +13,7 @@ test("the actual showcase API composes with verified Access without granting rel
     import {showcaseApi} from './showcase-api.ts';
     import {demoAccessRequest,demoRemoteAccessRoute} from './demo-access.ts';
     import {demoAccessOrigin} from './demo-access-policy.ts';
-    import {accessIdentityVerifier} from '@effect-ci-testbed/github-cloudflare/access-identity';
+    import {accessIdentityVerifier} from '@effect-ci/github-cloudflare/access-identity';
     export default{async fetch(){
       const issuer='https://fixture.cloudflareaccess.com',audience='a'.repeat(64),subject='fixture-owner';
       const pair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);

@@ -11,7 +11,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials"
-import * as Providers from "@effect-ci-testbed/alchemy-cloudflare"
+import * as Providers from "@effect-ci/alchemy-cloudflare"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
 import * as User from "@distilled.cloud/cloudflare/user"
 import * as Effect from "effect/Effect"
@@ -90,7 +90,7 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
   return file
 }))
 
-/** Dockerfiles the deployed host's runs asked for (CI.Image) that no deploy has
+/** Dockerfiles the deployed host's runs asked for (CI.image) that no deploy has
  * built yet, read with the host's agent credentials: the CI job's env, or the
  * workstation's host env file. A first deploy, or an unreachable host, has none. */
 const hostRequestedImages = async (name: string): Promise<ReadonlyArray<RequestedImage>> => {
@@ -195,7 +195,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     schedulingPolicy: "durable_object",
     ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
   })
-  // The project's workflows choose their images (CI.Image): each Dockerfile is
+  // The project's workflows choose their images (CI.image): each Dockerfile is
   // one more image of the workspace Durable Object, named after its content.
   const project = join(source.kind === "source" ? join(source.app, "../..") : process.cwd(), profile.root)
   // Plus each image a run asked for before a deploy built it (a pull request's

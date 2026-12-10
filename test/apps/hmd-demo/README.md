@@ -6,7 +6,7 @@ outcome to Workers Logs. There are no credentials or administrative endpoints.
 The health route is deliberately public to generate test traffic.
 
 ```sh
-pnpm --filter @effect-ci-testbed/hmd-demo exec cf build
+pnpm --filter @effect-ci/hmd-demo exec cf build
 # From test/apps/hmd-demo:
 cf deploy --prebuilt
 ```
@@ -14,7 +14,7 @@ cf deploy --prebuilt
 The default profile always succeeds. To build a deliberately failing candidate:
 
 ```sh
-HMD_DEMO_FAILURE_RATE=1 pnpm --filter @effect-ci-testbed/hmd-demo exec cf build
+HMD_DEMO_FAILURE_RATE=1 pnpm --filter @effect-ci/hmd-demo exec cf build
 # Upload from test/apps/hmd-demo; DO NOT deploy the failing profile:
 cf workers versions create --prebuilt --tag hmd-regression
 ```

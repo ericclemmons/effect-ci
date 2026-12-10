@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import { createDemoProgram } from "../../../examples/demo/tutorial/program.ts";
 import { showcaseProgram } from "./showcase-program.ts";
-import { demoSite, demoSiteUrl, type DemoAssets } from "@effect-ci-testbed/cloudflare/demo-site";
+import { demoSite, demoSiteUrl, type DemoAssets } from "@effect-ci/cloudflare/demo-site";
 import { showcaseTestCommand } from "./showcase-check-policy.ts";
 
 test("hosted source enrollment fails before any project installation or script runs", async () => {

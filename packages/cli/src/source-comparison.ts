@@ -1,4 +1,4 @@
-import type { SourceComparison } from "@effect-ci-testbed/ci"
+import type { SourceComparison } from "@effect-ci/ci"
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? value as Record<string, unknown> : {}

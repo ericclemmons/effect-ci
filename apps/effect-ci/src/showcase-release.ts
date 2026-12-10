@@ -1,8 +1,8 @@
 import * as Schema from "effect/Schema";
-import type { HostFinalization } from "@effect-ci-testbed/github-cloudflare";
-import { deliverReviewPresentation } from "@effect-ci-testbed/github-cloudflare/notification-delivery";
-import { demoSiteUrl } from "@effect-ci-testbed/cloudflare/demo-site";
-import type { ReviewedReleaseBroker } from "@effect-ci-testbed/cloudflare/reviewed-release";
+import type { HostFinalization } from "@effect-ci/github-cloudflare";
+import { deliverReviewPresentation } from "@effect-ci/github-cloudflare/notification-delivery";
+import { demoSiteUrl } from "@effect-ci/cloudflare/demo-site";
+import type { ReviewedReleaseBroker } from "@effect-ci/cloudflare/reviewed-release";
 import type { HmdApprovals } from "./hmd-approval.ts";
 import { finalizeDemoRelease } from "./demo-release.ts";
 import { demoReleaseError } from "./demo-release-error.ts";

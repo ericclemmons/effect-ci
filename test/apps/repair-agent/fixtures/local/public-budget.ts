@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { FakeBudget } from "./budget.ts";
-import { PUBLIC_REQUIRED_RESERVATIONS } from "@effect-ci-testbed/github/public-proposal";
+import { PUBLIC_REQUIRED_RESERVATIONS } from "@effect-ci/github/public-proposal";
 /** LOCAL FAKE ONLY: seed synthetic prior reservations, never a reset method or
  * a production budget implementation. The real broker/ledger is unchanged.
  */

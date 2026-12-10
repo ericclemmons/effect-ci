@@ -42,8 +42,8 @@ jobs:
       - run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
       # The packages bundled into effect-ci; `effect-ci check` builds dist and the host bundle, and verifies the package layout.
-      - run: pnpm --filter effect-ci --filter @effect-ci-testbed/cli --filter @effect-ci-testbed/ci --filter @effect-ci-testbed/cloudflare-dynamic-worker check
-      - run: pnpm --filter @effect-ci-testbed/cli test
+      - run: pnpm --filter effect-ci --filter @effect-ci/cli --filter @effect-ci/ci --filter @effect-ci/cloudflare-dynamic-worker check
+      - run: pnpm --filter @effect-ci/cli test
       - name: Pick the version
         id: version
         working-directory: packages/effect-ci

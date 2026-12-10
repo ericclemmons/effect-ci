@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/oidc-wrangler",
+  "name": "@effect-ci/oidc-wrangler",
   "private": true,
   "type": "module",
   "scripts": {

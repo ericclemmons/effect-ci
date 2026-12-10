@@ -10,9 +10,10 @@ test("native workflows retain a typed parallel failure instead of [object Array]
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject} from 'cloudflare:workers';
-    import * as CI from '@effect-ci-testbed/ci';
+    import * as CI from '@effect-ci/ci';
+    import * as CIInternal from '@effect-ci/ci/internal';
     import * as Effect from 'effect/Effect';
-    import * as Cloudflare from '@effect-ci-testbed/cloudflare';
+    import * as Cloudflare from '@effect-ci/cloudflare';
     import {workflowEntrypoint} from './index.ts';
     let executions=0,completed=0,sequence=0;const sent=[];
     globalThis.fetch=async(input,init)=>{
@@ -22,7 +23,7 @@ test("native workflows retain a typed parallel failure instead of [object Array]
       return Response.json({ok:true,ts:body.ts??String(++sequence)+'.000001'});
     };
     export class WorkspaceContainer extends DurableObject{}
-    const failed=CI.action('test',()=>function*(){if((yield* CI.executionMode)==='execute')executions++;yield* Effect.fail(new CI.CommandExecutionError('test','node --test','/fixture'));});
+    const failed=CI.action('test',()=>function*(){if((yield* CI.executionMode)==='execute')executions++;yield* Effect.fail(new CIInternal.CommandExecutionError('test','node --test','/fixture'));});
     const sibling=CI.action('check',()=>function*(){if((yield* CI.executionMode)==='execute')completed++;});
     const definition=CI.workflow('parallel',()=>CI.parallel([failed(),sibling()]));
     export const Reporting=workflowEntrypoint(definition,{cache:false,slackLayout:'status-thread'});

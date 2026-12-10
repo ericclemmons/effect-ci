@@ -11,6 +11,7 @@ test("actual local Workflow failed checkpoints retain both command streams witho
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
   const ci = fileURLToPath(new URL("../../../../packages/ci/src/index.ts", import.meta.url))
+  const ciInternal = fileURLToPath(new URL("../../../../packages/ci/src/internal.ts", import.meta.url))
   const command = fileURLToPath(new URL("../../../../packages/cloudflare/src/command-step.ts", import.meta.url))
   const action = fileURLToPath(new URL("../../../../packages/cloudflare/src/action-step.ts", import.meta.url))
   const errors = fileURLToPath(new URL("../../../../packages/cloudflare/src/command-error.ts", import.meta.url))
@@ -18,6 +19,7 @@ test("actual local Workflow failed checkpoints retain both command streams witho
   const code = (await build({ stdin: { resolveDir: pkg, loader: "ts", contents: `
     import {WorkerEntrypoint,WorkflowEntrypoint} from 'cloudflare:workers';
     import * as CI from ${JSON.stringify(ci)};
+    import * as CIInternal from ${JSON.stringify(ciInternal)};
     import * as Effect from 'effect/Effect';import * as Cause from 'effect/Cause';import * as Exit from 'effect/Exit';
     import {executeCommandStep} from ${JSON.stringify(command)};
     import {makeActionExecutor} from ${JSON.stringify(action)};
@@ -37,7 +39,7 @@ test("actual local Workflow failed checkpoints retain both command streams witho
           const exit=await Effect.runPromiseExit(runner.executor.execute({...request,commandIndex:1,onOutput:()=>{}}));
           if(!Exit.isFailure(exit))throw Error('Lost ACK must not become success');
           error=Cause.squash(exit.cause);
-          if(!(error instanceof CI.CommandCheckpointError))throw Error('Runner erased checkpoint classification');
+          if(!(error instanceof CIInternal.CommandCheckpointError))throw Error('Runner erased checkpoint classification');
           return {caughtForLocalInspection:true,executions,stage:error.stage,processExitCode:error.processExitCode,effects:error.effects};
         }
         if(event.payload.mode==='command'){

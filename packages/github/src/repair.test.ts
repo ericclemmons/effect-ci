@@ -76,7 +76,7 @@ async function harness() {
     if (path === "/pulls" && init?.method === "POST") {
       assert.equal(body.base, REPAIR_BASE); assert.equal(body.head, "codex/repair-owned")
       assert.equal(state.pr, undefined, "never duplicate a PR")
-      state.pr = { number: 1, title: body.title, body: body.body, user: { login: "effect-ci-testbed[bot]", id: 334321206, type: "Bot" }, state: "open",
+      state.pr = { number: 1, title: body.title, body: body.body, user: { login: "effect-ci[bot]", id: 334321206, type: "Bot" }, state: "open",
         head: { ref: body.head, sha: candidate }, base: { ref: body.base } }
       if (state.losePR) { state.losePR = false; throw new Error("lost acknowledgement") }
       return Response.json(state.pr)
@@ -139,7 +139,7 @@ test("App rename preserves the stable owned bot identity, not its display login"
   for (const user of [
     { login: "effect-ci[bot]", id: 123, type: "Bot" },
     { login: "effect-ci[bot]", id: 334321206, type: "User" },
-    { login: "effect-ci-testbed[bot]", type: "Bot" },
+    { login: "effect-ci[bot]", type: "Bot" },
   ]) {
     h.state.pr.user = user
     await assert.rejects(h.run(), /PR identity did not match/)

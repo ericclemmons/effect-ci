@@ -1,4 +1,4 @@
-import { accessIdentityVerifier } from "@effect-ci-testbed/github-cloudflare/access-identity";
+import { accessIdentityVerifier } from "@effect-ci/github-cloudflare/access-identity";
 import { demoAccessIdentity, demoAccessOrigin } from "./demo-access-policy.ts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";

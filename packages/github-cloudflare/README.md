@@ -115,7 +115,7 @@ decisions and push routing must be integrated separately before live acceptance.
 
 ```sh
 node --test packages/github-cloudflare/src/finalizer-runtime.test.ts
-pnpm --filter @effect-ci-testbed/github-cloudflare check
+pnpm --filter @effect-ci/github-cloudflare check
 ```
 
 The regression uses the actual local native Workflow runtime with a fake Slack

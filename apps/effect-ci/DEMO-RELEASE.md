@@ -10,12 +10,12 @@ were explicitly delegated tests, not independent human review. Successful commit
 kept the candidate at 100%; it did not restore the previous release.
 
 The later showcase also requires a consumed private decision before candidate
-preparation. [PR #389](https://github.com/ericclemmons/effect-ci-testbed/pull/389)
+preparation. [PR #389](https://github.com/ericclemmons/effect-ci/pull/389)
 composed the signed Slack handler, SQLite ledger and release continuation in local
 Workerd tests with fake external transports. The [October 24 flywheel receipts](../../examples/release-flywheel/proof/README.md)
 retain a separate real hosted journey and exact restoration, with delegated
 approval. Neither supplies the independent human walkthrough required by
-[#141](https://github.com/ericclemmons/effect-ci-testbed/issues/141).
+[#141](https://github.com/ericclemmons/effect-ci/issues/141).
 
 See the [current handoff and dispatch preconditions](./HUMAN-REVIEW.md). Do not use
 the historical push, diagnostic or reset instructions below to manufacture fresh
@@ -46,7 +46,7 @@ repositories also does not independently enroll those repos in this host's polic
 ## Historical verified demo enrollment
 
 The demo finalizer now connects its actual workflow result to
-`@effect-ci-testbed/cloudflare/reviewed-release`, the existing private release
+`@effect-ci/cloudflare/reviewed-release`, the existing private release
 broker, private review records, graph renderer and the maintained build card.
 It is **live-accepted for the owned test branch with explicitly delegated test approvals**.
 Eric explicitly authorized browser-delegated test approvals while away. These
@@ -240,9 +240,9 @@ from merged `6f16b29`; this successful native build did not exercise a broker er
 node --test packages/cloudflare/src/reviewed-release.test.ts
 node --test apps/effect-ci/src/demo-release-runtime.test.ts apps/effect-ci/src/hmd-approval-runtime.test.ts
 node --test apps/effect-ci/src/demo-release-error.test.ts apps/effect-ci/src/demo-filesystem-runtime.test.ts
-pnpm --filter @effect-ci-testbed/cloudflare check
-pnpm --filter @effect-ci-testbed/github-cloudflare check
-pnpm --filter @effect-ci-testbed/app check
+pnpm --filter @effect-ci/cloudflare check
+pnpm --filter @effect-ci/github-cloudflare check
+pnpm --filter @effect-ci/app check
 ```
 
 Release preparation failures retain only the fixed broker protocol's stage,

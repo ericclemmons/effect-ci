@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import test from "node:test"
 import { resolve } from "node:path"
 import { readFileSync } from "node:fs"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { build } from "../examples/node-pnpm/.cloudflare/ci/actions.ts"
 

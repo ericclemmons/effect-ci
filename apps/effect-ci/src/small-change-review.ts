@@ -2,15 +2,15 @@ import { DurableObject, WorkflowEntrypoint, type WorkflowEvent, type WorkflowSte
 import { createAppJwt } from "../../../packages/github/src/app.ts";
 import { publishSmallChange, readSmallChange, type SmallChangeHost, type SmallChangeOperation, type SmallChangeStore } from "../../../packages/github/src/small-change-host.ts";
 import type { SmallChangeDecision, SmallChangeEvidence } from "../../../packages/github/src/small-change.ts";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import { makeActionExecutor } from "../../../packages/cloudflare/src/action-step.ts";
 import { policyId, pullRequestPolicy, smallChangePolicy } from "./pull-request-policy.ts";
-import { syntaxRepository, syntaxWorkflow } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testCommand } from "@effect-ci-testbed/cloudflare/demo-test-check";
+import { syntaxRepository, syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
+import { testCommand } from "@effect-ci/cloudflare/demo-test-check";
 import { demoBuildIdentity, demoRunnerPolicyDigest } from "./demo-runner-policy.ts";
-import type { RunnerCheckReceipt } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
-import type { HostedCheckIdentity } from "@effect-ci-testbed/cloudflare/check-evidence";
-import type { RunnerStepIdentity, RunnerWorkspaceResult } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import type { RunnerCheckReceipt } from "@effect-ci/cloudflare/runner-check-receipt";
+import type { HostedCheckIdentity } from "@effect-ci/cloudflare/check-evidence";
+import type { RunnerStepIdentity, RunnerWorkspaceResult } from "@effect-ci/cloudflare/runner-step-result";
 
 const repository = "ericclemmons/effect-ci";
 const appId = 5089816, botId = 334321206, installation = 165265172;

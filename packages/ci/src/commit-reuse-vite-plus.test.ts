@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "./index.ts";
+import * as CIInternal from "./internal.ts"
 
 // A check reused by commit is signed for its exact command on a clean checkout. Routing its
 // commands through Vite+ changed the signed command and wrote an untracked vite.config.js while
@@ -30,7 +31,7 @@ test("a check reused by commit runs its commands as is, even with Vite+", async 
           lookup: ({ command }) => Effect.sync(() => { looked.push(command); return verified; }),
           record: ({ command }) => Effect.sync(() => { recorded.push(command); }),
         },
-      }).pipe(Effect.provideService(CI.VitePlusAvailable, () => true)));
+      }).pipe(Effect.provideService(CIInternal.VitePlusAvailable, () => true)));
       return { executed, looked, recorded, status: result.plan.nodes.find(node => node.id === "verified lint")?.status };
     };
 

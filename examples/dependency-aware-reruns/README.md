@@ -44,15 +44,16 @@ reruns `build`:
 
 ## Plan a rerun
 
-`CI.planRerun` takes a workflow plan and the actions to rerun. It returns the
-actions to execute again and the actions to reuse. The example's test checks
-each case above:
+The runtime's `planRerun` (from `@effect-ci/ci/internal`, which hosts use)
+takes a workflow plan and the actions to rerun. It returns the actions to
+execute again and the actions to reuse. The example's test checks each case
+above:
 
-[`.cloudflare/ci/tests/dependency-aware-reruns.test.ts`](./.cloudflare/ci/tests/dependency-aware-reruns.test.ts#L6-L15 "source")
+[`.cloudflare/ci/tests/dependency-aware-reruns.test.ts`](./.cloudflare/ci/tests/dependency-aware-reruns.test.ts#L7-L16 "source")
 
-An unknown action name fails with `CI.WorkflowPlanError`:
+An unknown action name fails with `WorkflowPlanError`:
 
-[`.cloudflare/ci/tests/dependency-aware-reruns.test.ts`](./.cloudflare/ci/tests/dependency-aware-reruns.test.ts#L29-L33 "source")
+[`.cloudflare/ci/tests/dependency-aware-reruns.test.ts`](./.cloudflare/ci/tests/dependency-aware-reruns.test.ts#L30-L34 "source")
 
 [Immutable attempts](../immutable-attempts) shows how to create the next run
 without changing the previous one.

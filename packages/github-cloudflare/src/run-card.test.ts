@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import type { RuntimeEvent } from "@effect-ci-testbed/ci"
+import type { RuntimeEvent } from "@effect-ci/ci"
 import { RunCard } from "./run-card.ts"
 import { sendNotification } from "./notifications.ts"
 

@@ -46,8 +46,6 @@ are required.
 
 `CI.Condition` builds the plan-visible conditions that `CI.when` takes:
 `event(...)`, `ref(...)`, `all(...)`, `any(...)` and `not(...)`.
-`CI.matchesCondition(condition, event)` evaluates one against a workflow event,
-and `CI.formatCondition(condition)` prints it as the plan does.
 
 [Condition builders](./src/index.ts#symbol=Condition "source")
 
@@ -55,10 +53,6 @@ and `CI.formatCondition(condition)` prints it as the plan does.
 
 The CLI runs workflows for you. To run one from your own code, use
 `CI.run(workflow, options)` for an Effect or `CI.runPromise(workflow, options)` for
-a Promise. Both print `CI.formatPlan(plan)` unless `output: "silent"`.
-`CI.planRerun(plan, ["test"])` selects a node and everything that consumes it;
-an unknown node fails with `WorkflowPlanError`.
+a Promise. Both print the plan unless `output: "silent"`.
 
 [Run options](./src/index.ts#symbol=RunOptions "source")
-
-[Rerun selection](./src/index.ts#symbol=planRerun "source")

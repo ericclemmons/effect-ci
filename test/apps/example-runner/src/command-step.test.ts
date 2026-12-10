@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers"
 import { executeCommandStep, makeCommandStepExecutor } from "../../../../packages/cloudflare/src/command-step.ts"
 
@@ -22,7 +23,7 @@ test("lost native command ACK is not a fabricated process exit and does not reru
     executions++
     return { exitCode: 0, stdout: "effect already happened", stderr: "" }
   }), error => {
-    assert.ok(error instanceof CI.CommandCheckpointError)
+    assert.ok(error instanceof CIInternal.CommandCheckpointError)
     assert.equal(error instanceof CI.CommandError, false)
     assert.equal(error.processExitCode, null)
     assert.equal("exitCode" in error, false)

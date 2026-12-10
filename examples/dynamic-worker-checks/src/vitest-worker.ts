@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import * as Dynamic from "@effect-ci-testbed/cloudflare-dynamic-worker/tests";
+import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/tests";
 import * as Effect from "effect/Effect";
 import { assertionMode, assertionFixture } from "./vitest-fixture.ts";
 import type { AssertionJournal } from "./vitest-trace.ts";

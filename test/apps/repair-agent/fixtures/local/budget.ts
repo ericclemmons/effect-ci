@@ -1,5 +1,5 @@
 import { WorkerEntrypoint, DurableObject } from "cloudflare:workers";
-import { flueBudgetInput } from "@effect-ci-testbed/flue-budget-provider/policy";
+import { flueBudgetInput } from "@effect-ci/flue-budget-provider/policy";
 export class FakeBudget extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);

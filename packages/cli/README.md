@@ -23,7 +23,10 @@ and `CF_ACCESS_CLIENT_SECRET`.
 
 | Command | Result |
 | --- | --- |
+| `effect-ci setup [--name <worker>]` | Deploy or update your Effect CI host on Cloudflare (after `cf auth login`). See [self-hosting](../../apps/effect-ci/SELF-HOST.md). |
+| `effect-ci setup --plan` | Preview the host's infrastructure changes. |
 | `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
+| `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. |
 | `effect-ci list` | Runnable project goals. |
 | `effect-ci plan test build --format=mermaid` | Dependency graph; no execution. |
 | `effect-ci plan test build --format=dot` | Graphviz DOT graph; no execution. |
@@ -32,9 +35,23 @@ and `CF_ACCESS_CLIENT_SECRET`.
 | `effect-ci run test build --remote` | Dispatch advertised goals to an enrolled host. |
 | `effect-ci doctor --remote` | Check host access without starting a run. |
 | `effect-ci oidc -- <command>` | Run a child with temporary deployment credentials. |
+| `effect-ci run <goals...> --remote --rerun-from <run UUID>` | Rerun compute goals on the host, reusing a previous run's results. |
+| `effect-ci run --remote --env-file path/to/.env.production` | Load host settings from a file before dispatching. |
+| `effect-ci --workflow path/to/workflow.ts run [target]` | Use a workflow file (or package directory) instead of discovery. |
+| `effect-ci --version [-v]` | Print the running version; `-v` also shows which install runs. |
 
 `AI_AGENT=demo` selects agent-friendly JSON. `--format=text|json` overrides detection;
 `plan` also supports `--format=mermaid|dot`.
+
+## Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EFFECT_CI_REMOTE_URL` | | Host URL; overrides profiles and `effect-ci login`. `--env-file` also accepts `EFFECT_CI_PUBLIC_URL`, the host's own setting. |
+| `EFFECT_CI_CONFIG` | `~/.config/effect-ci/config.json` | Where `effect-ci login` saves the host. |
+| `EFFECT_CI_REMOTE_PROFILE` | `~/.config/effect-ci/remotes.json` | Private remote profiles. |
+| `EFFECT_CI_NO_LOCAL` | | `1` keeps a global `effect-ci` instead of the project's installed one (same as `--no-local`). |
+| `EFFECT_CI_REVISION` | `GITHUB_SHA` | Commit a local run reports as its source revision. |
 
 ## Plan visualizations
 
@@ -180,6 +197,6 @@ remote commands discover automatically.
 
 [Remote authentication](./src/workload-auth.ts "source")
 
-Authored workflows can import `@effect-ci-testbed/ci`, its subpaths, and `effect`
+Authored workflows can import `@effect-ci/ci`, its subpaths, and `effect`
 from the CLI runtime. Local and hosted entrypoints use the same SDK instance;
 no unpublished SDK dependency or local path link is needed in the app manifest.

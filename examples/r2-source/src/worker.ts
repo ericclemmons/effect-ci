@@ -1,9 +1,9 @@
-import * as Cloudflare from "@effect-ci-testbed/cloudflare";
-import * as CI from "@effect-ci-testbed/ci";
+import * as Cloudflare from "@effect-ci/cloudflare";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { readR2Source } from "@effect-ci-testbed/cloudflare/r2-source";
+import { readR2Source } from "@effect-ci/cloudflare/r2-source";
 import workflow from "../.cloudflare/ci/standalone.ts";
 import { sourceParameters } from "./parameters.ts";
 
@@ -14,7 +14,7 @@ class WorkerError extends Error {
   }
 }
 
-export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare";
+export { WorkspaceContainer } from "@effect-ci/cloudflare";
 export class R2SourceWorkflow extends WorkflowEntrypoint<{ SOURCE_BUCKET: R2Bucket }, unknown> {
   async run(event: Readonly<WorkflowEvent<unknown>>, step: WorkflowStep) {
     let parameters;

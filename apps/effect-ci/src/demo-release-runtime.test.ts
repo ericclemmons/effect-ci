@@ -17,7 +17,7 @@ test(
         loader: "ts",
         contents: `
     import{DurableObject,WorkerEntrypoint}from'cloudflare:workers';
-    import*as CI from'@effect-ci-testbed/ci';import{workflowEntrypoint}from'@effect-ci-testbed/github-cloudflare';
+    import*as CI from'@effect-ci/ci';import{workflowEntrypoint}from'@effect-ci/github-cloudflare';
     import{finalizeDemoRelease}from'./demo-release.ts';export{HmdApprovals}from'./hmd-approval.ts';
     const previous='11111111-1111-4111-8111-111111111111',version='22222222-2222-4222-8222-222222222222';
     const receipt={revision:'a'.repeat(40),digest:'b'.repeat(64),moduleDigest:'c'.repeat(64),version,policy:'owned-vite-release-pointer-v1',script:'effect-ci-hmd-demo'};

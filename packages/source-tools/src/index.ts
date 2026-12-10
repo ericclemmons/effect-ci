@@ -17,7 +17,7 @@ export interface SourceToolsService {
   readonly format: (request: FormatRequest) => Effect.Effect<FormatResult, unknown>
 }
 export class SourceTools extends Context.Service<SourceTools, SourceToolsService>()(
-  "@effect-ci-testbed/SourceTools",
+  "@effect-ci/SourceTools",
 ) {}
 
 export const local: SourceToolsService = {

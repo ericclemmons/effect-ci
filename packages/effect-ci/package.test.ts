@@ -26,7 +26,7 @@ test("dist inlines workspace packages and keeps npm dependencies external", () =
   const allowed = new Set([...Object.keys(manifest.dependencies), ...Object.keys(manifest.peerDependencies)])
   for (const file of files(join(root, "dist"))) {
     const source = readFileSync(file, "utf8")
-    assert.doesNotMatch(source, /(?:from|import\()\s*["']@effect-ci-testbed\/(?!ci["'/])/, file)
+    assert.doesNotMatch(source, /(?:from|import\()\s*["']@effect-ci\/(?!ci["'/])/, file)
     if (file.endsWith(".d.ts")) {
       assert.doesNotMatch(source, /from\s+"\.{1,2}\/[^"]+\.ts"/, `${file} must import .js specifiers`)
       continue
@@ -34,7 +34,7 @@ test("dist inlines workspace packages and keeps npm dependencies external", () =
     for (const [, specifier] of source.matchAll(/(?:\bfrom|\bimport\()\s*"([@\w.][\w@./:-]*)"/g)) {
       if (specifier!.startsWith(".") || specifier!.startsWith("node:")) continue
       // The SDK loader names both SDK specifiers; they resolve to this package.
-      if (/^(effect-ci|@effect-ci-testbed\/ci)(\/|$)/.test(specifier!)) continue
+      if (/^(effect-ci|@effect-ci\/ci)(\/|$)/.test(specifier!)) continue
       const name = specifier!.startsWith("@") ? specifier!.split("/").slice(0, 2).join("/") : specifier!.split("/")[0]!
       assert.ok(allowed.has(name), `${file} imports undeclared ${specifier}`)
     }

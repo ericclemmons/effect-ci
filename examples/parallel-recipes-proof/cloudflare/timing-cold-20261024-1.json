@@ -1,7 +1,7 @@
 {
   "id": "timing-cold-20261024-1",
   "params": {
-    "repository": "https://github.com/ericclemmons/effect-ci-testbed.git",
+    "repository": "https://github.com/ericclemmons/effect-ci.git",
     "revision": "98a3452d3ff55dc0980b3331df13b55dacd2655a"
   },
   "trigger": {

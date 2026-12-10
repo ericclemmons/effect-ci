@@ -1,9 +1,5 @@
-import {
-  formatCondition,
-  type PlanNode,
-  type RuntimeEvent,
-  type WorkflowPlan,
-} from "@effect-ci-testbed/ci"
+import { type PlanNode, type RuntimeEvent, type WorkflowPlan } from "@effect-ci/ci"
+import { formatCondition } from "@effect-ci/ci/internal"
 import {
   createCheck,
   updateCheck,

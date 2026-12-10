@@ -24,7 +24,7 @@ The thresholds and service boundaries are policy, not CI primitives.
 ## Write the policy
 
 ```ts
-import { approveSmallChange } from "@effect-ci-testbed/github/small-change";
+import { approveSmallChange } from "@effect-ci/github/small-change";
 
 await approveSmallChange({
   policy: {

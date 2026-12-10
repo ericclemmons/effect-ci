@@ -9,9 +9,9 @@
     "test:vitest-compatibility": "node --test src/vitest-compatibility.test.mjs"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
-    "@effect-ci-testbed/source-tools": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
+    "@effect-ci/source-tools": "workspace:*",
     "effect": "4.2.1",
     "prettier": "3.6.2"
   },

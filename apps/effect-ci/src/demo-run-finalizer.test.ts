@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { HostFinalization } from "@effect-ci-testbed/github-cloudflare";
+import type { HostFinalization } from "@effect-ci/github-cloudflare";
 import { RunCard } from "../../../packages/github-cloudflare/src/run-card.ts";
-import { demoSiteUrl } from "@effect-ci-testbed/cloudflare/demo-site";
+import { demoSiteUrl } from "@effect-ci/cloudflare/demo-site";
 import { finalizeDemoRun } from "./demo-run-finalizer.ts";
 
 test("preview publication keeps a link on the same card without accessing release capabilities", async () => {

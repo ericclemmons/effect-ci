@@ -11,13 +11,13 @@ const here = dirname(fileURLToPath(import.meta.url))
 const packages = join(here, "..")
 const dist = join(here, "dist")
 const sdk = join(packages, "ci", "src")
-const sdkEntries = ["index", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence"]
+const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence"]
 
 const external: Plugin = {
   name: "external-npm-dependencies",
   setup(build) {
     build.onResolve({ filter: /^[^./]/ }, args =>
-      args.path.startsWith("@effect-ci-testbed/") ? undefined : { path: args.path, external: true })
+      args.path.startsWith("@effect-ci/") ? undefined : { path: args.path, external: true })
     // The local isolate bridge is rebundled at runtime from a file next to the chunk.
     build.onLoad({ filter: /cloudflare-dynamic-worker[\\/]src[\\/]local\.ts$/ }, args => ({
       loader: "ts", contents: readFileSync(args.path, "utf8").replace('"./local-bridge.ts"', '"./local-bridge.js"'),

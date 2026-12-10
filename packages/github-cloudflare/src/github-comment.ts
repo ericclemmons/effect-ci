@@ -70,7 +70,7 @@ export const githubCommentProvider = (options: GitHubCommentOptions): Notificati
           const response = await transport(`${base}${path}`, {
             method, redirect: "error", signal: AbortSignal.timeout(10_000),
             headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json",
-              "content-type": "application/json", "user-agent": "effect-ci-testbed", "x-github-api-version": "2026-03-10" },
+              "content-type": "application/json", "user-agent": "effect-ci", "x-github-api-version": "2026-03-10" },
             ...(value ? { body: JSON.stringify(value) } : {}),
           })
           if (!response.ok) { await response.body?.cancel(); throw new GithubCommentError("GitHub comment delivery failed") }

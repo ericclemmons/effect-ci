@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
-import type { WorkflowParameters } from "@effect-ci-testbed/github-cloudflare";
-import type { ExecutionClaim, ExecutionIdentity, ExecutionReceipt } from "@effect-ci-testbed/cloudflare/execution-receipt";
-import { runnerReceiptDigest } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
+import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
+import type { ExecutionClaim, ExecutionIdentity, ExecutionReceipt } from "@effect-ci/cloudflare/execution-receipt";
+import { runnerReceiptDigest } from "@effect-ci/cloudflare/runner-check-receipt";
 import { ShowcaseGoals, ShowcaseRevision, ShowcaseVersion } from "./showcase-protocol.ts";
 import { showcaseSelection, showcasePreviewRef, showcaseReleaseRef } from "./showcase-policy.ts";
 import { showcaseBuildIdentity, showcaseRepository } from "./showcase-runner-policy.ts";

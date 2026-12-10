@@ -2,7 +2,7 @@ import {
   assertAdmittedIncident,
   incidentProposalMode,
   INCIDENT_IDENTITY,
-} from "@effect-ci-testbed/github/incident-proposal";
+} from "@effect-ci/github/incident-proposal";
 import {
   runProposal,
   type ProposalSteps,

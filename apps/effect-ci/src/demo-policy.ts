@@ -1,4 +1,4 @@
-import type { WorkerOptions } from "@effect-ci-testbed/github-cloudflare/worker";
+import type { WorkerOptions } from "@effect-ci/github-cloudflare/worker";
 
 /** Host enrollment, not an incoming repository/module selector. */
 export const demoGitHubRef = "refs/heads/main";

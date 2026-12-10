@@ -1,12 +1,12 @@
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
-import * as CI from "@effect-ci-testbed/ci"
+import * as Cloudflare from "@effect-ci/cloudflare"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
-import { readArtifactSource } from "@effect-ci-testbed/cloudflare/artifacts-source"
+import { readArtifactSource } from "@effect-ci/cloudflare/artifacts-source"
 import workflow from "../.cloudflare/ci/workflow.ts"
 
-export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare"
+export { WorkspaceContainer } from "@effect-ci/cloudflare"
 
 interface Parameters {
   readonly repository: string

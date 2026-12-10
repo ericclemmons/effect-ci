@@ -1,4 +1,4 @@
-import type { ApprovalRequest, PlanNode, RuntimeEvent } from "@effect-ci-testbed/ci"
+import type { ApprovalRequest, PlanNode, RuntimeEvent } from "@effect-ci/ci"
 import { copyHealthMetrics, type HealthMetrics } from "./health-metrics.ts"
 import { failedCommandOutput } from "./failed-command-output.ts"
 

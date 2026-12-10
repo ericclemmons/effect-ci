@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 
 import workflow, { production } from "../workflow.ts"
@@ -8,7 +9,7 @@ import ifElse from "../if-else.ts"
 for (const type of ["pull_request", "push", "release"] as const) {
   for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/tags/v1"] as const) {
     assert.equal(
-      CI.matchesCondition(production, { type, ref }),
+      CIInternal.matchesCondition(production, { type, ref }),
       type === "push" && ref === "refs/heads/main",
     )
   }
@@ -21,7 +22,7 @@ const planned = await CI.runPromise(workflow, {
 })
 
 assert.deepEqual(planned.plan.nodes.find((node) => node.id === "deploy")?.condition, production)
-assert.match(CI.formatPlan(planned.plan), /if: event in \[push\] and ref in \[refs\/heads\/main\]/)
+assert.match(CIInternal.formatPlan(planned.plan), /if: event in \[push\] and ref in \[refs\/heads\/main\]/)
 
 let executions = 0
 const executor: CI.CommandExecutor = {

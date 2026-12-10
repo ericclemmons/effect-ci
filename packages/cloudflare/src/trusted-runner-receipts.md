@@ -90,7 +90,7 @@ The current remote source is a pushed Git commit, not an unpublished checkout.
 Receipt storage is a repository-scoped private authority, not yet a general
 commit dossier or landing queue.
 
-`@effect-ci-testbed/github/pull-request-review` is the separate org-review adapter:
+`@effect-ci/github/pull-request-review` is the separate org-review adapter:
 complete bounded textual diff, tool-free model prompt, strict yes/no result and
 a second canonical read before publication. It binds head, base, model and policy.
 Stale/incomplete inputs or invalid model output cannot approve. The caller must

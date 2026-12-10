@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import { gitNotesCheckCache } from "@effect-ci-testbed/github"
+import * as CI from "@effect-ci/ci"
+import { gitNotesCheckCache } from "@effect-ci/github"
 
 import * as actions from "./actions.ts"
 

@@ -6,12 +6,12 @@ export {
   LIMIT_CENTS,
   RESERVATION_CENTS,
   MAX_OUTPUT_TOKENS,
-} from "@effect-ci-testbed/flue-budget-provider/protocol";
+} from "@effect-ci/flue-budget-provider/protocol";
 import {
   MODEL,
   LIMIT_CENTS,
   RESERVATION_CENTS,
-} from "@effect-ci-testbed/flue-budget-provider/protocol";
+} from "@effect-ci/flue-budget-provider/protocol";
 export const MAX_RUN_CALLS = 4;
 
 export interface Reservation {
@@ -26,8 +26,8 @@ export interface BudgetStore {
   // Must atomically read, validate and commit before any inference starts.
   update<T>(operation: (current: unknown) => { ledger: Ledger; result: T }): Promise<T>;
 }
-export { inputFor, type InferenceInput } from "@effect-ci-testbed/flue-budget-provider/protocol";
-import { inputFor, type InferenceInput } from "@effect-ci-testbed/flue-budget-provider/protocol";
+export { inputFor, type InferenceInput } from "@effect-ci/flue-budget-provider/protocol";
+import { inputFor, type InferenceInput } from "@effect-ci/flue-budget-provider/protocol";
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const exactKeys = (value: Record<string, unknown>, keys: string[]) =>

@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/repair-agent",
+  "name": "@effect-ci/repair-agent",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,14 +9,14 @@
     "deploy": "cf deploy"
   },
   "dependencies": {
-    "@effect-ci-testbed/flue-budget-provider": "workspace:*",
-    "@effect-ci-testbed/github": "workspace:*",
+    "@effect-ci/flue-budget-provider": "workspace:*",
+    "@effect-ci/github": "workspace:*",
     "@flue/runtime": "2.2.2"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-beta.sha-52b0dc0e9",
     "@cloudflare/workers-types": "5.20261001.1",
-    "@effect-ci-testbed/flue-cloudflare-config": "workspace:*",
+    "@effect-ci/flue-cloudflare-config": "workspace:*",
     "@flue/vite": "2.2.2",
     "@types/node": "^26.6.3",
     "agents": "0.20.1",

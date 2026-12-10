@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import * as Dynamic from "@effect-ci-testbed/cloudflare-dynamic-worker/project"
+import * as CI from "@effect-ci/ci"
+import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/project"
 import * as Effect from "effect/Effect"
 import { NonRetryableError } from "cloudflare:workflows"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"

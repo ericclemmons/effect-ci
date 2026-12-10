@@ -12,7 +12,7 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
     mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
     writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `
-      import * as CI from "@effect-ci-testbed/ci";
+      import * as CI from "@effect-ci/ci";
       export const releaseNotes = CI.action("write release notes", () => function* () {
         const source = yield* CI.Source;
         const workspace = yield* source.checkout;
@@ -44,7 +44,7 @@ test("hosted planning doesn't execute commands and a failed authored command isn
     mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
     writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `
-      import * as CI from "@effect-ci-testbed/ci";
+      import * as CI from "@effect-ci/ci";
       const fail = CI.action("fail once", () => function* () {
         const source = yield* CI.Source;
         return yield* (yield* source.checkout).exec("printf attempted >> attempts.txt; exit 7");

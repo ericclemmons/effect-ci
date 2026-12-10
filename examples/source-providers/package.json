@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

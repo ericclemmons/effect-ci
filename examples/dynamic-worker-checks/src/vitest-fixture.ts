@@ -1,4 +1,4 @@
-import type { ProjectTestRequest } from "@effect-ci-testbed/cloudflare-dynamic-worker/tests";
+import type { ProjectTestRequest } from "@effect-ci/cloudflare-dynamic-worker/tests";
 export const assertionModes = ["passing", "assertion-failure", "state-isolation", "cpu-loop", "forbidden-import", "host-filesystem"] as const;
 export type AssertionMode = typeof assertionModes[number];
 export function assertionMode(input: unknown): AssertionMode {

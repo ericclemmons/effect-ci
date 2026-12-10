@@ -188,7 +188,7 @@ LIVE_DEMO_CANDIDATE_RECOVERY=1 CF_BIN=cf node --test apps/effect-ci/src/live-dem
 # From the repository root:
 pnpm install --frozen-lockfile
 node --test test/apps/release-manager/src/*.test.ts packages/cloudflare/src/demo-candidate.test.ts
-pnpm --filter @effect-ci-testbed/release-manager check
+pnpm --filter @effect-ci/release-manager check
 cd test/apps/release-manager
 cf build
 # Inspect current private broker configuration and absence of active reviews first.

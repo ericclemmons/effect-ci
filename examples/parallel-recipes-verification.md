@@ -2,7 +2,7 @@
 
 Source: `781352d83fdd1a8f78f46e993ea4e35678dbe7a7`.
 
-The [native GitHub run](https://github.com/ericclemmons/effect-ci-testbed/actions/runs/40061626649)
+The [native GitHub run](https://github.com/ericclemmons/effect-ci/actions/runs/40061626649)
 completed all eleven jobs successfully on Ubuntu runners:
 
 | Recipe | Assertions |
@@ -16,7 +16,7 @@ Durations are wall-clock milliseconds including Node process startup. They demon
 the measurement/assignment feedback loop, not a performance benchmark or guaranteed
 speedup. The native warm run changed the shard assignments while retaining all six files.
 
-The [recipe CI run](https://github.com/ericclemmons/effect-ci-testbed/actions/runs/40061626631)
+The [recipe CI run](https://github.com/ericclemmons/effect-ci/actions/runs/40061626631)
 also exercised each unchanged Effect workflow through the GitHub runner adapter.
 All three recipes' plan/execute adapter jobs passed. Its first conventional timing
 comparison failed during Node installation under `act`: matrix variants shared a

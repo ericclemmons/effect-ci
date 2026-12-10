@@ -1,11 +1,11 @@
-import { accessIdentityVerifier } from "@effect-ci-testbed/github-cloudflare/access-identity";
+import { accessIdentityVerifier } from "@effect-ci/github-cloudflare/access-identity";
 import { demoAccessIdentity } from "./demo-access-policy.ts";
 const verifyOperatorIdentity = accessIdentityVerifier(demoAccessIdentity);
 import { operatorRemote, workloadRemote, enrollWorkload } from "./remote-identity.ts";
 import { oidc, repositoryRegistry } from "./oidc.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 export { TokenLease, OidcRepositories } from "./oidc.ts";
-import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
+import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import repository from "./repository-worker.ts";
 export { RepositoryCIWorkflow } from "./repository-worker.ts";
 
@@ -29,7 +29,7 @@ export { PublicIncidentRepairOperations, PublicIncidentDispatcher, PublicInciden
 export { DemoCandidateRecoveryWorkflow } from "./demo-candidate-recovery.ts";
 export { DemoRoutingDiagnosticWorkflow } from "./demo-routing-diagnostic-workflow.ts";
 
-export { GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
+export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 export { MonorepoCIWorkflow as EffectCIWorkflow } from "./monorepo-workflow.ts";
 export { ExampleCIWorkflow } from "./example-workflow.ts";
 export { WorkspaceContainer, CloudflareDeploymentOutbound } from "./monorepo-container.ts";

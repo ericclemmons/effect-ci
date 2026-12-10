@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { createDemoProgram } from "../../../examples/demo/tutorial/program.ts";
-import { demoAssetNames, demoAssets, demoSite, demoSiteUrl, type DemoAssets } from "@effect-ci-testbed/cloudflare/demo-site";
-import { readPublishedDemo } from "@effect-ci-testbed/cloudflare/demo-candidate";
+import { demoAssetNames, demoAssets, demoSite, demoSiteUrl, type DemoAssets } from "@effect-ci/cloudflare/demo-site";
+import { readPublishedDemo } from "@effect-ci/cloudflare/demo-candidate";
 import { demoPublicationError } from "./demo-release-error.ts";
 import { ShowcaseRevision, decodeShowcasePublication } from "./showcase-protocol.ts";
 import { showcaseTestCommand, showcaseSourceInspectCommand } from "./showcase-check-policy.ts";

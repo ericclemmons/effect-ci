@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareCandidate, reconcileCandidate, type CandidateRecord } from "./candidate.ts";
-import { demoSite, demoSiteUrl } from "@effect-ci-testbed/cloudflare/demo-site";
+import { demoSite, demoSiteUrl } from "@effect-ci/cloudflare/demo-site";
 import {
   demoCandidateModule,
   readPublishedDemo,
-} from "@effect-ci-testbed/cloudflare/demo-candidate";
+} from "@effect-ci/cloudflare/demo-candidate";
 import { RELEASE_ACCOUNT, RELEASE_SCRIPT } from "./release-manager.ts";
 const revision = "a".repeat(40),
   version = "11111111-1111-4111-8111-111111111111";

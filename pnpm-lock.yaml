@@ -175,16 +175,16 @@ importers:
 
   .:
     devDependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:packages/ci
-      '@effect-ci-testbed/cli':
+      '@effect-ci/cli':
         specifier: workspace:*
         version: link:packages/cli
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:packages/cloudflare
-      '@effect-ci-testbed/local-container':
+      '@effect-ci/local-container':
         specifier: workspace:*
         version: link:packages/local-container
       '@effect/tsgo':
@@ -283,19 +283,19 @@ importers:
       '@distilled.cloud/cloudflare':
         specifier: 1.0.0-rc.23
         version: 1.0.0-rc.23(effect@4.2.1)
-      '@effect-ci-testbed/alchemy-cloudflare':
+      '@effect-ci/alchemy-cloudflare':
         specifier: workspace:*
         version: link:../../packages/alchemy-cloudflare
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
-      '@effect-ci-testbed/cloudflare-oidc':
+      '@effect-ci/cloudflare-oidc':
         specifier: workspace:*
         version: link:../../packages/cloudflare-oidc
-      '@effect-ci-testbed/github-cloudflare':
+      '@effect-ci/github-cloudflare':
         specifier: workspace:*
         version: link:../../packages/github-cloudflare
       '@effect/platform-node':
@@ -341,10 +341,10 @@ importers:
 
   apps/effect-ci/verification/native-rerun:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../../../packages/cloudflare
     devDependencies:
@@ -363,10 +363,10 @@ importers:
 
   apps/effect-ci/verification/snapshot-site:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../../../packages/cloudflare
     devDependencies:
@@ -410,10 +410,10 @@ importers:
 
   examples/artifacts-source:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
@@ -443,10 +443,10 @@ importers:
 
   examples/cache-policy:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -465,10 +465,10 @@ importers:
 
   examples/cloudflare-hitl-release:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/github-cloudflare':
+      '@effect-ci/github-cloudflare':
         specifier: workspace:*
         version: link:../../packages/github-cloudflare
       effect:
@@ -496,10 +496,10 @@ importers:
 
   examples/cloudflare-runner:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -518,10 +518,10 @@ importers:
 
   examples/cloudflare-toolchain:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -540,7 +540,7 @@ importers:
 
   examples/containerless-site:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
       effect:
@@ -577,10 +577,10 @@ importers:
 
   examples/custom-runner-image:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -659,10 +659,10 @@ importers:
 
   examples/docker-in-docker:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -681,10 +681,10 @@ importers:
 
   examples/durable-object-source:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
@@ -712,10 +712,10 @@ importers:
 
   examples/dynamic-project-checks:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare-dynamic-worker':
+      '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../../packages/cloudflare-dynamic-worker
       effect:
@@ -743,13 +743,13 @@ importers:
 
   examples/dynamic-worker-checks:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare-dynamic-worker':
+      '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../../packages/cloudflare-dynamic-worker
-      '@effect-ci-testbed/source-tools':
+      '@effect-ci/source-tools':
         specifier: workspace:*
         version: link:../../packages/source-tools
       effect:
@@ -786,10 +786,10 @@ importers:
 
   examples/exported-actions:
     devDependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cli':
+      '@effect-ci/cli':
         specifier: workspace:*
         version: link:../../packages/cli
       '@types/node':
@@ -801,10 +801,10 @@ importers:
 
   examples/github-cloudflare-ci:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/github-cloudflare':
+      '@effect-ci/github-cloudflare':
         specifier: workspace:*
         version: link:../../packages/github-cloudflare
       effect:
@@ -823,10 +823,10 @@ importers:
 
   examples/gitlab-source:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
@@ -858,17 +858,17 @@ importers:
 
   examples/matrix:
     dependencies:
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cli':
+      '@effect-ci/cli':
         specifier: workspace:*
         version: link:../../packages/cli
       '@types/node':
@@ -961,10 +961,10 @@ importers:
 
   examples/package-manager-cache:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -983,10 +983,10 @@ importers:
 
   examples/r2-source:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
@@ -1016,10 +1016,10 @@ importers:
 
   examples/secret-outbound:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -1038,10 +1038,10 @@ importers:
 
   examples/snapshot-fanout:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -1060,7 +1060,7 @@ importers:
 
   examples/source-providers:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
       effect:
@@ -1076,13 +1076,13 @@ importers:
 
   examples/static-assets-source:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
-      '@effect-ci-testbed/cloudflare-dynamic-worker':
+      '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../../packages/cloudflare-dynamic-worker
       effect:
@@ -1112,17 +1112,17 @@ importers:
 
   examples/test-splitting:
     dependencies:
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cli':
+      '@effect-ci/cli':
         specifier: workspace:*
         version: link:../../packages/cli
       '@types/node':
@@ -1137,17 +1137,17 @@ importers:
 
   examples/timing-aware-splitting:
     dependencies:
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cli':
+      '@effect-ci/cli':
         specifier: workspace:*
         version: link:../../packages/cli
       '@types/node':
@@ -1162,7 +1162,7 @@ importers:
 
   examples/turbo-ci:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
     devDependencies:
@@ -1175,13 +1175,13 @@ importers:
 
   examples/turbo-distributed:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
-      '@effect-ci-testbed/local-container':
+      '@effect-ci/local-container':
         specifier: workspace:*
         version: link:../../packages/local-container
     devDependencies:
@@ -1200,10 +1200,10 @@ importers:
 
   examples/turborepo-cache:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -1222,10 +1222,10 @@ importers:
 
   examples/verification-evidence:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/github':
+      '@effect-ci/github':
         specifier: workspace:*
         version: link:../../packages/github
       effect:
@@ -1244,10 +1244,10 @@ importers:
 
   examples/vite-plus-cache:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
     devDependencies:
@@ -1357,13 +1357,13 @@ importers:
 
   packages/cli:
     dependencies:
-      '@effect-ci-testbed/app':
+      '@effect-ci/app':
         specifier: workspace:*
         version: link:../../apps/effect-ci
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
-      '@effect-ci-testbed/cloudflare-dynamic-worker':
+      '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../cloudflare-dynamic-worker
       '@vercel/detect-agent':
@@ -1391,7 +1391,7 @@ importers:
 
   packages/cloudflare:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
       effect:
@@ -1422,7 +1422,7 @@ importers:
       '@cloudflare/worker-bundler':
         specifier: 0.2.4
         version: 0.2.4(supports-color@10.2.2)
-      '@effect-ci-testbed/source-tools':
+      '@effect-ci/source-tools':
         specifier: workspace:*
         version: link:../source-tools
       effect:
@@ -1500,16 +1500,16 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
-      '@effect-ci-testbed/app':
+      '@effect-ci/app':
         specifier: workspace:*
         version: link:../../apps/effect-ci
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
-      '@effect-ci-testbed/cli':
+      '@effect-ci/cli':
         specifier: workspace:*
         version: link:../cli
-      '@effect-ci-testbed/cloudflare-dynamic-worker':
+      '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../cloudflare-dynamic-worker
       '@types/node':
@@ -1543,7 +1543,7 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci-testbed/flue-budget-provider':
+      '@effect-ci/flue-budget-provider':
         specifier: workspace:*
         version: link:../flue-budget-provider
       '@flue/runtime':
@@ -1573,7 +1573,7 @@ importers:
 
   packages/github:
     devDependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
       '@types/node':
@@ -1585,13 +1585,13 @@ importers:
 
   packages/github-cloudflare:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../cloudflare
-      '@effect-ci-testbed/github':
+      '@effect-ci/github':
         specifier: workspace:*
         version: link:../github
       '@resvg/resvg-wasm':
@@ -1616,7 +1616,7 @@ importers:
 
   packages/local-container:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
       effect:
@@ -1648,7 +1648,7 @@ importers:
 
   test/apps/demo-site:
     dependencies:
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../../packages/cloudflare
     devDependencies:
@@ -1673,16 +1673,16 @@ importers:
 
   test/apps/example-runner:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../../packages/ci
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../../packages/cloudflare
-      '@effect-ci-testbed/cloudflare-dynamic-worker':
+      '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../../../packages/cloudflare-dynamic-worker
-      '@effect-ci-testbed/source-tools':
+      '@effect-ci/source-tools':
         specifier: workspace:*
         version: link:../../../packages/source-tools
     devDependencies:
@@ -1728,10 +1728,10 @@ importers:
 
   test/apps/notification-isolation:
     dependencies:
-      '@effect-ci-testbed/ci':
+      '@effect-ci/ci':
         specifier: workspace:*
         version: link:../../../packages/ci
-      '@effect-ci-testbed/github-cloudflare':
+      '@effect-ci/github-cloudflare':
         specifier: workspace:*
         version: link:../../../packages/github-cloudflare
       effect:
@@ -1759,7 +1759,7 @@ importers:
 
   test/apps/release-manager:
     dependencies:
-      '@effect-ci-testbed/cloudflare':
+      '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../../packages/cloudflare
     devDependencies:
@@ -1784,10 +1784,10 @@ importers:
 
   test/apps/repair-agent:
     dependencies:
-      '@effect-ci-testbed/flue-budget-provider':
+      '@effect-ci/flue-budget-provider':
         specifier: workspace:*
         version: link:../../../packages/flue-budget-provider
-      '@effect-ci-testbed/github':
+      '@effect-ci/github':
         specifier: workspace:*
         version: link:../../../packages/github
       '@flue/runtime':
@@ -1800,7 +1800,7 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci-testbed/flue-cloudflare-config':
+      '@effect-ci/flue-cloudflare-config':
         specifier: workspace:*
         version: link:../../../packages/flue-cloudflare-config
       '@flue/vite':
@@ -1824,7 +1824,7 @@ importers:
 
   test/apps/repair-ai:
     dependencies:
-      '@effect-ci-testbed/flue-budget-provider':
+      '@effect-ci/flue-budget-provider':
         specifier: workspace:*
         version: link:../../../packages/flue-budget-provider
       '@flue/runtime':

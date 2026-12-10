@@ -2,7 +2,7 @@ import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { artifactsPushToken, artifactsRunId, artifactsTarget, gitSendsArtifactsAuth, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
-import { traceBinary } from "@effect-ci-testbed/ci/trace"
+import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -11,13 +11,14 @@ import { pathToFileURL } from "node:url"
 import { parseArgs, parseEnv } from "node:util"
 import { projectEnvironment } from "./project-env.ts"
 import { determineAgent } from "@vercel/detect-agent"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import * as Schema from "effect/Schema"
-import { ProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/project-service"
-import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/local"
+import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
+import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { remoteEventUrl, remoteOrigin, remoteRecords } from "./remote-protocol.ts"
 import { environmentApprovalHandler, pendingApprovalOf, promptApproval, type PendingApproval } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
@@ -97,7 +98,7 @@ class CliFailure extends Error {
 const actionTargets = (actions: Program["actions"]): Readonly<Record<string, ActionTarget>> =>
   Object.fromEntries(
     Object.entries(actions ?? {}).filter(
-      (entry): entry is [string, ActionTarget] => CI.isAction(entry[1]),
+      (entry): entry is [string, ActionTarget] => CIInternal.isAction(entry[1]),
     ),
   )
 
@@ -182,7 +183,7 @@ const describeEvent = (event: WorkflowInstanceEvent): string => {
         try {
           const result = JSON.parse(stdout)
           if (result?.schemaVersion === 1 && result.ok === true && result.plan)
-            stdout = CI.formatPlan(result.plan)
+            stdout = CIInternal.formatPlan(result.plan)
         } catch { /* Ordinary command output is text, not a CLI result. */ }
       }
       const stderr = typeof output?.stderr === "string" ? output.stderr.trimEnd() : ""
@@ -1113,11 +1114,11 @@ const classifyFailure = (error: unknown): CliFailure => {
     )
   }
 
-  if (error instanceof CI.CommandCheckpointError || error instanceof CI.CommandExecutionError) {
+  if (error instanceof CIInternal.CommandCheckpointError || error instanceof CIInternal.CommandExecutionError) {
     return new CliFailure("CI_COMMAND_OUTCOME_UNKNOWN", ExitCode.workflowFailure, error.message, {
       command: error.command, cwd: error.cwd, stepId: error.stepId,
       stage: error.stage, processExitCode: null, effects: error.effects,
-      ...(error instanceof CI.CommandCheckpointError && error.checkpoint ? { checkpoint: error.checkpoint } : {}),
+      ...(error instanceof CIInternal.CommandCheckpointError && error.checkpoint ? { checkpoint: error.checkpoint } : {}),
     })
   }
 
@@ -1303,8 +1304,8 @@ export const main = async (
     const localWorkflow = { ...workflow, effect: workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
-      Effect.provideService(CI.TraceBinary, traceBinary),
-      Effect.provideService(CI.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
+      Effect.provideService(CIInternal.TraceBinary, traceBinary),
+      Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
     ) }

@@ -6,8 +6,8 @@ Actions own prerequisites. Workflows select goals and coordinate events, paralle
 work, decisions and recovery.
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
-[CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.Image](./IMAGE.md) ·
-[CI.Secret](./SECRET.md) ·
+[CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
+[CI.secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
@@ -60,7 +60,7 @@ Write installs as commands, such as
 runners point npm, pnpm, Yarn and Bun caches at `.effect-ci/cache`, which they
 persist.
 The experimental [distributed Turbo recipe](../../examples/turbo-distributed)
-adds `Toolchain.Turbo(workspace).tags(...)` alongside the existing Node and Mise
+adds `Toolchain.turbo(workspace).tags(...)` alongside the existing Node and Mise
 toolchains. It expands a native graph during execution, not ordinary planning.
 
 - `CI.Source` supplies checkout. It may come from Git, a local directory, R2,
@@ -71,7 +71,7 @@ toolchains. It expands a native graph during execution, not ordinary planning.
   revision; a cache restores only its owned paths into the current revision.
 - Retry and timeout policy belongs to the action. The runner applies it locally
   or lowers it to native Workflow steps.
-- `CI.Secret` stays redacted and host-owned. `CI.Artifact` transfers a checked
+- `CI.secret` stays redacted and host-owned. `CI.Artifact` transfers a checked
   output when it must cross to another workload.
 
 GitHub YAML supplies its runner and cache. A Cloudflare host supplies native
@@ -159,6 +159,7 @@ need them.
 | `effect-ci/task-cache` | `taskCacheProgram`, `taskCachePaths`: discover task-runner cache paths |
 | `effect-ci/vite-plus` | `parseRunPlan`, `cacheLog`: read `vp run` plans |
 
-[Observers](./OBSERVERS.md) cover `CI.makeRuntimeObservers`, for optional
-run-event subscribers.
+Hosts and runners import runtime internals from `@effect-ci/ci/internal`; they
+are not part of `CI`. [Observers](./OBSERVERS.md) cover its optional run-event
+subscribers.
 

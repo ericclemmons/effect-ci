@@ -3,8 +3,8 @@ import {
   demoCandidateModule,
   demoCandidatePolicy,
   type DemoCandidateReceipt,
-} from "@effect-ci-testbed/cloudflare/demo-candidate";
-import { siteRevision } from "@effect-ci-testbed/cloudflare/demo-site";
+} from "@effect-ci/cloudflare/demo-candidate";
+import { siteRevision } from "@effect-ci/cloudflare/demo-site";
 import { RELEASE_ACCOUNT, RELEASE_SCRIPT, deploymentAPI } from "./release-manager.ts";
 
 export const CANDIDATE_POLICY = demoCandidatePolicy;

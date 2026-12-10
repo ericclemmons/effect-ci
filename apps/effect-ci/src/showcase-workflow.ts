@@ -1,24 +1,25 @@
-import * as CI from "@effect-ci-testbed/ci";
-import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
+import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal"
+import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
-import type { DemoAssets } from "@effect-ci-testbed/cloudflare/demo-site";
+import type { DemoAssets } from "@effect-ci/cloudflare/demo-site";
 import { showcaseProgram } from "./showcase-program.ts";
 import { finalizeShowcaseRun } from "./showcase-release.ts";
 import { showcaseDetailsUrl, showcaseGitHubAllowed, showcaseProductionAllowed, showcaseRunAllowed, showcaseSelection } from "./showcase-policy.ts";
 import { demoWorkspaceResultCache } from "./demo-workspace-result-cache.ts";
 import { showcaseBuildIdentity, showcaseRoot, showcaseAuthorityName } from "./showcase-runner-policy.ts";
-import type { RunnerStepAuthority } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import type { RunnerStepAuthority } from "@effect-ci/cloudflare/runner-step-result";
 import * as Effect from "effect/Effect";
 import { decodeShowcasePublication } from "./showcase-protocol.ts";
 import { cleanupShowcase } from "./showcase-cleanup.ts";
 import { showcaseCheckCache } from "./showcase-check-cache.ts";
-import type { RunnerCheckAuthority } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
+import type { RunnerCheckAuthority } from "@effect-ci/cloudflare/runner-check-receipt";
 import { showcaseReadyCommand } from "./showcase-process-policy.ts";
 import { followUpShowcaseFailure } from "./showcase-modeled-repair.ts";
 import { retainShowcaseAttempt, restoreShowcaseAttempt } from "./showcase-attempt.ts";
 import { ShowcaseRerun } from "./showcase-protocol.ts";
 import * as Schema from "effect/Schema";
-import { prepareExecutionClaim } from "@effect-ci-testbed/cloudflare/execution-receipt";
+import { prepareExecutionClaim } from "@effect-ci/cloudflare/execution-receipt";
 import { showcaseExecutionContext, showcaseExecutionIdentity, showcaseExecutionVersion,
   type ShowcaseExecutionAuthority } from "./showcase-execution.ts";
 
@@ -85,7 +86,7 @@ const Base = GitHubCloudflare.workflowEntrypoint<unknown>((environment, paramete
     });
     const previous = restoreShowcaseAttempt(retained, { revision: parameters.revision,
       version: showcaseExecutionVersion(environment), instanceId });
-    const selection = CI.planRerun(previous.plan, steps);
+    const selection = CIInternal.planRerun(previous.plan, steps);
     for (const id of selection.reuse) {
       const value = previous.outputs[id];
       if (value instanceof CI.Workspace && !await Effect.runPromise(runner.fileSystem.exists(value, ".", id)))

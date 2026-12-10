@@ -1,8 +1,8 @@
-import type * as CI from "@effect-ci-testbed/ci";
-import type { Runner } from "@effect-ci-testbed/cloudflare";
-import { runnerCheckCache, type RunnerCheckAuthority } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
-import { syntaxCommand, syntaxIdentity, syntaxRepository, syntaxWorkflow } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testCommand, testIdentity } from "@effect-ci-testbed/cloudflare/demo-test-check";
+import type * as CI from "@effect-ci/ci";
+import type { Runner } from "@effect-ci/cloudflare";
+import { runnerCheckCache, type RunnerCheckAuthority } from "@effect-ci/cloudflare/runner-check-receipt";
+import { syntaxCommand, syntaxIdentity, syntaxRepository, syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
+import { testCommand, testIdentity } from "@effect-ci/cloudflare/demo-test-check";
 import * as Effect from "effect/Effect";
 import { demoRunnerPolicyDigest, demoRunnerInspectCommand } from "./demo-runner-policy.ts";
 

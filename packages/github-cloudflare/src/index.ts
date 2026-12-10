@@ -1,6 +1,6 @@
-import * as CI from "@effect-ci-testbed/ci"
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
-import * as GitHub from "@effect-ci-testbed/github"
+import * as CI from "@effect-ci/ci"
+import * as Cloudflare from "@effect-ci/cloudflare"
+import * as GitHub from "@effect-ci/github"
 import * as Effect from "effect/Effect"
 import { hasNotificationChannels, sendNotification, type NotificationChannels, type NotificationResult } from "./notifications.ts"
 import { RunCard, type SlackBlock } from "./run-card.ts"
@@ -81,7 +81,7 @@ export interface HostFailure extends Omit<HostFinalization<never>, "value" | "pu
   readonly report: CI.RuntimeEventHandler
 }
 
-/** The host image a run was started in again, when its workflow asked for one with CI.Image. */
+/** The host image a run was started in again, when its workflow asked for one with CI.image. */
 export const runImage = (parameters: WorkflowParameters): string | undefined => {
   const image = (parameters as { readonly image?: unknown }).image
   return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
@@ -304,7 +304,7 @@ export const workflowEntrypoint = <A>(
         withCheckoutToken: (checkout: (token: string | undefined) => Promise<void>) =>
           GitHub.withRepositoryCheckoutToken(credentials(this.env), event.payload.repository, checkout),
       } : {}),
-      // A run again in another host image (CI.Image) gets workspaces of its own.
+      // A run again in another host image (CI.image) gets workspaces of its own.
       workspaceId: runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId,
     })
     let operation = 0
@@ -677,4 +677,4 @@ export const workflowEntrypoint = <A>(
 }
 
 export { Cloudflare }
-export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci-testbed/cloudflare"
+export { WorkspaceContainer, GitCheckoutOutbound } from "@effect-ci/cloudflare"
