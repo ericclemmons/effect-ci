@@ -213,11 +213,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
     // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
     // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
-    const reporting = report !== undefined && root === "." && !targets.length && !force;
+    // A monorepo project's run reports into the repository's own `.git`, above its directory.
+    const reporting = report !== undefined && !targets.length && !force;
+    const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
     const command = (approved: ReadonlyArray<string>, legacy: boolean) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
       // A host deployed with EFFECT_CI_CLI_PACKAGE (testing an unreleased CLI) runs that build.
       "[ -z \"${EFFECT_CI_CLI_PACKAGE:-}\" ] || r=\"env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci\";",
-      ...(reporting ? [`rm -f ${hostEvidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${hostEvidenceFile}"`] : []),
+      ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approved.map(step => `${CIInternal.approvalEnvironmentName(step)}=true`),
@@ -259,7 +261,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ));
     const passed = yield* attempt(workspace, [], false);
     if (reporting) {
-      const lines = yield* passed.readFile(hostEvidenceFile).pipe(Effect.orElseSucceed(() => undefined));
+      // A workspace reads only below itself: read from the repository root.
+      const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
+      const repository = root === "." ? passed : passed.kind === "remote"
+        ? CI.Workspace.remote(passed.id!, base, passed.revision) : CI.Workspace.local(base);
+      const lines = yield* repository.readFile(hostEvidenceFile).pipe(Effect.orElseSucceed(() => undefined));
       if (lines) yield* Effect.promise(() => report(lines));
     }
     return passed;

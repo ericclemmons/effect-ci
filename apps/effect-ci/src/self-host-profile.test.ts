@@ -294,3 +294,41 @@ test("the host's global CLI gets the local-isolate peers at the versions local c
   assert.deepEqual([...localIsolatePeers], ["esbuild", "miniflare"].map(name => `${name}@${dependencies[name]}`));
   assert.match(selfHostContainerOptions().setupCommand, /npm install --global .*esbuild@.* miniflare@/);
 });
+
+test("a host run reports its passing checks for receipts from a monorepo subfolder, as from the root", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "effect-ci-host-evidence-"));
+  // Stands in for the CLI: it writes one evidence line where the host said to.
+  const cli = join(repository, ".git/fake-cli.sh");
+  try {
+    mkdirSync(join(repository, ".git"));
+    writeFileSync(cli, `printf '{"check":"lint"}\\n' >> "$EFFECT_CI_HOST_EVIDENCE"\n`);
+    for (const root of [".", "packages/a"]) {
+      const project = join(repository, root);
+      mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
+      writeFileSync(join(project, ".cloudflare/ci/workflow.ts"), "export default {}\n");
+      const reports: string[] = [];
+      await CI.runPromise(standaloneProgram(root, [], undefined, undefined, undefined, undefined,
+        async lines => { reports.push(lines); }).workflow, {
+        output: "silent",
+        ci: true,
+        source: { checkout: Effect.sync(() => CI.Workspace.local(repository)) },
+        workspaceFileSystem: {
+          readFile: (workspace, path) =>
+            Effect.sync(() => { try { return readFileSync(join(workspace.cwd, path), "utf8"); } catch { return undefined; } }),
+          exists: (workspace, path) => Effect.sync(() => existsSync(join(workspace.cwd, path))),
+        },
+        executor: {
+          execute: (command) => Effect.sync(() => {
+            try {
+              execFileSync("/bin/sh", ["-c", command.command.replace("$r run", `sh ${cli}`)], { cwd: command.workspace.cwd, stdio: "pipe" });
+              return { exitCode: 0, stdout: "", stderr: "" };
+            } catch (error) {
+              return { exitCode: 1, stdout: "", stderr: String((error as { stderr?: unknown }).stderr) };
+            }
+          }),
+        },
+      });
+      assert.deepEqual(reports, ['{"check":"lint"}\n'], root);
+    }
+  } finally { rmSync(repository, { recursive: true, force: true }); }
+});

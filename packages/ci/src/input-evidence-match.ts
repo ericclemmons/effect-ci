@@ -21,6 +21,9 @@ export interface LockfileEvidence {
 export interface InputEvidence {
   /** The Vite+ workspace root, relative to the check's working directory. */
   readonly root: string
+  /** The check's working directory, relative to that root, when it is not the root: a
+   * monorepo package. A sibling package's check never matches it. */
+  readonly directory?: string
   readonly inputs: Readonly<Record<string, PathEvidence>>
   /** SHA-256 of each env var value the run's cache key includes. */
   readonly env: Readonly<Record<string, string | null>>
