@@ -14,6 +14,9 @@ on:
       stage:
         description: Host stage (Worker name) to deploy
         default: effect-ci
+      cli_package:
+        description: Testing only, not for effect-ci; runs install this npm spec (a tarball URL) instead of the released CLI
+        default: ""
 
 permissions:
   contents: read
@@ -40,6 +43,7 @@ jobs:
       # The host's agent service token.
       CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
       CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      EFFECT_CI_CLI_PACKAGE: ${{ inputs.cli_package }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4

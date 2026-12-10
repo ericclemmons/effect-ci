@@ -29,7 +29,7 @@ const storage = async (root: string) => {
       head = Buffer.concat([head, chunk]);
       const end = head.indexOf("\r\n\r\n");
       if (end < 0) return;
-      const headers = head.subarray(0, end).toString().split("\r\n");
+      const headers: string[] = head.subarray(0, end).toString().split("\r\n");
       const status = Number(headers.find(line => line.startsWith("Status:"))?.split(" ")[1] ?? 200);
       response.writeHead(status, Object.fromEntries(headers.filter(line => !line.startsWith("Status:")).map(line => line.split(/:\s*/, 2) as [string, string])));
       response.write(head.subarray(end + 4));

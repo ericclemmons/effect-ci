@@ -73,9 +73,9 @@ const host = () => {
     });
     return new Response(new Blob([pkt("unpack ok\n"), ...answers.map(answer => pkt(`${answer}\n`)), new TextEncoder().encode("0000")]));
   }) as typeof fetch;
-  // The branch tip passed on its own push.
+  // The branch tip passed on its own push, on a feature branch.
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
-  store.set(`t/walkthrough/${passedRunKey(environment, "t1")}`, artifactsRunId("walkthrough", branchTip));
+  store.set(`t/walkthrough/${passedRunKey(environment, "t1", "refs/heads/feature")}`, artifactsRunId("walkthrough", branchTip));
 
   /** `git push` through the host: one ref update, side-band on. Returns what Git prints and its report. */
   const push = async (ref: string, before: string, after: string) => {
@@ -110,15 +110,14 @@ const concat = (...parts: Uint8Array[]) => {
   return out;
 };
 
-test("git push of a squash whose files already passed: main moves, nothing runs", async t => {
+test("git push of a squash of a branch that passed: main gets its own run (checks replay there, main-only steps run), then moves", async t => {
   const { refs, created, push, restore } = host();
   t.after(restore);
-  const { progress, report } = await push("refs/heads/main", base, squash);
+  const { report } = await push("refs/heads/main", base, squash);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
+  assert.deepEqual(created, [artifactsRunId("walkthrough", squash)], "not the branch's run: main's own");
   assert.equal(refs.get("refs/heads/main"), squash);
   assert.equal(refs.has(candidateRef(squash)), false, "the candidate ref is cleaned up");
-  assert.deepEqual(created, [], "no run started");
-  assert.ok(progress.some(line => line.includes("main → 2222222 (these files already passed; nothing ran)")), progress.join("\n"));
 });
 
 test("git push of an unchecked commit to main: the run decides, and Git hears why", async t => {
@@ -177,7 +176,9 @@ test("a push straight to Artifacts' main is taken back, then lands when its run 
   assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh))?.moved, "ok");
   assert.equal(refs.get("refs/heads/main"), fresh);
   assert.equal(refs.has(candidateRef(fresh)), false);
-  assert.equal("gated" in await dispatch(squash), false, "a commit whose files passed stays");
+  // Files that passed only on a branch don't vouch for main: main runs its own steps.
+  const squashed = await dispatch(squash);
+  assert.equal("gated" in squashed && squashed.gated, true);
 });
 
 test("updateRef reads Artifacts' report: ok, or the reason it refused", async () => {

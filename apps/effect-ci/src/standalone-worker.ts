@@ -11,7 +11,7 @@ const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standa
 type InstanceType = (typeof instanceTypes)[number];
 import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { issueHostReceipts, issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
@@ -44,6 +44,8 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_HOST_NAME?: string;
   /** The published effect-ci CLI version runs install in the workspace. */
   readonly EFFECT_CI_CLI_VERSION?: string;
+  /** Testing only: an npm spec (a tarball URL) the project workflow runs instead. */
+  readonly EFFECT_CI_CLI_PACKAGE?: string;
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -152,7 +154,7 @@ const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): Required
 };
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
-  (environment, parameters, exports) => {
+  (environment, parameters, exports, instanceId) => {
     const build = buildRequest(parameters);
     if (build) return imageBuildProgram(build);
     const root =
@@ -162,7 +164,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
-      () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters)).workflow;
+      () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters),
+      // The run's own passing checks become receipts: the next run of the same files replays them.
+      lines => issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines)
+        .then(signed => console.info("[host-receipts]", { instanceId, signed }))).workflow;
   },
   {
     remoteGitHubCheckout: true,
@@ -192,7 +197,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       : run.stepId === "project workflow"
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) }),
-        EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default" }
+        EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
+        ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
   },
 );
@@ -300,6 +306,6 @@ const recordPassingTree = async (environment: Environment, exports: unknown,
   if (!repo || !environment.ARTIFACTS) return null;
   const tree = await artifactsTree(environment.ARTIFACTS, repo, parameters.revision);
   if (!tree) return null;
-  await runIndex(exports).recordPassed(repo, passedRunKey(environment, tree), event.instanceId);
+  await runIndex(exports).recordPassed(repo, passedRunKey(environment, tree, parameters.ref ?? ""), event.instanceId);
   return tree;
 };

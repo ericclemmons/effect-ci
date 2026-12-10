@@ -40,6 +40,12 @@ if (process.env.EFFECT_CI_TRUSTED_EVIDENCE) {
   loadTrustedEvidence(process.env.EFFECT_CI_TRUSTED_EVIDENCE)
   delete process.env.EFFECT_CI_TRUSTED_EVIDENCE
 }
+// Where the host collects the evidence of this run's own passing checks.
+if (process.env.EFFECT_CI_HOST_EVIDENCE) {
+  const { recordHostEvidence } = await import("./check-evidence.ts")
+  recordHostEvidence(process.env.EFFECT_CI_HOST_EVIDENCE)
+  delete process.env.EFFECT_CI_HOST_EVIDENCE
+}
 
 const { runCli } = await import("./index.ts")
 

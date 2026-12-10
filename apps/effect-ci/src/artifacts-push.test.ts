@@ -105,7 +105,7 @@ test("a new commit with a passing run's tree is answered by that run; failures a
   assert.deepEqual(await start(branch), { http: 201, instanceId: branchRun });
   // The run passes; the workflow indexes it by tree.
   states.set(branchRun, "complete");
-  await index.recordPassed("walkthrough", passedRunKey(environment, trees[branch]!), branchRun);
+  await index.recordPassed("walkthrough", passedRunKey(environment, trees[branch]!, "refs/heads/main"), branchRun);
   // The passing run's result comes back with the answer: nothing left to stream.
   const finished = { status: "complete", output: { passed: branchRun } };
   assert.deepEqual(await start(squash), { http: 200, instanceId: branchRun, reused: true, ...finished });
@@ -119,5 +119,7 @@ test("a new commit with a passing run's tree is answered by that run; failures a
   assert.match(retry.instanceId, new RegExp(`^${otherRun}-[a-z0-9]+$`));
   assert.deepEqual(await start(other), { http: 200, instanceId: retry.instanceId }, "the attempt is the commit's run now");
   // A different toolchain does not reuse the tree's result.
-  assert.notEqual(passedRunKey({ ...environment, EFFECT_CI_CLI_VERSION: "2.0.0" }, trees[branch]!), passedRunKey(environment, trees[branch]!));
+  assert.notEqual(passedRunKey({ ...environment, EFFECT_CI_CLI_VERSION: "2.0.0" }, trees[branch]!, "refs/heads/main"), passedRunKey(environment, trees[branch]!, "refs/heads/main"));
+  // Nor does another ref: a workflow runs other steps there (a deploy only on main).
+  assert.notEqual(passedRunKey(environment, trees[branch]!, "refs/heads/feature"), passedRunKey(environment, trees[branch]!, "refs/heads/main"));
 });
