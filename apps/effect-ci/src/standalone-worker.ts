@@ -5,7 +5,7 @@ import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, landPendingMerge, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, landPendingMerge, passedRunKey, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -94,8 +94,6 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
-    if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
-      startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
     // The host is the Git remote (git-endpoint.ts): Access, or the configured API token.
     if (isGitRoute(path)) {
       const token = environment.EFFECT_CI_API_TOKEN;

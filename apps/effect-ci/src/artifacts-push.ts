@@ -55,7 +55,7 @@ export const artifactsRepoName = (environment: ArtifactsEnvironment, repository:
  * subscription covers every repository in the namespace: no per-repo setup. */
 export const artifactsCapability = (environment: ArtifactsEnvironment) =>
   environment.ARTIFACTS && environment.EFFECT_CI_ARTIFACTS_NAMESPACE
-    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, events: "workflow" as const, merges: true as const } : undefined;
+    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, events: "workflow" as const, git: true as const } : undefined;
 
 /** Workflow `events` deliver this without the queue envelope's `metadata`
  * (no account ID), so the remote URL comes from the Artifacts binding. */
@@ -97,17 +97,6 @@ const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
   return { remote, head, defaultBranch };
 };
 
-/** Server-Timing for one request: each step's duration, in order. */
-const stepTimer = () => {
-  const steps: Array<[string, number]> = [];
-  let last = performance.now();
-  return {
-    mark: (name: string) => { const now = performance.now(); steps.push([name, now - last]); last = now; },
-    header: () => steps.map(([name, ms]) => `${name};dur=${Math.round(ms)}`).join(", "),
-  };
-};
-type Mark = (name: string) => void;
-
 /** `output` is the finished run's result, when it passed: the caller needs nothing else. */
 type RunStart = { readonly instanceId: string; readonly started: boolean; readonly reused?: true; readonly output?: unknown } | { readonly retry: true };
 
@@ -138,7 +127,6 @@ const startRun = async (
   workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
   existing: ExistingRun, repo: string,
   reuse?: { readonly index: RunIndex; readonly key?: string },
-  mark: Mark = () => {},
 ): Promise<RunStart> => {
   const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision };
   const { own, current, state, finished } = existing;
@@ -146,12 +134,10 @@ const startRun = async (
   if (state && !(failed && reuse)) return { instanceId: current, started: false, ...finished };
   if (!state && reuse?.key) {
     const passed = await reuse.index.passedRun(repo, reuse.key).catch(() => undefined);
-    mark("index-tree");
     const status = passed ? await runStatus(workflow, passed) : undefined;
-    if (passed) mark("passed-status");
+
     if (passed && status?.status === "complete") {
       await reuse.index.setRunFor(repo, revision, passed);
-      mark("index-write");
       console.info("[artifacts-run] same tree passed", { revision, passed });
       return { instanceId: passed, started: false, reused: true, ...passedOutput(status) };
     }
@@ -161,7 +147,6 @@ const startRun = async (
   if (id !== own) await reuse?.index.setRunFor(repo, revision, id);
   try {
     await workflow.create({ id, params });
-    mark("workflow-create");
     console.info("[artifacts-run]", { id, ref });
     return { instanceId: id, started: true };
   } catch (error) {
@@ -199,49 +184,6 @@ export async function dispatchArtifactsPush(
     index ? { index, ...(tree ? { key: passedRunKey(environment, tree, event.payload.ref) } : {}) } : undefined);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   return { instanceId: result.instanceId, started: result.started };
-}
-
-/** `POST /artifacts/runs` `{ repo, ref, revision }`: `effect-ci push` starts its
- * run without waiting for the `pushed` event, which a new subscription can drop.
- * The ref must already point at the revision in the host's namespace. */
-export async function startArtifactsRun(
-  request: Request,
-  token: string | undefined,
-  environment: ArtifactsEnvironment,
-  workflow: Workflow<WorkflowParameters>,
-  index?: RunIndex,
-): Promise<Response> {
-  if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
-    return new Response("Unauthorized", { status: 401 });
-  if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE)
-    return new Response("This host does not accept Artifacts pushes", { status: 404 });
-  const input = await request.json().catch(() => undefined) as { repo?: unknown; ref?: unknown; revision?: unknown } | undefined;
-  const { repo, ref, revision } = input ?? {};
-  if (typeof repo !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(repo) ||
-      typeof ref !== "string" || !/^refs\/heads\/[^\s]{1,200}$/.test(ref) ||
-      typeof revision !== "string" || !sha.test(revision) || revision === zero)
-    return new Response("Expected { repo, ref: refs/heads/<branch>, revision: <40-character SHA> }", { status: 400 });
-  const timer = stepTimer();
-  timer.mark("parse");
-  // Independent reads together: the branch head, the commit's tree, and any run
-  // that already answers the commit. Nothing starts until the head is confirmed.
-  const [at, tree, existing] = await Promise.all([
-    repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined),
-    index ? artifactsTree(environment.ARTIFACTS, repo, revision) : undefined,
-    existingRun(workflow, repo, revision, index),
-  ]);
-  timer.mark("lookups");
-  if (!at) return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
-  const { remote: repository, head } = at;
-  if (head !== revision) return new Response(`${ref} is at ${head ?? "no commit"}, not ${revision}`, { status: 409 });
-  if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
-  const result = await startRun(workflow, repository, ref, revision, existing, repo,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree, ref) } : {}) } : undefined, timer.mark);
-  if ("retry" in result) return new Response("Could not start the run; try again", { status: 503 });
-  // A passing run that already finished comes back whole: no event stream to replay.
-  return Response.json({ instanceId: result.instanceId, ...(result.reused ? { reused: true } : {}),
-    ...("output" in result ? { status: "complete", output: result.output } : {}) },
-    { status: result.started ? 201 : 200, headers: { "server-timing": timer.header() } });
 }
 
 /** Mint a short-lived read token for this run's repository, revoke it after checkout.

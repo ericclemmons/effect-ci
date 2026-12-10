@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dispatchArtifactsPush, passedRunKey, startArtifactsRun, type RunIndex } from "./artifacts-push.ts";
+import { dispatchArtifactsPush, passedRunKey, startArtifactsBranchRun, type RunIndex } from "./artifacts-push.ts";
 
 const sha = "1dd88c0bdc41ff058d736bbeb104619ff7dcfbd5";
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -34,7 +34,7 @@ const fixture = () => {
   return { created, workflow, environment: { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" } };
 };
 
-test("a push event starts its commit's run once; the CLI start and redelivery reuse it", async () => {
+test("a push event starts its commit's run once; the Git endpoint's start and redelivery reuse it", async () => {
   const { created, workflow, environment } = fixture();
   assert.deepEqual(await dispatchArtifactsPush(event(), environment, workflow),
     { instanceId: `artifacts-walkthrough-${sha}`, started: true });
@@ -42,12 +42,8 @@ test("a push event starts its commit's run once; the CLI start and redelivery re
     { trigger: "remote", repository: remote, ref: "refs/heads/main", revision: sha });
   assert.deepEqual(await dispatchArtifactsPush(event(), environment, workflow),
     { instanceId: `artifacts-walkthrough-${sha}`, started: false });
-  const request = new Request("https://host.invalid/artifacts/runs", {
-    method: "POST", headers: { authorization: "Bearer t" },
-    body: JSON.stringify({ repo: "walkthrough", ref: "refs/heads/main", revision: sha }),
-  });
-  const response = await startArtifactsRun(request, "t", environment, workflow);
-  assert.equal(response.status, 200, "the run already exists");
+  const again = await startArtifactsBranchRun(environment, workflow, undefined, "walkthrough", "refs/heads/main", sha);
+  assert.equal(again?.started, false, "the run already exists");
   assert.equal(created.size, 1);
 });
 
@@ -95,11 +91,9 @@ test("a new commit with a passing run's tree is answered by that run; failures a
   let head = branch;
   const start = async (revision: string) => {
     head = revision;
-    const response = await startArtifactsRun(new Request("https://host.invalid/artifacts/runs", {
-      method: "POST", headers: { authorization: "Bearer t" },
-      body: JSON.stringify({ repo: "walkthrough", ref: "refs/heads/main", revision }),
-    }), "t", environment, workflow, index);
-    return { http: response.status, ...await response.json() as { instanceId: string; reused?: boolean; output?: unknown } };
+    const run = (await startArtifactsBranchRun(environment, workflow, index, "walkthrough", "refs/heads/main", revision))!;
+    return { http: run.started ? 201 : 200, instanceId: run.instanceId, ...(run.reused ? { reused: true } : {}),
+      ...("output" in run && run.output !== undefined ? { status: "complete", output: run.output } : {}) };
   };
   const branchRun = `artifacts-walkthrough-${branch}`;
   assert.deepEqual(await start(branch), { http: 201, instanceId: branchRun });
