@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { imageName } from "@effect-ci-testbed/ci"
 
@@ -46,28 +46,3 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
 }
 
 export const buildContext = (image: WorkflowImage) => ({ context: dirname(image.dockerfile), dockerfile: image.dockerfile })
-
-/** A Dockerfile a run asked the host for before any deploy built it (a pull
- * request that changed it). The host keeps it; every later deploy builds it. */
-export interface RequestedImage {
-  readonly name: string
-  readonly dockerfile: string
-}
-
-/** Write requested Dockerfiles where a deploy can build them, each in its own
- * empty context (a requested image is built from its Dockerfile alone). Only
- * Dockerfiles whose content still hashes to their name are kept. */
-export const requestedImages = (requested: ReadonlyArray<RequestedImage>, directory: string): ReadonlyArray<WorkflowImage> =>
-  requested.flatMap(({ name, dockerfile }) => {
-    if (!/^image-[0-9a-f]{12}$/.test(name) || imageName(dockerfile) !== name) return []
-    const path = join(directory, name, "Dockerfile")
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, dockerfile)
-    return [{ name, dockerfile: path }]
-  })
-
-/** The images a host deploy builds: its project's, then those runs requested. */
-export const deployImages = (found: ReadonlyArray<WorkflowImage>, requested: ReadonlyArray<WorkflowImage>) => {
-  const names = new Set(found.map(image => image.name))
-  return [...found, ...requested.filter(image => !names.has(image.name))]
-}

@@ -1,6 +1,7 @@
 import * as CI from "@effect-ci-testbed/ci";
 import type { TrustedEvidence } from "@effect-ci-testbed/ci/input-evidence-match";
 import * as Effect from "effect/Effect";
+import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -89,9 +90,47 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   setupCommand: standaloneSetup(cliVersion),
   startCommand: startDockerd,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
-    "{ [ ! -x /usr/sbin/dockerd ] || for i in $(seq 1 150); do docker info >/dev/null 2>&1 && exit 0; sleep 0.2; done; " +
-    "echo 'Docker daemon did not start:' >&2; tail -20 /var/log/dockerd.log >&2; exit 1; }",
+    // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
+    // fail every image without it (the retry only passed because the container was up).
+    "{ [ ! -x /usr/sbin/dockerd ] || { for i in $(seq 1 150); do docker info >/dev/null 2>&1 && exit 0; sleep 0.2; done; " +
+    "echo 'Docker daemon did not start:' >&2; tail -20 /var/log/dockerd.log >&2; exit 1; }; }",
 });
+
+/** The container a run builds its CI.Image in: the host's image plus Docker
+ * Engine, installed as root at start (Debian's docker.io, as in the
+ * docker-in-docker recipe) and started like any image with dockerd. `node`
+ * runs the build; the run's credentials never reach it. */
+export const imageBuilderSetup = [
+  "set -eu",
+  "if ! command -v dockerd >/dev/null || ! command -v git >/dev/null; then " +
+    "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
+    "ca-certificates git docker.io docker-cli docker-buildx iptables >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+  "mkdir -p /workspace && chown node:node /workspace",
+].join("\n");
+
+export const imageBuilderContainerOptions = (image: string = managedImage) => ({
+  ...selfHostContainerOptions(image),
+  setupCommand: imageBuilderSetup,
+});
+
+/** The steps a run adds to build the CI.Image it needs (host-images.ts):
+ * check out the run's commit, `docker build` from it with no credentials, then
+ * push with the short-lived registry credential only that step receives. */
+export function imageBuildProgram(required: RequiredImage) {
+  const checkout = CI.action("checkout", () => function* () {
+    const source = yield* CI.Source;
+    return yield* source.checkout;
+  });
+  const build = CI.action(`build ${required.image}`, () => function* () {
+    const repository = yield* checkout();
+    return yield* repository.exec(buildCommand(required), { cache: false });
+  });
+  const push = CI.action(`push ${required.image}`, () => function* () {
+    const repository = yield* build();
+    return yield* repository.exec(pushCommand(required.image), { cache: false });
+  });
+  return CI.workflow(`build ${required.image}`, () => push());
+}
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in the unprivileged workspace through the same CLI used locally. */

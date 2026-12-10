@@ -27,7 +27,7 @@ import { parseEnv } from "node:util"
 import { cfProfileToken, cloudflareLogin } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
-import { buildContext, deployImages, requestedImages, workflowImages, type RequestedImage } from "./workflow-images.ts"
+import { buildContext, workflowImages } from "./workflow-images.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -89,26 +89,6 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
   chmodSync(file, 0o600)
   return file
 }))
-
-/** Dockerfiles the deployed host's runs asked for (CI.Image) that no deploy has
- * built yet, read with the host's agent credentials: the CI job's env, or the
- * workstation's host env file. A first deploy, or an unreachable host, has none. */
-const hostRequestedImages = async (name: string): Promise<ReadonlyArray<RequestedImage>> => {
-  const file = join(hostConfigDirectory(), `${name}.env`)
-  const saved = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {}
-  const url = process.env.EFFECT_CI_REMOTE_URL ?? saved.EFFECT_CI_REMOTE_URL
-  const id = process.env.CF_ACCESS_CLIENT_ID ?? saved.CF_ACCESS_CLIENT_ID
-  const secret = process.env.CF_ACCESS_CLIENT_SECRET ?? saved.CF_ACCESS_CLIENT_SECRET
-  if (!url || !id || !secret) return []
-  try {
-    const response = await fetch(new URL("/images", url), { headers: { "cf-access-client-id": id, "cf-access-client-secret": secret } })
-    if (!response.ok) { console.warn(`Requested CI images unavailable (${response.status}); building the project's only.`); return [] }
-    return await response.json() as ReadonlyArray<RequestedImage>
-  } catch (error) {
-    console.warn(`Requested CI images unavailable (${error instanceof Error ? error.message : error}); building the project's only.`)
-    return []
-  }
-}
 
 /** `owner/repo` whose GitHub environment (named after the stage) receives the
  * secrets host.yml deploys with. Written from a workstation only: CI's
@@ -198,10 +178,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // The project's workflows choose their images (CI.Image): each Dockerfile is
   // one more image of the workspace Durable Object, named after its content.
   const project = join(source.kind === "source" ? join(source.app, "../..") : process.cwd(), profile.root)
-  // Plus each image a run asked for before a deploy built it (a pull request's
-  // new Dockerfile): the host keeps them, so they stay built across deploys.
-  const requested = requestedImages(yield* Effect.promise(() => hostRequestedImages(profile.name)), join(hostConfigDirectory(), "images", profile.name))
-  const found = deployImages(workflowImages(project), requested)
+  // A Dockerfile no deploy has built yet (a pull request's) is built by its run.
+  const found = workflowImages(project)
   const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
@@ -225,12 +203,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
       EFFECT_CI_IMAGES: found.map(image => image.name).join(","),
-      // A run that needs an image no deploy has built dispatches host.yml for this stage.
-      EFFECT_CI_HOST_STAGE: profile.name,
-      ...(process.env.EFFECT_CI_IMAGE_DEPLOY_REPOSITORY && process.env.EFFECT_CI_IMAGE_DEPLOY_TOKEN ? {
-        EFFECT_CI_IMAGE_DEPLOY_REPOSITORY: process.env.EFFECT_CI_IMAGE_DEPLOY_REPOSITORY,
-        EFFECT_CI_IMAGE_DEPLOY_TOKEN: Redacted.make(process.env.EFFECT_CI_IMAGE_DEPLOY_TOKEN),
-      } : {}),
+      // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
+      EFFECT_CI_HOST_NAME: profile.name,
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
     },
   })

@@ -628,11 +628,10 @@ export class ImageRequiredError extends Error {
   readonly _tag = "ImageRequiredError"
   readonly image: string
 
-  /** The Dockerfile travels with the request (base64) so a host that has not
-   * built this image yet can build it for this run, keyed by its content. */
-  constructor(dockerfile: string, image: string, current: string, content: Uint8Array) {
-    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"\n` +
-      `CI_IMAGE_DOCKERFILE=${Buffer.from(content).toString("base64")}`)
+  /** `dockerfile` is relative to the project: a host that lacks the image
+   * builds it from the run's own checkout. */
+  constructor(dockerfile: string, image: string, current: string) {
+    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
     this.image = image
   }
 }
@@ -656,7 +655,7 @@ export class ImageNotFoundError extends Error {
  * The image is named after the Dockerfile's content (`imageName`). A host
  * picks the machine before project code runs, so a run that started elsewhere
  * fails here at once, and the host runs it again in that image, building it
- * first when no deploy has yet. A local run uses your machine. */
+ * first, in the run, when it lacks it. A local run uses your machine. */
 export const Image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => Effect.suspend((): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => {
   const path = dockerfile.protocol === "file:" ? fileURLToPath(dockerfile) : undefined
   if (!path || !existsSync(path)) return Effect.fail(new ImageNotFoundError(path ?? dockerfile.href))
@@ -665,7 +664,7 @@ export const Image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
   const content = readFileSync(path)
   const image = imageName(content)
   return current === image ? Effect.void
-    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), image, current, content))
+    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), image, current))
 })
 
 export interface SecretResolver {

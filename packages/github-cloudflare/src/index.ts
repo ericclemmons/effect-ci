@@ -87,6 +87,12 @@ export const runImage = (parameters: WorkflowParameters): string | undefined => 
   return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
 }
 
+/** The host image a run builds first, when its workflow asked for one the host lacks. */
+export const runBuild = (parameters: WorkflowParameters): string | undefined => {
+  const image = (parameters as { readonly build?: { readonly image?: unknown } }).build?.image
+  return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
+}
+
 export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache" | "container"> {
   /** Workspace container options. A function selects them from the host's
    * deployment-time environment, such as a configured instance type. */
@@ -305,7 +311,9 @@ export const workflowEntrypoint = <A>(
           GitHub.withRepositoryCheckoutToken(credentials(this.env), event.payload.repository, checkout),
       } : {}),
       // A run again in another host image (CI.Image) gets workspaces of its own.
-      workspaceId: runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId,
+      // A run's image build (CI.Image) too.
+      workspaceId: runBuild(event.payload) ? `${event.instanceId}:build-${runBuild(event.payload)}`
+        : runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId,
     })
     let operation = 0
     const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? detailsUrl(

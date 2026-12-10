@@ -40,12 +40,6 @@ jobs:
       # The host's agent service token.
       CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
       CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-      # CI.Image: the deploy also builds the images the host's runs asked for
-      # (read from EFFECT_CI_REMOTE_URL/images), and, with a token that may
-      # dispatch this workflow, a run that needs a new image deploys on demand.
-      EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
-      EFFECT_CI_IMAGE_DEPLOY_REPOSITORY: ${{ secrets.EFFECT_CI_IMAGE_DEPLOY_TOKEN && github.repository || '' }}
-      EFFECT_CI_IMAGE_DEPLOY_TOKEN: ${{ secrets.EFFECT_CI_IMAGE_DEPLOY_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4

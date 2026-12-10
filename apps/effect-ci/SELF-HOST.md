@@ -432,27 +432,64 @@ stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
-Each host deploy (Docker required) builds every `CI.Image` in the project's
-`.cloudflare/ci/*.ts`, plus every Dockerfile the host's runs have asked for.
-Cloudflare Containers start only images bound to the workspace Durable Object
-when the host deploys, so a run cannot build its image itself. When a pull
-request changes a Dockerfile, its run:
+A host deploy (Docker required) builds every `CI.Image` in the project's
+`.cloudflare/ci/*.ts`. When a run needs an image the host lacks, such as a pull
+request's changed Dockerfile, the run builds it itself, so that pull request
+runs in its own image:
 
-1. records the Dockerfile on the host (`GET /images` lists them),
-2. dispatches the host's GitHub deploy workflow (`host.yml`) for its stage,
-3. waits up to 30 minutes for the image, then runs in it.
+```console
+$ effect-ci push        # a commit that changed .cloudflare/ci/Dockerfile
+#10 [stage-0 4/4] COPY greeting.txt /etc/effect-ci-greeting
+#11 naming to docker.io/effect-ci/image-8df00dd04e81 done
+The push refers to repository [registry.cloudflare.com/<account>/effect-ci-bench-ci-images]
+image-8df00dd04e81: digest: sha256:c07d7fec428df540acd0936f9a6572afad13312ef9f3987265302d55b26e3960 size: 1998
+1.3.5
+Hello from an image this run built
+Hello from Bun 1.3.5
 
-On-demand deploys need, at deploy time:
-
-```sh
-EFFECT_CI_IMAGE_DEPLOY_REPOSITORY=owner/repo   # whose host.yml deploys this host
-EFFECT_CI_IMAGE_DEPLOY_TOKEN=github_pat_…      # may dispatch that workflow (Actions: write)
+✓ checkout
+✓ bun version depends on checkout
+✓ run with bun depends on bun version
+✓ Workflow completed
 ```
 
-and, for `host.yml`, the `EFFECT_CI_REMOTE_URL` variable and
-`EFFECT_CI_IMAGE_DEPLOY_TOKEN` secret in the stage's GitHub environment. Without
-them, the run fails and says the next deploy builds its image. Locally,
-`CI.Image` only checks the Dockerfile exists.
+The run's steps, in order (`/runs/<id>/events`):
+
+```text
+project workflow                       CI_IMAGE_REQUIRED (image-8df00dd04e81)
+image-8df00dd04e81: available          (none)
+build image-8df00dd04e81:checkout
+build image-8df00dd04e81:build image-8df00dd04e81
+build image-8df00dd04e81:push image-8df00dd04e81
+image-8df00dd04e81: prepare            registry.cloudflare.com/<account>/effect-ci-bench-ci-images@sha256:c07d7fec…
+image-8df00dd04e81: clean up images    []
+image-8df00dd04e81:project workflow
+revoke deploy credentials              4
+```
+
+| Step | Runs where | Sees |
+| --- | --- | --- |
+| `build image-<hash>` | A fresh container: the host's image plus Docker Engine | The run's checkout (the Dockerfile's directory is the build context, so `COPY` works), the internet. No credentials. |
+| `push image-<hash>` | The same container | A 15-minute registry login (push and pull, the whole account registry), in its own Docker config, deleted after |
+| `prepare` | The host Worker | A 30-minute run token (Workers Containers Write) the issuer mints, revoked when the run ends |
+
+Cloudflare starts a prepared, digest-pinned image from the account's registry
+without a Worker deploy ([`POST /containers/image-preparations`](https://developers.cloudflare.com/api/resources/containers/subresources/images/methods/prepare/)),
+so the host never redeploys itself. Building needs [deploy credentials](#deploy-from-main-with-short-lived-credentials)
+(the token issuer) on any branch; without them the run fails with what to do:
+
+```console
+✗ This run needs image image-3f9c2a1b7e40 built from .cloudflare/ci/Dockerfile, which the host doesn't have.
+  To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`),
+  then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.Image.
+```
+
+A failed build or push fails the run like any step and prints `Retry: effect-ci push`:
+pushing the same commit again starts a new attempt.
+
+`GET /images` lists the images runs built. Each build deletes, from the
+registry and that list, every one no run used in 14 days. Images a host
+deploy built are the deploy's. Locally, `CI.Image` only checks the Dockerfile exists.
 
 ## What runs where
 
