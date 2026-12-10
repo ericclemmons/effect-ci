@@ -167,12 +167,21 @@ async function receivePack(body: Uint8Array, context: GitHost & {
   if (forwarded.length) {
     const caps = ["report-status", ...capabilities.filter(cap => /^(object-format=|agent=|quiet$|ofs-delta$)/.test(cap))];
     const commands = forwarded.map((update, index) => pkt(`${update.before} ${update.after} ${update.ref}${index === 0 ? `\0 ${caps.join(" ")}` : ""}\n`));
-    const response = await context.upstream("/git-receive-pack", { method: "POST", body: concat(...commands, flush, pack),
-      headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result" } });
-    const answer = response.ok ? parseReport(new Uint8Array(await response.arrayBuffer())) : { unpack: `error HTTP ${response.status}`, status: new Map<string, string | undefined>() };
+    // Storage sometimes answers a push that arrives beside others with no report at all: send it again.
+    let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+      const response = await context.upstream("/git-receive-pack", { method: "POST", body: concat(...commands, flush, pack),
+        headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result" } });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      answer = response.ok ? { ...parseReport(bytes), raw: decoder.decode(bytes).slice(0, 200) } : { unpack: `error HTTP ${response.status}`, status: new Map(), raw: decoder.decode(bytes).slice(0, 200) };
+      if (forwarded.every(update => answer.status.has(update.ref))) break;
+      console.error("[git] storage gave no report", { repo, attempt, status: response.status, raw: answer.raw });
+    }
     unpack = answer.unpack;
     for (const update of forwarded) {
-      const error = answer.status.has(update.ref) ? answer.status.get(update.ref) : (unpack === "ok" ? "no report from storage" : unpack);
+      const error = answer.status.has(update.ref) ? answer.status.get(update.ref)
+        : unpack === "ok" ? `no report from storage${answer.raw ? `: ${JSON.stringify(answer.raw.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120))}` : ""}` : unpack;
       const candidate = gated.find(entry => candidateRef(entry.after) === update.ref);
       // A candidate ref left by an earlier push of the same commit is fine: its objects are here.
       if (candidate) { if (error && !/stale|exists|reject/.test(error)) results.set(candidate.ref, error); }
@@ -307,8 +316,18 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
 /** What `effect-ci push` prints for a step: its command output. */
 const eventLines = (event: { type?: string; output?: unknown; error?: { message?: unknown } }): string[] => {
   // A failed step or run: its error is what the pusher needs to read.
-  if (typeof event.error?.message === "string" && event.error.message.trim())
-    return event.error.message.trim().split("\n").slice(-40);
+  if (typeof event.error?.message === "string" && event.error.message.trim()) {
+    let message = event.error.message.trim();
+    // A failed command's error is JSON (stepId, command, output): show its output, not the JSON.
+    const json = message.match(/^\[effect-ci-command-error-v1\](\{.*\})$/s)?.[1];
+    if (json) {
+      try {
+        const error = JSON.parse(json) as { stepId?: string; exitCode?: number; output?: { stdout?: string; stderr?: string } };
+        message = [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`, error.output?.stdout ?? "", error.output?.stderr ?? ""].join("\n");
+      } catch { /* show it as it is */ }
+    }
+    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line)).slice(-40);
+  }
   if (event.type !== "step_completed") return [];
   let value = event.output;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { /* plain text */ } }
