@@ -16,7 +16,7 @@ const sources = (overrides: Partial<TokenSources> & { session?: string[] } = {})
   const logins: string[] = []
   const sessions = overrides.session ?? [valid]
   return {
-    env: {}, configured: () => origin, now: () => now,
+    env: {}, configured: () => origin, now: () => now, interactive: true,
     accessToken: () => sessions.length > 1 ? sessions.shift() : sessions[0],
     login: value => { logins.push(value) },
     fetch: (async () => { throw new Error("no network") }) as unknown as typeof fetch,
@@ -41,6 +41,9 @@ test("get refreshes an expired session with a login, once", async () => {
   const stillExpired = sources({ session: [expired] })
   assert.equal(await runGitCredential("get", ask(), stillExpired), "", "nothing to offer: Git reports the 401")
   assert.deepEqual(stillExpired.logins, [origin])
+  const unattended = sources({ session: [expired], interactive: false })
+  assert.equal(await runGitCredential("get", ask(), unattended), "")
+  assert.deepEqual(unattended.logins, [], "no terminal (or CI): never open a browser login")
 })
 
 test("store and erase do nothing: the Access session owns the token", async () => {

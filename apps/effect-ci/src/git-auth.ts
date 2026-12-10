@@ -7,11 +7,21 @@ import { createRemoteJWKSet, decodeJwt, jwtVerify, type JWTVerifyGetKey } from "
 export interface GitAuthEnvironment {
   /** The host's Access application: tokens must carry this audience. */
   readonly EFFECT_CI_ACCESS_AUD?: string;
+  /** The Access team that signs the app's JWTs, `https://<team>.cloudflareaccess.com` (setup writes it). */
+  readonly EFFECT_CI_ACCESS_ISSUER?: string;
   /** The host API token, when the operator configured one. */
   readonly EFFECT_CI_API_TOKEN?: string;
 }
 
 const accessIssuer = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.cloudflareaccess\.com$/;
+
+/** The issuer from Access's login redirect (`https://<team>.cloudflareaccess.com/cdn-cgi/access/login/…`). */
+export const accessIssuerFromLogin = (location: string | null | undefined): string | undefined => {
+  try {
+    const url = new URL(location ?? "");
+    return url.pathname.startsWith("/cdn-cgi/access/login/") && accessIssuer.test(url.origin) ? url.origin : undefined;
+  } catch { return undefined; }
+};
 const keySets = new Map<string, JWTVerifyGetKey>();
 const remoteKeys = (issuer: string) => {
   let keys = keySets.get(issuer);
@@ -55,12 +65,13 @@ export const verifyGitSignIn = async (request: Request, environment: GitAuthEnvi
   if (!token) return { ok: false, reason: "no credentials" };
   if (environment.EFFECT_CI_API_TOKEN && sameText(token, environment.EFFECT_CI_API_TOKEN)) return { ok: true, identity: "api-token" };
   const audience = environment.EFFECT_CI_ACCESS_AUD;
-  if (!audience) return { ok: false, reason: "this host has no Access application" };
-  let issuer: unknown;
+  const pinned = environment.EFFECT_CI_ACCESS_ISSUER;
+  if (!audience || !pinned || !accessIssuer.test(pinned)) return { ok: false, reason: "this host has no Access application" };
+  let issuer: unknown;  // only compared; keys come from the pinned issuer
   try { issuer = decodeJwt(token).iss; } catch { return { ok: false, reason: "not a host token" }; }
-  if (typeof issuer !== "string" || !accessIssuer.test(issuer)) return { ok: false, reason: "not a Cloudflare Access token" };
+  if (issuer !== pinned) return { ok: false, reason: "not this host's Access token" };
   try {
-    const { payload } = await jwtVerify(token, keys(issuer), { issuer, audience, algorithms: ["RS256"] });
+    const { payload } = await jwtVerify(token, keys(pinned), { issuer: pinned, audience, algorithms: ["RS256"] });
     const identity = typeof payload.email === "string" ? payload.email
       : typeof payload.common_name === "string" ? `service-token:${payload.common_name}` : String(payload.sub ?? "access");
     return { ok: true, identity };

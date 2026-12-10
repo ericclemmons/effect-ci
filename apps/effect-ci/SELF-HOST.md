@@ -182,6 +182,9 @@ git push origin main
 Access skips `/git/*` (setup adds a bypass Access app, `<worker>-git`, as for the
 OIDC and webhook paths). The Worker checks the sign-in itself: a Cloudflare Access
 JWT signed by your team with the host app's audience, or the host API token.
+Setup pins the team: it reads `https://<team>.cloudflareaccess.com` from Access's
+login redirect and stores it as the Worker secret `EFFECT_CI_ACCESS_ISSUER`. A JWT
+from any other team, a host without that secret, or an expired token gets a 401.
 
 ```console
 $ curl -si https://effect-ci.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
-import { gitToken, verifyGitSignIn } from "./git-auth.ts";
+import { accessIssuerFromLogin, gitToken, verifyGitSignIn } from "./git-auth.ts";
 
 const issuer = "https://acme.cloudflareaccess.com";
 const aud = "a".repeat(64);
@@ -19,7 +19,7 @@ const jwt = (claims: Record<string, unknown> = {}, options: { key?: CryptoKey; i
 const basic = (password: string, user = "effect-ci") =>
   new Request("https://host.example/git/app.git/info/refs?service=git-upload-pack",
     { headers: { authorization: `Basic ${btoa(`${user}:${password}`)}` } });
-const environment = { EFFECT_CI_ACCESS_AUD: aud };
+const environment = { EFFECT_CI_ACCESS_AUD: aud, EFFECT_CI_ACCESS_ISSUER: issuer };
 
 test("Git's Basic password, a Bearer token, or Access's header is the token", () => {
   assert.equal(gitToken(basic("secret")), "secret");
@@ -41,9 +41,10 @@ test("a JWT for another application, signed by another key, or expired does not"
   assert.deepEqual(await verifyGitSignIn(basic(await jwt({}, { aud: "b".repeat(64) })), environment, keys), { ok: false, reason: "the token did not verify" });
   assert.deepEqual(await verifyGitSignIn(basic(await jwt({}, { key: stranger.privateKey })), environment, keys), { ok: false, reason: "the token did not verify" });
   assert.deepEqual(await verifyGitSignIn(basic(await jwt({}, { exp: Math.floor(Date.now() / 1000) - 60 })), environment, keys), { ok: false, reason: "the token expired" });
-  // Only Cloudflare Access issuers are asked for keys.
+  // Only the pinned team is asked for keys: another team's token, even for the same audience, is refused.
   const before = fetched.length;
-  assert.deepEqual(await verifyGitSignIn(basic(await jwt({}, { iss: "https://evil.example" })), environment, keys), { ok: false, reason: "not a Cloudflare Access token" });
+  assert.deepEqual(await verifyGitSignIn(basic(await jwt({}, { iss: "https://evil.example" })), environment, keys), { ok: false, reason: "not this host's Access token" });
+  assert.deepEqual(await verifyGitSignIn(basic(await jwt({}, { iss: "https://other-team.cloudflareaccess.com" })), environment, keys), { ok: false, reason: "not this host's Access token" });
   assert.equal(fetched.length, before);
   // Presence is not enough.
   assert.deepEqual(await verifyGitSignIn(basic("not-a-jwt"), environment, keys), { ok: false, reason: "not a host token" });
@@ -56,4 +57,13 @@ test("the host API token signs in; JWTs need the host's audience configured", as
   assert.deepEqual(await verifyGitSignIn(new Request("https://h", { headers: { authorization: "Bearer api-secret" } }), api, keys), { ok: true, identity: "api-token" });
   assert.deepEqual(await verifyGitSignIn(basic("api-secreT"), api, keys), { ok: false, reason: "this host has no Access application" });
   assert.deepEqual(await verifyGitSignIn(basic(await jwt()), api, keys), { ok: false, reason: "this host has no Access application" });
+  // Without the pinned issuer (a host not yet redeployed), JWTs are refused rather than trusted by pattern.
+  assert.deepEqual(await verifyGitSignIn(basic(await jwt()), { EFFECT_CI_ACCESS_AUD: aud }, keys), { ok: false, reason: "this host has no Access application" });
+});
+
+test("setup reads the issuer from Access's login redirect", () => {
+  assert.equal(accessIssuerFromLogin("https://acme.cloudflareaccess.com/cdn-cgi/access/login/host.example?kid=abc"), issuer);
+  assert.equal(accessIssuerFromLogin("https://acme.cloudflareaccess.com/other"), undefined);
+  assert.equal(accessIssuerFromLogin("https://evil.example/cdn-cgi/access/login/host.example"), undefined);
+  assert.equal(accessIssuerFromLogin(null), undefined);
 });

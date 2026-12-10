@@ -37,6 +37,8 @@ export interface TokenSources {
   readonly login?: (origin: string) => void
   readonly fetch?: typeof fetch
   readonly now?: () => number
+  /** A person is at the terminal (and not CI): only then may an expired session open a browser login. */
+  readonly interactive?: boolean
 }
 
 /** Access hands a service token's JWT back as the CF_Authorization cookie. */
@@ -66,6 +68,7 @@ export const hostToken = async (origin: string, sources: TokenSources = {}): Pro
   const session = read(origin)
   if (fresh(session, now)) return session
   if (!origin.startsWith("https:")) return undefined
+  if (!(sources.interactive ?? (Boolean(process.stderr.isTTY) && !env.CI))) return undefined
   ;(sources.login ?? loginQuietly)(origin)
   const renewed = read(origin)
   return fresh(renewed, now) ? renewed : undefined

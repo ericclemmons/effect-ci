@@ -85,8 +85,10 @@ password_expiry_utc=1796893591
 | `CF_ACCESS_TOKEN` | That JWT. |
 | `EFFECT_CI_REMOTE_TOKEN` | The host API token. |
 
-`store` and `erase` do nothing: the Access session owns the token. The host
-checks the JWT's signature and that its audience is the host's Access app
+`store` and `erase` do nothing: the Access session owns the token. An expired
+session opens a browser login only from a terminal, never in CI. The host checks
+the JWT's signature, its issuer (your Access team, pinned at setup), and that its
+audience is the host's Access app
 ([git-auth.ts](../../apps/effect-ci/src/git-auth.ts#symbol=verifyGitSignIn "source")).
 
 The host keeps

@@ -9,7 +9,7 @@ test("setup names the host, its URL and the next commands", () => {
     "",
     "Next:",
     "  effect-ci login https://effect-ci.example.workers.dev",
-    "  effect-ci push",
+    "  git push https://effect-ci.example.workers.dev/git/<repo>.git main    # or: effect-ci push",
   ].join("\n"))
 })
 
