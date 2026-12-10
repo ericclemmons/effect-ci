@@ -1483,6 +1483,10 @@ const runStep = <A>(
     for (const dependency of dependencies) {
       yield* runtime.addDependency(id, dependency)
     }
+    // The body's first demand starts its independent siblings, so they fork with
+    // the services provided on `workflow.effect` (an action's own children fork in
+    // its lookup, which already runs in that context).
+    if (parent === "$workflow") yield* runtime.speculate(parent)
     return (yield* Cache.get(runtime.cache, id)) as A
   })
   actionIds.set(effect as object, id)
@@ -2095,7 +2099,10 @@ const makeRuntime = (
         ? Effect.die(new DiscoveryStop(stepId))
         : Effect.void,
       speculate: (parent) => Effect.forEach(discovery?.children.get(parent) ?? [], (child) => Effect.suspend(() => {
-        if (speculations.has(child) || !speculatable(child) || cacheStarted.has(child)) return Effect.void
+        // A registered child is already demanded; the code that demanded it looks it up.
+        if (speculations.has(child) || !speculatable(child) || cacheStarted.has(child) || definitions.has(child)) {
+          return Effect.void
+        }
         const definition = discovery!.definitions.get(child)!
         adoptedDefinitions.add(definition)
         registerDefinition(runtime, definition)
@@ -2671,8 +2678,7 @@ const interpret = <A>(
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }
-    const result = yield* runtime.speculate("$workflow").pipe(
-      Effect.andThen(workflowDefinition.effect),
+    const result = yield* workflowDefinition.effect.pipe(
       Effect.exit,
       Effect.flatMap(runtime.settle),
       Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
