@@ -1,6 +1,7 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { workspaceFanout as workspaceFanoutOf } from "./workspace-fanout.ts"
-import { gitSourceChangesCommand, parseGitSourceChanges } from "@effect-ci-testbed/ci/source-changes"
+import { gitSourceChangesCommand, parseGitSourceChanges } from "@effect-ci/ci/source-changes"
 import { readOutputManifest, type OutputManifest } from "./output-manifest.ts"
 import type { RunnerWorkspaceResult } from "./runner-step-result.ts"
 import {
@@ -20,7 +21,7 @@ import { makeCommandStepExecutor } from "./command-step.ts"
 import { executeRecordedCommandStep } from "./recorded-command-step.ts"
 import { commandFailure } from "./command-error.ts"
 import { cacheIdentity } from "./cache-identity.ts"
-import { taskCacheProgram } from "@effect-ci-testbed/ci/task-cache"
+import { taskCacheProgram } from "@effect-ci/ci/task-cache"
 import { makeActionExecutor } from "./action-step.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
@@ -794,7 +795,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     const result = await this.run(containerShell(command, options), cwd, options, true,
-      { ...CI.packageCacheEnvironment, ...processEnvironment })
+      { ...CIInternal.packageCacheEnvironment, ...processEnvironment })
 
     for (const [index, path] of paths.entries()) {
       const exists = await this.run(["test", "-e", path])
@@ -1299,7 +1300,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               )
             } catch {
               // Redact the host cause before crossing any native checkpoint.
-              throw new CI.CommandExecutionError(stepId, command, workspace.cwd)
+              throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
             }
           }
           const result = activeBodies.has(stepId) ? await execute() : await executeCommand(
@@ -1313,11 +1314,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           return result
         },
-        catch: (error) => error instanceof CI.CommandError || error instanceof CI.CommandCheckpointError || error instanceof CI.CommandExecutionError
+        catch: (error) => error instanceof CI.CommandError || error instanceof CIInternal.CommandCheckpointError || error instanceof CIInternal.CommandExecutionError
           ? error
           // RPC/setup/output failures do not establish a child process exit.
           // Do not copy arbitrary provider causes (which may contain secrets).
-          : new CI.CommandExecutionError(stepId, command, workspace.cwd),
+          : new CIInternal.CommandExecutionError(stepId, command, workspace.cwd),
       }),
     },
     fileSystem: {

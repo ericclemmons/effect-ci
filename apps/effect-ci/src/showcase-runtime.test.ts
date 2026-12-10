@@ -12,7 +12,7 @@ test("native showcase checkpoints authored actions, consumes the checked build a
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
-    import {demoSite,demoSiteUrl} from '@effect-ci-testbed/cloudflare/demo-site';
+    import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
     import manifest from '../../../examples/demo/package.json';
     import {ShowcaseCIWorkflow as ActualShowcase} from './showcase-workflow.ts';
     import {hmdSlackInteraction} from './hmd-slack.ts';

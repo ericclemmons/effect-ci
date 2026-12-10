@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { realpath } from "node:fs/promises"
 import { createRequire } from "node:module"
 import test from "node:test"
-import { projectPolicy, validateProject, readBoundedText, runProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/project"
+import { projectPolicy, validateProject, readBoundedText, runProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project"
 
 const require = createRequire(import.meta.url)
 const pluginPath = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url))
@@ -37,8 +37,8 @@ test("project boundary validates before loading and pins every capability", asyn
 test("real workerd executes project modules while denying network, parent bindings and Node filesystem", { timeout: 60_000 }, async () => {
   const output = await build({ stdin: { contents: `
     import { runProjectChecks } from "../../../../packages/cloudflare-dynamic-worker/src/project-checks.ts";
-    import * as Dynamic from "@effect-ci-testbed/cloudflare-dynamic-worker/project";
-    import * as CI from "@effect-ci-testbed/ci";
+    import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/project";
+    import * as CI from "@effect-ci/ci";
     import * as Effect from "effect/Effect";
     import workflow from "../../../../examples/dynamic-project-checks/.cloudflare/ci/workflow.ts";
     export default { async fetch(req, env) {

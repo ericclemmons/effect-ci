@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import * as Effect from "effect/Effect"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))

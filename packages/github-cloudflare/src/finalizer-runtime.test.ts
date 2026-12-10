@@ -19,7 +19,7 @@ test(
         loader: "ts",
         contents: `
     import{DurableObject}from'cloudflare:workers';
-    import*as CI from'@effect-ci-testbed/ci';
+    import*as CI from'@effect-ci/ci';
     import{workflowEntrypoint}from'./index.ts';
     const messages=[],finalizations=[];let missingCard=false,failedNotice=false,lostReply=false,failedObservation=false,failedSummary=false,threadCount=0;
     globalThis.fetch=async(input,init)=>{const url=String(input);if(!url.startsWith('https://slack.com/api/'))throw Error('Unexpected external request');

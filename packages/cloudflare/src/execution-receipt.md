@@ -10,7 +10,7 @@ Reused/verified statuses remain reused/verified; a receipt does not pretend they
 were freshly executed. The host retains the underlying evidence lineage.
 
 ```ts
-import { signExecutionReceipt } from "@effect-ci-testbed/cloudflare/execution-receipt";
+import { signExecutionReceipt } from "@effect-ci/cloudflare/execution-receipt";
 
 const onAttempt = async (attempt, context) => {
   const receipt = await signExecutionReceipt({

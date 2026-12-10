@@ -23,7 +23,7 @@ From the repository root:
 ```sh
 pnpm install
 node --test test/apps/notification-isolation/src/*.test.ts
-pnpm --filter @effect-ci-testbed/notification-isolation check
+pnpm --filter @effect-ci/notification-isolation check
 cd test/apps/notification-isolation
 cf build
 ```

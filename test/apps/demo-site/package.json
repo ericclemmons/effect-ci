@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/demo-site",
+  "name": "@effect-ci/demo-site",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "deploy": "cf deploy --prebuilt"
   },
   "dependencies": {
-    "@effect-ci-testbed/cloudflare": "workspace:*"
+    "@effect-ci/cloudflare": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-beta.sha-52b0dc0e9",

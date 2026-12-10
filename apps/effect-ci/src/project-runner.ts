@@ -1,4 +1,4 @@
-import type { WorkflowParameters } from "@effect-ci-testbed/github-cloudflare";
+import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 
 interface ProjectSelection {
   readonly root: string;

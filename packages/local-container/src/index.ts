@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 
 class LocalContainerError extends Error {
@@ -119,7 +120,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       "exec",
       "--workdir",
       workspace.cwd,
-      ...Object.entries(CI.packageCacheEnvironment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+      ...Object.entries(CIInternal.packageCacheEnvironment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
       name,
       ...args,
     ], onOutput)

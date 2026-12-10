@@ -3,7 +3,7 @@
     "repositoryId": "1388350547",
     "repositoryOwnerId": "15182",
     "ref": "refs/heads/codex/oidc-live-proof",
-    "workflowRef": "ericclemmons/effect-ci-testbed/.github/workflows/oidc-live-proof.yml@refs/heads/codex/oidc-live-proof",
+    "workflowRef": "ericclemmons/effect-ci/.github/workflows/oidc-live-proof.yml@refs/heads/codex/oidc-live-proof",
     "accountId": "0db135ec469e2f216fcea26426f29755",
     "worker": "effect-ci-oidc-cf",
     "scopes": {
@@ -28,7 +28,7 @@
     "repositoryId": "1388350547",
     "repositoryOwnerId": "15182",
     "ref": "refs/heads/codex/oidc-live-proof",
-    "workflowRef": "ericclemmons/effect-ci-testbed/.github/workflows/oidc-live-proof.yml@refs/heads/codex/oidc-live-proof",
+    "workflowRef": "ericclemmons/effect-ci/.github/workflows/oidc-live-proof.yml@refs/heads/codex/oidc-live-proof",
     "accountId": "0db135ec469e2f216fcea26426f29755",
     "worker": "effect-ci-oidc-wrangler",
     "scopes": {

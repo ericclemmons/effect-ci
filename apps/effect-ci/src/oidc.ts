@@ -2,11 +2,11 @@ import { hostedIdentity, workloadIdentity } from "./oidc-identity.ts"
 import { repositoryIdentity } from "./oidc-repositories.ts"
 import type { WorkflowParameters } from "../../../packages/github-cloudflare/src/worker.ts"
 import { DurableObject } from "cloudflare:workers"
-import { credentialBroker, type Env } from "@effect-ci-testbed/cloudflare-oidc"
-import { authorize, type Policy } from "@effect-ci-testbed/cloudflare-oidc/auth"
+import { credentialBroker, type Env } from "@effect-ci/cloudflare-oidc"
+import { authorize, type Policy } from "@effect-ci/cloudflare-oidc/auth"
 import { allowedOwner, enableRepository, type OidcEnvironment, type RepositoryIdentity, type RepositoryRegistry } from "./oidc-repositories.ts"
 
-export { TokenLease } from "@effect-ci-testbed/cloudflare-oidc"
+export { TokenLease } from "@effect-ci/cloudflare-oidc"
 
 export class OidcRepositories extends DurableObject {
   async get(): Promise<RepositoryIdentity | undefined> { return this.ctx.storage.get("repository") }

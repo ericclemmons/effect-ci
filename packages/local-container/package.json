@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/local-container",
+  "name": "@effect-ci/local-container",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

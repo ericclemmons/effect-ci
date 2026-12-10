@@ -9,16 +9,16 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     // Use one SDK/Effect instance even when the checked-out project hasn't
     // installed the SDK (or has a different version installed). The SDK is
-    // `@effect-ci-testbed/ci` in this workspace and `effect-ci` on npm.
+    // `@effect-ci/ci` in this workspace and `effect-ci` on npm.
     if (specifier === "effect" || specifier.startsWith("effect/")) {
       return nextResolve(specifier, { ...context, parentURL: import.meta.url })
     }
-    const sdk = /^(@effect-ci-testbed\/ci|effect-ci)(\/.*)?$/.exec(specifier)
+    const sdk = /^(@effect-ci\/ci|effect-ci)(\/.*)?$/.exec(specifier)
     if (sdk) {
       const runtimeContext = { ...context, parentURL: import.meta.url }
       try { return nextResolve(specifier, runtimeContext) }
       catch (error) {
-        const other = (sdk[1] === "effect-ci" ? "@effect-ci-testbed/ci" : "effect-ci") + (sdk[2] ?? "")
+        const other = (sdk[1] === "effect-ci" ? "@effect-ci/ci" : "effect-ci") + (sdk[2] ?? "")
         try { return nextResolve(other, runtimeContext) } catch { throw error }
       }
     }

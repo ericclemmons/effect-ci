@@ -19,9 +19,5 @@ approval does not independently authorize credentials or deployment targets.
 
 ## Host wiring
 
-A host that approves through environment variables reads
-`CI.approvalEnvironmentName(stepId)`, such as `EFFECT_CI_APPROVAL_DEPLOY`. A
-command-line runner prints `CI.approvalRequestMarker` before the request so the
-host can prompt for it.
-
-[Environment name](./src/index.ts#symbol=approvalEnvironmentName "source")
+A host that approves through environment variables reads one per action:
+`EFFECT_CI_APPROVAL_DEPLOY=approved` answers only the `deploy` action's request.

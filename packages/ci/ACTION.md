@@ -27,8 +27,7 @@ order. Cancellation does not promise that an external side effect was undone.
 ## step
 
 `CI.step(id, body, options?)` runs one named, policy-bearing unit inside an
-action without making it a reusable target. `CI.isAction(value)` tells whether a
-module export is an action the CLI can run.
+action without making it a reusable target.
 
 [Step](./src/index.ts#symbol=step "source")
 
@@ -36,7 +35,7 @@ module export is an action the CLI can run.
 
 Inside an action, `yield* CI.Attempt` is the one-based attempt number under a
 retry policy, `yield* CI.executionMode` is `"plan"` or `"execute"`, and
-`yield* CI.force` says the run skips cache reuse. When a rollback
+`yield* CI.forced` says the run skips cache reuse. When a rollback
 fails after the original failure, the action fails with `RollbackError`, which
 keeps both causes.
 

@@ -5,11 +5,11 @@ import {
   type WorkflowStep,
 } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { INCIDENT_PROPOSAL_INSTANCE } from "@effect-ci-testbed/github/incident-proposal";
+import { INCIDENT_PROPOSAL_INSTANCE } from "@effect-ci/github/incident-proposal";
 import {
   incidentProposalFromHistory,
   type IncidentProposalEvidence as Evidence,
-} from "@effect-ci-testbed/github/incident-evidence";
+} from "@effect-ci/github/incident-evidence";
 import type { BudgetInspection } from "./proposal.ts";
 /** Read-only private capability: no dispatch, writer, raw capture or credential. */
 export class IncidentProposalEvidence extends WorkerEntrypoint<{

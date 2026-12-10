@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/repair-ai",
+  "name": "@effect-ci/repair-ai",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "deploy": "cf deploy"
   },
   "dependencies": {
-    "@effect-ci-testbed/flue-budget-provider": "workspace:*",
+    "@effect-ci/flue-budget-provider": "workspace:*",
     "@flue/runtime": "2.2.2"
   },
   "devDependencies": {

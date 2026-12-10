@@ -19,7 +19,7 @@ test(
         loader: "ts",
         contents: `
     import{DurableObject}from'cloudflare:workers';
-    import*as Native from'@effect-ci-testbed/cloudflare';import*as GitHub from'./index.ts';
+    import*as Native from'@effect-ci/cloudflare';import*as GitHub from'./index.ts';
     import{hostAttemptProgram}from'./host-attempt.fixture.ts';
     import{signExecutionReceipt,verifyExecutionReceipt}from'../../cloudflare/src/execution-receipt.ts';
     export class WorkspaceContainer extends DurableObject{async checkpoint(){return{id:'immutable-build-snapshot',size:12};}}

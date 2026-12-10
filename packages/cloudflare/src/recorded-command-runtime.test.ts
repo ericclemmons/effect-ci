@@ -11,7 +11,7 @@ test("native Workflow handles a lost launch/result RPC using one durable executi
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
     import * as Effect from 'effect/Effect';
-    import * as CI from '@effect-ci-testbed/ci';
+    import * as CI from '@effect-ci/ci';
     import {makeRunner} from './index.ts';
     // Fixed simulated process backend. The Workflow, RPCs and SQLite are real;
     // shell completion/VM replacement is covered by the actual workspace test.

@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import type * as Effect from "effect/Effect"
 
 // The GitHub App supplies approval; the PR cannot choose its own policy.

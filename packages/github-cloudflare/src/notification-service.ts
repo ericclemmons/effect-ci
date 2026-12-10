@@ -16,7 +16,7 @@ export type NotificationCheckpoint = (provider: string, key: string, deliver: ()
 
 export class Notifications extends Context.Service<Notifications, {
   readonly publish: (key: string, run: RunSnapshot) => Effect.Effect<ReadonlyArray<Delivery>>
-}>()("@effect-ci-testbed/Notifications") {}
+}>()("@effect-ci/Notifications") {}
 
 /** One service with explicit fan-out, not competing layers for the same service tag.
  * Construct once per run. The host serializes publish calls and checkpoints each provider.

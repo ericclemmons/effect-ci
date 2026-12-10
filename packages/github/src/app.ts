@@ -105,7 +105,7 @@ export const createInstallationToken = async (
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${jwt}`,
-        "user-agent": "effect-ci-testbed",
+        "user-agent": "effect-ci",
         "x-github-api-version": "2026-03-10",
         "content-type": "application/json",
       },

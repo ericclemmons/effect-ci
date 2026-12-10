@@ -6,7 +6,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import {
   assertPublicAdmission, publicBudget, publicProposalFromHistory,
   PUBLIC_REPAIR_POLICY, publicProposalMode, PUBLIC_MODEL_RUN,
-} from "@effect-ci-testbed/github/public-proposal";
+} from "@effect-ci/github/public-proposal";
 import { runProposal, type BudgetInspection, type ProposalSteps } from "./proposal.ts";
 
 interface AdmissionReader { readPublicAdmission(instance: string): Promise<unknown> }

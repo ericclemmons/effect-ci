@@ -1,6 +1,6 @@
-import type * as CI from "@effect-ci-testbed/ci";
-import type { Runner } from "@effect-ci-testbed/cloudflare";
-import { hostedCheckCache } from "@effect-ci-testbed/cloudflare/check-cache";
+import type * as CI from "@effect-ci/ci";
+import type { Runner } from "@effect-ci/cloudflare";
+import { hostedCheckCache } from "@effect-ci/cloudflare/check-cache";
 import {
   syntaxCommand,
   syntaxIdentity,
@@ -10,7 +10,7 @@ import {
   syntaxPublicKey,
   syntaxRepository,
   syntaxWorkflow,
-} from "@effect-ci-testbed/cloudflare/node-syntax-check";
+} from "@effect-ci/cloudflare/node-syntax-check";
 import * as Effect from "effect/Effect";
 import {
   testCommand,
@@ -18,7 +18,7 @@ import {
   testInspectCommand,
   testNotesRef,
   testPolicyDigest,
-} from "@effect-ci-testbed/cloudflare/demo-test-check";
+} from "@effect-ci/cloudflare/demo-test-check";
 
 // Approved demo-only enrollment. The private key never enters this application.
 

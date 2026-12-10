@@ -17,7 +17,7 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   // from the workspace. A standalone tutorial imports the published package.
   for (const file of ["workflow.ts", "program.ts"])
     writeFileSync(join(root, ".cloudflare/ci", file), readFileSync(join(root, "tutorial", file), "utf8")
-      .replaceAll('"@effect-ci-testbed/ci', '"effect-ci'));
+      .replaceAll('"@effect-ci/ci', '"effect-ci'));
   // This is a NEW independent Git repository, not the checkout which launched
   // the test. An inherited GITHUB_SHA would correctly make its local diff
   // unknown/stale and run lint. Do not import the parent's source identity,

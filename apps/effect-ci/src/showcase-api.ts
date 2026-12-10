@@ -1,4 +1,4 @@
-import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
+import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { showcaseRunAllowed, showcaseSelection } from "./showcase-policy.ts";
 import { ShowcaseGoal } from "./showcase-protocol.ts";
 import type { ShowcaseExecutionAuthority } from "./showcase-execution.ts";

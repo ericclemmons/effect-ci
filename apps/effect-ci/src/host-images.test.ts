@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal"
 import { githubDeploy, inRequiredImage, type ImageHost, type ImageSteps } from "./host-images.ts";
 
 const dockerfile = "FROM node:24\nCOPY --from=oven/bun:1.3.5 /usr/local/bin/bun /usr/local/bin/bun\n";
-const image = CI.imageName(dockerfile);
-const required = new CI.ImageRequiredError(".cloudflare/ci/Dockerfile", image, "default", new TextEncoder().encode(dockerfile));
+const image = CIInternal.imageName(dockerfile);
+const required = new CIInternal.ImageRequiredError(".cloudflare/ci/Dockerfile", image, "default", new TextEncoder().encode(dockerfile));
 
 /** A Workflow step that records what the run did, in order. */
 const steps = (log: Array<string>): ImageSteps => ({

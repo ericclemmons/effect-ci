@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { syntaxCommand } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testCommand } from "@effect-ci-testbed/cloudflare/demo-test-check";
+import { syntaxCommand } from "@effect-ci/cloudflare/node-syntax-check";
+import { testCommand } from "@effect-ci/cloudflare/demo-test-check";
 import { demoRunnerInspectCommand } from "./demo-runner-policy.ts";
 
 const require = createRequire(import.meta.url);
@@ -24,12 +24,12 @@ test(
         loader: "ts",
         contents: `
       import {DurableObject,WorkerEntrypoint} from "cloudflare:workers";
-      import {demoSite,demoSiteUrl} from '@effect-ci-testbed/cloudflare/demo-site';
-      import {demoCandidatePolicy} from '@effect-ci-testbed/cloudflare/demo-candidate';
+      import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
+      import {demoCandidatePolicy} from '@effect-ci/cloudflare/demo-candidate';
       import manifest from "../../../test/fixtures/demo/package.json";
       export {DemoCIWorkflow} from "./demo-workflow.ts";
       export {TrustedDemoChecks} from "./trusted-demo-checks.ts";
-      import {workflowEntrypoint} from '@effect-ci-testbed/github-cloudflare';
+      import {workflowEntrypoint} from '@effect-ci/github-cloudflare';
       import {makeDemoProgram} from './demo-program.ts';
       // TEST-ONLY host for candidate diagnostics. Remote DemoCIWorkflow must
       // never prepare a production candidate, including when this broker fails.

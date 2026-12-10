@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, decodeJwt, jwtVerify, SignJWT, type JWTVerifyGetKey } from "jose"
-import { verifyIdentity } from "@effect-ci-testbed/cloudflare-oidc/auth"
+import { verifyIdentity } from "@effect-ci/cloudflare-oidc/auth"
 
 const key = (secret: string) => {
   if (secret.length < 32) throw new Error("Hosted identity key missing")

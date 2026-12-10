@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { executeRecordedCommandStep } from "./recorded-command-step.ts"
 
 const request = { command: "node --test", stepId: "test", workspace: CI.Workspace.remote("run", "/workspace"), options: {} }
@@ -45,7 +46,7 @@ test("unusable Workflow-engine checkpoint remains failure even when the command 
   await assert.rejects(executeRecordedCommandStep(step as any, request, "command:test", {
     launch: async () => { launches++; return true },
     result: async () => { reads++; return { state: "complete", result } },
-  }), error => error instanceof CI.CommandCheckpointError && error.processExitCode === null)
+  }), error => error instanceof CIInternal.CommandCheckpointError && error.processExitCode === null)
   assert.equal(launches, 1)
   assert.equal(reads, 0)
 })
@@ -66,7 +67,7 @@ test("a launch with no durable identity fails closed, never falls back to anothe
   await assert.rejects(executeRecordedCommandStep(step as any, request, "command:test", {
     launch: async () => { launches++; throw Error("unknown launch acknowledgement") },
     result: async () => { throw Error("Command execution identity is unavailable") },
-  }), CI.CommandExecutionError)
+  }), CIInternal.CommandExecutionError)
   assert.equal(launches, 1)
 })
 

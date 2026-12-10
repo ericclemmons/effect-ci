@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { sign, verify } from "node:crypto"
-import type { CheckCache, CheckCacheRequest } from "@effect-ci-testbed/ci"
+import type { CheckCache, CheckCacheRequest } from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
 interface SignedCheckEvidence {

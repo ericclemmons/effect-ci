@@ -1,4 +1,4 @@
-/** Runs in a workflow's own image (CI.Image), built just in time.
+/** Runs in a workflow's own image (CI.image), built just in time.
  *
  * Cloudflare Containers start only images bound to the workspace Durable Object
  * class when the host deploys (`ctx.container.images`), so a Worker cannot build
@@ -19,7 +19,7 @@ export interface ImageSteps {
 }
 
 export interface ImageHost {
-  /** The host's image for a CI.Image run, when it already started in one. */
+  /** The host's image for a CI.image run, when it already started in one. */
   readonly current: (parameters: unknown) => string | undefined
   /** Whether the workspace Durable Object can start this image now. */
   readonly available: (image: string) => Promise<boolean>
@@ -51,7 +51,7 @@ export const requiredImage = (error: unknown): RequiredImage | undefined => {
  * in that image, first having the host build it when no deploy has yet. */
 export const inRequiredImage = async <P, R>(
   host: ImageHost, event: ImageRunEvent<P>, step: ImageSteps,
-  /** `image` is set on the run again in a CI.Image; it needs step names of its own. */
+  /** `image` is set on the run again in a CI.image; it needs step names of its own. */
   run: (event: ImageRunEvent<P>, image: string | undefined) => Promise<R>,
 ): Promise<R> => {
   try { return await run(event, undefined) }

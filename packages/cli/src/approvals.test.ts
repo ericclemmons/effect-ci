@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import { approvalEnvironmentName, approvalRequestMarker, environmentApprovalHandler, environmentDecision, pendingApprovalOf } from "./approvals.ts"
@@ -32,7 +33,7 @@ test("without a decision the request fails unavailable, and a hosted run reports
   assert.deepEqual(JSON.parse(writes[0]!.slice(approvalRequestMarker.length)), { stepId: "approve PR", title: "Approve?", summary: "Build passed" })
   const approved = await Effect.runPromise(environmentApprovalHandler({ EFFECT_CI_APPROVAL_APPROVE_PR: "true" }).request(request))
   assert.deepEqual(approved, { decision: "approved" })
-  assert.ok(CI.approvalRequestMarker === approvalRequestMarker)
+  assert.ok(CIInternal.approvalRequestMarker === approvalRequestMarker)
 })
 
 test("a pending approval is read only from the host's request step", () => {

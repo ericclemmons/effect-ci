@@ -5,7 +5,7 @@ import {
   INCIDENT_PROPOSAL_INSTANCE,
   INCIDENT_IDENTITY,
   INCIDENT_ADMITTED_AT,
-} from "@effect-ci-testbed/github/incident-proposal";
+} from "@effect-ci/github/incident-proposal";
 
 test(
   "retained native admitted-Issue Flue proposal made one fresh reservation after admission without GitHub writes",

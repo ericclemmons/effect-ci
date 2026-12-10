@@ -1,4 +1,4 @@
-import type * as CI from "@effect-ci-testbed/ci"
+import type * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { runnerReceiptDigest } from "./runner-check-receipt.ts"
 

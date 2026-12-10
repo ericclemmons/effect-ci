@@ -1,6 +1,6 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
-import * as Tools from "@effect-ci-testbed/source-tools"
+import * as Tools from "@effect-ci/source-tools"
 
 class ActionsError extends Error {
   readonly _tag = "ActionsError"

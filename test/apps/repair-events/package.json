@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/repair-events",
+  "name": "@effect-ci/repair-events",
   "version": "0.0.0",
   "private": true,
   "type": "module",

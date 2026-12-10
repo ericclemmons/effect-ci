@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Effect from "effect/Effect"
-import * as Tools from "@effect-ci-testbed/source-tools"
-import { makeSourceTools } from "@effect-ci-testbed/cloudflare-dynamic-worker"
+import * as Tools from "@effect-ci/source-tools"
+import { makeSourceTools } from "@effect-ci/cloudflare-dynamic-worker"
 
 test("source tools default to local formatting without mutating input", async () => {
   const request = { files: { "index.ts": "const value=1;\n" }, options: { semi: false } }

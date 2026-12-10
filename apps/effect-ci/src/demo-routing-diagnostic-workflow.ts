@@ -1,5 +1,5 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import type { ReviewedReleaseBroker } from "@effect-ci-testbed/cloudflare/reviewed-release";
+import type { ReviewedReleaseBroker } from "@effect-ci/cloudflare/reviewed-release";
 import { assertRoutingDiagnosticPayload, runRoutingDiagnostic } from "./demo-routing-diagnostic.ts";
 
 /** Private operator Workflow API only; fixed candidate/target and mandatory restoration. */

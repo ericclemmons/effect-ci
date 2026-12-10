@@ -1,6 +1,6 @@
 {
   "sourceCommit": "781352d83fdd1a8f78f46e993ea4e35678dbe7a7",
-  "run": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/40061626649",
+  "run": "https://github.com/ericclemmons/effect-ci/actions/runs/40061626649",
   "runner": "ubuntu-latest",
   "historyBefore": {
     "tests/a.test.mjs": 198.266333,

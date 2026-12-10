@@ -1,4 +1,4 @@
-import type { WorkerEnvironment, WorkflowParameters } from "@effect-ci-testbed/github-cloudflare"
+import type { WorkerEnvironment, WorkflowParameters } from "@effect-ci/github-cloudflare"
 
 /** One explicit notification/HITL demo; routine webhook and remote builds stay quiet. */
 export const notificationChannels = (environment: WorkerEnvironment, parameters: WorkflowParameters) =>

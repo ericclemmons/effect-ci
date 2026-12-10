@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
+import * as CIInternal from "./internal.ts"
 
 test("parallel actions preserve one typed failure as the original Error, not an array", async () => {
-  const original = new CI.CommandExecutionError("test", "node --test", "/fixture")
+  const original = new CIInternal.CommandExecutionError("test", "node --test", "/fixture")
   let completed = false
   const failed = CI.action<void>("test", () => function* () { yield* Effect.fail(original) })
   const sibling = CI.action<void>("check", () => function* () { completed = true })

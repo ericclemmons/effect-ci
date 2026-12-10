@@ -3,7 +3,7 @@ import test from "node:test";
 import { realpath, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { verifyRunnerCheckReceipt } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
+import { verifyRunnerCheckReceipt } from "@effect-ci/cloudflare/runner-check-receipt";
 import { showcaseTestCommand } from "./showcase-check-policy.ts";
 
 test("a remote showcase test signs once and the same pushed commit reuses its exact evidence", { timeout: 30_000 }, async () => {
@@ -23,7 +23,7 @@ test("a remote showcase test signs once and the same pushed commit reuses its ex
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
     import manifest from '../../../examples/demo/package.json';
-    import {demoSite,demoSiteUrl} from '@effect-ci-testbed/cloudflare/demo-site';
+    import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
     export {ShowcaseCIWorkflow} from './showcase-workflow.ts';
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const commands=[],descriptor=${JSON.stringify(descriptor)};let changed=false,published;

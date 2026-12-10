@@ -67,24 +67,14 @@ fail if the runner cannot access the saved revision.
 
 ## Command errors
 
-A failed `workspace.exec` fails with one of three errors. `CommandError` carries
-the exit code and bounded output. `CommandExecutionError` and
-`CommandCheckpointError` mean the outcome is unknown: reconcile, do not retry
-blindly.
+A command that exits non-zero fails `workspace.exec` with `CommandError`, which
+carries the exit code and bounded output. When a runner loses the process result
+instead, the error says the outcome is unknown: reconcile, do not retry blindly.
 
 [Command errors](./src/index.ts#symbol=CommandError "source")
 
-Hosts serialize the diagnostics with `CI.encodeCommandDiagnostics` and
-`CI.decodeCommandDiagnostics`, keeping the last `CI.commandDiagnosticLimit`
-bytes. `CI.boundedCommandOutput(stdout, stderr)` keeps the tail of each stream.
-
-[Command diagnostics](./src/command-diagnostics.ts#L1-L23 "source")
-
 ## Command environment
 
-Remote runners set `CI.packageCacheEnvironment` on every command so package
-managers download into `.effect-ci/cache`. The CLI provides `CI.TraceBinary`
-(file-traced command caching) and `CI.VitePlusAvailable` (run package scripts
-through Vite+) for local runs; hosts can provide their own.
-
-[Package cache environment](./src/index.ts#symbol=packageCacheEnvironment "source")
+Remote runners point package managers at `.effect-ci/cache` on every command, so
+a plain `npm ci` or `pnpm install` reuses downloads between runs. Local commands
+keep your own caches.

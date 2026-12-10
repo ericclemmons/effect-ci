@@ -4,7 +4,7 @@ Give a workflow its own container image: a Dockerfile beside the workflow, here
 adding Bun to the host's Node.js image.
 
 To bake tools into every run's image instead, see
-[Customize the CI container](../custom-runner-image).
+[Use a custom runner image](../custom-runner-image).
 
 ## Write the Dockerfile
 
@@ -18,7 +18,7 @@ The path resolves from the workflow file, like an import. A typo fails the plan:
 
 ```console
 $ effect-ci plan
-Error [CI_WORKFLOW_FAILED]: CI.Image: no Dockerfile at …/.cloudflare/ci/Dockerfil. Name it relative to the workflow file: CI.Image(new URL("./Dockerfile", import.meta.url))
+Error [CI_WORKFLOW_FAILED]: CI.image: no Dockerfile at …/.cloudflare/ci/Dockerfil. Name it relative to the workflow file: CI.image(new URL("./Dockerfile", import.meta.url))
 ```
 
 ## Use what the image adds
@@ -47,7 +47,7 @@ Environment: development
 ✓ run with bun depends on bun version
 ```
 
-Locally, `CI.Image` only checks the Dockerfile exists; the actions use your
+Locally, `CI.image` only checks the Dockerfile exists; the actions use your
 machine's Bun.
 
 ## Change the image in a pull request

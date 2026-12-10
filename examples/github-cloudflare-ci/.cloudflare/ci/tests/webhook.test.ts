@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
-import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare/worker"
+import * as GitHubCloudflare from "@effect-ci/github-cloudflare/worker"
 
 const deliveryId = "delivery-1"
 const secret = "test-secret"

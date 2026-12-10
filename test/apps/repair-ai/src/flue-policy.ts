@@ -2,4 +2,4 @@ export {
   flueBudgetInput,
   flueProposalInput,
   assertProposalStream,
-} from "@effect-ci-testbed/flue-budget-provider/policy";
+} from "@effect-ci/flue-budget-provider/policy";

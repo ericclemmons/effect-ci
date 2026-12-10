@@ -11,7 +11,7 @@ const cold = read("timing-cold-20261024-1")
 const warm = read("timing-warm-20261024-1")
 const source = "98a3452d3ff55dc0980b3331df13b55dacd2655a"
 // These Cloudflare runs were recorded before GitHub renamed the repository.
-const recordedRepository = "https://github.com/ericclemmons/effect-ci-testbed.git"
+const recordedRepository = "https://github.com/ericclemmons/effect-ci.git"
 const decode = (value) => typeof value === "string" ? JSON.parse(value) : value
 const reports = (run) => run.steps.filter((step) => step.name.startsWith("file:") && step.name.includes('"read"'))
   .map((step) => decode(step.output)).sort((a, b) => a.index - b.index)

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 import * as CI from "./index.ts"
 
-test("CI.Secret keeps its variable from commands and scrubs its value from their output", async () => {
+test("CI.secret keeps its variable from commands and scrubs its value from their output", async () => {
   const value = "secret-scrub-canary-7f3a"
   const out = join(mkdtempSync(join(tmpdir(), "scrub-")), "env.txt")
   process.env.SCRUB_TEST_TOKEN = value
@@ -13,7 +13,7 @@ test("CI.Secret keeps its variable from commands and scrubs its value from their
   // The same value reaching a command another way, e.g. a tool's config file.
   process.env.SCRUB_TEST_COPY = value
   const probe = CI.action<void>("probe", () => function* () {
-    yield* CI.Secret("SCRUB_TEST_TOKEN")
+    yield* CI.secret("SCRUB_TEST_TOKEN")
     const source = yield* CI.Source
     const workspace = yield* source.checkout
     yield* workspace.exec(`printf '%s|%s' "\${SCRUB_TEST_TOKEN-unset}" "$SCRUB_TEST_PLAIN" > '${out}'`)
@@ -27,6 +27,6 @@ test("CI.Secret keeps its variable from commands and scrubs its value from their
   })
   assert.equal(readFileSync(out, "utf8"), "unset|not-a-secret")
   assert.equal(CI.scrubSecrets(`x${value}y`), "x[redacted]y")
-  // The CLI process itself keeps it, for CI.Secret.
+  // The CLI process itself keeps it, for CI.secret.
   assert.equal(process.env.SCRUB_TEST_TOKEN, value)
 })

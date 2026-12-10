@@ -62,13 +62,13 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [pnpm](./node-pnpm)
 - [Python](./cloudflare-toolchain)
 
-## CI.Image
+## CI.image
 
 [API](../packages/ci/IMAGE.md)
 
 - [Container image](./custom-container-image)
 
-## CI.Secret
+## CI.secret
 
 [API](../packages/ci/SECRET.md)
 
@@ -120,7 +120,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Choose a runner](./runner-selection)
 - [Customize a container](./customize-container)
 - [Customize caching](./cache-policy)
-- [Customize the runner image](./custom-runner-image)
+- [Use a custom runner image](./custom-runner-image)
 - [Deploy a Worker](./workers-deploy)
 - [Deploy in order](./ordered-deploy)
 - [Deploy with cf OIDC](./oidc-cf)

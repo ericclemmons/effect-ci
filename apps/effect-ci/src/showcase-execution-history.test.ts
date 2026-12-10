@@ -3,7 +3,7 @@ import test from "node:test";
 import { realpathSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { verifyExecutionReceipt } from "@effect-ci-testbed/cloudflare/execution-receipt";
+import { verifyExecutionReceipt } from "@effect-ci/cloudflare/execution-receipt";
 
 test("the same hosted demo returns signed immutable observations of its actual native attempts", { timeout: 30000 }, async () => {
   const paths = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.ts", "tsconfig.json", "index.html", "src/app.ts", "src/message.ts", "src/message.test.ts", "packages/greeting/message.ts"].sort();

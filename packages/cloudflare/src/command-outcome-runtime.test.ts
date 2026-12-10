@@ -13,7 +13,7 @@ test("container RPC failure is an unknown command outcome, not a fabricated exit
       import * as Effect from 'effect/Effect';
       import * as Exit from 'effect/Exit';
       import * as Cause from 'effect/Cause';
-      import * as CI from '@effect-ci-testbed/ci';
+      import * as CI from '@effect-ci/ci';
       import {makeRunner} from './index.ts';
       export default {async fetch(request){
         const input=await request.json();let calls=0;

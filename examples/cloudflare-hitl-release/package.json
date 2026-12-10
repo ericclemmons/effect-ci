@@ -8,8 +8,8 @@
     "dev": "cf dev"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/github-cloudflare": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/github-cloudflare": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

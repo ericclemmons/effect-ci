@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { encodeCommandDiagnostics } from "@effect-ci-testbed/ci"
+import { encodeCommandDiagnostics } from "@effect-ci/ci/internal"
 import { remoteCommandDiagnostics, remoteErrorMessage } from "./remote-diagnostics.ts"
 const message = (stepId = "compile") => encodeCommandDiagnostics({ version: 1, stepId, command: "node check.mjs", cwd: "/workspace", exitCode: 7,
   output: { stdout: "compiler context\n", stderr: "missing export\n", truncated: false } })!

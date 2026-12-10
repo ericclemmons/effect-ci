@@ -1,4 +1,4 @@
 export {
   budgetedFlueProvider,
   type FlueBudgetService,
-} from "@effect-ci-testbed/flue-budget-provider";
+} from "@effect-ci/flue-budget-provider";

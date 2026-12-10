@@ -12,10 +12,10 @@ test("snapshot-backed changed compares output with successful deployed state acr
   // container snapshot backend is simulated; the fixed reader has real-filesystem tests.
   const compiled = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject} from 'cloudflare:workers';
-    import * as CI from '@effect-ci-testbed/ci';
-    import {makeRunner,workflowEntrypoint} from '@effect-ci-testbed/cloudflare';
-    import {snapshotDeployment} from '@effect-ci-testbed/cloudflare/snapshot-deployment';
-    export {SnapshotDeploymentBaselines} from '@effect-ci-testbed/cloudflare/snapshot-deployment';
+    import * as CI from '@effect-ci/ci';
+    import {makeRunner,workflowEntrypoint} from '@effect-ci/cloudflare';
+    import {snapshotDeployment} from '@effect-ci/cloudflare/snapshot-deployment';
+    export {SnapshotDeploymentBaselines} from '@effect-ci/cloudflare/snapshot-deployment';
     const snapshots=new Map();let sequence=0;
     async function manifest(files,patterns){
       const entries=[];

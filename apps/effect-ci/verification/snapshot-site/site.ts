@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import type { DeploymentVerification } from "@effect-ci-testbed/cloudflare/snapshot-deployment"
+import type { DeploymentVerification } from "@effect-ci/cloudflare/snapshot-deployment"
 
 const csp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 export const servingPolicy = JSON.stringify({ version: 1, type: "text/html; charset=utf-8", csp, cache: "no-store" })

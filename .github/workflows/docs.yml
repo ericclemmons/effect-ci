@@ -87,4 +87,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.DOCS_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 0db135ec469e2f216fcea26426f29755
-        run: pnpm --filter @effect-ci-testbed/docs exec cf deploy --prebuilt
+        run: pnpm --filter @effect-ci/docs exec cf deploy --prebuilt

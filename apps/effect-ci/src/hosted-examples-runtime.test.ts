@@ -3,12 +3,12 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { taskCachePaths } from "@effect-ci-testbed/ci/task-cache";
+import { taskCachePaths } from "@effect-ci/ci/task-cache";
 import { hostedExamples, projectRoot } from "./hosted-examples.ts";
 
 const repository = new URL("../../../", import.meta.url);
 const lockfiles = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "pnpm-workspace.yaml"];
-// Toolchain declarations CI.Toolchain.Node and CI.Toolchain.Mise read.
+// Toolchain declarations CI.Toolchain.node and CI.Toolchain.mise read.
 const toolchains = [".node-version", ".nvmrc", "mise.toml", ".mise.toml", ".tool-versions"];
 
 test(
@@ -54,8 +54,8 @@ test(
         loader: "ts",
         contents: `
       import{DurableObject}from'cloudflare:workers';
-      import*as CI from'@effect-ci-testbed/ci';
-      import*as GitHubCloudflare from'@effect-ci-testbed/github-cloudflare';
+      import*as CI from'@effect-ci/ci';
+      import*as GitHubCloudflare from'@effect-ci/github-cloudflare';
       import{monorepoGitHubRun}from'./monorepo-policy.ts';
       import{hostedExampleRuns}from'./hosted-examples.ts';
       export{ExampleCIWorkflow}from'./example-workflow.ts';

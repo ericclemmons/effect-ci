@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import type * as Effect from "effect/Effect";
 
 /** The trusted host supplies actions; incoming PR code gets no approval capability. */

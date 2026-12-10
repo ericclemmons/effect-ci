@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import workflow from "../../../.cloudflare/ci/workflow.ts";
 import { RunCard } from "../../../packages/github-cloudflare/src/run-card.ts";
 
@@ -14,12 +14,12 @@ const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
 const bundle = await build({
   stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import './monorepo-workflow.ts';
-    import {options} from '@effect-ci-testbed/github-cloudflare';
+    import {options} from '@effect-ci/github-cloudflare';
     export const progressSteps=parameters=>options.slackProgressSteps?.(parameters);
   ` },
   bundle: true, write: false, platform: "node", format: "esm", target: "esnext",
   plugins: [{ name: "capture-host-options", setup(build: any) {
-    build.onResolve({ filter: /^@effect-ci-testbed\/github-cloudflare$/ }, () => ({ path: "host", namespace: "capture" }));
+    build.onResolve({ filter: /^@effect-ci\/github-cloudflare$/ }, () => ({ path: "host", namespace: "capture" }));
     build.onLoad({ filter: /.*/, namespace: "capture" }, () => ({ contents:
       "export let options;export const workflowEntrypoint=(definition,config)=>{options=config;return class {};};", loader: "js" }));
   } }],

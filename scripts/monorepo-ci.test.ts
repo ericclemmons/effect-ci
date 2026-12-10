@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import * as Effect from "effect/Effect";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import workflow, { platformApps } from "../.cloudflare/ci/workflow.ts";
 
 async function capture(definition: CI.Workflow<unknown>, failure?: string,
@@ -111,7 +111,7 @@ test("every product app has main-branch CD and test apps stay separate", () => {
   assert.equal(docs.branch, "main");
   assert.equal(docs.worker, "effect-ci-docs");
   assert.equal(docs.buildCommand, "pnpm docs:build");
-  assert.equal(docs.deployCommand, "pnpm --filter @effect-ci-testbed/docs exec cf deploy --prebuilt");
+  assert.equal(docs.deployCommand, "pnpm --filter @effect-ci/docs exec cf deploy --prebuilt");
   assert.deepEqual([...platformApps, "docs"].sort(), readdirSync("apps").sort());
   assert.ok(readdirSync("test/apps").includes("repair-events"));
   assert.ok(readdirSync("examples/demo").includes("tutorial"));

@@ -48,7 +48,7 @@ const headers = (token: string) => ({
   accept: "application/vnd.github+json",
   authorization: `Bearer ${token}`,
   "content-type": "application/json",
-  "user-agent": "effect-ci-testbed",
+  "user-agent": "effect-ci",
   "x-github-api-version": "2026-03-10",
 })
 
@@ -124,6 +124,6 @@ export const updateCheck = async (
 export * from "./app.ts"
 export * from "./checkout-auth.ts"
 export * from "./check-cache.ts"
-export * from "@effect-ci-testbed/ci/input-evidence"
+export * from "@effect-ci/ci/input-evidence"
 export * from "./reporter.ts"
 export * from "./repair.ts"

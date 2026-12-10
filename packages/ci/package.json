@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/ci",
+  "name": "@effect-ci/ci",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,6 +10,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./internal": "./src/internal.ts",
     "./command-diagnostics": "./src/command-diagnostics.ts",
     "./directory-deployment": "./src/directory-deployment.ts",
     "./source-changes": "./src/source-changes.ts",

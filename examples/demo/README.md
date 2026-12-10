@@ -633,7 +633,7 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
          title: "Deploy the walkthrough?",
          summary: "Lint and build passed on main.",
        });
-       yield* CI.Secret("CLOUDFLARE_API_TOKEN");
+       yield* CI.secret("CLOUDFLARE_API_TOKEN");
        return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
      };
    });

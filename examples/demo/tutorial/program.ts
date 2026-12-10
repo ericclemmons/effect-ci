@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import type * as Effect from "effect/Effect";
 
 type DemoServices = Effect.Services<ReturnType<CI.Workspace["readFile"]>> | CI.Approval;

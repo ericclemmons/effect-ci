@@ -1,8 +1,8 @@
-import * as CI from "@effect-ci-testbed/ci";
-import type { Runner } from "@effect-ci-testbed/cloudflare";
+import * as CI from "@effect-ci/ci";
+import type { Runner } from "@effect-ci/cloudflare";
 import * as Effect from "effect/Effect";
-import { runnerWorkspaceResultCache, type RunnerStepAuthority, type RunnerStepIdentity } from "@effect-ci-testbed/cloudflare/runner-step-result";
-import { syntaxWorkflow } from "@effect-ci-testbed/cloudflare/node-syntax-check";
+import { runnerWorkspaceResultCache, type RunnerStepAuthority, type RunnerStepIdentity } from "@effect-ci/cloudflare/runner-step-result";
+import { syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
 import { demoBuildIdentity } from "./demo-runner-policy.ts";
 
 class DemoWorkspaceResultCacheError extends Error {

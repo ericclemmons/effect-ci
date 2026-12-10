@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { environmentCheckCache, receiptCheckCache, trustedEvidenceCheckCache } from "./check-evidence.ts"
 

@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import { directoryDeployment } from "@effect-ci-testbed/ci/directory-deployment"
+import * as CI from "@effect-ci/ci"
+import { directoryDeployment } from "@effect-ci/ci/directory-deployment"
 import { fileURLToPath } from "node:url"
 
 const destination = directoryDeployment({

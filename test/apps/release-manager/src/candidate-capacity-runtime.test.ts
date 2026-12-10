@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { demoSite } from "@effect-ci-testbed/cloudflare/demo-site";
+import { demoSite } from "@effect-ci/cloudflare/demo-site";
 
 test(
   "the broker preserves 32 legacy candidates, admits the 33rd and enforces finite capacity without eviction",

@@ -10,7 +10,7 @@ Flue runtime import; importing the provider barrel into the broker would execute
 unneeded runtime initialization. Actual workerd startup tests guard this boundary.
 
 ```ts
-import { budgetedFlueProvider } from "@effect-ci-testbed/flue-budget-provider";
+import { budgetedFlueProvider } from "@effect-ci/flue-budget-provider";
 
 const provider = budgetedFlueProvider(
   hostOwnedRun,

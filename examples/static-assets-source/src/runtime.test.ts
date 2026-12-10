@@ -33,7 +33,7 @@ test("actual local Workflow/SQLite/private RPC composition publishes once with f
   const code = (await build({ stdin: { resolveDir: root, loader: "ts", contents: `
     import {WorkerEntrypoint} from 'cloudflare:workers';
     import {StaticAssetsWorkflow as HostedWorkflow} from './src/worker.ts';
-    import {staticAssetsCsp} from '@effect-ci-testbed/cloudflare/static-assets-publish';
+    import {staticAssetsCsp} from '@effect-ci/cloudflare/static-assets-publish';
     export {StaticAssetRevisions} from './src/worker.ts';
     export class StaticAssetsWorkflow extends HostedWorkflow {async run(event,step){
       return super.run(event,{do:(...args)=>step.do(...args),sleep:async(name,duration)=>{
@@ -94,7 +94,7 @@ test("actual local Workflow/SQLite/private RPC composition publishes once with f
     }}
   ` }, bundle: true, write: false, format: "esm", platform: "neutral", conditions: ["workerd", "import"], external: ["node:*", "cloudflare:workers", "cloudflare:workflows"],
     plugins: [{ name: "local-host-compiler-preparation", setup(b: any) {
-      b.onResolve({ filter: /^@effect-ci-testbed\/cloudflare-dynamic-worker\/static-build$/ }, () => ({ path: "prepared", namespace: "owned-compiler" }));
+      b.onResolve({ filter: /^@effect-ci\/cloudflare-dynamic-worker\/static-build$/ }, () => ({ path: "prepared", namespace: "owned-compiler" }));
       b.onLoad({ filter: /.*/, namespace: "owned-compiler" }, () => ({ loader: "js", resolveDir: shared, contents:
         `import{runPreparedStaticBuild}from${JSON.stringify(shared + "src/prepared-static-build.ts")};import{runStaticBuildIsolation}from${JSON.stringify(shared + "src/static-build-isolation.ts")};const trusted=${JSON.stringify(trusted)};export const buildStaticTypeScript=(loader,source)=>runPreparedStaticBuild(loader,trusted,source);export const verifyStaticBuildIsolation=(loader,parent)=>runStaticBuildIsolation(loader,trusted,parent);` }));
     } }] })).outputFiles[0].text;

@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
+import * as CI from "@effect-ci/ci"
+import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import workflow from "../../../../examples/rollback-compensation/.cloudflare/ci/workflow.ts"

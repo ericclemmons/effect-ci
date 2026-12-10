@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 
 const checkout = CI.action("artifact checkout", function* () {
   const source = yield* CI.Source

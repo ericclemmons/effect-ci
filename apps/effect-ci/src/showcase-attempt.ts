@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import * as Schema from "effect/Schema";
 import { ShowcaseRevision, ShowcaseVersion } from "./showcase-protocol.ts";
 import { showcaseRoot } from "./showcase-runner-policy.ts";

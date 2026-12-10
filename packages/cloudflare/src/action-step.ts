@@ -1,4 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
@@ -97,8 +98,8 @@ export const makeActionExecutor = (
       }),
       catch: (cause) => {
         const error = actionCheckpointError(restoreCommandError(cause, { stepId: request.stepId }), request.stepId)
-        return error instanceof CI.CommandError || error instanceof CI.CommandExecutionError ||
-          error instanceof CI.CommandCheckpointError || error instanceof ActionCheckpointError
+        return error instanceof CI.CommandError || error instanceof CIInternal.CommandExecutionError ||
+          error instanceof CIInternal.CommandCheckpointError || error instanceof ActionCheckpointError
           ? error : new Cause.UnknownError(error, error instanceof Error ? error.message : String(error))
       },
     })

@@ -6,7 +6,7 @@ import {
   type WorkflowStep,
 } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { siteRevision } from "@effect-ci-testbed/cloudflare/demo-site";
+import { siteRevision } from "@effect-ci/cloudflare/demo-site";
 import {
   ReleaseManager,
   deploymentAPI,

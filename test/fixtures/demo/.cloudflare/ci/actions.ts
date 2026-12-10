@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci";
-import { syntaxLocalCommand } from "@effect-ci-testbed/cloudflare/node-syntax-check";
+import * as CI from "@effect-ci/ci";
+import { syntaxLocalCommand } from "@effect-ci/cloudflare/node-syntax-check";
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source;

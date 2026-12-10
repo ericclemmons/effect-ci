@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { runnerReceiptDigest } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
-import type { RunnerStepIdentity } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import { runnerReceiptDigest } from "@effect-ci/cloudflare/runner-check-receipt";
+import type { RunnerStepIdentity } from "@effect-ci/cloudflare/runner-step-result";
 import { ShowcaseRevision, ShowcaseVersion } from "./showcase-protocol.ts";
 import { demoTrustedNodeBase } from "./demo-runner-policy.ts";
 import { showcaseProcessPrefix, showcaseReadyCommand } from "./showcase-process-policy.ts";

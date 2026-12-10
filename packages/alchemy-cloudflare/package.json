@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/alchemy-cloudflare",
+  "name": "@effect-ci/alchemy-cloudflare",
   "version": "0.0.0",
   "private": true,
   "type": "module",

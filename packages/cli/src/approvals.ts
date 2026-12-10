@@ -1,8 +1,9 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { createInterface } from "node:readline/promises"
 
-export const approvalEnvironmentName = CI.approvalEnvironmentName
+export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
 
 const decisionOf = (value: string | undefined): CI.ApprovalDecision | undefined => {
   const normalized = value?.trim().toLowerCase()
@@ -15,7 +16,7 @@ const decisionOf = (value: string | undefined): CI.ApprovalDecision | undefined 
 export const environmentDecision = (environment: NodeJS.ProcessEnv, stepId: string): CI.ApprovalDecision | undefined =>
   decisionOf(environment[approvalEnvironmentName(stepId)]) ?? decisionOf(environment.EFFECT_CI_APPROVAL)
 
-export const approvalRequestMarker = CI.approvalRequestMarker
+export const approvalRequestMarker = CIInternal.approvalRequestMarker
 
 export interface HostedApprovalRequest {
   readonly stepId: string

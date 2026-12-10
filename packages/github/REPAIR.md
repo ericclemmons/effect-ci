@@ -81,7 +81,7 @@ proof, preserving private `main`. A host RPC boundary, genuine hosted
 successful/denied/replay E2E, Workers Issues delivery and the budgeted Flue agent
 remain separate slices. Video and measured full end-to-end repair timings are not
 yet recorded. Track implementation in
-[#159](https://github.com/ericclemmons/effect-ci-testbed/issues/159).
+[#159](https://github.com/ericclemmons/effect-ci/issues/159).
 
 ## Native Node verifier boundary
 
@@ -222,7 +222,7 @@ retained real Flue tuple against its actual Workflow and independent ledger.
 Then **one** `coverage-native-repair-proposal-20261014-1` completed its single
 checkpoint once, with zero retries. It created
 [private proposed PR2](https://github.com/ericclemmons/effect-ci-private-github-fixture/pull/2)
-as `effect-ci-testbed[bot]`: only `repair-demo/health.js`, literal 500 → 200.
+as `effect-ci[bot]`: only `repair-demo/health.js`, literal 500 → 200.
 Exact head `08b74a4688844a26be097ea28f9706c7a7b35a79` passed actual native
 Node check `115785356860` at 09:39:42 UTC **before** PR creation at 09:39:43 UTC.
 Independent GitHub reads confirmed App `5089816`, head/check identity, SUCCESS,

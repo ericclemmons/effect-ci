@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/github-actions-runner",
+  "name": "@effect-ci/github-actions-runner",
   "version": "0.0.0",
   "private": true,
   "type": "module",

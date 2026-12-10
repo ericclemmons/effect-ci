@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/oidc-cf",
+  "name": "@effect-ci/oidc-cf",
   "private": true,
   "type": "module",
   "scripts": {

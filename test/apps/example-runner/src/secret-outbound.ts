@@ -1,5 +1,5 @@
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
-import * as CI from "@effect-ci-testbed/ci"
+import * as Cloudflare from "@effect-ci/cloudflare"
+import * as CI from "@effect-ci/ci"
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { credentialRequest } from "../../../../packages/cloudflare/src/credential-proxy.ts"
 import workflow from "../../../../examples/secret-outbound/.cloudflare/ci/workflow.ts"

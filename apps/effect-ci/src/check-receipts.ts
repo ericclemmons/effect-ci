@@ -6,7 +6,7 @@
 // reuses the check when that checkout still has every input the evidence names.
 import {
   canonical, type CheckReceipt, type InputEvidence, type ReceiptClaim, type ReceiptSubject, type TrustedEvidence,
-} from "@effect-ci-testbed/ci/input-evidence-match";
+} from "@effect-ci/ci/input-evidence-match";
 
 export interface ReceiptEnvironment {
   /** Ed25519 private key as a JWK (JSON). deploy.ts generates it once. */

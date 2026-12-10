@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { demoSite } from "@effect-ci-testbed/cloudflare/demo-site";
+import { demoSite } from "@effect-ci/cloudflare/demo-site";
 const assets = {
     "index.html": "<h1>Vite</h1>",
     "app.js": "export const x=1",

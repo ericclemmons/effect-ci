@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/github",
+  "name": "@effect-ci/github",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -20,7 +20,7 @@
     "check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
     "@types/node": "^26.6.3",
     "typescript": "catalog:"
   }

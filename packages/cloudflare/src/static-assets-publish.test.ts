@@ -133,7 +133,7 @@ test("separate verification accepts a version published before the repository re
     const response = await h.transport(input, init)
     if (!String(input).endsWith(`/versions/${version}`)) return response
     const body = await response.json() as { result: { annotations: Record<string, string> } }
-    body.result.annotations["workers/repository_url"] = "https://github.com/ericclemmons/effect-ci-testbed"
+    body.result.annotations["workers/repository_url"] = "https://github.com/ericclemmons/effect-ci"
     return Response.json(body)
   }
   const completed = await verifyStaticAssets(h.journal, revision, () => token, previousVersion)

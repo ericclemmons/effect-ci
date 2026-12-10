@@ -1,4 +1,4 @@
-import { pathFilter, pathPatterns, pathPrefixes } from "@effect-ci-testbed/ci/paths"
+import { pathFilter, pathPatterns, pathPrefixes } from "@effect-ci/ci/paths"
 
 export interface OutputFile {
   readonly path: string

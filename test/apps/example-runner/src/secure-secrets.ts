@@ -1,11 +1,11 @@
-import * as CI from "@effect-ci-testbed/ci"
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
+import * as CI from "@effect-ci/ci"
+import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Redacted from "effect/Redacted"
 import workflow from "../../../../examples/secure-secrets/.cloudflare/ci/workflow.ts"
 import { demoSecretResolver } from "./demo-secret-resolver.ts"
 
 type Environment = Cloudflare.WorkflowEnvironment & { readonly CI_DEMO_SECRET?: string }
-const missing = CI.action<Redacted.Redacted<string>>("require unknown secret", () => () => CI.Secret("UNKNOWN"))
+const missing = CI.action<Redacted.Redacted<string>>("require unknown secret", () => () => CI.secret("UNKNOWN"))
 const missingWorkflow = CI.workflow("missing-secret", () => missing())
 
 // The supplied value stays in trusted Worker memory. Neither variant starts a container.

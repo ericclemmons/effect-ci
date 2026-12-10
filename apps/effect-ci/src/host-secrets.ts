@@ -2,18 +2,18 @@
 // `secrets.*` story. The operator sets each one once on the host Worker
 // (`cf workers secrets bulk-edit`, see SELF-HOST.md), then redeploys:
 //
-//   EFFECT_CI_SECRET_GITHUB_TOKEN   → CI.Secret("GITHUB_TOKEN")
+//   EFFECT_CI_SECRET_GITHUB_TOKEN   → CI.secret("GITHUB_TOKEN")
 //   EFFECT_CI_OUTBOUND_CREDENTIAL   → injected for credential.ci
 //
 // `EFFECT_CI_SECRET_<NAME>` reaches only the project workflow's command as
-// `<NAME>` (as a GitHub step's `env:`), where `CI.Secret("<NAME>")` resolves it.
+// `<NAME>` (as a GitHub step's `env:`), where `CI.secret("<NAME>")` resolves it.
 // Never argv, never a snapshot or Workflow checkpoint value; the host scrubs every
-// value from command output (secretValues), and CI.Secret keeps the variable from
+// value from command output (secretValues), and CI.secret keeps the variable from
 // the commands the CLI runs. `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container: the host
 // substitutes it on outbound requests to the fixed `credential.ci` capability.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { WorkspaceContainer as Base } from "@effect-ci-testbed/github-cloudflare";
-import { credentialRequest } from "@effect-ci-testbed/cloudflare/credential-proxy";
+import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
+import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 
 const prefix = "EFFECT_CI_SECRET_";
 

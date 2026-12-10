@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": { "check": "tsc --noEmit", "dev": "wrangler dev" },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*",
-    "@effect-ci-testbed/local-container": "workspace:*"
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*",
+    "@effect-ci/local-container": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261001.1",

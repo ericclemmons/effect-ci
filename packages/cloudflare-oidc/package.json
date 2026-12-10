@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/cloudflare-oidc",
+  "name": "@effect-ci/cloudflare-oidc",
   "version": "0.0.0",
   "private": true,
   "type": "module",

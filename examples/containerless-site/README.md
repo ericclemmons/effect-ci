@@ -78,8 +78,8 @@ The run returns a revision-specific URL. Older URLs retain their original bytes.
 ## Run it locally
 
 ```sh
-pnpm --filter @effect-ci-testbed/containerless-site dev
-pnpm --filter @effect-ci-testbed/containerless-site exec wrangler workflows trigger effect-ci-containerless-site-build '{"revision":"FULL_40_CHARACTER_COMMIT"}' --local
+pnpm --filter @effect-ci/containerless-site dev
+pnpm --filter @effect-ci/containerless-site exec wrangler workflows trigger effect-ci-containerless-site-build '{"revision":"FULL_40_CHARACTER_COMMIT"}' --local
 ```
 
 `wrangler dev` runs the same Worker, Dynamic Worker build, Durable Object and

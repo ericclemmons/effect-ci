@@ -11,11 +11,11 @@ runs end to end.
 
 ## Declare the secret in an action
 
-In `.cloudflare/ci/actions.ts`, ask for the secret by name with `CI.Secret`. The
+In `.cloudflare/ci/actions.ts`, ask for the secret by name with `CI.secret`. The
 action returns an Effect `Redacted<string>`, so its value stays out of plans and
 logs:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source 'CI.Secret(\"GITHUB_TOKEN\")'")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source 'CI.secret(\"GITHUB_TOKEN\")'")
 
 The workflow runs that action:
 

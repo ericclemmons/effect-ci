@@ -1,14 +1,14 @@
-import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
+import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { demoRunAllowed, demoGitHubAllowed, demoProductionAllowed, demoRemoteSelection } from "./demo-policy.ts";
 import { makeDemoProgram } from "./demo-program.ts";
-import type { DemoAssets } from "@effect-ci-testbed/cloudflare/demo-site";
-import type { DemoCandidateReceipt } from "@effect-ci-testbed/cloudflare/demo-candidate";
+import type { DemoAssets } from "@effect-ci/cloudflare/demo-site";
+import type { DemoCandidateReceipt } from "@effect-ci/cloudflare/demo-candidate";
 import { demoRunnerCheckCache } from "./demo-runner-check-cache.ts";
-import type { RunnerCheckAuthority } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
+import type { RunnerCheckAuthority } from "@effect-ci/cloudflare/runner-check-receipt";
 import { finalizeDemoRun } from "./demo-run-finalizer.ts";
 import { demoWorkspaceResultCache } from "./demo-workspace-result-cache.ts";
-import type { RunnerStepAuthority } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import type { RunnerStepAuthority } from "@effect-ci/cloudflare/runner-step-result";
 import { demoTrustedReadyCommand } from "./demo-runner-policy.ts";
 
 // The host enrolls this package and task names at deployment. Its pushed source

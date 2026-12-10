@@ -35,8 +35,8 @@ generated agent classes are not copied or replaced. The separate budget broker
 keeps its existing RPC entrypoint, namespace and historical charges.
 
 ```sh
-pnpm --filter @effect-ci-testbed/repair-agent check
-pnpm --filter @effect-ci-testbed/repair-agent test
+pnpm --filter @effect-ci/repair-agent check
+pnpm --filter @effect-ci/repair-agent test
 cd test/apps/repair-agent
 cf build
 cf deploy --prebuilt
@@ -79,7 +79,7 @@ the integration without weakening the pure admission guard. Expected second-subm
 negative logs are not test failures. Existing historical proposal receipts are untouched.
 
 To reproduce, first follow the receiver's [owned Issue setup and enrollment guide](../repair-events/REPRODUCE.md)
-in your account. This host imports reusable `@effect-ci-testbed/github/incident-proposal`,
+in your account. This host imports reusable `@effect-ci/github/incident-proposal`,
 not another app's implementation. Review and commit corresponding host-owned enrollment
 constants for your independently verified source/version/base; never pass them as event
 or model parameters. Build/deploy this private host from exact full-CI-verified source,
@@ -217,7 +217,7 @@ Read-only regression: `LIVE_INCIDENT_EVIDENCE=cf_3fd031ac19e7130f22c40e61a51b95a
 
 The subsequent trusted App host writer must use a NEW immutable incident operation,
 canonical patch validation and real exact-commit Node check before proposing a PR.
-The reusable pure `@effect-ci-testbed/github/incident-repair-operation` protocol now
+The reusable pure `@effect-ci/github/incident-repair-operation` protocol now
 defines that separate host policy, fixed owner/key/run and digest. It binds the entire
 enrolled Issue/occurrence/source/version/private-base/path/admitted timestamp plus
 the fresh proposal tuple and fixed native Node command. It accepts only the seven

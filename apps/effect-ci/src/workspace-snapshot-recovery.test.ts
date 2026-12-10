@@ -16,7 +16,7 @@ const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
 const compiled = await build({
   stdin: {
     resolveDir: new URL(".", import.meta.url).pathname,
-    contents: 'export { WorkspaceContainer, makeRunner } from "@effect-ci-testbed/cloudflare"; export { WorkspaceContainer as NativeWorkspaceContainer } from "./monorepo-container.ts"; export { runPromise, gen } from "effect/Effect"; export { Workspace, Source, workflow, action, runPromise as runWorkflow } from "@effect-ci-testbed/ci";',
+    contents: 'export { WorkspaceContainer, makeRunner } from "@effect-ci/cloudflare"; export { WorkspaceContainer as NativeWorkspaceContainer } from "./monorepo-container.ts"; export { runPromise, gen } from "effect/Effect"; export { Workspace, Source, workflow, action, runPromise as runWorkflow } from "@effect-ci/ci";',
     loader: "ts",
   },
   bundle: true, write: false, format: "esm", platform: "node", target: "esnext",

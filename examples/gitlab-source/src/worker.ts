@@ -1,10 +1,10 @@
-import * as CI from "@effect-ci-testbed/ci";
-import * as Cloudflare from "@effect-ci-testbed/cloudflare";
+import * as CI from "@effect-ci/ci";
+import * as Cloudflare from "@effect-ci/cloudflare";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import workflow from "../.cloudflare/ci/standalone.ts";
 import { repository, revision, isPinnedSource } from "./reference.ts";
-export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare";
+export { WorkspaceContainer } from "@effect-ci/cloudflare";
 
 export class GitLabSourceWorkflow extends WorkflowEntrypoint<{}, unknown> {
   async run(event: Readonly<WorkflowEvent<unknown>>, step: WorkflowStep) {

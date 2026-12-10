@@ -22,7 +22,7 @@ release target, immutable demo-site publisher or local personal OAuth token.
 | Broker secret | `STATIC_ASSETS_DEPLOY_TOKEN` | Assets upload and Worker version/deployment API authority |
 
 The App export is an additional private service edge, not a public
-endpoint. It uses the existing selected-testbed installation's one-repository
+endpoint. It uses the existing selected installation's one-repository
 Contents READ token, revoke it in `finally`, and return only bounded plain source
 data. No token enters the broker's project data, a container or a model. No new
 repository enrollment, GitHub installation permission or signing authority is

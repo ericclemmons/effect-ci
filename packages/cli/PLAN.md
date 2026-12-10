@@ -5,7 +5,7 @@ The CLI owns graph construction and visualization. Workflow authors keep using
 existing workflow. There is no public SDK graph utility or separate planning
 entry point.
 
-The following changes are implemented in [draft PR #448](https://github.com/ericclemmons/effect-ci-testbed/pull/448).
+The following changes are implemented in [draft PR #448](https://github.com/ericclemmons/effect-ci/pull/448).
 The landed baseline is `main` at `c0f28e318322ba55f28b37cb65e1ccd490ec7f29`.
 Signatures are abbreviated.
 

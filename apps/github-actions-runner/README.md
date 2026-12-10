@@ -60,7 +60,8 @@ pnpm build
 ```
 
 Build compiles the Worker and builds the Linux/amd64 runner image locally (Docker
-required). Deploy is separate:
+required). `EFFECT_CI_GITHUB_RUNNER_NAME` names the Worker (default
+`effect-ci-github-actions-runner`). Deploy is separate:
 
 1. Reuse the existing Effect CI GitHub App. Add repository **Administration: write**
    and **Actions: read**, accept its installation update, and subscribe to

@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/source-tools",
+  "name": "@effect-ci/source-tools",
   "version": "0.0.0",
   "private": true,
   "type": "module",

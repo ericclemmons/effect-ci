@@ -5,7 +5,8 @@ Their failure remains authoritative. Use `makeRuntimeObservers` only for optiona
 presentation delivery:
 
 ```ts
-const observers = CI.makeRuntimeObservers([
+// import * as CIInternal from "@effect-ci/ci/internal"
+const observers = CIInternal.makeRuntimeObservers([
   { id: "dashboard", deliver: (event, signal) => updateKnownDashboard(event, signal) },
   { id: "activity", deliver: (event, signal) => updateKnownActivity(event, signal) },
 ]);

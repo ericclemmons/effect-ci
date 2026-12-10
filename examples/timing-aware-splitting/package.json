@@ -9,14 +9,14 @@
     "dev": "wrangler dev"
   },
   "devDependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cli": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cli": "workspace:*",
     "@types/node": "^26.6.3",
     "typescript": "catalog:",
     "@cloudflare/workers-types": "5.20261001.1",
     "wrangler": "4.145.0"
   },
   "dependencies": {
-    "@effect-ci-testbed/cloudflare": "workspace:*"
+    "@effect-ci/cloudflare": "workspace:*"
   }
 }

@@ -1,4 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 
 /** A native checkpoint acknowledgement is not evidence that its body did nothing. */
 export class ActionCheckpointError extends Error {
@@ -18,7 +19,7 @@ export function actionCheckpointError(error: unknown, stepId: string): unknown {
 }
 
 export function commandCheckpointError(error: unknown, request: { stepId: string; command: string; workspace: { cwd: string }; checkpoint?: string }): unknown {
-  return nativeCheckpointFailure(error) ? new CI.CommandCheckpointError(request.stepId, request.command, request.workspace.cwd, request.checkpoint) : error
+  return nativeCheckpointFailure(error) ? new CIInternal.CommandCheckpointError(request.stepId, request.command, request.workspace.cwd, request.checkpoint) : error
 }
 
 function nativeCheckpointFailure(error: unknown): boolean {

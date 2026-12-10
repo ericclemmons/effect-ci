@@ -6,7 +6,7 @@ installer and command environment.
 
 ## Mise
 
-`CI.Toolchain.Mise(workspace)` reads `mise.toml`, `.mise.toml`, or `.tool-versions`.
+`CI.Toolchain.mise(workspace)` reads `mise.toml`, `.mise.toml`, or `.tool-versions`.
 It supplies `install({ locked? }?)` and `exec(command)`. Missing configuration
 fails with `ToolchainError`. Mise must already be available on the runner.
 
@@ -16,7 +16,7 @@ fails with `ToolchainError`. Mise must already be available on the runner.
 
 ## Node
 
-`CI.Toolchain.Node(workspace)` reads `.node-version`, `.nvmrc`, then
+`CI.Toolchain.node(workspace)` reads `.node-version`, `.nvmrc`, then
 `package.json#devEngines.runtime`. It supplies `install()` and `exec(command)`
 through Mise. Missing or invalid version configuration fails with `ToolchainError`.
 
@@ -26,7 +26,7 @@ through Mise. Missing or invalid version configuration fails with `ToolchainErro
 
 ## Turbo
 
-`CI.Toolchain.Turbo(workspace)` supplies `tags(...)` for the experimental native
+`CI.Toolchain.turbo(workspace)` supplies `tags(...)` for the experimental native
 graph adapter. It expands tagged tasks during execution and keeps Turbo's task
 hashing and cache behavior. Ordinary planning does not expand that graph.
 

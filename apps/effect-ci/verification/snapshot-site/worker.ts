@@ -1,12 +1,12 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
-import * as CI from "@effect-ci-testbed/ci"
-import { makeRunner, WorkspaceContainer as BaseWorkspaceContainer } from "@effect-ci-testbed/cloudflare"
-import { snapshotDeployment, type SnapshotBaselineStore, type DeploymentVerification } from "@effect-ci-testbed/cloudflare/snapshot-deployment"
-import { outputManifestDigest } from "@effect-ci-testbed/cloudflare/output-manifest"
+import * as CI from "@effect-ci/ci"
+import { makeRunner, WorkspaceContainer as BaseWorkspaceContainer } from "@effect-ci/cloudflare"
+import { snapshotDeployment, type SnapshotBaselineStore, type DeploymentVerification } from "@effect-ci/cloudflare/snapshot-deployment"
+import { outputManifestDigest } from "@effect-ci/cloudflare/output-manifest"
 import * as Effect from "effect/Effect"
 import { servingPolicy, sha256 } from "./site.ts"
 export { Site } from "./site.ts"
-export { SnapshotDeploymentBaselines } from "@effect-ci-testbed/cloudflare/snapshot-deployment"
+export { SnapshotDeploymentBaselines } from "@effect-ci/cloudflare/snapshot-deployment"
 
 interface SiteCapability {
   publish(owner: string, body: string): Promise<string>

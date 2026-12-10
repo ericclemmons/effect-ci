@@ -1,9 +1,9 @@
-import { runnerReceiptDigest } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
-import { syntaxImage, syntaxPolicyDigest, syntaxInspectCommand } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testPolicyDigest, testInspectCommand } from "@effect-ci-testbed/cloudflare/demo-test-check";
+import { runnerReceiptDigest } from "@effect-ci/cloudflare/runner-check-receipt";
+import { syntaxImage, syntaxPolicyDigest, syntaxInspectCommand } from "@effect-ci/cloudflare/node-syntax-check";
+import { testPolicyDigest, testInspectCommand } from "@effect-ci/cloudflare/demo-test-check";
 import manifest from "../../../test/fixtures/demo/package.json" with { type: "json" };
-import { syntaxRepository, syntaxWorkflow } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import type { RunnerStepIdentity } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import { syntaxRepository, syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
+import type { RunnerStepIdentity } from "@effect-ci/cloudflare/runner-step-result";
 
 export const demoTrustedNodeBase = "node:24.22.0-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315";
 export const demoTrustedReadyCommand = '/usr/local/bin/node -e \'if(process.getuid()!==1000)process.exit(1)\'';

@@ -125,7 +125,7 @@
             "status": "completed"
           }
         ],
-        "url": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/39880677228/job/120177037604"
+        "url": "https://github.com/ericclemmons/effect-ci/actions/runs/39880677228/job/120177037604"
       },
       {
         "completedAt": "2026-10-23T00:52:46Z",
@@ -248,11 +248,11 @@
             "status": "completed"
           }
         ],
-        "url": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/39880677228/job/120177037827"
+        "url": "https://github.com/ericclemmons/effect-ci/actions/runs/39880677228/job/120177037827"
       }
     ],
     "status": "completed",
-    "url": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/39880677228"
+    "url": "https://github.com/ericclemmons/effect-ci/actions/runs/39880677228"
   },
   "broker": {
     "url": "https://effect-ci-oidc-broker.ericclemmons.workers.dev",

@@ -49,7 +49,7 @@ From the repository root:
 
 ```sh
 pnpm install
-pnpm --filter @effect-ci-testbed/example-runner exec cf deploy
+pnpm --filter @effect-ci/example-runner exec cf deploy
 ```
 
 Create an instance against a committed revision, using the authenticated `cf` CLI:
@@ -99,7 +99,7 @@ select the instance ID. Verify the returned ID instead of assuming it was honore
 | [Cloudflare Artifacts source](../../../examples/artifacts-source) (legacy host; deploy from the example for new runs) | `effect-ci-example-artifacts-source` |
 
 For local Dynamic Worker execution, start `pnpm --filter
-@effect-ci-testbed/example-runner exec cf dev`. Open the printed local explorer and
+@effect-ci/example-runner exec cf dev`. Open the printed local explorer and
 create an `effect-ci-example-dynamic-formatter` instance with the same repository
 and full commit SHA parameters above. This exercises WorkerLoader locally, rather
 than the default Node formatter. The current CLI's `--local` instance commands do

@@ -15,8 +15,8 @@ test("restored artifact reads retain the artifact revision, not its ancestor wor
       loader: "ts",
       contents: `
       import {DurableObject} from 'cloudflare:workers';
-      import * as CI from '@effect-ci-testbed/ci';
-      import {makeRunner} from '@effect-ci-testbed/cloudflare';
+      import * as CI from '@effect-ci/ci';
+      import {makeRunner} from '@effect-ci/cloudflare';
       import * as Effect from 'effect/Effect';
       export class WorkspaceContainer extends DurableObject {
         restored;

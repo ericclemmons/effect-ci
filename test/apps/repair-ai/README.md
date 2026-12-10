@@ -53,8 +53,8 @@ provider billing behavior are outside this service. No reliance on free quota.
 ## Use
 
 ```sh
-pnpm --filter @effect-ci-testbed/repair-ai test
-pnpm --filter @effect-ci-testbed/repair-ai check
+pnpm --filter @effect-ci/repair-ai test
+pnpm --filter @effect-ci/repair-ai check
 cd test/apps/repair-ai
 cf build
 cf deploy

@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import { makeSnapshotRunner } from "@effect-ci-testbed/local-container/snapshots"
+import * as CI from "@effect-ci/ci"
+import { makeSnapshotRunner } from "@effect-ci/local-container/snapshots"
 import * as actions from "./actions.ts"
 
 export const local = ({ root }: { readonly root: string }) =>

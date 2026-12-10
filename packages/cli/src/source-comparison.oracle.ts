@@ -53,7 +53,7 @@ import { dirname, join } from "node:path"
 import type * as Comparison from "./source-comparison.ts"
 
 const loadComparison = (): Promise<typeof Comparison> => import("./source-comparison.ts")
-const loadCI = () => import("@effect-ci-testbed/ci")
+const loadCI = () => import("@effect-ci/ci")
 const LAW = "the event's comparison"
 
 // ---------------------------------------------------------------------------

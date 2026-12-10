@@ -1,11 +1,11 @@
 {
-  "name": "@effect-ci-testbed/snapshot-site",
+  "name": "@effect-ci/snapshot-site",
   "private": true,
   "type": "module",
   "scripts": { "build": "cf build", "check": "tsc --noEmit" },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*"
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.9",

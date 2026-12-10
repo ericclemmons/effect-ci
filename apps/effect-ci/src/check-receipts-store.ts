@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { CheckReceipt } from "@effect-ci-testbed/ci/input-evidence-match";
+import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;
@@ -32,7 +32,7 @@ export class CheckReceipts extends DurableObject {
     await this.ctx.storage.put(`#run-tree/${repo}/${key}`, instanceId);
   }
 
-  // Images runs asked for before a deploy built them (CI.Image). `#image/` keys never collide either.
+  // Images runs asked for before a deploy built them (CI.image). `#image/` keys never collide either.
   /** Remember a Dockerfile a run needs; returns when it was first asked for. */
   async requestImage(name: string, dockerfile: string, now: number): Promise<number> {
     const existing = await this.ctx.storage.get<{ dockerfile: string; requestedAt: number }>(`#image/${name}`);
