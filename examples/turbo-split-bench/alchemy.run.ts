@@ -16,7 +16,7 @@ await prepareDeployment()
 
 // every-action (BenchWorkflow, reuseWorkspace: false) or when-needed (the runner default).
 const live = process.env.BENCH_SNAPSHOTS === "when-needed"
-const name = live ? "turbo-split-bench-live" : "turbo-split-bench"
+const name = process.env.BENCH_WORKER ?? (live ? "turbo-split-bench-live" : "turbo-split-bench")
 const className = live ? "BenchWorkflowLive" : "BenchWorkflow"
 
 export default Alchemy.Stack("TurboSplitBench", {

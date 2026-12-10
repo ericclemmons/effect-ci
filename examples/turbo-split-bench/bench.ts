@@ -140,7 +140,7 @@ async function cloudflare(values: Record<string, string | undefined>) {
   const mode = values.mode!, size = values.size!, runs = Number(values.runs ?? 5), revision = values.revision!
   const [packages, modules] = size.split("x").map(Number)
   const snapshots = values.snapshots ?? "every-action"
-  if (snapshots === "when-needed") workflowName = "turbo-split-bench-live"
+  if (snapshots === "when-needed") workflowName = values.worker ?? "turbo-split-bench-live"
   const file = `cloudflare-${snapshots}-${mode}-${size}.json`
   const rows = load(file)
   while (rows.filter(row => row.status === "complete").length < runs) {
@@ -203,7 +203,7 @@ function report() {
 const [command, ...rest] = process.argv.slice(2)
 const { values } = parseArgs({ args: rest, allowPositionals: true, options: {
   mode: { type: "string" }, size: { type: "string" }, runs: { type: "string" }, revision: { type: "string" },
-  run: { type: "string" }, failures: { type: "string" }, snapshots: { type: "string" },
+  run: { type: "string" }, failures: { type: "string" }, snapshots: { type: "string" }, worker: { type: "string" },
 } })
 if (command === "cloudflare") await cloudflare(values)
 else if (command === "github") github(values)
