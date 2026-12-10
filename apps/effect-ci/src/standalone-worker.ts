@@ -4,7 +4,7 @@ import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, mergeArtifactsRun, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, landPendingMerge, mergeArtifactsRun, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -256,6 +256,9 @@ export class EffectCIWorkflow extends RunWorkflow {
         (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
       // A failed run throws above, so only passing runs are indexed by tree.
       await step.do("record passing tree", () => recordPassingTree(this.env as unknown as Environment, this.ctx.exports, event));
+      // A plain git push the host took back off the default branch lands now that it passed.
+      const repo = artifactsRepoName(environment, event.payload.repository);
+      if (repo) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision));
       return result;
     }
     finally {

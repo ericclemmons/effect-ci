@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { artifactsRunId, mergeArtifactsRun, passedRunKey, updateRef, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, candidateRef, dispatchArtifactsPush, landPendingMerge, mergeArtifactsRun, passedRunKey, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
 const zero = "0".repeat(40);
@@ -30,7 +30,7 @@ const host = () => {
   } as unknown as Workflow<never>;
   const ARTIFACTS = {
     get: async () => ({
-      info: async () => ({ remote }),
+      info: async () => ({ remote, defaultBranch: "main" }),
       log: async ({ ref }: { ref: string }) => { const hash = refs.get(ref) ?? refs.get(`refs/heads/${ref}`); return hash ? [{ hash }] : []; },
       readCommit: async (hash: string) => commits[hash] ? { hash, ...commits[hash] } : null,
       createToken: async () => ({ plaintext: "write-token" }),
@@ -44,7 +44,12 @@ const host = () => {
     setRunFor: async (repo, revision, id) => { store.set(`c/${repo}/${revision}`, id); },
     passedRun: async (repo, key) => store.get(`t/${repo}/${key}`),
     recordPassed: async (repo, key, id) => { store.set(`t/${repo}/${key}`, id); },
+    hostMoved: async (repo, branch) => store.get(`h/${repo}/${branch}`),
+    setHostMoved: async (repo, branch, revision) => { store.set(`h/${repo}/${branch}`, revision); },
+    setPendingMerge: async (repo, revision, merge) => { pending.set(`${repo}/${revision}`, merge); },
+    takePendingMerge: async (repo, revision) => { const merge = pending.get(`${repo}/${revision}`); pending.delete(`${repo}/${revision}`); return merge; },
   };
+  const pending = new Map<string, PendingMerge>();
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
   const updates: string[] = [];
   const realFetch = globalThis.fetch;
@@ -66,7 +71,15 @@ const host = () => {
   // The branch tip passed on its own push.
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
   store.set(`t/walkthrough/${passedRunKey(environment, "t1")}`, artifactsRunId("walkthrough", branchTip));
-  return { refs, states, updates, merge, restore: () => { globalThis.fetch = realFetch; } };
+  // What Artifacts delivers after a plain `git push cloudflare main`.
+  const push = async (after: string) => {
+    const before = refs.get("refs/heads/main")!;
+    refs.set("refs/heads/main", after);
+    return dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: "walkthrough" },
+      payload: { ref: "refs/heads/main", before, after } }, environment, workflow, index);
+  };
+  const land = (revision: string) => landPendingMerge(environment, index, "walkthrough", revision);
+  return { refs, states, updates, merge, push, land, restore: () => { globalThis.fetch = realFetch; } };
 };
 
 test("a squash of a branch that passed lands at once: same files, nothing runs, main moves by compare-and-swap", async t => {
@@ -119,4 +132,32 @@ test("updateRef reads Artifacts' report: ok, or the reason it refused", async ()
   const report = (text: string) => (async () => new Response(text)) as unknown as typeof fetch;
   assert.equal(await updateRef(remote, "t", "refs/heads/main", base, squash, report("000eunpack ok\n0017ok refs/heads/main\n0000")), "ok");
   assert.equal(await updateRef(remote, "t", "refs/heads/main", base, squash, report("000eunpack ok\n0021ng refs/heads/main stale ref\n0000")), "stale ref");
+});
+
+test("a plain git push of an unchecked commit to main is taken back, then lands when its run passes", async t => {
+  const { refs, states, push, land, restore } = host();
+  t.after(restore);
+  const dispatched = await push(fresh);
+  assert.equal(refs.get("refs/heads/main"), base, "main is back where it was");
+  assert.equal(refs.get(candidateRef(fresh)), fresh, "the commit waits on its candidate ref");
+  assert.deepEqual(dispatched, { instanceId: artifactsRunId("walkthrough", fresh), started: true, gated: true });
+  // The host's own move delivers an event too: it passes through.
+  assert.equal("gated" in await push(base), false);
+  states.set(artifactsRunId("walkthrough", fresh), "complete");
+  assert.equal((await land(fresh))?.moved, "ok");
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  assert.equal(refs.has(candidateRef(fresh)), false);
+});
+
+test("a plain git push whose files already passed stays on main; a failing one never lands", async t => {
+  const { refs, states, push, restore } = host();
+  t.after(restore);
+  assert.equal("gated" in await push(squash), false);
+  assert.equal(refs.get("refs/heads/main"), squash);
+  refs.set("refs/heads/main", base);
+  await push(broken);
+  assert.equal(refs.get("refs/heads/main"), base);
+  states.set(artifactsRunId("walkthrough", broken), "errored");
+  // landPendingMerge runs only after a passing run; a failed run never reaches it.
+  assert.equal(refs.get("refs/heads/main"), base);
 });

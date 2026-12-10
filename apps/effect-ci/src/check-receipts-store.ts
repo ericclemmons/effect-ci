@@ -32,6 +32,22 @@ export class CheckReceipts extends DurableObject {
     await this.ctx.storage.put(`#run-tree/${repo}/${key}`, instanceId);
   }
 
+  // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.
+  async hostMoved(repo: string, branch: string): Promise<string | undefined> {
+    return this.ctx.storage.get<string>(`#host-moved/${repo}/${branch}`);
+  }
+  async setHostMoved(repo: string, branch: string, revision: string): Promise<void> {
+    await this.ctx.storage.put(`#host-moved/${repo}/${branch}`, revision);
+  }
+  async setPendingMerge(repo: string, revision: string, merge: { branch: string; base: string }): Promise<void> {
+    await this.ctx.storage.put(`#pending-merge/${repo}/${revision}`, merge);
+  }
+  async takePendingMerge(repo: string, revision: string): Promise<{ branch: string; base: string } | undefined> {
+    const merge = await this.ctx.storage.get<{ branch: string; base: string }>(`#pending-merge/${repo}/${revision}`);
+    if (merge) await this.ctx.storage.delete(`#pending-merge/${repo}/${revision}`);
+    return merge;
+  }
+
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.
   /** Remember an image a run built and pushed: its digest-pinned reference. */
   async recordImage(name: string, ref: string, now: number): Promise<void> {

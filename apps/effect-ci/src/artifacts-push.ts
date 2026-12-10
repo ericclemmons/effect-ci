@@ -17,7 +17,15 @@ export interface RunIndex {
   setRunFor(repo: string, revision: string, instanceId: string): Promise<void>;
   passedRun(repo: string, key: string): Promise<string | undefined>;
   recordPassed(repo: string, key: string, instanceId: string): Promise<void>;
+  /** Gated branches: the commit the host itself last set `branch` to, so its own pushed event is not gated again. */
+  hostMoved?(repo: string, branch: string): Promise<string | undefined>;
+  setHostMoved?(repo: string, branch: string, revision: string): Promise<void>;
+  /** A raw push the host took back off a gated branch: land it when its run passes. */
+  setPendingMerge?(repo: string, revision: string, merge: PendingMerge): Promise<void>;
+  takePendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
 }
+
+export interface PendingMerge { readonly branch: string; readonly base: string }
 
 /** Same files, same toolchain, same result: the tree carries the project's
  * workflow and lockfile, the host settings carry the toolchain. */
@@ -51,7 +59,7 @@ export const artifactsCapability = (environment: ArtifactsEnvironment) =>
 interface PushedEvent {
   readonly type: "cf.artifacts.repo.pushed";
   readonly source: { readonly namespace: string; readonly repoName: string };
-  readonly payload: { readonly ref: string; readonly after: string };
+  readonly payload: { readonly ref: string; readonly before?: string; readonly after: string };
 }
 
 const sha = /^[a-f0-9]{40}$/;
@@ -77,13 +85,13 @@ export const artifactsRunId = (repo: string, revision: string): string =>
  * `log` is asked for the full ref, then the branch name. */
 const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
   using artifacts = await binding.get(repo);
-  const remote = (await artifacts.info()).remote;
+  const { remote, defaultBranch } = await artifacts.info();
   let head: string | undefined;
   for (const candidate of [ref, ref.replace(/^refs\/heads\//, "")]) {
     head = await artifacts.log({ ref: candidate, limit: 1 }).then(commits => commits[0]?.hash, () => undefined);
     if (head) break;
   }
-  return { remote, head };
+  return { remote, head, defaultBranch };
 };
 
 /** Server-Timing for one request: each step's duration, in order. */
@@ -175,12 +183,15 @@ export async function dispatchArtifactsPush(
   if (event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return { skipped: "another namespace" };
   if (event.payload.ref.startsWith("refs/effect-ci/")) return { skipped: "internal ref" };
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
-  const { remote: repository } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
+  const { remote: repository, defaultBranch } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
   if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
   const [tree, existing] = await Promise.all([
     index ? artifactsTree(environment.ARTIFACTS, event.source.repoName, event.payload.after) : undefined,
     existingRun(workflow, event.source.repoName, event.payload.after, index),
   ]);
+  const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch, existing,
+    tree ? passedRunKey(environment, tree) : undefined);
+  if (gated) return gated;
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName,
     index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
@@ -372,6 +383,7 @@ export async function mergeArtifactsRun(
   // Passed: move the branch, only if it is still where the caller saw it.
   const write = await artifacts.createToken("write", 120);
   try {
+    await index?.setHostMoved?.(repo, branch, revision);
     const moved = await updateRef(repository, write.plaintext, ref, base, revision);
     timer.mark("update-ref");
     if (moved === "stale ref") {
@@ -387,3 +399,63 @@ export async function mergeArtifactsRun(
   }
   return json({ merged: true, branch, revision, instanceId: answer.instanceId, ...(answer.reused ? { reused: true } : {}) });
 }
+
+/** Move `branch` as the host, remembering the move so its own pushed event passes through. */
+const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, branch: string,
+  before: string, after: string): Promise<"ok" | string> => {
+  using artifacts = await environment.ARTIFACTS!.get(repo);
+  const { remote } = await artifacts.info();
+  const write = await artifacts.createToken("write", 120);
+  try {
+    await index.setHostMoved?.(repo, branch, after);
+    return await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+  } finally {
+    await artifacts.revokeToken(write.plaintext).catch(() => false);
+  }
+};
+
+/** A plain `git push` to the default branch. Artifacts cannot refuse it, so the
+ * host takes it back: the branch returns to `before`, the commit waits on its
+ * candidate ref, and the commit's run lands it when it passes (landPendingMerge).
+ * Commits that already passed (by commit or by tree), the host's own moves, new
+ * branches and hosts without the bookkeeping pass through. */
+const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
+  event: PushedEvent, repository: string, defaultBranch: string | undefined, existing: ExistingRun, treeKey: string | undefined,
+): Promise<{ readonly instanceId: string; readonly started: boolean; readonly gated: true } | undefined> => {
+  const repo = event.source.repoName, { ref, after } = event.payload, before = event.payload.before;
+  if (!index?.setHostMoved || !index.setPendingMerge || !defaultBranch ||
+      ref !== `refs/heads/${defaultBranch}` || !before || !sha.test(before) || before === zero) return undefined;
+  if (await index.hostMoved?.(repo, defaultBranch) === after) return undefined;
+  if (existing.state === "complete") return undefined;
+  const passed = treeKey ? await index.passedRun(repo, treeKey).catch(() => undefined) : undefined;
+  if (passed && await runState(workflow, passed) === "complete") return undefined;
+  // Park the commit first, so it is never only on a branch the host is about to move.
+  using artifacts = await environment.ARTIFACTS!.get(repo);
+  const write = await artifacts.createToken("write", 120);
+  try { await updateRef(repository, write.plaintext, candidateRef(after), zero, after); }
+  finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+  const reverted = await hostUpdateRef(environment, index, repo, defaultBranch, after, before);
+  // Someone moved the branch again since: theirs is gated by its own event.
+  if (reverted !== "ok") { console.info("[artifacts-gate] not reverted", { repo, after, reverted }); return undefined; }
+  await index.setPendingMerge(repo, after, { branch: defaultBranch, base: before });
+  const started = await startRun(workflow, repository, ref, after, existing, repo, { index });
+  if ("retry" in started) throw Error(`Could not start the run for ${after}`);
+  console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, after, instanceId: started.instanceId });
+  return { instanceId: started.instanceId, started: started.started, gated: true };
+};
+
+/** After a passing run: land the raw push gateRawPush took back, if the branch is still where it was. */
+export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string) => {
+  const pending = await index.takePendingMerge?.(repo, revision);
+  if (!pending || !environment.ARTIFACTS) return null;
+  const moved = await hostUpdateRef(environment, index, repo, pending.branch, pending.base, revision);
+  if (moved === "ok") {
+    using artifacts = await environment.ARTIFACTS.get(repo);
+    const { remote } = await artifacts.info();
+    const write = await artifacts.createToken("write", 60);
+    try { await updateRef(remote, write.plaintext, candidateRef(revision), revision, zero); }
+    finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+  }
+  console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
+  return { ...pending, revision, moved };
+};

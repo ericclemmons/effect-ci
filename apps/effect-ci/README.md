@@ -87,7 +87,18 @@ so a plain `git push cloudflare main` starts a run too, with no per-repository s
 Each pushed commit starts one run (`artifacts-<repo>-<sha>`): whichever of the CLI
 and the push event comes second finds the run and does nothing. The host mints a
 10-minute read token for checkout and revokes it afterwards. `effect-ci push`
-streams that run. Without an authored workflow, the run uses the package's `check`,
+streams that run.
+
+The repository's default branch only moves to a commit that passed. `effect-ci
+push` on it and `effect-ci merge` ask the host (`POST /artifacts/merges`), which
+moves the branch with a compare-and-swap once a passing run answers the commit
+(see [Protected main](../../packages/cli/README.md#protected-main)). Artifacts
+cannot refuse a plain `git push cloudflare main`, so the host takes it back: if
+the commit has not passed (by commit or by files), the branch returns to where it
+was within a second or two, the commit waits on `refs/effect-ci/candidates/<sha>`,
+and its run moves the branch when it passes. A failing commit never stays on main.
+
+Without an authored workflow, the run uses the package's `check`,
 `lint`, `test` and `build` scripts. See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 

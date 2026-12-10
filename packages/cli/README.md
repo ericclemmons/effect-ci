@@ -72,8 +72,10 @@ $ git pull --rebase cloudflare main && effect-ci merge --squash
 
 [Host side](../../apps/effect-ci/src/artifacts-push.ts#symbol=mergeArtifactsRun "source")
 
-A plain `git push cloudflare main` is not refused yet: Artifacts has no branch
-protection, and the push token can write any ref.
+A plain `git push cloudflare main` can't be refused (Artifacts has no branch
+protection), so the host takes it back: an unchecked commit leaves `main` within
+a second or two and lands when its run passes. `effect-ci push` waits for that
+answer; `git push` returns before it.
 
 ## Environment
 
