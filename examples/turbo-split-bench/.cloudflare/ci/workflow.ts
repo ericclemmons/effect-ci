@@ -48,8 +48,9 @@ export const benchWorkflow = (options: BenchOptions) => {
       return yield* CI.action("turbo run", function* () {
         const workspace = yield* install()
         return () => workspace.directory("app").exec(
-          `${turbo} run ${tasks} --cache=local:rw --cache-dir=.effect-ci/turbo/cache --summarize --output-logs=errors-only && ` +
-          "node ../scripts/analyze.mjs .turbo/runs/*.json --json", { cache: false })
+          // Only the analysis reaches stdout: hosts keep the first kilobyte of output.
+          `${turbo} run ${tasks} --cache=local:rw --cache-dir=.effect-ci/turbo/cache --summarize > turbo.log 2>&1 ` +
+          "|| { tail -c 4000 turbo.log; exit 1; }; node ../scripts/analyze.mjs .turbo/runs/*.json --json", { cache: false })
       })()
     })
   }

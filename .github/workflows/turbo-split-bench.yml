@@ -1,0 +1,45 @@
+# Baseline for examples/turbo-split-bench: plain `turbo run` on ubuntu-latest,
+# empty cache every job. Runs only when a bench branch is pushed:
+#   git push origin HEAD:bench/turbo-split
+name: Turbo split benchmark
+
+on:
+  push:
+    branches: ["bench/turbo-split*"]
+
+permissions:
+  contents: read
+
+jobs:
+  single:
+    name: turbo run ${{ matrix.size }} (#${{ matrix.run }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        size: ["10x12", "20x12", "40x12", "40x48", "80x24"]
+        run: [1, 2, 3, 4, 5]
+    defaults:
+      run:
+        working-directory: examples/turbo-split-bench
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: generate and install
+        run: |
+          size="${{ matrix.size }}"
+          node scripts/generate.mjs --out app --packages "${size%x*}" --modules "${size#*x}"
+          cd app && npm install --no-audit --no-fund --loglevel=error
+      - name: turbo run
+        working-directory: examples/turbo-split-bench/app
+        run: |
+          start=$(date +%s%3N)
+          TURBO_TELEMETRY_DISABLED=1 node node_modules/turbo/bin/turbo run build test typecheck \
+            --cache=local:rw --cache-dir=.effect-ci/turbo/cache --summarize --output-logs=errors-only
+          end=$(date +%s%3N)
+          result=$(node ../scripts/analyze.mjs .turbo/runs/*.json --json)
+          echo "BENCH_RESULT {\"size\":\"${{ matrix.size }}\",\"run\":${{ matrix.run }},\"commandMs\":$((end-start)),\"turbo\":$result}"
