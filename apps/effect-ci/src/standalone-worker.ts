@@ -22,6 +22,8 @@ export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
+export { MergeQueueObject } from "./merge-queue-object.ts";
+import { mergeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
 import type { CheckReceipts } from "./check-receipts-store.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
@@ -106,6 +108,7 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
+        queue: (repo, branch) => mergeQueue((context.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, branch),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
           const internal = crypto.randomUUID();

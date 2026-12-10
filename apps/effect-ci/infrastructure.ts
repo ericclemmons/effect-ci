@@ -199,6 +199,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
+      // One merge queue per repository and protected branch (merge-queue.ts).
+      MergeQueueObject: Cloudflare.DurableObject("MergeQueueObject", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",

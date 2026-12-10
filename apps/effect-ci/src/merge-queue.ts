@@ -1,0 +1,217 @@
+// The protected branch's merge queue: pushes take a place in line instead of
+// racing. Each queued commit is stacked on the one ahead of it (the host rebases
+// it there when the pusher built on something older), and gets its own run, so
+// checks replay from receipts and steps without receipts (deploys) run. The queue
+// lands entries in order with a compare-and-swap. A failed entry leaves the line;
+// everything behind it is rebuilt without it.
+//
+// One queue per repository and branch: a Durable Object in the host
+// (merge-queue-object.ts), or in memory for tests.
+import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
+import { branchHead, candidateRef, dropCandidate, landGated, runOutcome, startArtifactsBranchRun, updateRef,
+  type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { rebase, writePack } from "./rebase.ts";
+
+const zero = "0".repeat(40);
+const short = (value: string) => value.slice(0, 7);
+
+export interface QueueEntry {
+  readonly id: string;
+  /** What the pusher saw the branch at, and what they pushed. */
+  readonly before: string;
+  readonly after: string;
+  /** The commit it is stacked on, the commit that stacking built, and that commit's run. */
+  onto?: string;
+  built?: string;
+  runId?: string;
+  readonly lines: string[];
+  done?: QueueOutcome;
+}
+
+/** Landed (as `landed`, maybe another commit than the one pushed), or refused and why. */
+export type QueueOutcome = { readonly landed: string } | { readonly error: string; readonly runId?: string };
+
+export interface QueueState { readonly entries: QueueEntry[]; readonly done: QueueEntry[] }
+
+export interface QueueStatus {
+  readonly lines: ReadonlyArray<string>;
+  readonly seen: number;
+  readonly runId?: string;
+  readonly done?: QueueOutcome;
+}
+
+/** What the Git endpoint calls: a Durable Object stub, or a BranchQueue itself. */
+export interface MergeQueue {
+  enqueue(push: { readonly before: string; readonly after: string }): Promise<{ readonly id: string }>;
+  poll(id: string, seen: number): Promise<QueueStatus>;
+}
+
+export interface QueueStore {
+  load(): Promise<QueueState | undefined>;
+  save(state: QueueState): Promise<void>;
+}
+
+export interface QueueDependencies {
+  readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
+  readonly workflow: Workflow<WorkflowParameters>;
+  readonly index?: RunIndex;
+  readonly repo: string;
+  readonly branch: string;
+  /** How many entries at the front run their checks at once, each stacked on the ones ahead. */
+  readonly depth?: number;
+}
+
+type Built = { readonly built: string } | { readonly error: string };
+
+export class BranchQueue implements MergeQueue {
+  readonly #dependencies: QueueDependencies;
+  readonly #store: QueueStore;
+  #state: QueueState | undefined;
+  #busy: Promise<unknown> = Promise.resolve();
+  #ticked = 0;
+
+  constructor(dependencies: QueueDependencies, store: QueueStore) {
+    this.#dependencies = dependencies;
+    this.#store = store;
+  }
+
+  /** One change at a time: a Durable Object's calls interleave at every await. */
+  #exclusive<T>(work: (state: QueueState) => Promise<T>): Promise<T> {
+    const next = this.#busy.then(async () => {
+      this.#state ??= await this.#store.load() ?? { entries: [], done: [] };
+      const result = await work(this.#state);
+      await this.#store.save(this.#state);
+      return result;
+    });
+    this.#busy = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Whether anything still waits: the host keeps an alarm while it does. */
+  async pending() {
+    return this.#exclusive(async state => state.entries.length > 0);
+  }
+
+  async enqueue(push: { readonly before: string; readonly after: string }) {
+    const id = crypto.randomUUID();
+    await this.#exclusive(async state => {
+      const entry: QueueEntry = { id, before: push.before, after: push.after, lines: [] };
+      const ahead = state.entries.length;
+      entry.lines.push(ahead ? `queued for ${this.#dependencies.branch}: ${ahead} ahead of ${short(push.after)}` : `queued for ${this.#dependencies.branch}: first in line`);
+      state.entries.push(entry);
+    });
+    await this.tick(true);
+    return { id };
+  }
+
+  async poll(id: string, seen: number): Promise<QueueStatus> {
+    await this.tick();
+    return this.#exclusive(async state => {
+      const entry = state.entries.find(entry => entry.id === id) ?? state.done.find(entry => entry.id === id);
+      if (!entry) return { lines: [], seen, done: { error: "the merge queue lost this push; push again" } };
+      return { lines: entry.lines.slice(seen), seen: entry.lines.length, ...(entry.runId ? { runId: entry.runId } : {}),
+        ...(entry.done ? { done: entry.done } : {}) };
+    });
+  }
+
+  /** Land what passed at the front, in order; stack and start what is behind it. */
+  async tick(force = false) {
+    // Many pushers poll the same queue: one pass a second is enough.
+    if (!force && Date.now() - this.#ticked < 1000) return;
+    this.#ticked = Date.now();
+    await this.#exclusive(state => this.#advance(state));
+  }
+
+  async #advance(state: QueueState) {
+    const { environment, workflow, index, repo, branch } = this.#dependencies;
+    if (!state.entries.length) return;
+    let head = await branchHead(environment, repo, branch);
+    // Candidate refs that have done their job, dropped before anyone hears the outcome.
+    const cleanup: Promise<unknown>[] = [];
+    const drop = (revision: string) => cleanup.push(dropCandidate(environment, repo, revision).catch(() => undefined));
+    const finish = (entry: QueueEntry, outcome: QueueOutcome) => {
+      entry.done = outcome;
+      state.entries.splice(state.entries.indexOf(entry), 1);
+      state.done.unshift(entry);
+      state.done.splice(200);
+      if ("error" in outcome || entry.after !== entry.built) drop(entry.after);
+      if ("error" in outcome && entry.built && entry.built !== entry.after) drop(entry.built);
+    };
+
+    // Land from the front, in order. A pushed commit already on the branch is done.
+    for (let entry = state.entries[0]; entry; entry = state.entries[0]) {
+      if (entry.after === head) { finish(entry, { landed: head }); continue; }
+      if (!entry.runId || entry.onto !== head) break;
+      const outcome = await runOutcome(workflow, entry.runId);
+      if (outcome === "running") break;
+      if (outcome === "failed") {
+        entry.lines.push(`✗ ${branch} was not updated: ${short(entry.built!)} did not pass`);
+        finish(entry, { error: "checks failed", runId: entry.runId });
+        continue; // Whatever was stacked on it is rebuilt below.
+      }
+      const landed = await landGated(environment, index, repo, branch, head, entry.built!);
+      if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
+      if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
+      head = entry.built!;
+      entry.lines.push(`✓ ${branch} → ${short(head)}`);
+      finish(entry, { landed: head });
+    }
+
+    // Stack: each entry on the one ahead of it. Only the front `depth` entries run.
+    let onto = head;
+    for (const entry of [...state.entries].slice(0, this.#dependencies.depth ?? 8)) {
+      if (entry.runId && entry.onto === onto) { onto = entry.built!; continue; }
+      const stale = entry.built;
+      const result = await this.#build(onto, entry);
+      if ("error" in result) {
+        entry.lines.push(`✗ ${short(entry.after)} ${result.error}`);
+        finish(entry, result);
+        continue;
+      }
+      if (stale && stale !== entry.after && stale !== result.built) drop(stale);
+      const run = await startArtifactsBranchRun(environment, workflow, index, repo, `refs/heads/${branch}`, result.built);
+      if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
+      Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
+      entry.lines.push(result.built === entry.after
+        ? `checking ${short(entry.after)} on ${onto === head ? branch : "the queue ahead"} (${onto === zero ? "nothing yet" : short(onto)})`
+        : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
+      onto = result.built;
+    }
+    await Promise.all(cleanup);
+  }
+
+  /** The commit to check for `entry` on top of `onto`: the pushed commit itself when
+   * it already is on top, or the host's rebase of it, parked on a candidate ref. */
+  async #build(onto: string, entry: QueueEntry): Promise<Built> {
+    if (onto === entry.before) return { built: entry.after };
+    const { environment, repo } = this.#dependencies;
+    using artifacts = await environment.ARTIFACTS.get(repo);
+    const rebased = await rebase(artifacts, onto, entry.before, entry.after);
+    if (rebased.kind === "conflict")
+      return { error: `conflicts with ${short(onto)} (ahead of it in the queue) in ${rebased.path}; fetch, rebase and push again` };
+    if (rebased.kind === "not-fast-forward") return { error: `is not a fast-forward of ${short(entry.before)}` };
+    const { remote } = await artifacts.info();
+    const write = await artifacts.createToken("write", 120);
+    try {
+      const pushed = await updateRef(remote, write.plaintext, candidateRef(rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
+      // Already parked by an earlier pass of the same rebase.
+      if (pushed !== "ok" && !/stale|exists/.test(pushed)) return { error: `could not store its rebase: ${pushed}` };
+    } finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+    return { built: rebased.head };
+  }
+}
+
+/** Queues in this process, one per repository and branch: tests and local hosts. */
+export const memoryQueues = (dependencies: Omit<QueueDependencies, "repo" | "branch">) => {
+  const queues = new Map<string, BranchQueue>();
+  return (repo: string, branch: string): MergeQueue => {
+    const key = `${repo}\n${branch}`;
+    let queue = queues.get(key);
+    if (!queue) {
+      let saved: QueueState | undefined;
+      queue = new BranchQueue({ ...dependencies, repo, branch }, { load: async () => saved, save: async state => { saved = state; } });
+      queues.set(key, queue);
+    }
+    return queue;
+  };
+};

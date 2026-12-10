@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { artifactsRunId, candidateRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
+import { createHash } from "node:crypto";
+import { inflateSync } from "node:zlib";
 import { gitEndpoint, pkt, readPkts } from "./git-endpoint.ts";
+import { memoryQueues } from "./merge-queue.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
 const zero = "0".repeat(40);
@@ -13,35 +16,67 @@ const broken = "4".repeat(40); // its run fails
 const stray = "5".repeat(40); // not on top of main
 const other = "6".repeat(40); // another agent's commit on top of main; its run passes
 
+const hash = (prefix: string, n: number) => `${prefix}${n.toString(16).padStart(40 - prefix.length, "0")}`;
+const blob = (n: number) => hash("e", n);
+const file = (name: string, n: number) => ({ name, mode: "100644", hash: blob(n) });
+
 // A host whose repository's main is at `base`. Artifacts' Git endpoint is faked
-// at the protocol level: ref updates are compare-and-swaps, as recorded live.
+// at the protocol level: ref updates are compare-and-swaps, as recorded live, and
+// the packs the host writes (its rebases) are unpacked into the fake's objects.
+// A run fails when its commit's files include broken.txt.
 const host = () => {
-  const commits: Record<string, { parents: string[]; treeHash: string }> = {
-    [base]: { parents: [], treeHash: "t0" }, [branchTip]: { parents: [base], treeHash: "t1" },
-    [squash]: { parents: [base], treeHash: "t1" }, [fresh]: { parents: [base], treeHash: "t2" },
-    [broken]: { parents: [base], treeHash: "t3" }, [stray]: { parents: [], treeHash: "t4" },
-    [other]: { parents: [base], treeHash: "t5" },
+  const trees = new Map<string, ReadonlyArray<{ name: string; mode: string; hash: string }>>([
+    [hash("f", 0), [file("README.md", 0)]],
+    [hash("f", 1), [file("README.md", 0), file("branch.txt", 1)]],
+    [hash("f", 2), [file("README.md", 0), file("fresh.txt", 2)]],
+    [hash("f", 3), [file("README.md", 0), file("broken.txt", 3)]],
+    [hash("f", 4), [file("stray.txt", 4)]],
+    [hash("f", 5), [file("README.md", 0), file("other.txt", 5)]],
+  ]);
+  const commits = new Map<string, { parents: string[]; treeHash: string; message: string }>([
+    [base, { parents: [], treeHash: hash("f", 0), message: "base" }], [branchTip, { parents: [base], treeHash: hash("f", 1), message: "branch" }],
+    [squash, { parents: [base], treeHash: hash("f", 1), message: "squash" }], [fresh, { parents: [base], treeHash: hash("f", 2), message: "fresh" }],
+    [broken, { parents: [base], treeHash: hash("f", 3), message: "broken" }], [stray, { parents: [], treeHash: hash("f", 4), message: "stray" }],
+    [other, { parents: [base], treeHash: hash("f", 5), message: "other" }],
+  ]);
+  /** A commit on `parent` that adds files, or replaces README.md. */
+  const commit = (parent: string, files: Record<string, number>, message = Object.keys(files).join(" ")) => {
+    const n = commits.size + 100;
+    const tree = hash("f", n);
+    const entries = new Map(trees.get(commits.get(parent)!.treeHash)!.map(entry => [entry.name, entry]));
+    for (const [name, blobN] of Object.entries(files)) entries.set(name, file(name, blobN));
+    trees.set(tree, [...entries.values()]);
+    const id = hash("c", n);
+    commits.set(id, { parents: [parent], treeHash: tree, message });
+    return id;
   };
+  const filesAt = (revision: string) => trees.get(commits.get(revision)!.treeHash)!.map(entry => entry.name);
   const refs = new Map([["refs/heads/main", base]]);
   const states = new Map<string, string>();
   const created: string[] = [];
-  // Runs finish as soon as they start: broken fails, everything else passes.
+  /** Runs finish as soon as they start, unless held. */
+  let hold = false;
+  const verdict = (revision: string) => filesAt(revision).includes("broken.txt") ? "errored" : "complete";
   const workflow = {
-    create: async ({ id }: { id: string }) => {
+    create: async ({ id, params }: { id: string; params: { revision: string } }) => {
       if (states.has(id)) throw Error("exists");
       created.push(id);
-      states.set(id, id.includes(broken) ? "errored" : "complete");
+      states.set(id, hold ? `running:${verdict(params.revision)}` : verdict(params.revision));
     },
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
-      return { status: async () => ({ status: states.get(id), ...(states.get(id) === "complete" ? { output: {} } : {}) }) };
+      const status = states.get(id)!.startsWith("running") ? "running" : states.get(id);
+      return { status: async () => ({ status, ...(status === "complete" ? { output: {} } : {}) }) };
     },
   } as unknown as Workflow<never>;
+  const release = () => { hold = false; for (const [id, state] of states) if (state.startsWith("running:")) states.set(id, state.slice(8)); };
   const ARTIFACTS = {
     get: async () => ({
       info: async () => ({ remote, defaultBranch: "main" }),
       log: async ({ ref }: { ref: string }) => { const hash = refs.get(ref) ?? refs.get(`refs/heads/${ref}`); return hash ? [{ hash }] : []; },
-      readCommit: async (hash: string) => commits[hash] ? { hash, ...commits[hash] } : null,
+      readCommit: async (hash: string) => commits.has(hash)
+        ? { hash, author: { name: "agent", email: "agent@example.invalid" }, authoredAt: 1, committedAt: 1, ...commits.get(hash)! } : null,
+      readTree: async (hash: string) => trees.get(hash) ?? null,
       createToken: async () => ({ plaintext: "write-token" }),
       revokeToken: async () => true,
       [Symbol.dispose]() {},
@@ -62,7 +97,9 @@ const host = () => {
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     assert.equal(url, `${remote}/git-receive-pack`);
     const body = new Uint8Array(init.body as Uint8Array);
-    const lines = readPkts(body).lines.map(line => new TextDecoder().decode(line).split("\0")[0]!.trim());
+    const commands = readPkts(body);
+    unpack(body.subarray(commands.end));
+    const lines = commands.lines.map(line => new TextDecoder().decode(line).split("\0")[0]!.trim());
     const answers = lines.map(line => {
       const [before, after, ref] = line.split(" ") as [string, string, string];
       if ((refs.get(ref) ?? zero) !== before) return `ng ${ref} stale ref`;
@@ -71,6 +108,33 @@ const host = () => {
     });
     return new Response(new Blob([pkt("unpack ok\n"), ...answers.map(answer => pkt(`${answer}\n`)), new TextEncoder().encode("0000")]));
   }) as typeof fetch;
+  /** The host's own packs: whole commits and trees. */
+  const unpack = (pack: Uint8Array) => {
+    if (new TextDecoder().decode(pack.subarray(0, 4)) !== "PACK" || new DataView(pack.buffer, pack.byteOffset).getUint32(4) !== 2) return;
+    let offset = 12;
+    for (let count = new DataView(pack.buffer, pack.byteOffset).getUint32(8); count > 0; count--) {
+      const type = (pack[offset]! >> 4) & 7;
+      while (pack[offset++]! & 0x80);
+      const { buffer: object, engine } = inflateSync(pack.subarray(offset), { info: true }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+      offset += engine.bytesWritten;
+      const header = new TextEncoder().encode(`${type === 1 ? "commit" : "tree"} ${object.length}\0`);
+      const id = createHash("sha1").update(header).update(object).digest("hex");
+      if (type === 1) {
+        const text = object.toString();
+        commits.set(id, { treeHash: text.match(/^tree (\S+)/m)![1]!, parents: [...text.matchAll(/^parent (\S+)/gm)].map(match => match[1]!),
+          message: text.slice(text.indexOf("\n\n") + 2).replace(/\n$/, "") });
+      } else {
+        const entries: Array<{ name: string; mode: string; hash: string }> = [];
+        for (let at = 0; at < object.length;) {
+          const nul = object.indexOf(0, at);
+          const [mode, name] = object.subarray(at, nul).toString().split(" ") as [string, string];
+          entries.push({ name, mode, hash: Buffer.from(object.subarray(nul + 1, nul + 21)).toString("hex") });
+          at = nul + 21;
+        }
+        trees.set(id, entries);
+      }
+    }
+  };
   // The branch tip passed on its own push, on a feature branch.
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
 
@@ -80,7 +144,7 @@ const host = () => {
       new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
-      events: async () => new Response(""),
+      events: async () => new Response(""), queue, pollMs: 5,
     });
     const bytes = new Uint8Array(await response.arrayBuffer());
     const progress: string[] = [];
@@ -92,13 +156,21 @@ const host = () => {
     const report = readPkts(reportBytes).lines.map(line => new TextDecoder().decode(line).trimEnd());
     return { progress, report };
   };
+  const queue = memoryQueues({ environment, workflow, index });
   const dispatch = async (after: string) => {
     const before = refs.get("refs/heads/main")!;
     refs.set("refs/heads/main", after);
     return dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: "walkthrough" },
       payload: { ref: "refs/heads/main", before, after } }, environment, workflow, index);
   };
-  return { refs, states, created, push, dispatch, environment, index, restore: () => { globalThis.fetch = realFetch; } };
+  /** main's history, newest first, by message. */
+  const history = () => {
+    const messages: string[] = [];
+    for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
+    return messages;
+  };
+  return { refs, states, created, push, dispatch, environment, index, commit, filesAt, history, release,
+    holdRuns: () => { hold = true; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
 const concat = (...parts: Uint8Array[]) => {
@@ -129,21 +201,70 @@ test("git push of an unchecked commit to main: the run decides, and Git hears wh
   assert.equal(refs.get("refs/heads/main"), fresh);
 });
 
-test("two pushes race for main: one lands, the other is refused, main is never wrong", async t => {
-  const { refs, push, restore } = host();
+test("two pushes race for main: both land, in line; the second is rebased onto the first and told its new sha", async t => {
+  const { refs, created, push, filesAt, history, restore } = host();
   t.after(restore);
   const [a, b] = await Promise.all([push("refs/heads/main", base, fresh), push("refs/heads/main", base, other)]);
-  const landed = [a, b].filter(result => result.report[1] === "ok refs/heads/main");
-  assert.equal(landed.length, 1);
-  const refused = [a, b].find(result => result !== landed[0])!;
-  assert.match(refused.report[1]!, /^ng refs\/heads\/main main (moved|is at)/);
-  assert.ok([fresh, other].includes(refs.get("refs/heads/main")!));
+  assert.deepEqual(a.report, ["unpack ok", "ok refs/heads/main"], a.progress.join("\n"));
+  assert.deepEqual(b.report, ["unpack ok", "ok refs/heads/main"], b.progress.join("\n"));
+  const head = refs.get("refs/heads/main")!;
+  assert.deepEqual(history(), ["other", "fresh", "base"]);
+  assert.deepEqual(filesAt(head).sort(), ["README.md", "fresh.txt", "other.txt"]);
+  assert.ok(b.progress.some(line => line.includes(`rebased ${other.slice(0, 7)} onto ${fresh.slice(0, 7)}`)), b.progress.join("\n"));
+  assert.ok(b.progress.includes(`effect-ci: ${other.slice(0, 7)} landed as ${head}; git fetch to see it`), b.progress.join("\n"));
+  assert.ok(created.includes(artifactsRunId("walkthrough", head)), "the rebased commit got its own run");
+  assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
 });
 
-test("stale or non-fast-forward pushes and deleting main are refused before anything runs", async t => {
+test("ten agents push at once: all land in the order they queued, a broken one is refused without blocking the rest", async t => {
+  const { refs, commit, push, history, holdRuns, release, restore } = host();
+  t.after(restore);
+  // Hold the runs so every push is in line before any lands.
+  holdRuns();
+  const agents = Array.from({ length: 10 }, (_, n) => commit(base, { [n === 4 ? "broken.txt" : `agent-${n}.txt`]: 1000 + n }, `agent ${n}`));
+  const pushes = agents.map(after => push("refs/heads/main", base, after));
+  await new Promise(resolve => setTimeout(resolve, 200));
+  release();
+  const results = await Promise.all(pushes);
+  results.forEach((result, n) => {
+    if (n === 4) assert.match(result.report[1]!, /^ng refs\/heads\/main checks failed \(https:\/\/host\.invalid\/runs\//, result.progress.join("\n"));
+    else assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
+  });
+  assert.deepEqual(history(), ["agent 9", "agent 8", "agent 7", "agent 6", "agent 5", "agent 3", "agent 2", "agent 1", "agent 0", "base"]);
+  // The ones stacked on the broken commit were rebuilt without it.
+  assert.ok(results[5]!.progress.filter(line => line.includes("rebased")).length >= 2, results[5]!.progress.join("\n"));
+  assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
+});
+
+test("a real conflict with the queue ahead: ng with the path, and the queue moves on", async t => {
+  const { refs, commit, push, history, restore } = host();
+  t.after(restore);
+  const ours = commit(base, { "README.md": 7 }, "ours");
+  const theirs = commit(base, { "README.md": 8 }, "theirs");
+  const later = commit(base, { "later.txt": 9 }, "later");
+  const [a, b, c] = await Promise.all([push("refs/heads/main", base, ours), push("refs/heads/main", base, theirs), push("refs/heads/main", base, later)]);
+  assert.deepEqual(a.report[1], "ok refs/heads/main");
+  assert.match(b.report[1]!, /^ng refs\/heads\/main conflicts with \w{7} \(ahead of it in the queue\) in README\.md; fetch, rebase and push again$/);
+  assert.deepEqual(c.report[1], "ok refs/heads/main");
+  assert.deepEqual(history(), ["later", "ours", "base"]);
+  assert.equal(refs.has(candidateRef(theirs)), false);
+});
+
+test("a push built on an older main is rebased onto main and lands", async t => {
+  const { refs, commit, push, history, restore } = host();
+  t.after(restore);
+  assert.equal((await push("refs/heads/main", base, fresh)).report[1], "ok refs/heads/main");
+  const behind = commit(base, { "behind.txt": 10 }, "behind");
+  const result = await push("refs/heads/main", base, behind);
+  assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
+  assert.deepEqual(history(), ["behind", "fresh", "base"]);
+  assert.notEqual(refs.get("refs/heads/main"), behind);
+});
+
+test("non-fast-forward pushes and deleting main are refused before anything runs", async t => {
   const { refs, created, push, restore } = host();
   t.after(restore);
-  assert.match((await push("refs/heads/main", fresh, squash)).report[1]!, /^ng refs\/heads\/main main is at bbbbbbb now/);
+  assert.match((await push("refs/heads/main", fresh, squash)).report[1]!, /not a fast-forward/);
   assert.match((await push("refs/heads/main", base, stray)).report[1]!, /not a fast-forward/);
   assert.match((await push("refs/heads/main", base, zero)).report[1]!, /protected/);
   assert.equal(refs.get("refs/heads/main"), base);

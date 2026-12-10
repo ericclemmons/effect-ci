@@ -3,11 +3,13 @@
 // to its own Artifacts repository with tokens it mints (pushers never hold an
 // Artifacts token), and streams each pushed commit's CI run back on Git's progress
 // channel. The default branch is protected: its push is parked on a candidate ref
-// and the branch moves only when the commit passed; otherwise Git reports
+// and joins the branch's merge queue (merge-queue.ts), which stacks it on the
+// commits ahead of it and lands it once it passed; otherwise Git reports
 // `! [remote rejected] main -> main (<reason>)`.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { candidateRef, gateRun, dropCandidate, landGated, runOutcome, startArtifactsBranchRun,
+import { candidateRef, descends, dropCandidate, runOutcome, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import type { MergeQueue } from "./merge-queue.ts";
 
 const zero = "0".repeat(40);
 const sha = /^[a-f0-9]{40}$/;
@@ -92,6 +94,10 @@ export interface GitHost {
   readonly events: (instanceId: string, cursor?: number) => Promise<Response>;
   /** Where a person can follow a run. */
   readonly runUrl: (instanceId: string) => string;
+  /** The protected branch's merge queue (merge-queue.ts). */
+  readonly queue: (repo: string, branch: string) => MergeQueue;
+  /** How often a waiting push asks its queue (ms). */
+  readonly pollMs?: number;
 }
 
 const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack)$/;
@@ -215,46 +221,56 @@ async function receivePack(body: Uint8Array, context: GitHost & {
   return new Response(stream, { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
 }
 
-/** The default branch moves only to a commit that passed. Returns the rejection, or undefined when it moved. */
+/** The default branch moves only to a commit that passed, through its merge queue.
+ * The push waits for its place in line; the queue may land it as a rebased commit.
+ * Returns the rejection, or undefined when it landed. */
 async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
   progress: (line: string) => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
-  progress(`checking ${short(update.after)} before ${branch} moves (${branch} is at ${update.before === zero ? "nothing yet" : short(update.before)})`);
-  const answer = await gateRun(context.environment, context.workflow, context.index, repo, branch, update.after, update.before);
-  if (answer.kind === "already") { await dropCandidate(context.environment, repo, update.after); return undefined; }
-  if (answer.kind === "moved") {
-    await dropCandidate(context.environment, repo, update.after);
-    return `${branch} is at ${short(answer.head)} now; fetch and push again`;
+  if (update.before !== zero) {
+    using artifacts = await context.environment.ARTIFACTS.get(repo);
+    if (!await descends(artifacts, update.after, update.before)) {
+      await dropCandidate(context.environment, repo, update.after);
+      return `not a fast-forward of ${branch}`;
+    }
   }
-  if (answer.kind === "not-fast-forward") {
-    await dropCandidate(context.environment, repo, update.after);
-    return `not a fast-forward of ${branch}`;
+  const queue = context.queue(repo, branch);
+  const { id } = await queue.enqueue({ before: update.before, after: update.after });
+  let seen = 0;
+  let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
+  for (;;) {
+    const status = await queue.poll(id, seen);
+    status.lines.forEach(line => progress(line));
+    seen = status.seen;
+    // Stream the run that decides this push now; a rebuild behind a failed entry starts another.
+    if (status.runId && status.runId !== following?.runId || status.done) {
+      following?.stop.abort();
+      await following?.done;
+      following = undefined;
+      if (status.runId && !status.done) {
+        const stop = new AbortController();
+        following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
+      }
+    }
+    if (status.done) {
+      if ("landed" in status.done) {
+        if (status.done.landed !== update.after) progress(`${short(update.after)} landed as ${status.done.landed}; git fetch to see it`);
+        return undefined;
+      }
+      return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;
+    }
+    await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
   }
-  const passed = answer.state === "complete" ||
-    await follow(context, answer.instanceId, progress, `${branch} ${short(update.after)}`) === "passed";
-  if (!passed) {
-    await dropCandidate(context.environment, repo, update.after);
-    progress(`✗ ${branch} was not updated: ${short(update.after)} did not pass`);
-    return `checks failed (${context.runUrl(answer.instanceId)})`;
-  }
-  const landed = await landGated(context.environment, context.index, repo, branch, update.before, update.after);
-  if (landed === "moved") {
-    await dropCandidate(context.environment, repo, update.after);
-    progress(`✗ ${branch} moved while ${short(update.after)} was checked`);
-    return `${branch} moved while checks ran; fetch, rebase and push again`;
-  }
-  if (landed !== "ok") return `storage refused the update: ${landed}`;
-  progress(`✓ ${branch} → ${short(update.after)}`);
-  return undefined;
 }
 
 /** Stream a run's output on Git's progress channel until it ends. */
-async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string) {
+async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal) {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
-  for (let attempt = 0; attempt < 400; attempt++) {
+  for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
     const outcome = await runOutcome(context.workflow, instanceId);
+    if (signal?.aborted) break;
     if (outcome !== "running") {
       progress(outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed`);
       return outcome;
@@ -262,12 +278,15 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     const response = await context.events(instanceId, cursor).catch(() => undefined);
     if (response?.ok && response.body) {
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = "";
+      const cancel = () => void reader.cancel().catch(() => undefined);
+      signal?.addEventListener("abort", cancel);
+      let buffer = "", read = 0;
       for (;;) {
         const { done, value } = await reader.read();
         buffer += value ?? "";
         const lines = buffer.split("\n");
         buffer = done ? "" : lines.pop() ?? "";
+        read += lines.length;
         for (const line of lines) {
           if (!line.trim()) continue;
           let event: { eventId?: number; type?: string; output?: unknown; error?: { message?: unknown } };
@@ -277,7 +296,10 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         }
         if (done) break;
       }
-    } else await new Promise(resolve => setTimeout(resolve, 2000));
+      signal?.removeEventListener("abort", cancel);
+      // A stream with nothing new yet: wait before asking again.
+      if (!read) await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
+    } else await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
   }
   return "running" as const;
 }
