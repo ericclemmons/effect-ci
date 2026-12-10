@@ -12,26 +12,29 @@ interface BenchParameters extends Cloudflare.WorkflowParameters {
   readonly team?: string
 }
 
+const bench = async (parameters: Cloudflare.WorkflowParameters) => {
+  const { mode, packages, modules, cacheUrl, team } = parameters as BenchParameters
+  return benchWorkflow({ mode, packages, modules, ...(cacheUrl && team ? { cacheUrl, team } : {}) })
+}
 /** Same image, instance size and empty caches for every mode; only the graph's
- * orchestration differs. `reuseWorkspace: false` gives each action its own
- * Container, restored from its prerequisite's snapshot. */
-export const BenchWorkflow = Cloudflare.workflowEntrypoint(
-  async parameters => {
-    const { mode, packages, modules, cacheUrl, team } = parameters as BenchParameters
-    return benchWorkflow({ mode, packages, modules, ...(cacheUrl && team ? { cacheUrl, team } : {}) })
+ * orchestration differs. Every action that forks a revision gets its own Container. */
+const options = {
+  cache: false,
+  root: "examples/turbo-split-bench",
+  container: {
+    image: "cloudflare/debian-trixie",
+    instance: "standard-4",
+    setupCommand: "set -eu; command -v git >/dev/null || { apt-get update -qq && " +
+      "DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends bash ca-certificates git >/dev/null; }; mkdir -p /workspace",
   },
-  {
-    cache: false,
-    root: "examples/turbo-split-bench",
-    reuseWorkspace: false,
-    container: {
-      image: "cloudflare/debian-trixie",
-      instance: "standard-4",
-      setupCommand: "set -eu; command -v git >/dev/null || { apt-get update -qq && " +
-        "DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends bash ca-certificates git >/dev/null; }; mkdir -p /workspace",
-    },
-  },
-)
+} as const
+
+/** `reuseWorkspace: false`, as examples/turbo-distributed: a snapshot after every action. */
+export const BenchWorkflow = Cloudflare.workflowEntrypoint(bench, { ...options, reuseWorkspace: false })
+
+/** The runner's default (`workspaceSnapshots: "when-needed"`): serial actions share one
+ * live workspace; parallel consumers fork from a snapshot taken once; no snapshot after a task. */
+export const BenchWorkflowLive = Cloudflare.workflowEntrypoint(bench, options)
 
 /** A minimal Turbo remote cache (the v8 artifacts API), one Durable Object per
  * team. A run uses a fresh team, so every run starts with an empty cache. */

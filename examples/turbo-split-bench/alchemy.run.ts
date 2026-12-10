@@ -1,6 +1,7 @@
 // Deploys the benchmark Worker: one Workflow that runs any mode, the workspace
 // Container class (Cloudflare-managed image, standard-4) and a Turbo remote cache.
 //   cd examples/turbo-split-bench && pnpm exec alchemy deploy --stage turbo-split-bench
+//   BENCH_SNAPSHOTS=when-needed pnpm exec alchemy deploy --stage turbo-split-bench-live
 import * as Alchemy from "alchemy"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Providers from "@effect-ci/alchemy-cloudflare"
@@ -13,14 +14,17 @@ import { fileURLToPath } from "node:url"
 
 await prepareDeployment()
 
-const name = "turbo-split-bench"
+// every-action (BenchWorkflow, reuseWorkspace: false) or when-needed (the runner default).
+const live = process.env.BENCH_SNAPSHOTS === "when-needed"
+const name = live ? "turbo-split-bench-live" : "turbo-split-bench"
+const className = live ? "BenchWorkflowLive" : "BenchWorkflow"
 
 export default Alchemy.Stack("TurboSplitBench", {
   providers: Providers.providers,
   state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
 }, Effect.gen(function* () {
   const workspace = Cloudflare.Container("workspace", { schedulingPolicy: "durable_object" })
-  const workflow = yield* Providers.Workflow("Bench", { workflowName: name, className: "BenchWorkflow", scriptName: name, concurrency: { limit: 4 } })
+  const workflow = yield* Providers.Workflow("Bench", { workflowName: name, className, scriptName: name, concurrency: { limit: 4 } })
   const worker = yield* Cloudflare.Worker("Worker", {
     name, workersDev: true,
     main: fileURLToPath(new URL("./src/worker.ts", import.meta.url)),
@@ -31,7 +35,7 @@ export default Alchemy.Stack("TurboSplitBench", {
       TurboCache: Cloudflare.DurableObject("TurboCache", { storage: "sqlite" }),
     },
   })
-  yield* worker.bind("BenchWorkflow", { bindings: [{ type: "workflow", name: "BenchWorkflow", workflowName: name, className: "BenchWorkflow" }] })
+  yield* worker.bind(className, { bindings: [{ type: "workflow", name: className, workflowName: name, className }] })
   yield* workflow.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
   return { url: worker.url }
 }))

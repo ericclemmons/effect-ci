@@ -1,0 +1,92 @@
+[
+ {
+  "id": "cf_a711feba4b17f7832f3a620af0718adc51ded9e6d7240f3800a641d730fa759d",
+  "size": "10x12",
+  "mode": "split-remote-cache",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 89178,
+   "setup": 39494,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 49663,
+   "taskWork": 36951,
+   "containerTime": 260735,
+   "chain": {
+    "tasks": 5,
+    "turbo": 5257,
+    "exec": 16029,
+    "commit": 33293,
+    "waiting": 341,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-2#build",
+     "@bench/domain-2#build",
+     "@bench/feature-1#build",
+     "@bench/app-1#test"
+    ]
+   }
+  }
+ },
+ {
+  "id": "cf_b45a0345115bff0aa874acb5c5036499c1420182cef1c0e25c36306ea67a94ba",
+  "size": "10x12",
+  "mode": "split-remote-cache",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 86606,
+   "setup": 42374,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 44218,
+   "taskWork": 37058,
+   "containerTime": 237460,
+   "chain": {
+    "tasks": 5,
+    "turbo": 5672,
+    "exec": 16166,
+    "commit": 27806,
+    "waiting": 246,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-2#build",
+     "@bench/domain-2#build",
+     "@bench/feature-3#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ },
+ {
+  "id": "cf_adb0af4367ea36ec322280f7ebb94166bbf23d7d6813a3da7577cadb621749ea",
+  "size": "10x12",
+  "mode": "split-remote-cache",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 91632,
+   "setup": 43944,
+   "containers": 30,
+   "tasks": 30,
+   "graph": 47664,
+   "taskWork": 40000,
+   "containerTime": 254754,
+   "chain": {
+    "tasks": 5,
+    "turbo": 7567,
+    "exec": 18573,
+    "commit": 28705,
+    "waiting": 386,
+    "ids": [
+     "@bench/foundation-1#build",
+     "@bench/data-2#build",
+     "@bench/domain-2#build",
+     "@bench/feature-2#build",
+     "@bench/app-2#test"
+    ]
+   }
+  }
+ }
+]

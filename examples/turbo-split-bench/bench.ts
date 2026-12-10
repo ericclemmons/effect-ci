@@ -17,8 +17,9 @@ import { cloudflareLogin } from "../../apps/effect-ci/cloudflare-login.ts"
 
 const here = path.dirname(new URL(import.meta.url).pathname)
 const resultsDirectory = path.join(here, "results")
-const workflowName = "turbo-split-bench"
-const workerUrl = "https://turbo-split-bench.ericclemmons.workers.dev"
+// --snapshots every-action (reuseWorkspace: false) or when-needed (runner default): one Worker each.
+let workflowName = "turbo-split-bench"
+const workerUrl = () => `https://${workflowName}.ericclemmons.workers.dev`
 const repository = "https://github.com/ericclemmons/effect-ci.git"
 
 interface Step { readonly name: string; readonly start: string; readonly end: string | null; readonly output?: unknown }
@@ -138,13 +139,15 @@ const load = (file: string): Array<any> => {
 async function cloudflare(values: Record<string, string | undefined>) {
   const mode = values.mode!, size = values.size!, runs = Number(values.runs ?? 5), revision = values.revision!
   const [packages, modules] = size.split("x").map(Number)
-  const file = `cloudflare-${mode}-${size}.json`
+  const snapshots = values.snapshots ?? "every-action"
+  if (snapshots === "when-needed") workflowName = "turbo-split-bench-live"
+  const file = `cloudflare-${snapshots}-${mode}-${size}.json`
   const rows = load(file)
   while (rows.filter(row => row.status === "complete").length < runs) {
     const team = `run-${randomUUID().slice(0, 18)}`
     const created = await api("POST", "/instances", { params: {
       repository, revision, mode, packages, modules,
-      ...(mode.startsWith("split-remote-cache") ? { cacheUrl: workerUrl, team } : {}),
+      ...(mode.startsWith("split-remote-cache") ? { cacheUrl: workerUrl(), team } : {}),
     } })
     let instance: Instance
     for (;;) {
@@ -153,7 +156,7 @@ async function cloudflare(values: Record<string, string | undefined>) {
       if (["complete", "errored", "terminated"].includes(instance.status)) break
     }
     const row = { id: created.id, size, mode, revision, status: instance.status,
-      ...(instance.status === "complete" ? { metrics: measure(mode, size, instance) } : { error: instance.error }) }
+      ...(instance.status === "complete" ? { metrics: measure(mode, size, instance) } : { error: String((instance.error as { message?: unknown } | undefined)?.message ?? instance.error).slice(-260) }) }
     fs.mkdirSync(path.join(resultsDirectory, "raw"), { recursive: true })
     fs.writeFileSync(path.join(resultsDirectory, "raw", `${created.id}.json`), JSON.stringify(instance))
     rows.push(row)
@@ -200,7 +203,7 @@ function report() {
 const [command, ...rest] = process.argv.slice(2)
 const { values } = parseArgs({ args: rest, allowPositionals: true, options: {
   mode: { type: "string" }, size: { type: "string" }, runs: { type: "string" }, revision: { type: "string" },
-  run: { type: "string" }, failures: { type: "string" },
+  run: { type: "string" }, failures: { type: "string" }, snapshots: { type: "string" },
 } })
 if (command === "cloudflare") await cloudflare(values)
 else if (command === "github") github(values)
