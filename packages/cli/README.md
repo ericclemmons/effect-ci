@@ -72,13 +72,17 @@ remote: effect-ci: ec4ddec landed as 4a40242fad8e5fd783908a9a63e39a2c8f6adbc5; g
 ```
 
 A commit that fails leaves the line, and the commits behind it are rebuilt
-without it. A file that you and a commit ahead of you both changed is a conflict.
-The host merges per file, not per line. Git reports why:
+without it. The host merges per file, not per line: a file that you and a commit
+ahead of you both changed waits until that commit lands (or fails), then is
+refused only when it conflicts with the branch itself. Git reports why:
 
 ```console
-remote: effect-ci: ✗ main bc01a1e: checks failed
- ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-gate-demo-af20a14…))
- ! [remote rejected] main -> main (conflicts with 0080a97 (ahead of it in the queue) in src/greeting.ts; fetch, rebase and push again)
+remote: effect-ci: ✖ queue race: broken on purpose (1.03754ms)
+remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
+ ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-gate-demo-4f4e1e6…))
+
+remote: effect-ci: waiting: README.md conflicts with the queue ahead; deciding when it lands
+ ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
 `effect-ci merge` lands the current branch on the default branch the same way:
