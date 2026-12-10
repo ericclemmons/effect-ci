@@ -26,7 +26,8 @@ and `CF_ACCESS_CLIENT_SECRET`.
 | `effect-ci setup [--name <worker>]` | Deploy or update your Effect CI host on Cloudflare (after `cf auth login`). See [self-hosting](../../apps/effect-ci/SELF-HOST.md). |
 | `effect-ci setup --plan` | Preview the host's infrastructure changes. |
 | `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
-| `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. |
+| `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. On the default branch, the branch moves only once the commit passed (see [Protected main](#protected-main)). |
+| `effect-ci merge [--squash] [-m <message>] [--into <branch>]` | Land the current branch on the default branch (or `--into`) once it passed: a fast-forward, or with `--squash` one commit with the same files. |
 | `effect-ci list` | Runnable project goals. |
 | `effect-ci plan test build --format=mermaid` | Dependency graph; no execution. |
 | `effect-ci plan test build --format=dot` | Graphviz DOT graph; no execution. |
@@ -42,6 +43,37 @@ and `CF_ACCESS_CLIENT_SECRET`.
 
 `AI_AGENT=demo` selects agent-friendly JSON. `--format=text|json` overrides detection;
 `plan` also supports `--format=mermaid|dot`.
+
+## Protected main
+
+The repository's default branch only moves to a commit that passed. `effect-ci
+push` on `main` and `effect-ci merge` push the commit to
+`refs/effect-ci/candidates/<sha>`, and the host moves `main` with a
+compare-and-swap once a passing run answers it: the commit's own run, or a run
+of the same files. A squash of a branch whose last push passed has those files,
+so it lands without running anything:
+
+```console
+$ effect-ci push                 # on feature/greeting
+✓ Workflow completed
+$ effect-ci merge --squash
+Checking 9f3c2a1 before main moves (main is at 41d07e2)…
+✓ main → 9f3c2a1 (these files already passed in artifacts-app-5be1…; nothing ran)
+```
+
+A commit that fails never reaches `main`. If `main` moved first (another agent
+landed), the merge is refused and nothing changes: rebase and run it again.
+
+```console
+$ effect-ci merge --squash
+✗ main moved to 7c1e9b0 while 9f3c2a1 was checked; main was not updated. Rebase onto it and try again.
+$ git pull --rebase cloudflare main && effect-ci merge --squash
+```
+
+[Host side](../../apps/effect-ci/src/artifacts-push.ts#symbol=mergeArtifactsRun "source")
+
+A plain `git push cloudflare main` is not refused yet: Artifacts has no branch
+protection, and the push token can write any ref.
 
 ## Environment
 

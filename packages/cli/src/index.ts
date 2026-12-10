@@ -966,6 +966,9 @@ Usage:
   effect-ci setup --plan            Preview infrastructure changes
   effect-ci login [url]             Sign in to your Effect CI host (Cloudflare Access) and remember it
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
+                                    (on the default branch: it moves only once the commit passed)
+  effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]
+                                    Land this branch on the default branch, only once it passed
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets
