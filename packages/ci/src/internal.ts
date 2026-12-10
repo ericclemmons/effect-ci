@@ -122,11 +122,10 @@ export class ImageRequiredError extends Error {
   readonly _tag = "ImageRequiredError"
   readonly image: string
 
-  /** The Dockerfile travels with the request (base64) so a host that has not
-   * built this image yet can build it for this run, keyed by its content. */
-  constructor(dockerfile: string, image: string, current: string, content: Uint8Array) {
-    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"\n` +
-      `CI_IMAGE_DOCKERFILE=${Buffer.from(content).toString("base64")}`)
+  /** `dockerfile` is relative to the project: a host that lacks the image
+   * builds it from the run's own checkout. */
+  constructor(dockerfile: string, image: string, current: string) {
+    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
     this.image = image
   }
 }

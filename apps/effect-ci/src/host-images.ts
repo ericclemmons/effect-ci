@@ -1,94 +1,227 @@
-/** Runs in a workflow's own image (CI.image), built just in time.
+/** Runs in a workflow's own image (CI.image), built in the run when the host lacks it.
  *
- * Cloudflare Containers start only images bound to the workspace Durable Object
- * class when the host deploys (`ctx.container.images`), so a Worker cannot build
- * or push an image mid-run. The closest thing: a run that needs an image the
- * host lacks records its Dockerfile, asks for a host deploy (which builds every
- * recorded Dockerfile, keyed by content), waits for the image to appear, and
- * then runs in it. Unchanged Dockerfiles keep their name, so nothing rebuilds. */
+ * A run starts in the host's image. When its workflow asks for another image
+ * (CI_IMAGE_REQUIRED, named after its Dockerfile's content), the host:
+ *
+ * 1. starts it at once if a host deploy bound that image, or a run built it before;
+ * 2. otherwise adds steps to the run: `build image-<hash>` (docker build, from
+ *    the run's own checkout, with no credentials) and `push image-<hash>` (to
+ *    the account's registry, with a short-lived push credential);
+ * 3. prepares the pushed digest (`POST /containers/image-preparations`) and
+ *    starts the workflow again in it. Cloudflare starts a prepared, digest-pinned
+ *    image of the account's registry without a Worker deploy.
+ *
+ * A failed build or push is a failed step of the run: pushing the commit again
+ * retries it. Images a run built are kept while a run used them in the last 14
+ * days; each build deletes the rest from the registry and the host's list. */
 
-/** Parameters the run was started with; only `image` matters here. */
-export interface ImageRunEvent<P> {
-  readonly payload: P
-}
-
-/** The subset of a Workflow step the image path uses. */
+/** The Workflow step API the image path uses. */
 export interface ImageSteps {
   do<T>(name: string, callback: () => Promise<T>): Promise<T>
-  sleep(name: string, duration: string | number): Promise<void>
-}
-
-export interface ImageHost {
-  /** The host's image for a CI.image run, when it already started in one. */
-  readonly current: (parameters: unknown) => string | undefined
-  /** Whether the workspace Durable Object can start this image now. */
-  readonly available: (image: string) => Promise<boolean>
-  /** Record the Dockerfile for the next deploy; true when this run asked first. */
-  readonly request: (image: string, dockerfile: string) => Promise<boolean>
-  /** Start a host deploy, or undefined when none is configured. */
-  readonly deploy: (() => Promise<void>) | undefined
-  /** Checks while the deploy runs; the run gives up after the last. */
-  readonly checks?: number
-  readonly interval?: string
 }
 
 export interface RequiredImage {
+  /** `image-<sha256[:12]>` of the Dockerfile. */
   readonly image: string
+  /** The Dockerfile, relative to the repository root (the checkout). */
   readonly path: string
-  readonly dockerfile: string | undefined
 }
 
-/** CI_IMAGE_REQUIRED from the project's workflow, with the Dockerfile it carried. */
-export const requiredImage = (error: unknown): RequiredImage | undefined => {
-  const message = error instanceof Error ? error.message : String(error)
-  const required = /CI_IMAGE_REQUIRED: this workflow runs in the host's "(image-[0-9a-f]{12})" image \(([^)\n]{1,200})\)/.exec(message)
-  if (!required) return undefined
-  const encoded = /CI_IMAGE_DOCKERFILE=([A-Za-z0-9+/=]{1,22000})/.exec(message)?.[1]
-  return { image: required[1]!, path: required[2]!, dockerfile: encoded === undefined ? undefined : atob(encoded) }
+/** Builds the images runs ask for, in the run. */
+export interface ImageBuilder {
+  /** The run's `build image-<hash>` and `push image-<hash>` steps. */
+  readonly build: (required: RequiredImage) => Promise<void>
+  /** Prepare the pushed image; returns the digest-pinned reference to start. */
+  readonly publish: (image: string) => Promise<string>
+  /** Delete images no run used in the retention window, except `keep`. Returns their names. */
+  readonly prune: (keep: string) => Promise<ReadonlyArray<string>>
 }
+
+export interface ImageHost {
+  /** The image a run was started again in, if it already was. */
+  readonly current: (parameters: unknown) => string | undefined
+  /** What a container starts for `image`: its deploy-bound name, or the digest
+   * a run built (recording the use). Undefined when the host has neither. */
+  readonly resolve: (image: string) => Promise<string | undefined>
+  /** Undefined when this host cannot build images in a run. */
+  readonly builder: ImageBuilder | undefined
+}
+
+/** How to run the commit again: a failed commit gets a new attempt. */
+export const retryCommand = "effect-ci push"
+
+const repositoryRoot = "/workspace/repository/"
+const required = /CI_IMAGE_REQUIRED: this workflow runs in the host's "(image-[0-9a-f]{12})" image \(([^)\n]{1,300})\)/
+
+/** CI_IMAGE_REQUIRED from the project's workflow. `root` is the project inside
+ * the checkout, where the CLI names the Dockerfile from (or a `file:` URL, from
+ * CLIs before 0.1.30). The path is project-controlled: it must stay inside the
+ * checkout and be a plain path, since the build step passes it to docker. */
+export const requiredImage = (error: unknown, root = "."): RequiredImage | undefined => {
+  const match = required.exec(error instanceof Error ? error.message : String(error))
+  if (!match) return undefined
+  let url: URL
+  try { url = new URL(match[2]!, new URL(root === "." ? repositoryRoot : `${repositoryRoot}${root}/`, "file://")) } catch { return undefined }
+  if (url.protocol !== "file:" || !url.pathname.startsWith(repositoryRoot)) return undefined
+  const path = decodeURIComponent(url.pathname.slice(repositoryRoot.length))
+  if (!/^[A-Za-z0-9_@./-]{1,300}$/.test(path) || path.split("/").some(part => part === "" || part === "." || part === "..")) return undefined
+  return { image: match[1]!, path }
+}
+
+/** Why a run cannot have its image, and what to do about it. */
+export const missingImage = ({ image, path }: RequiredImage, reason: string) =>
+  `This run needs image ${image} built from ${path}, which the host doesn't have. ${reason}`
 
 /** Run the project's workflow; when it asks for its own image, run it once more
- * in that image, first having the host build it when no deploy has yet. */
+ * in that image, building the image in this run first when the host lacks it. */
 export const inRequiredImage = async <P, R>(
-  host: ImageHost, event: ImageRunEvent<P>, step: ImageSteps,
+  host: ImageHost, event: { readonly payload: P }, step: ImageSteps, root: string,
   /** `image` is set on the run again in a CI.image; it needs step names of its own. */
-  run: (event: ImageRunEvent<P>, image: string | undefined) => Promise<R>,
+  run: (event: { readonly payload: P }, image: string | undefined) => Promise<R>,
 ): Promise<R> => {
   try { return await run(event, undefined) }
   catch (error) {
-    const required = requiredImage(error)
-    if (!required || host.current(event.payload)) throw error
-    const { image, path, dockerfile } = required
-    if (!await step.do(`${image}: available`, () => host.available(image))) {
-      if (dockerfile === undefined || !host.deploy)
-        throw new Error(`The project workflow runs in an image built from ${path} (${image}), which this host has not built. ` +
-          (dockerfile === undefined ? "Deploy the host from a commit with this Dockerfile." :
-            "The host recorded it; its next deploy builds it. Set EFFECT_CI_IMAGE_DEPLOY_REPOSITORY and EFFECT_CI_IMAGE_DEPLOY_TOKEN to deploy on demand."))
-      const first = await step.do(`${image}: request`, () => host.request(image, dockerfile))
-      if (first) await step.do(`${image}: deploy`, () => host.deploy!())
-      const checks = host.checks ?? 60
-      let ready = false
-      for (let check = 1; check <= checks && !ready; check++) {
-        await step.sleep(`${image}: wait ${check}`, host.interval ?? "30 seconds")
-        ready = await step.do(`${image}: available ${check}`, () => host.available(image))
+    const needed = requiredImage(error, root)
+    if (!needed || host.current(event.payload)) throw error
+    const { image, path } = needed
+    let ref = await step.do(`${image}: available`, () => host.resolve(image))
+    if (!ref) {
+      const builder = host.builder
+      if (!builder) throw new Error(missingImage(needed,
+        "To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`), " +
+        `then retry: \`${retryCommand}\`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.`))
+      try {
+        await builder.build(needed)
+        ref = await step.do(`${image}: prepare`, () => builder.publish(image))
+      } catch (error) {
+        throw new Error(`Building ${image} from ${path} failed: ${error instanceof Error ? error.message : String(error)}\n` +
+          `Retry: ${retryCommand}`)
       }
-      if (!ready) throw new Error(`The host did not build ${image} (${path}) in time. Check the host deploy, then run again.`)
+      // Best effort: a failed cleanup never fails the run; the next build tries again.
+      await step.do(`${image}: clean up images`, () => builder.prune(image).catch(error => {
+        console.warn("[images] cleanup failed", String(error))
+        return []
+      }))
     }
-    return await run({ ...event, payload: { ...event.payload, image } }, image)
+    return await run({ ...event, payload: { ...event.payload, image, imageRef: ref } as P }, image)
   }
 }
 
-/** Ask GitHub Actions to deploy the host (the repository's host.yml), which
- * reads the requested images from the host and builds them. */
-export const githubDeploy = (options: {
-  readonly repository: string; readonly token: string; readonly stage: string
-  readonly workflow?: string; readonly ref?: string; readonly fetch?: typeof fetch
-}) => async () => {
-  const response = await (options.fetch ?? fetch)(
-    `https://api.github.com/repos/${options.repository}/actions/workflows/${options.workflow ?? "host.yml"}/dispatches`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${options.token}`, accept: "application/vnd.github+json", "user-agent": "effect-ci-host" },
-      body: JSON.stringify({ ref: options.ref ?? "main", inputs: { stage: options.stage } }),
-    })
-  if (!response.ok) throw new Error(`Host deploy dispatch failed: ${response.status} ${(await response.text()).slice(0, 500)}`)
+/** Images a run built and pushed, in the host's registry repository. */
+export interface BuiltImage {
+  readonly name: string
+  readonly ref: string
+  readonly usedAt: number
+}
+
+export const retentionDays = 14
+
+/** The built images to delete: unused for the retention window, never `keep`. */
+export const staleImages = (images: ReadonlyArray<BuiltImage>, keep: string, now: number): ReadonlyArray<BuiltImage> =>
+  images.filter(image => image.name !== keep && now - image.usedAt > retentionDays * 86_400_000)
+
+/** Cloudflare's managed registry, through the account API and the registry's
+ * own (Docker Registry v2) API. Every call uses a short-lived credential. */
+export interface Registry {
+  readonly host: "registry.cloudflare.com"
+  readonly accountId: string
+  /** `<account>/<repository>`, the registry path images are pushed to. */
+  readonly repository: string
+}
+
+const managedRegistry = "registry.cloudflare.com"
+
+export const registry = (accountId: string, hostName: string): Registry => ({
+  host: managedRegistry, accountId,
+  repository: `${accountId}/${hostName.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}-ci-images`,
+})
+
+export interface RegistryCredential { readonly username: string; readonly password: string }
+
+const cloudflare = "https://api.cloudflare.com/client/v4"
+
+const api = async <T>(fetcher: typeof fetch, token: string, path: string, body: unknown): Promise<T> => {
+  const response = await fetcher(`${cloudflare}${path}`, {
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
+  })
+  // Never propagate response bodies: credential responses hold secrets.
+  if (!response.ok) throw Error(`Cloudflare API POST ${path.replace(/[a-f0-9]{32}/g, "…")} failed (${response.status})`)
+  const result = await response.json() as { success?: boolean; result?: T }
+  if (result.success !== true || !result.result) throw Error(`Cloudflare API POST ${path.replace(/[a-f0-9]{32}/g, "…")} failed`)
+  return result.result
+}
+
+/** `POST /accounts/:id/containers/registries/registry.cloudflare.com/credentials`
+ * (Workers Containers Write): a registry login that expires on its own. */
+export const registryCredential = async (target: Registry, token: string, permissions: ReadonlyArray<"push" | "pull">,
+  fetcher: typeof fetch = fetch): Promise<RegistryCredential> => {
+  const { username, password } = await api<{ username?: string; password?: string }>(fetcher, token,
+    `/accounts/${target.accountId}/containers/registries/${managedRegistry}/credentials`, { expiration_minutes: 15, permissions })
+  if (!username || !password || /[\r\n]/.test(username + password)) throw Error("Invalid registry credential")
+  return { username, password }
+}
+
+const basic = (credential: RegistryCredential) => `Basic ${btoa(`${credential.username}:${credential.password}`)}`
+const manifests = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, " +
+  "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json"
+
+/** The digest-pinned reference of a pushed tag. */
+export const pushedImage = async (target: Registry, tag: string, credential: RegistryCredential, fetcher: typeof fetch = fetch) => {
+  const response = await fetcher(`https://${managedRegistry}/v2/${target.repository}/manifests/${tag}`, {
+    method: "HEAD", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential), accept: manifests },
+  })
+  const digest = response.headers.get("docker-content-digest")
+  if (!response.ok || !digest || !/^sha256:[a-f0-9]{64}$/.test(digest))
+    throw Error(`${managedRegistry}/${target.repository}:${tag} was not pushed (${response.status})`)
+  return `${managedRegistry}/${target.repository}@${digest}`
+}
+
+/** `POST /accounts/:id/containers/image-preparations` until the image is ready
+ * to start. Idempotent: a prepared image answers `ready` at once. */
+export const prepareImage = async (target: Registry, ref: string, token: string,
+  options: { readonly fetch?: typeof fetch; readonly attempts?: number; readonly wait?: (ms: number) => Promise<void> } = {}) => {
+  const wait = options.wait ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)))
+  for (let attempt = 1; attempt <= (options.attempts ?? 60); attempt++) {
+    const { status, reason } = await api<{ status?: string; reason?: string }>(options.fetch ?? fetch, token,
+      `/accounts/${target.accountId}/containers/image-preparations`, { image: ref })
+    if (status === "ready") return ref
+    if (status === "error") throw Error(`Cloudflare could not prepare ${ref}: ${reason ?? "no reason given"}`)
+    await wait(5_000)
+  }
+  throw Error(`${ref} was not ready to start after 5 minutes`)
+}
+
+/** Delete a pushed image from the registry by digest. A missing one is already gone. */
+export const deleteImage = async (ref: string, credential: RegistryCredential, fetcher: typeof fetch = fetch) => {
+  const [path, digest] = ref.slice(`${managedRegistry}/`.length).split("@") as [string, string]
+  const response = await fetcher(`https://${managedRegistry}/v2/${path}/manifests/${digest}`, {
+    method: "DELETE", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) },
+  })
+  if (!response.ok && response.status !== 404) throw Error(`Deleting ${ref} failed (${response.status})`)
+}
+
+/** A digest-pinned image in this account's managed registry: the only kind a
+ * run's parameters may name for a container to start. */
+export const builtImageRef = (value: unknown, accountId: string | undefined): string | undefined =>
+  typeof value === "string" && accountId && value.startsWith(`${managedRegistry}/${accountId}/`) &&
+    /^registry\.cloudflare\.com\/[a-f0-9]{32}\/[a-z0-9._-]{1,128}@sha256:[a-f0-9]{64}$/.test(value) ? value : undefined
+
+/** The push step's command: log in with the short-lived credential in its own
+ * Docker config (removed after), tag the built image, push it. The credential
+ * reaches only this command, never the build. */
+export const pushCommand = (image: string) => [
+  "set -eu",
+  'export DOCKER_CONFIG="$(mktemp -d)"',
+  'trap \'rm -rf "$DOCKER_CONFIG"\' EXIT',
+  'printf %s "$EFFECT_CI_REGISTRY_PASSWORD" | docker login registry.cloudflare.com --username "$EFFECT_CI_REGISTRY_USER" --password-stdin >/dev/null',
+  `docker tag effect-ci/${image} "$EFFECT_CI_REGISTRY_REPOSITORY:${image}"`,
+  `docker push "$EFFECT_CI_REGISTRY_REPOSITORY:${image}"`,
+].join("\n")
+
+/** The build step's command: the Dockerfile's own directory is the context, as
+ * in a host deploy, so `COPY` reads the run's checkout. */
+export const buildCommand = ({ image, path }: RequiredImage) => {
+  const context = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "."
+  return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}'`
 }

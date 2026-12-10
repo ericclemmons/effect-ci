@@ -543,7 +543,7 @@ export class ImageNotFoundError extends Error {
  * The image is named after the Dockerfile's content (`imageName`). A host
  * picks the machine before project code runs, so a run that started elsewhere
  * fails here at once, and the host runs it again in that image, building it
- * first when no deploy has yet. A local run uses your machine. */
+ * first, in the run, when it lacks it. A local run uses your machine. */
 export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => Effect.suspend((): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => {
   const path = dockerfile.protocol === "file:" ? fileURLToPath(dockerfile) : undefined
   if (!path || !existsSync(path)) return Effect.fail(new ImageNotFoundError(path ?? dockerfile.href))
@@ -552,7 +552,7 @@ export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
   const content = readFileSync(path)
   const name = imageName(content)
   return current === name ? Effect.void
-    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), name, current, content))
+    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), name, current))
 })
 
 export interface SecretResolver {

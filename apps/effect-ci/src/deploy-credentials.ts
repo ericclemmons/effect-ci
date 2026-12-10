@@ -48,8 +48,7 @@ const request = async <T>(fetcher: Fetch, issuer: string, path: string, init: Re
   return body.result as T;
 };
 
-const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEnvironment) => {
-  const names = (environment.EFFECT_CI_DEPLOY_PERMISSIONS || "Workers Scripts Write").split(",").map(name => name.trim()).filter(Boolean);
+const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEnvironment, names: ReadonlyArray<string>) => {
   return Promise.all(names.map(async name => {
     const groups = await request<ReadonlyArray<{ id: string; name: string }>>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!,
       `/user/tokens/permission_groups?name=${encodeURIComponent(name)}`);
@@ -75,22 +74,35 @@ export const runEnvironment = async (
   if (!environment.CLOUDFLARE_TOKEN_ISSUER)
     return environment.CLOUDFLARE_DEPLOY_TOKEN
       ? { ...event, CLOUDFLARE_API_TOKEN: environment.CLOUDFLARE_DEPLOY_TOKEN, CLOUDFLARE_ACCOUNT_ID: accountId } : event;
-  const token = await request<{ id?: string; value?: string }>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER, `/user/tokens`, {
+  const token = await mintRunToken(environment, run.instanceId,
+    (environment.EFFECT_CI_DEPLOY_PERMISSIONS || "Workers Scripts Write").split(",").map(name => name.trim()).filter(Boolean), fetcher);
+  console.info("[deploy-credentials] issued", { run: run.instanceId, ref: run.ref, ttlMinutes });
+  return { ...event, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId };
+};
+
+/** A fresh 30-minute account token named after the run, so the run's
+ * `revoke deploy credentials` step deletes it with the rest. Host code only:
+ * the value never belongs in a Workflow step result. */
+export const mintRunToken = async (
+  environment: DeployCredentialsEnvironment, instanceId: string, permissions: ReadonlyArray<string>, fetcher: Fetch = fetch,
+): Promise<string> => {
+  if (!deployCredentialsEnabled(environment)) throw Error("Deploy credentials are not configured on this host");
+  const token = await request<{ id?: string; value?: string }>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!, `/user/tokens`, {
     method: "POST",
     body: JSON.stringify({
-      name: runTokenName(run.instanceId),
+      name: runTokenName(instanceId),
       // The token API rejects fractional seconds.
       expires_on: new Date(Date.now() + ttlMinutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
       policies: [{
         effect: "allow",
-        permission_groups: await permissionGroups(fetcher, environment),
-        resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+        permission_groups: await permissionGroups(fetcher, environment, permissions),
+        resources: { [`com.cloudflare.api.account.${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`]: "*" },
       }],
     }),
   });
   if (!token.id || !token.value || /[\r\n]/.test(token.value)) throw Error("Invalid token response");
-  console.info("[deploy-credentials] issued", { run: run.instanceId, ref: run.ref, token: token.id, ttlMinutes });
-  return { ...event, CLOUDFLARE_API_TOKEN: token.value, CLOUDFLARE_ACCOUNT_ID: accountId };
+  console.info("[deploy-credentials] minted", { run: instanceId, token: token.id, permissions });
+  return token.value;
 };
 
 /** Delete every token minted for this run. Returns how many were revoked. */

@@ -63,9 +63,11 @@ pull request's own run uses the new image:
 
 | The host has `image-<hash>` | The run |
 | --- | --- |
-| Yes (unchanged Dockerfile, or built before) | Runs in it at once |
-| No, on-demand deploys configured | Records the Dockerfile, dispatches the host deploy, waits for the image, runs in it |
-| No, not configured | Fails, and the host's next deploy builds it |
+| Yes (unchanged Dockerfile, or a run built it in the last 14 days) | Runs in it at once |
+| No | Adds `build image-<hash>` and `push image-<hash>` steps, builds from its own checkout, then runs in the new image |
+| No, and the host has no deploy credentials | Fails: `This run needs image image-<hash> built from .cloudflare/ci/Dockerfile, which the host doesn't have.` plus what to do |
+
+A failed build prints `Retry: effect-ci push`.
 
 Host setup: [SELF-HOST.md](../../apps/effect-ci/SELF-HOST.md#an-image-for-one-workflow).
 

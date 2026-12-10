@@ -32,18 +32,25 @@ export class CheckReceipts extends DurableObject {
     await this.ctx.storage.put(`#run-tree/${repo}/${key}`, instanceId);
   }
 
-  // Images runs asked for before a deploy built them (CI.image). `#image/` keys never collide either.
-  /** Remember a Dockerfile a run needs; returns when it was first asked for. */
-  async requestImage(name: string, dockerfile: string, now: number): Promise<number> {
-    const existing = await this.ctx.storage.get<{ dockerfile: string; requestedAt: number }>(`#image/${name}`);
-    if (existing) return existing.requestedAt;
-    await this.ctx.storage.put(`#image/${name}`, { dockerfile, requestedAt: now });
-    return now;
+  // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.
+  /** Remember an image a run built and pushed: its digest-pinned reference. */
+  async recordImage(name: string, ref: string, now: number): Promise<void> {
+    await this.ctx.storage.put(`#image/${name}`, { ref, usedAt: now });
   }
-  /** Every requested image, newest first, for the host deploy to build. */
-  async requestedImages(): Promise<ReadonlyArray<{ name: string; dockerfile: string }>> {
-    const entries = await this.ctx.storage.list<{ dockerfile: string; requestedAt: number }>({ prefix: "#image/" });
-    return [...entries].sort(([, a], [, b]) => b.requestedAt - a.requestedAt)
-      .map(([key, value]) => ({ name: key.slice("#image/".length), dockerfile: value.dockerfile }));
+  /** The reference to start for a built image, marking it used now. */
+  async useImage(name: string, now: number): Promise<string | undefined> {
+    const image = await this.ctx.storage.get<{ ref: string; usedAt: number }>(`#image/${name}`);
+    if (!image) return undefined;
+    await this.ctx.storage.put(`#image/${name}`, { ...image, usedAt: now });
+    return image.ref;
+  }
+  /** Every image runs built, most recently used first. */
+  async builtImages(): Promise<ReadonlyArray<{ name: string; ref: string; usedAt: number }>> {
+    const entries = await this.ctx.storage.list<{ ref: string; usedAt: number }>({ prefix: "#image/" });
+    return [...entries].map(([key, value]) => ({ name: key.slice("#image/".length), ...value }))
+      .filter(image => typeof image.ref === "string").sort((a, b) => b.usedAt - a.usedAt);
+  }
+  async forgetImage(name: string): Promise<void> {
+    await this.ctx.storage.delete(`#image/${name}`);
   }
 }

@@ -2,19 +2,20 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { operatorRemote } from "./remote-identity.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
-import { selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
-import { deployCredentialsEnabled, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
-import { githubDeploy, inRequiredImage, type ImageHost } from "./host-images.ts";
+import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
+  type ImageHost, type RequiredImage } from "./host-images.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
@@ -38,20 +39,14 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
   /** Images built from the project's CI.image Dockerfiles, comma-separated. */
   readonly EFFECT_CI_IMAGES?: string;
-  /** On-demand image builds: GitHub repository (owner/name) whose host.yml deploys
-   * this host, and a token that may dispatch it. Without them a run that needs a
-   * new image is recorded for the next deploy. */
-  readonly EFFECT_CI_IMAGE_DEPLOY_REPOSITORY?: string;
-  readonly EFFECT_CI_IMAGE_DEPLOY_TOKEN?: string;
-  readonly EFFECT_CI_IMAGE_DEPLOY_REF?: string;
-  /** This host's stage, the one a dispatched deploy deploys. */
-  readonly EFFECT_CI_HOST_STAGE?: string;
+  /** This host's name: its registry repository for images runs build is `<name>-ci-images`. */
+  readonly EFFECT_CI_HOST_NAME?: string;
   /** The published effect-ci CLI version runs install in the workspace. */
   readonly EFFECT_CI_CLI_VERSION?: string;
 };
 
-/** Images runs asked for (CI.image) live beside the receipts too. */
-const imageRequests = (exports: unknown) =>
+/** Images runs built (CI.image) are recorded beside the receipts too. */
+const imageStore = (exports: unknown) =>
   (exports as { CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
 
 /** The run index lives beside the receipts, in the same Durable Object. */
@@ -94,8 +89,8 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
-    // The host deploy builds the images runs asked for (CI.image) before any deploy had.
-    if (path === "/images" && access && request.method === "GET") return Response.json(await imageRequests(context.exports).requestedImages());
+    // The images runs built (CI.image), with when a run last used each.
+    if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
       startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
     // The signed-in landing page: Access, or the configured API token.
@@ -126,8 +121,18 @@ const instance = (environment: Environment): InstanceType =>
   instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
     ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-4";
 
+/** The image build a run asked for (`build`, set only by the host, below). */
+const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): RequiredImage | undefined => {
+  const image = GitHubCloudflare.runBuild(parameters);
+  const path = (parameters as { readonly build?: { readonly path?: unknown } }).build?.path;
+  return image && typeof path === "string" && /^[A-Za-z0-9_@./-]{1,300}$/.test(path) &&
+    path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path } : undefined;
+};
+
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports) => {
+    const build = buildRequest(parameters);
+    if (build) return imageBuildProgram(build);
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
     const targets = parameters.trigger === "remote"
@@ -142,18 +147,27 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
     slackCommandOutput: "failed",
-    // The default image, or the CI.image a workflow asked for on its rerun.
-    container: (environment, parameters) => ({
-      ...selfHostContainerOptions(GitHubCloudflare.runImage(parameters) ??
-        ((environment as unknown as Environment).EFFECT_CI_WORKSPACE_IMAGE || undefined),
-        (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || undefined),
-      instance: instance(environment as unknown as Environment),
-    }),
+    // The default image, or the CI.image a workflow asked for on its rerun: the
+    // name a host deploy bound, or the digest this host built in a run. An image
+    // build runs in the default image plus Docker Engine.
+    container: (environment, parameters) => {
+      const host = environment as unknown as Environment;
+      return {
+        ...(GitHubCloudflare.runBuild(parameters) ? imageBuilderContainerOptions(host.EFFECT_CI_WORKSPACE_IMAGE || undefined)
+          : selfHostContainerOptions(builtImageRef((parameters as { imageRef?: unknown }).imageRef, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
+            GitHubCloudflare.runImage(parameters) ?? (host.EFFECT_CI_WORKSPACE_IMAGE || undefined),
+            host.EFFECT_CI_CLI_VERSION || undefined)),
+        instance: instance(host),
+      };
+    },
     // Only the project workflow's command sees the push event, the operator's
     // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
     // EFFECT_CI_IMAGE tells CI.image which host image this run is in.
-    commandEnvironment: async (environment, parameters, run) => run.stepId === "project workflow"
+    // An image build's push step alone gets a 15-minute registry push credential.
+    commandEnvironment: async (environment, parameters, run) => GitHubCloudflare.runBuild(parameters) && run.stepId === `push ${GitHubCloudflare.runBuild(parameters)}`
+      ? registryPushEnvironment(environment as unknown as Environment, run.instanceId)
+      : run.stepId === "project workflow"
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) }),
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default" }
@@ -173,22 +187,54 @@ const prefixedSteps = (step: WorkflowStep, prefix: string): WorkflowStep => {
   } as unknown as WorkflowStep;
 };
 
-/** The images this host can run in, and how it builds one a run needs (host-images.ts). */
-const imageHost = (environment: Environment, exports: unknown): ImageHost => ({
-  current: parameters => GitHubCloudflare.runImage(parameters as GitHubCloudflare.WorkflowParameters),
-  available: async image => (environment.EFFECT_CI_IMAGES ?? "").split(",").includes(image) ||
+const hostRegistry = (environment: Environment) =>
+  registry(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!, environment.EFFECT_CI_HOST_NAME || environment.EFFECT_CI_ARTIFACTS_NAMESPACE || "effect-ci");
+/** The images API needs Workers Containers Write; the token is the run's, revoked when it ends. */
+const imageToken = (environment: Environment, instanceId: string) => mintRunToken(environment, instanceId, ["Workers Containers Write"]);
+
+/** The push step's environment: where to push, and a login that expires on its own. */
+const registryPushEnvironment = async (environment: Environment, instanceId: string): Promise<Record<string, string>> => {
+  const target = hostRegistry(environment);
+  const credential = await registryCredential(target, await imageToken(environment, instanceId), ["push", "pull"]);
+  return { EFFECT_CI_REGISTRY_USER: credential.username, EFFECT_CI_REGISTRY_PASSWORD: credential.password,
+    EFFECT_CI_REGISTRY_REPOSITORY: `${target.host}/${target.repository}` };
+};
+
+/** The images this host can run in, and how a run builds one it lacks (host-images.ts). */
+const imageHost = (environment: Environment, exports: unknown, instanceId: string,
+  build: (required: RequiredImage) => Promise<void>): ImageHost => {
+  const store = imageStore(exports);
+  const deployed = async (image: string) => (environment.EFFECT_CI_IMAGES ?? "").split(",").includes(image) ||
     // The Durable Object runs the newest deploy, so it sees an image this Worker's environment predates.
     await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-      .getByName("image-probe").getImageIdentity({ image }) !== undefined,
-  request: async (image, dockerfile) => {
-    const now = Date.now();
-    return await imageRequests(exports).requestImage(image, dockerfile, now) === now;
-  },
-  deploy: environment.EFFECT_CI_IMAGE_DEPLOY_REPOSITORY && environment.EFFECT_CI_IMAGE_DEPLOY_TOKEN
-    ? githubDeploy({ repository: environment.EFFECT_CI_IMAGE_DEPLOY_REPOSITORY, token: environment.EFFECT_CI_IMAGE_DEPLOY_TOKEN,
-        stage: environment.EFFECT_CI_HOST_STAGE ?? "effect-ci", ...(environment.EFFECT_CI_IMAGE_DEPLOY_REF ? { ref: environment.EFFECT_CI_IMAGE_DEPLOY_REF } : {}) })
-    : undefined,
-});
+      .getByName("image-probe").getImageIdentity({ image }) !== undefined;
+  return {
+    current: parameters => GitHubCloudflare.runImage(parameters as GitHubCloudflare.WorkflowParameters),
+    resolve: async image => await deployed(image) ? image : await store.useImage(image, Date.now()),
+    // Building needs the token issuer: the run's own short-lived Containers token.
+    builder: deployCredentialsEnabled(environment) ? {
+      build,
+      publish: async image => {
+        const target = hostRegistry(environment);
+        const token = await imageToken(environment, instanceId);
+        const ref = await pushedImage(target, image, await registryCredential(target, token, ["pull"]));
+        await prepareImage(target, ref, token);
+        await store.recordImage(image, ref, Date.now());
+        return ref;
+      },
+      prune: async keep => {
+        const stale = staleImages(await store.builtImages(), keep, Date.now());
+        if (!stale.length) return [];
+        const credential = await registryCredential(hostRegistry(environment), await imageToken(environment, instanceId), ["push", "pull"]);
+        for (const image of stale) {
+          await deleteImage(image.ref, credential);
+          await store.forgetImage(image.name);
+        }
+        return stale.map(image => image.name);
+      },
+    } : undefined,
+  };
+};
 
 /** The run, then revocation of any deploy token it minted, whatever the outcome. */
 export class EffectCIWorkflow extends RunWorkflow {
@@ -196,7 +242,14 @@ export class EffectCIWorkflow extends RunWorkflow {
     try {
       // The project's workflow may ask for its own image (CI.image), like `runs-on`:
       // it runs once more, from a fresh checkout and with its own step names, in that image.
-      const result = await inRequiredImage(imageHost(this.env as unknown as Environment, this.ctx.exports), event, step,
+      // A host that lacks the image builds it first, in steps of this run.
+      const environment = this.env as unknown as Environment;
+      const build = async (required: RequiredImage) => {
+        await super.run({ ...event, payload: { ...event.payload, build: required } as unknown as GitHubCloudflare.WorkflowParameters },
+          prefixedSteps(step, `build ${required.image}:`));
+      };
+      const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
+      const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, build), event, step, root,
         (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
       // A failed run throws above, so only passing runs are indexed by tree.
       await step.do("record passing tree", () => recordPassingTree(this.env as unknown as Environment, this.ctx.exports, event));

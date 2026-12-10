@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
-import { deployImages, requestedImages, workflowImages } from "../workflow-images.ts";
+import { workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { localIsolatePeers, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
@@ -98,6 +98,10 @@ test("only images with Docker Engine start a daemon; node may use it", () => {
   assert.doesNotMatch(options.setupCommand, /docker/);
   assert.match(options.startCommand, /^\[ -x \/usr\/sbin\/dockerd \] \|\| exit 0;.*dockerd --group node/);
   assert.match(options.readyCommand, /docker info/);
+  // An image without dockerd is ready at once, on every start (snapshot restores re-check readiness).
+  const docker = options.readyCommand.slice(options.readyCommand.indexOf("&& ") + 3);
+  assert.ok(!existsSync("/usr/sbin/dockerd"));
+  assert.equal(execFileSync("/bin/sh", ["-c", `${docker}; echo ready`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), "ready\n");
 });
 
 test("the host deploy builds every CI.image Dockerfile its workflows name, by content", async () => {
@@ -124,7 +128,7 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
     assert.throws(() => workflowImages(root), /inside the project/);
 
     // In the run: a typo fails everywhere; otherwise a no-op locally, passes in its
-    // own image, and elsewhere asks for it, carrying the Dockerfile for a JIT build.
+    // own image, and elsewhere asks for it by its path, for the run to build.
     const url = new URL("a/.cloudflare/ci/Dockerfile", `file://${root}/`);
     const previous = { cwd: process.cwd(), image: process.env.EFFECT_CI_IMAGE };
     process.chdir(join(root, "a"));
@@ -137,18 +141,13 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
       process.env.EFFECT_CI_IMAGE = "default";
       const required = await Effect.runPromise(Effect.flip(CI.image(url)));
       assert.match(required.message, new RegExp(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${images[0]!.name}" image \\(\\.cloudflare/ci/Dockerfile\\)`));
-      assert.deepEqual(requiredImage(required), { image: images[0]!.name, path: ".cloudflare/ci/Dockerfile", dockerfile });
+      // The host builds it from the checkout: the path is the project's, never the Dockerfile text.
+      assert.deepEqual(requiredImage(required, "a"), { image: images[0]!.name, path: "a/.cloudflare/ci/Dockerfile" });
+      assert.doesNotMatch(required.message, /FROM node/);
     } finally {
       process.chdir(previous.cwd);
       if (previous.image === undefined) delete process.env.EFFECT_CI_IMAGE; else process.env.EFFECT_CI_IMAGE = previous.image;
     }
-
-    // A requested Dockerfile is built from its own context, only while its content matches its name.
-    const requested = requestedImages([{ name: images[0]!.name, dockerfile }, { name: "image-000000000000", dockerfile }], join(root, "requested"));
-    assert.deepEqual(requested.map(image => image.name), [images[0]!.name]);
-    assert.equal(readFileSync(requested[0]!.dockerfile, "utf8"), dockerfile);
-    const other = requestedImages([{ name: CIInternal.imageName("FROM scratch\n"), dockerfile: "FROM scratch\n" }], join(root, "requested"));
-    assert.deepEqual(deployImages(images, [...requested, ...other]).map(image => image.name), [images[0]!.name, other[0]!.name]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
