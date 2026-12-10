@@ -52,7 +52,7 @@ export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alph
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
- * published CLI at this host's version: the same `effect-ci run --local`. */
+ * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
   "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
@@ -229,7 +229,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // Its stderr logs return in this step's output, in order, on the remote event stream.
       ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []),
       ...(force ? ["--force"] : []),
-      "--local --format=text"].join(" ");
+      "--format=text"].join(" ");
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub

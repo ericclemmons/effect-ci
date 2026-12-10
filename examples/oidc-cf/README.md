@@ -45,8 +45,7 @@ The wrapper supplies a 15-minute Cloudflare credential only to the deploy comman
 and revokes it when that command exits. Account-scoped Workers Scripts Write
 allows creation of a new Worker, so no bootstrap deployment is required.
 
-The same identity also authenticates `effect-ci run --remote`; hosted runs
-receive a short-lived internal identity for credential exchange.
+Hosted runs receive a short-lived internal identity for the same credential exchange.
 
 ## Check the deployment
 

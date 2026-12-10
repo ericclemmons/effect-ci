@@ -1,7 +1,6 @@
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
-import { createInterface } from "node:readline/promises"
 
 export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
 
@@ -45,41 +44,3 @@ export const environmentApprovalHandler = (environment: NodeJS.ProcessEnv = proc
       `No approval handler is available for ${request.stepId} (set ${approvalEnvironmentName(request.stepId)}=true to approve it)`))
   }),
 })
-
-/** A pending request the host published on the run's event stream. */
-export interface PendingApproval {
-  readonly requestId: string
-  readonly stepId: string
-  readonly title: string
-  readonly summary: string
-  readonly approveLabel?: string
-  readonly rejectLabel?: string
-  readonly path: string
-  readonly detailsUrl?: string
-}
-
-export const pendingApprovalOf = (event: { readonly type: string; readonly stepName?: string; readonly output?: unknown }): PendingApproval | undefined => {
-  if (event.type !== "step_completed" || !event.stepName?.startsWith("approval:request:")) return undefined
-  let value = event.output
-  if (typeof value === "string") {
-    try { value = JSON.parse(value) } catch { return undefined }
-  }
-  const approval = (value as { approval?: Record<string, unknown> } | undefined)?.approval
-  if (!approval || typeof approval.requestId !== "string" || typeof approval.title !== "string" ||
-      typeof approval.summary !== "string" || typeof approval.path !== "string" ||
-      !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(approval.path)) return undefined
-  return approval as unknown as PendingApproval
-}
-
-/** Ask in the terminal. Anything but an explicit answer leaves the run waiting. */
-export const promptApproval = async (approval: PendingApproval): Promise<CI.ApprovalDecision | undefined> => {
-  const rl = createInterface({ input: process.stdin, output: process.stdout })
-  try {
-    const approve = approval.approveLabel ?? "approve"
-    const reject = approval.rejectLabel ?? "reject"
-    const answer = (await rl.question(`${approval.title} [${approve}=y / ${reject}=n / leave waiting=Enter] `)).trim().toLowerCase()
-    return answer === "y" || answer === "yes" ? "approved" : answer === "n" || answer === "no" ? "rejected" : undefined
-  } finally {
-    rl.close()
-  }
-}

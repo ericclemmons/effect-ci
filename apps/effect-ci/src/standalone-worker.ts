@@ -12,7 +12,7 @@ const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standa
 type InstanceType = (typeof instanceTypes)[number];
 import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueHostReceipts, issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
@@ -117,8 +117,6 @@ async function route(request: Request, environment: Environment, context: Execut
     const forward = async (verified: Request, auth: OidcEnvironment) =>
       projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
-    // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
-    if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
     // The signed-in landing page: Access, or the configured API token.

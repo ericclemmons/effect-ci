@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
-import { main, type Invocation } from "./index.ts"
+import { main } from "./index.ts"
 
 const capture = async (run: () => Promise<number>) => {
   const lines: string[] = []
@@ -34,7 +34,7 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
     workflow: CI.workflow("project", () => Effect.die("default must not run")),
     actions: { test: goal("test"), build: goal("build") },
   }
-  const result = await capture(() => main(program, ["run", "test", "build", "test", "--local", "--format=json"]))
+  const result = await capture(() => main(program, ["run", "test", "build", "test", "--format=json"]))
   assert.equal(result.code, 0)
   assert.deepEqual(result.output.targets, ["test", "build"])
   assert.equal(result.output.workflow, "project/test+build")
@@ -49,26 +49,24 @@ test("all targets are validated before execution; list and excessive selections 
   const known = CI.action<void>("known", () => () => Effect.sync(() => { called = true }))
   const program = { workflow: CI.workflow("project", known), actions: { known } }
   for (const args of [["run", "known", "missing"], ["list", "known"], ["run", ...Array(33).fill("known")]]) {
-    const result = await capture(() => main(program, [...args, "--local", "--format=json"]))
+    const result = await capture(() => main(program, [...args, "--format=json"]))
     assert.equal(result.code, 2)
     assert.equal(result.output.ok, false)
     assert.equal(called, false)
   }
 })
 
-test("custom remote receives the complete selection, while single-target output stays compatible", async () => {
+test("multi-target output lists the selection, while single-target output stays compatible", async () => {
   const action = (name: string) => CI.action<void>(name, () => () => Effect.void)
-  const requests: Invocation[] = []
   const program = {
     workflow: CI.workflow("project", () => Effect.void),
     actions: { test: action("test"), build: action("build") },
-    remote: async (request: Invocation) => { requests.push(request); return { accepted: true } },
   }
   for (const command of ["run", "plan"]) {
-    const result = await capture(() => main(program, [command, "test", "build", "--remote", "--format=json"]))
+    const result = await capture(() => main(program, [command, "test", "build", "--format=json"]))
     assert.equal(result.code, 0)
-    assert.deepEqual(requests.at(-1)?.targets, ["test", "build"])
-    assert.equal(requests.at(-1)?.target, undefined)
+    assert.deepEqual(result.output.targets, ["test", "build"])
+    assert.equal(result.output.target, undefined)
   }
   const single = await capture(() => main(program, ["plan", "test", "--format=json"]))
   assert.equal(single.output.target, "test")

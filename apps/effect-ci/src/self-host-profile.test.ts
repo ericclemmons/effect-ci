@@ -262,7 +262,7 @@ test("standalone treats a committed empty ci.ts marker as the usual CI scripts",
       },
       executor: { execute: (command) => Effect.sync(() => { commands.push(command.command); return { exitCode: 0, stdout: "", stderr: "" }; }) },
     });
-    assert.ok(commands.some(command => command.includes("$r run lint build --local")), commands.join("\n"));
+    assert.ok(commands.some(command => command.includes("$r run lint build --format=text")), commands.join("\n"));
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 

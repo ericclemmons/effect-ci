@@ -145,24 +145,24 @@ Workers are independent fixtures and are not prerequisites for the host.
 ## Run project workflows
 
 One configured host runs ordinary project workflows; npm, pnpm, script discovery,
-and exported actions do not need separate recipe Workers or deployments. Select
-a nested project by changing into its directory or passing its workflow path:
+and exported actions do not need separate recipe Workers or deployments.
+`effect-ci run` runs a project where you invoke it; select a nested project by
+changing into its directory or passing its workflow path. `effect-ci push` runs the
+pushed commit on the host:
 
 ```sh
-effect-ci run --remote --workflow examples/node-npm/.cloudflare/ci/workflow.ts
-effect-ci run check --remote --workflow examples/exported-actions/.cloudflare/ci/workflow.ts
-effect-ci run lint test build --remote --workflow examples/zero-config
+effect-ci run --workflow examples/node-npm/.cloudflare/ci/workflow.ts
+effect-ci run check --workflow examples/exported-actions/.cloudflare/ci/workflow.ts
+effect-ci push
 ```
 
-The CLI sends the selected project with the pushed commit. The host checks out
-that revision, installs the project, and discovers its workflow inside the
-isolated workspace. It does not import project modules into the host Worker.
-Projects with their own package-manager identity install in that directory.
-Workspace members without one install through the nearest ancestor workspace,
-then execute in the selected project. Projects without a package.json skip the
-JavaScript install step. Requests without a selection retain the configured root.
-Older hosts that cannot select projects fail before dispatch rather than running
-the wrong project. See [CLI selection](../../packages/cli/README.md#remote-project-selection).
+For a pushed commit, the host checks out that revision, installs the project,
+and discovers its workflow inside the isolated workspace. It does not import
+project modules into the host Worker. Projects with their own package-manager
+identity install in that directory. Workspace members without one install through
+the nearest ancestor workspace, then execute in the selected project. Projects
+without a package.json skip the JavaScript install step. See
+[run here, push to the host](../../packages/cli/README.md#run-here-push-to-the-host).
 
 ## Store credentials
 

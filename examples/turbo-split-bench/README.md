@@ -88,7 +88,7 @@ Runs `b` and `c` use the bench Worker's Workflow, with the Cloudflare runner
 `workflowEntrypoint`. Its settings are `cache: false`, the managed
 `cloudflare/debian-trixie` image and `standard-4` instances. The standalone
 Effect CI host can't run `c`: it runs a project's whole workflow with
-`effect-ci run --local` inside one Container, so a split graph would share that
+`effect-ci run` inside one Container, so a split graph would share that
 Container. The Worker runs under two runner settings:
 
 | setting | Worker | used for |

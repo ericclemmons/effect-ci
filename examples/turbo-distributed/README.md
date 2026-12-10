@@ -159,7 +159,7 @@ successfully committed Containers. Complete failure/read cleanup is not establis
 
 [Cloudflare configuration](./wrangler.jsonc "source")
 
-An enrolled host can run this workflow through `--remote`. Deployment, host
+An enrolled host can run this workflow through `effect-ci push`. Deployment, host
 enrollment, credentials, account selection, and paid execution remain separate.
 This example has not established hosted execution, distributed speedup, or
 host-signed receipts.

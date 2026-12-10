@@ -34,12 +34,13 @@ test("automatic environment loading stops at the repo and honors local/directory
       delete env.VALUE
       if (value !== undefined) env.VALUE = value
       const result = spawnSync(process.execPath, [bin, "list", "--format=json", ...(explicit ? ["--env-file", ".env.explicit"] : [])], { cwd: nested, env, encoding: "utf8" })
-      assert.equal(result.status, 0, result.stderr)
-      return JSON.parse(result.stdout).workflow
+      assert.equal(result.status, explicit ? 2 : 0, result.stderr)
+      return explicit ? JSON.parse(result.stdout).error.message : JSON.parse(result.stdout).workflow
     }
     assert.equal(run(), "nested")
     assert.equal(run("shell"), "shell")
     await writeFile(join(nested, ".env.explicit"), "VALUE=explicit\n")
-    assert.equal(run("shell", true), "explicit")
+    // Workflow commands use this shell's environment; --env-file is for host commands.
+    assert.match(run("shell", true), /^--env-file was removed: /)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })

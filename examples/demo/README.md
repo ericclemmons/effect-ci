@@ -369,10 +369,10 @@ Setup prints the host's URL. To remove the host, see
    A cold host can report a cache miss. Pushing the same commit again does not
    start a second run.
 
-3. Edit the API response without committing. Bypass remote execution:
+3. Edit the API response without committing. Run it here:
 
    ```console frame="terminal"
-   $ effect-ci run build --local
+   $ effect-ci run build
    …
    CI execution summary: walkthrough/build
    Environment: development
@@ -381,7 +381,7 @@ Setup prints the host's URL. To remove the host, see
    ```
 
 - [ ] The pushed commit runs on your host and streams back.
-- [ ] Uncommitted edits build locally with `--local`.
+- [ ] Uncommitted edits build here with `effect-ci run`.
 
 ## 8. Open a PR with checks
 
@@ -465,7 +465,7 @@ This job uses push events; fork PR events are not enrolled.
    ○ build depends on install
    …
 
-   $ effect-ci run --local
+   $ effect-ci run
    …
    CI execution summary: walkthrough
    …
@@ -492,7 +492,7 @@ This job uses push events; fork PR events are not enrolled.
      $ pnpm build
    …
 
-   $ effect-ci run --local
+   $ effect-ci run
    …
    ✓ build depends on install
    ```
@@ -528,7 +528,7 @@ This job uses push events; fork PR events are not enrolled.
    ```
 
    ```console frame="terminal"
-   $ EFFECT_CI_BASE_REVISION=HEAD~1 effect-ci run --local
+   $ EFFECT_CI_BASE_REVISION=HEAD~1 effect-ci run
    CI execution summary: walkthrough
    Environment: development
 
@@ -560,7 +560,7 @@ successful-deployment baseline adapter yet.
 2. Run twice to prove identical build output skips publication:
 
    ```console frame="terminal"
-   $ effect-ci run --local
+   $ effect-ci run
    …
    ✓ build depends on install
    …
@@ -569,7 +569,7 @@ successful-deployment baseline adapter yet.
    $ shasum .effect-ci/deployed-site/current.json
    <receipt-hash>  .effect-ci/deployed-site/current.json
 
-   $ effect-ci run --local
+   $ effect-ci run
    …
    CI execution summary: walkthrough
    Environment: development
@@ -587,7 +587,7 @@ successful-deployment baseline adapter yet.
 3. Change the API response again. Confirm new output publishes:
 
    ```console frame="terminal"
-   $ effect-ci run --local
+   $ effect-ci run
    …
    ✓ publish local site depends on build
 
@@ -691,7 +691,7 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
    run times out like any other. Answer `n` and the run fails with
    `CI_APPROVAL_REJECTED`; nothing deploys.
 
-   Running the same workflow with `--local`, approve the step ahead of time with
+   Running the same workflow with `effect-ci run`, approve the step ahead of time with
    `EFFECT_CI_APPROVAL_DEPLOY=true` (`EFFECT_CI_APPROVAL=approved` approves
    every step).
 
@@ -784,7 +784,7 @@ Token expiry covers interrupted cleanup.
    $ shasum .effect-ci/deployed-site/current.json
    <receipt-hash>  .effect-ci/deployed-site/current.json
 
-   $ EFFECT_CI_APPROVAL=rejected effect-ci run --local
+   $ EFFECT_CI_APPROVAL=rejected effect-ci run
    …
    Error [CI_APPROVAL_REJECTED]: publish local site was rejected
 
@@ -794,7 +794,7 @@ Token expiry covers interrupted cleanup.
    $ shasum .effect-ci/deployed-site/current.json
    <receipt-hash>  .effect-ci/deployed-site/current.json
 
-   $ EFFECT_CI_APPROVAL=approved effect-ci run --local
+   $ EFFECT_CI_APPROVAL=approved effect-ci run
    …
    ✓ publish local site depends on build
 
@@ -833,7 +833,7 @@ answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=app
 3. Change the API response, then run. Both commands start together:
 
    ```console frame="terminal"
-   $ EFFECT_CI_APPROVAL=approved effect-ci run --local
+   $ EFFECT_CI_APPROVAL=approved effect-ci run
    …
    Found 0 warnings and 0 errors.
    …
@@ -855,7 +855,7 @@ answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=app
    ```
 
    ```console frame="terminal"
-   $ EFFECT_CI_APPROVAL=approved effect-ci run --local
+   $ EFFECT_CI_APPROVAL=approved effect-ci run
    …
      ! eslint(no-debugger): `debugger` statement is not allowed
       ,-[worker/index.ts:3:5]
@@ -900,7 +900,7 @@ decision, read the event directly with `yield* CI.WorkflowEvent`.
 3. Change the API response. Simulate a push to a feature branch, then to `main`:
 
    ```console frame="terminal"
-   $ EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/feat/github-checks EFFECT_CI_APPROVAL=approved effect-ci run --local
+   $ EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/feat/github-checks EFFECT_CI_APPROVAL=approved effect-ci run
    …
    ✓ lint depends on install
 
@@ -910,7 +910,7 @@ decision, read the event directly with `yield* CI.WorkflowEvent`.
    $ shasum .effect-ci/deployed-site/current.json
    <receipt-hash>  .effect-ci/deployed-site/current.json
 
-   $ EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main EFFECT_CI_APPROVAL=approved effect-ci run --local
+   $ EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main EFFECT_CI_APPROVAL=approved effect-ci run
    …
    ✓ publish local site depends on build, lint
 

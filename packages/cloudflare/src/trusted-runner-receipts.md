@@ -34,7 +34,7 @@ or the old local signer key, and never reaches project code.
 
 The first receipt for an input fingerprint is retained; retries do not replace
 its originating run or outputs. The native Workflow's terminal plan includes
-public evidence; `--remote --format=json` retrieves that plan from the same
+public evidence; the run's status retrieves that plan from the same
 authenticated host. An embedded public key is not independent trust: another
 consumer must pin the issuer/key through its own host configuration.
 

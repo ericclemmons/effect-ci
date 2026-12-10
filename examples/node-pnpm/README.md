@@ -60,9 +60,9 @@ effect-ci run test build
 Request test, build, or both: their shared install and checks run once. Only
 `lint`, `format`, `test`, and `build` are public CLI targets.
 
-Run the same goals through your configured hosted service from the repository root:
-`effect-ci run test build --remote --workflow examples/node-pnpm/.cloudflare/ci/workflow.ts`.
-No recipe-specific deployment is required; remote execution uses the pushed commit.
+From the repository root, run the same goals with
+`effect-ci run test build --workflow examples/node-pnpm/.cloudflare/ci/workflow.ts`.
+`effect-ci push` runs the pushed commit on your host; no recipe-specific deployment is required.
 
 ## Compare with GitHub Actions
 

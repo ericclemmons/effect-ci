@@ -121,8 +121,8 @@ Workflows and exported actions serve different entrypoints:
   targets, without executing or initializing a project.
 - `effect-ci run test build` creates an on-demand parallel workflow from exported
   actions, sharing their declared prerequisites once. All targets are validated
-  before execution. Remote goals must be advertised by the host; the demo supports
-  test/build. Check access and available goals with `effect-ci doctor --remote`.
+  before execution. `effect-ci run` always runs where it is invoked; `effect-ci push`
+  runs the commit on the host. Check host access with `effect-ci doctor`.
 - Running `effect-ci run` with no target executes the default workflow using the local event
   adapter. This is useful for full local validation, but agents can choose the smallest
   exported action instead of pretending to emit a GitHub event.
