@@ -21,3 +21,5 @@ approval does not independently authorize credentials or deployment targets.
 
 A host that approves through environment variables reads one per action:
 `EFFECT_CI_APPROVAL_DEPLOY=approved` answers only the `deploy` action's request.
+Without one, a local `effect-ci run` in a terminal asks there
+([CLI approvals](../cli/README.md#approvals)).

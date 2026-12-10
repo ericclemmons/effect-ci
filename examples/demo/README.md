@@ -691,9 +691,10 @@ pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 \
    run times out like any other. Answer `n` and the run fails with
    `CI_APPROVAL_REJECTED`; nothing deploys.
 
-   Running the same workflow with `--local`, approve the step ahead of time with
-   `EFFECT_CI_APPROVAL_DEPLOY=true` (`EFFECT_CI_APPROVAL=approved` approves
-   every step).
+   Running the same workflow with `--local`, the terminal asks the same
+   question; Enter rejects, since a local run cannot wait. Without a terminal,
+   approve the step ahead of time with `EFFECT_CI_APPROVAL_DEPLOY=true`
+   (`EFFECT_CI_APPROVAL=approved` approves every step).
 
 4. Open the deployed URL. Click **Name from API**.
 
@@ -808,8 +809,9 @@ Token expiry covers interrupted cleanup.
 On your own host the same gate waits for you instead: `effect-ci push` prompts,
 as in [step 11](#on-your-own-host). Approving from Slack buttons needs an
 authorized reviewer list and verified callbacks, which the host does not have
-yet; the webhook above only sends notifications. `EFFECT_CI_APPROVAL_<STEP>`
-answers one step locally, for example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=approved`.
+yet; the webhook above only sends notifications. A local run in a terminal
+asks too; `EFFECT_CI_APPROVAL_<STEP>` answers one step ahead of time, for
+example `EFFECT_CI_APPROVAL_PUBLISH_LOCAL_SITE=approved`.
 
 ## 13. Lint while you build
 

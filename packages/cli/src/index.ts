@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { remoteEventUrl, remoteOrigin, remoteRecords } from "./remote-protocol.ts"
-import { environmentApprovalHandler, pendingApprovalOf, promptApproval, type PendingApproval } from "./approvals.ts"
+import { environmentApprovalHandler, pendingApprovalOf, printApprovalRequest, promptApproval, terminalApprovalPrompt, type PendingApproval } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectOidc, readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -406,11 +406,11 @@ const answerApproval = async (
   const route = new URL(approval.path, connection.remoteUrl)
   if (route.origin !== new URL(connection.remoteUrl).origin) return
   if (format === "text") {
-    console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
+    printApprovalRequest(approval)
     console.log(`  Approve: POST ${route.href} {"decision":"approved"}${approval.detailsUrl ? `\n  Run: ${approval.detailsUrl}` : ""}`)
   }
   if (format !== "text" || !process.stdin.isTTY || !process.stdout.isTTY) return
-  const decision = await promptApproval(approval)
+  const decision = await promptApproval(approval, { waiting: true })
   if (!decision) return console.log("  Left waiting; the run times out as usual.")
   const headers = new Headers(await connection.requestHeaders())
   headers.set("content-type", "application/json")
@@ -1054,7 +1054,7 @@ const hostReceipts = (root: string): CI.CheckCache | undefined => {
   }
 }
 
-const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
+const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
@@ -1067,7 +1067,9 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
   const comparison = process.env.EFFECT_CI_BASE_REVISION
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
-  const approval = environmentApprovalHandler()
+  // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
+  const approval = environmentApprovalHandler(process.env,
+    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined)
 
   const checkCache = environmentCheckCache(projectRoot(workflowPath)) ?? hostTrustedCheckCache() ??
     hostReceipts(projectRoot(workflowPath))
@@ -1289,7 +1291,7 @@ export const main = async (
       return ExitCode.success
     }
 
-    const defaults = defaultLocalOptions(workflowPath)
+    const defaults = defaultLocalOptions(workflowPath, format)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
     // project's `local` export, a runner for developer machines, does not apply there.
     const overrides = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? {}
