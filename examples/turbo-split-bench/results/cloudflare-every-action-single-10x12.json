@@ -70,5 +70,23 @@
    "criticalPathWork": 17871,
    "peak": 10
   }
+ },
+ {
+  "id": "cf_a8f70e9975e0f3961019de58ad47fd05ddf55a63c51a83c83f5e67be40fe3d26",
+  "size": "10x12",
+  "mode": "single",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "complete",
+  "metrics": {
+   "total": 57460,
+   "setup": 35420,
+   "containers": 1,
+   "tasks": 30,
+   "graph": 14786,
+   "commit": 7205,
+   "taskWork": 105781,
+   "criticalPathWork": 12540,
+   "peak": 10
+  }
  }
 ]

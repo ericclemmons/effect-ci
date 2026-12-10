@@ -209,3 +209,7 @@ both Turbo examples remain visible in the homepage feature matrix.
 This small local workload was slower through the graph adapter, not faster.
 The verification establishes real builds, dependency order, cache restoration,
 invalidation, and output parity—not a performance advantage over native Turbo.
+
+The [Turbo split benchmark](../turbo-split-bench) measures this question on
+Cloudflare. At realistic sizes this adapter's 48 KiB inline transport fails, and
+splitting wins only when it moves outputs through a Turbo remote cache.

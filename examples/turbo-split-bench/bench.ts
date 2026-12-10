@@ -172,31 +172,51 @@ function github(values: Record<string, string | undefined>) {
     const match = /BENCH_RESULT (\{.*\})\s*$/.exec(line)
     return match && !line.includes("echo") ? [JSON.parse(match[1]!)] : []
   })
-  save("github.json", rows.map(row => ({ ...row, githubRun: values.run })))
+  // Whole job: runner start to finish (checkout, Node, generate, install, turbo run).
+  const jobs = execFileSync("gh", ["api", "--paginate", `repos/ericclemmons/effect-ci/actions/runs/${values.run}/jobs`,
+    "--jq", ".jobs[] | [.name, .started_at, .completed_at] | @json"], { encoding: "utf8" })
+    .trim().split("\n").map(line => JSON.parse(line) as [string, string, string])
+  save("github.json", rows.map(row => {
+    const job = jobs.find(([name]) => name === `turbo run ${row.size} (#${row.run})`)
+    return { ...row, githubRun: values.run, ...(job ? { jobMs: ms(job[2]) - ms(job[1]) } : {}) }
+  }))
   console.log(`${rows.length} GitHub results`)
 }
 
 function report() {
-  const seconds = (value: number) => `${(value / 1000).toFixed(1)}s`
-  const sizes = ["10x12", "20x12", "40x12", "40x48", "80x24"]
-  const lines: Array<string> = []
+  const seconds = (value: number) => Number.isFinite(value) ? `${(value / 1000).toFixed(1)}s` : "–"
+  const sizes = ["10x12", "20x12", "30x12", "40x12", "40x48", "80x24"]
+  const variants = [
+    ["when-needed", "single", "Cloudflare, one Container, one `turbo run`"],
+    ["when-needed", "split-remote-cache-check", "Cloudflare split, remote cache, no task snapshots"],
+    ["when-needed", "split-remote-cache", "Cloudflare split, remote cache, snapshot after each task"],
+    ["every-action", "single", "Cloudflare, one `turbo run`, `reuseWorkspace: false`"],
+    ["every-action", "split-remote-cache", "Cloudflare split, remote cache, `reuseWorkspace: false`"],
+    ["every-action", "split", "Cloudflare shipped `turbo.tags(\"ci\")`"],
+  ] as const
   const githubRows = load("github.json")
-  lines.push("| size | where | runs | total (median) | task graph | slowest chain (task work) | summed task work | containers |")
-  lines.push("|---|---|---|---|---|---|---|---|")
+  const med = (rows: ReadonlyArray<any>, value: (row: any) => number) => seconds(median(rows.map(value)))
+  const summary: Array<Record<string, unknown>> = []
+  const lines = ["| size | how | runs | whole run | task graph | slowest chain: Turbo work / exec / snapshots | summed task work | Containers | Container time |",
+    "|---|---|---|---|---|---|---|---|---|"]
   for (const size of sizes) {
     const gh = githubRows.filter(row => row.size === size)
-    if (gh.length) lines.push(`| ${size} | GitHub ubuntu-latest, one \`turbo run\` | ${gh.length} | – | ${seconds(median(gh.map(row => row.turbo.wallMs)))} | ` +
-      `${seconds(median(gh.map(row => row.turbo.criticalPathMs)))} | ${seconds(median(gh.map(row => row.turbo.taskMs)))} | 1 |`)
-    for (const mode of ["single", "split-remote-cache", "split-remote-cache-check", "split"]) {
-      const rows = load(`cloudflare-${mode}-${size}.json`)
-      const ok = rows.filter(row => row.status === "complete").map(row => row.metrics)
+    if (gh.length) lines.push(`| ${size} | GitHub ubuntu-latest, one \`turbo run\` | ${gh.length} | ${med(gh, row => row.jobMs ?? NaN)} | ${med(gh, row => row.turbo.wallMs)} | ` +
+      `${med(gh, row => row.turbo.criticalPathMs)} / – / – | ${med(gh, row => row.turbo.taskMs)} | – | – |`)
+    for (const [snapshots, mode, label] of variants) {
+      const rows = load(`cloudflare-${snapshots}-${mode}-${size}.json`)
       if (!rows.length) continue
-      if (!ok.length) { lines.push(`| ${size} | Cloudflare ${mode} | ${rows.length} | failed | | | | |`); continue }
-      lines.push(`| ${size} | Cloudflare ${mode} | ${ok.length} | ${seconds(median(ok.map(m => m.total)))} | ${seconds(median(ok.map(m => m.graph)))} | ` +
-        `${mode === "single" ? seconds(median(ok.map(m => m.criticalPathWork))) : `${seconds(median(ok.map(m => m.chain.exec + m.chain.commit)))} (${seconds(median(ok.map(m => m.chain.turbo)))})`} | ` +
-        `${seconds(median(ok.map(m => m.taskWork)))} | ${median(ok.map(m => m.containers))} |`)
+      const ok = rows.filter(row => row.status === "complete").map(row => row.metrics)
+      if (!ok.length) { lines.push(`| ${size} | ${label} | ${rows.length} | failed: ${String(rows[0].error).split("\n")[0]} | | | | | |`); continue }
+      const single = mode === "single"
+      summary.push({ size, snapshots, mode, runs: ok.length, total: median(ok.map(m => m.total)), graph: median(ok.map(m => m.graph)) })
+      lines.push(`| ${size} | ${label} | ${ok.length} | ${med(ok, m => m.total)} | ${med(ok, m => m.graph)} | ` +
+        (single ? `${med(ok, m => m.criticalPathWork ?? NaN)} / – / –` :
+          `${med(ok, m => m.chain.turbo)} / ${med(ok, m => m.chain.exec)} / ${med(ok, m => m.chain.commit)}`) +
+        ` | ${med(ok, m => m.taskWork ?? NaN)} | ${median(ok.map(m => m.containers))} | ${single ? med(ok, m => m.graph) : med(ok, m => m.containerTime)} |`)
     }
   }
+  fs.writeFileSync(path.join(resultsDirectory, "summary.json"), JSON.stringify(summary, null, 1) + "\n")
   console.log(lines.join("\n"))
 }
 
