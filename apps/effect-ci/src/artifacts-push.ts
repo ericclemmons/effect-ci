@@ -10,13 +10,13 @@ export interface ArtifactsEnvironment {
   readonly EFFECT_CI_PROJECT_ROOT?: string;
 }
 
-/** Which run answers a pushed commit. Only passing runs are reused; a failed
- * commit pushed again gets a new attempt. */
+/** Which run answers a pushed commit. A failed commit pushed again gets a new attempt.
+ * Every commit runs: a new commit never borrows another's run, even with the same files,
+ * because a workflow's steps can depend on anything (the ref, the event, the date).
+ * Checks replay per step from signed receipts instead. */
 export interface RunIndex {
   runFor(repo: string, revision: string): Promise<string | undefined>;
   setRunFor(repo: string, revision: string, instanceId: string): Promise<void>;
-  passedRun(repo: string, key: string): Promise<string | undefined>;
-  recordPassed(repo: string, key: string, instanceId: string): Promise<void>;
   /** Gated branches: the commit the host itself last set `branch` to, so its own pushed event is not gated again. */
   hostMoved?(repo: string, branch: string): Promise<string | undefined>;
   setHostMoved?(repo: string, branch: string, revision: string): Promise<void>;
@@ -26,23 +26,6 @@ export interface RunIndex {
 }
 
 export interface PendingMerge { readonly branch: string; readonly base: string }
-
-/** Same files, same ref, same toolchain, same result: the tree carries the project's
- * workflow and lockfile, the host settings carry the toolchain. The ref is part of
- * the key because a workflow runs different steps per ref (a deploy only on main):
- * a squash to main gets its own run, where each `reuse: true` check replays from a
- * receipt and main-only steps still run. */
-export const passedRunKey = (environment: ArtifactsEnvironment, tree: string, ref: string): string =>
-  [tree, ref, environment.EFFECT_CI_CLI_VERSION ?? "", environment.EFFECT_CI_WORKSPACE_IMAGE ?? "",
-    environment.EFFECT_CI_INSTANCE_TYPE ?? "", environment.EFFECT_CI_PROJECT_ROOT ?? ""].join(":");
-
-/** The commit's root tree, read through the binding without a checkout. */
-export const artifactsTree = async (binding: Artifacts, repo: string, revision: string): Promise<string | undefined> => {
-  try {
-    using artifacts = await binding.get(repo);
-    return (await artifacts.readCommit(revision))?.treeHash;
-  } catch { return undefined; }
-};
 
 /** The Artifacts repository name of a run's checkout remote in this host's namespace. */
 export const artifactsRepoName = (environment: ArtifactsEnvironment, repository: string): string | undefined => {
@@ -98,7 +81,7 @@ const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
 };
 
 /** `output` is the finished run's result, when it passed: the caller needs nothing else. */
-type RunStart = { readonly instanceId: string; readonly started: boolean; readonly reused?: true; readonly output?: unknown } | { readonly retry: true };
+type RunStart = { readonly instanceId: string; readonly started: boolean; readonly output?: unknown } | { readonly retry: true };
 
 /** undefined: no such run. "unknown": it exists, but its status could not be read. */
 const runStatus = async (workflow: Workflow<WorkflowParameters>, id: string): Promise<{ readonly status: string; readonly output?: unknown } | undefined> => {
@@ -120,31 +103,19 @@ const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string,
 };
 type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
 
-/** The run for one pushed commit. In order: the commit's run unless it failed,
- * a passing run of the same tree (a merge, rebase or squash of a checked branch),
- * or a new run. A failed or stopped run is never reused. */
+/** The run for one pushed commit: the commit's run unless it failed, or a new run.
+ * A failed or stopped run is never reused. */
 const startRun = async (
   workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
-  existing: ExistingRun, repo: string,
-  reuse?: { readonly index: RunIndex; readonly key?: string },
+  existing: ExistingRun, repo: string, index?: RunIndex,
 ): Promise<RunStart> => {
   const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision };
   const { own, current, state, finished } = existing;
   const failed = state === "errored" || state === "terminated";
-  if (state && !(failed && reuse)) return { instanceId: current, started: false, ...finished };
-  if (!state && reuse?.key) {
-    const passed = await reuse.index.passedRun(repo, reuse.key).catch(() => undefined);
-    const status = passed ? await runStatus(workflow, passed) : undefined;
-
-    if (passed && status?.status === "complete") {
-      await reuse.index.setRunFor(repo, revision, passed);
-      console.info("[artifacts-run] same tree passed", { revision, passed });
-      return { instanceId: passed, started: false, reused: true, ...passedOutput(status) };
-    }
-  }
+  if (state && !(failed && index)) return { instanceId: current, started: false, ...finished };
   const id = failed ? `${own}-${Date.now().toString(36)}` : current;
   // Point the commit at its new attempt first, so a concurrent start finds it.
-  if (id !== own) await reuse?.index.setRunFor(repo, revision, id);
+  if (id !== own) await index?.setRunFor(repo, revision, id);
   try {
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
@@ -173,15 +144,10 @@ export async function dispatchArtifactsPush(
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
   const { remote: repository, defaultBranch } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
   if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
-  const [tree, existing] = await Promise.all([
-    index ? artifactsTree(environment.ARTIFACTS, event.source.repoName, event.payload.after) : undefined,
-    existingRun(workflow, event.source.repoName, event.payload.after, index),
-  ]);
-  const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch, existing,
-    tree ? passedRunKey(environment, tree, event.payload.ref) : undefined);
+  const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
+  const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch, existing);
   if (gated) return gated;
-  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree, event.payload.ref) } : {}) } : undefined);
+  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   return { instanceId: result.instanceId, started: result.started };
 }
@@ -203,7 +169,7 @@ export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters:
 // ── Gated branches ──────────────────────────────────────────────────────────
 // A protected branch moves only through the host: `effect-ci push` (on the
 // branch) or `effect-ci merge` pushes the commit to a candidate ref, the host
-// answers it with a passing run (its own, or one of the same tree), then moves
+// answers it with the commit's own passing run, then moves
 // the branch with a compare-and-swap. Main is never at a commit that has not passed.
 
 /** Where `effect-ci` parks a commit while the host checks it. Internal refs start no run. */
@@ -264,43 +230,32 @@ export type GateAnswer =
   | { readonly kind: "already" }
   | { readonly kind: "moved"; readonly head: string }
   | { readonly kind: "not-fast-forward" }
-  | { readonly kind: "run"; readonly instanceId: string; readonly started: boolean; readonly reused?: true; readonly state: string | undefined };
+  | { readonly kind: "run"; readonly instanceId: string; readonly started: boolean; readonly state: string | undefined };
 
-/** The run that decides whether `branch` may move from `base` to `revision`:
- * the commit's own run, or a passing run of the same files (startRun). Nothing moves here. */
+/** The run that decides whether `branch` may move from `base` to `revision`: the commit's own. Nothing moves here. */
 export const gateRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
   repo: string, branch: string, revision: string, base: string): Promise<GateAnswer> => {
   const ref = `refs/heads/${branch}`;
   const binding = environment.ARTIFACTS!;
-  const [at, existing, tree] = await Promise.all([
-    repositoryAt(binding, repo, ref),
-    existingRun(workflow, repo, revision, index),
-    index ? artifactsTree(binding, repo, revision) : undefined,
-  ]);
+  const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
   if (at.head === revision) return { kind: "already" };
   if ((at.head ?? zero) !== base) return { kind: "moved", head: at.head ?? zero };
   if (base !== zero) {
     using artifacts = await binding.get(repo);
     if (!await descends(artifacts, revision, base)) return { kind: "not-fast-forward" };
   }
-  const started = await startRun(workflow, at.remote, ref, revision, existing, repo,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree, ref) } : {}) } : undefined);
+  const started = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
   if ("retry" in started) throw Error(`Could not start the run for ${revision}`);
-  return { kind: "run", instanceId: started.instanceId, started: started.started, ...(started.reused ? { reused: true as const } : {}),
+  return { kind: "run", instanceId: started.instanceId, started: started.started,
     state: started.started ? "queued" : await runState(workflow, started.instanceId) };
 };
 
-/** A pushed branch commit's run: its own, or a passing run of the same files. */
+/** A pushed branch commit's run. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
   index: RunIndex | undefined, repo: string, ref: string, revision: string) => {
   const binding = environment.ARTIFACTS!;
-  const [at, tree, existing] = await Promise.all([
-    repositoryAt(binding, repo, ref),
-    index ? artifactsTree(binding, repo, revision) : undefined,
-    existingRun(workflow, repo, revision, index),
-  ]);
-  const result = await startRun(workflow, at.remote, ref, revision, existing, repo,
-    index ? { index, ...(tree ? { key: passedRunKey(environment, tree, ref) } : {}) } : undefined);
+  const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
+  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
   return "retry" in result ? undefined : result;
 };
 
@@ -348,18 +303,16 @@ const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex 
 /** A plain `git push` to the default branch. Artifacts cannot refuse it, so the
  * host takes it back: the branch returns to `before`, the commit waits on its
  * candidate ref, and the commit's run lands it when it passes (landPendingMerge).
- * Commits that already passed (by commit or by tree), the host's own moves, new
+ * Commits that already passed, the host's own moves, new
  * branches and hosts without the bookkeeping pass through. */
 const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
-  event: PushedEvent, repository: string, defaultBranch: string | undefined, existing: ExistingRun, treeKey: string | undefined,
+  event: PushedEvent, repository: string, defaultBranch: string | undefined, existing: ExistingRun,
 ): Promise<{ readonly instanceId: string; readonly started: boolean; readonly gated: true } | undefined> => {
   const repo = event.source.repoName, { ref, after } = event.payload, before = event.payload.before;
   if (!index?.setHostMoved || !index.setPendingMerge || !defaultBranch ||
       ref !== `refs/heads/${defaultBranch}` || !before || !sha.test(before) || before === zero) return undefined;
   if (await index.hostMoved?.(repo, defaultBranch) === after) return undefined;
   if (existing.state === "complete") return undefined;
-  const passed = treeKey ? await index.passedRun(repo, treeKey).catch(() => undefined) : undefined;
-  if (passed && await runState(workflow, passed) === "complete") return undefined;
   // Park the commit first, so it is never only on a branch the host is about to move.
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const write = await artifacts.createToken("write", 120);
@@ -369,7 +322,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Someone moved the branch again since: theirs is gated by its own event.
   if (reverted !== "ok") { console.info("[artifacts-gate] not reverted", { repo, after, reverted }); return undefined; }
   await index.setPendingMerge(repo, after, { branch: defaultBranch, base: before });
-  const started = await startRun(workflow, repository, ref, after, existing, repo, { index });
+  const started = await startRun(workflow, repository, ref, after, existing, repo, index);
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
   console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, after, instanceId: started.instanceId });
   return { instanceId: started.instanceId, started: started.started, gated: true };

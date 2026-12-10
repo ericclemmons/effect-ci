@@ -5,7 +5,7 @@ import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, landPendingMerge, passedRunKey, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -277,9 +277,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, build), event, step, root,
         (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
-      // A failed run throws above, so only passing runs are indexed by tree.
-      await step.do("record passing tree", () => recordPassingTree(this.env as unknown as Environment, this.ctx.exports, event));
-      // A plain git push the host took back off the default branch lands now that it passed.
+      // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
       const repo = artifactsRepoName(environment, event.payload.repository);
       if (repo) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision));
       return result;
@@ -293,17 +291,3 @@ export class EffectCIWorkflow extends RunWorkflow {
   }
 }
 
-/** Index a passing push run by its tree, so a later commit with the same files
- * (a merge, rebase or squash of this branch) is answered without running again. */
-const recordPassingTree = async (environment: Environment, exports: unknown,
-  event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>): Promise<string | null> => {
-  const parameters = event.payload;
-  // Only whole-project push runs: a run of chosen targets or forced checks does not vouch for the tree.
-  if (parameters.trigger !== "remote" || parameters.targets?.length || parameters.target || parameters.force) return null;
-  const repo = artifactsRepoName(environment, parameters.repository);
-  if (!repo || !environment.ARTIFACTS) return null;
-  const tree = await artifactsTree(environment.ARTIFACTS, repo, parameters.revision);
-  if (!tree) return null;
-  await runIndex(exports).recordPassed(repo, passedRunKey(environment, tree, parameters.ref ?? ""), event.instanceId);
-  return tree;
-};

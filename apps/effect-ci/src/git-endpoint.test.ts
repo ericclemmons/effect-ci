@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { artifactsRunId, candidateRef, dispatchArtifactsPush, landPendingMerge, passedRunKey, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, candidateRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { gitEndpoint, pkt, readPkts } from "./git-endpoint.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -52,8 +52,6 @@ const host = () => {
   const index: RunIndex = {
     runFor: async (repo, revision) => store.get(`c/${repo}/${revision}`),
     setRunFor: async (repo, revision, id) => { store.set(`c/${repo}/${revision}`, id); },
-    passedRun: async (repo, key) => store.get(`t/${repo}/${key}`),
-    recordPassed: async (repo, key, id) => { store.set(`t/${repo}/${key}`, id); },
     hostMoved: async (repo, branch) => store.get(`h/${repo}/${branch}`),
     setHostMoved: async (repo, branch, revision) => { store.set(`h/${repo}/${branch}`, revision); },
     setPendingMerge: async (repo, revision, merge) => { pending.set(`${repo}/${revision}`, merge); },
@@ -75,7 +73,6 @@ const host = () => {
   }) as typeof fetch;
   // The branch tip passed on its own push, on a feature branch.
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
-  store.set(`t/walkthrough/${passedRunKey(environment, "t1", "refs/heads/feature")}`, artifactsRunId("walkthrough", branchTip));
 
   /** `git push` through the host: one ref update, side-band on. Returns what Git prints and its report. */
   const push = async (ref: string, before: string, after: string) => {

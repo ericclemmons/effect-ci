@@ -24,13 +24,6 @@ export class CheckReceipts extends DurableObject {
   async setRunFor(repo: string, revision: string, instanceId: string): Promise<void> {
     await this.ctx.storage.put(`#run-commit/${repo}/${revision}`, instanceId);
   }
-  /** A run that passed for exactly this tree and toolchain. */
-  async passedRun(repo: string, key: string): Promise<string | undefined> {
-    return this.ctx.storage.get<string>(`#run-tree/${repo}/${key}`);
-  }
-  async recordPassed(repo: string, key: string, instanceId: string): Promise<void> {
-    await this.ctx.storage.put(`#run-tree/${repo}/${key}`, instanceId);
-  }
 
   // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.
   async hostMoved(repo: string, branch: string): Promise<string | undefined> {

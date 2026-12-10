@@ -561,7 +561,6 @@ const pushThroughHost = async (options: {
   const began = Date.now()
   const result = await gitPush(root, target, [refspec], env, format === "text")
   const failed = result.lines.find(line => line.startsWith("✗"))
-  const reused = result.lines.some(line => line.includes("already passed"))
   const timings = { totalMs: Date.now() - began }
   if (result.status !== 0 || failed) {
     const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
@@ -569,7 +568,7 @@ const pushThroughHost = async (options: {
       result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, timings })
   }
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision,
-    ...(reused ? { reused } : {}), timings, lines: result.lines }))
+    timings, lines: result.lines }))
 }
 
 /** `effect-ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */

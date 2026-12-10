@@ -183,7 +183,7 @@ async function receivePack(body: Uint8Array, context: GitHost & {
       tasks.push((async () => {
         const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after);
         if (!run) return;
-        await follow(context, run.instanceId, progress, `${update.ref.slice(11)} ${update.after.slice(0, 7)}`, run.reused);
+        await follow(context, run.instanceId, progress, `${update.ref.slice(11)} ${update.after.slice(0, 7)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     }
     // The default branch: check first, then move it.
@@ -232,7 +232,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     return `not a fast-forward of ${branch}`;
   }
   const passed = answer.state === "complete" ||
-    await follow(context, answer.instanceId, progress, `${branch} ${short(update.after)}`, answer.reused) === "passed";
+    await follow(context, answer.instanceId, progress, `${branch} ${short(update.after)}`) === "passed";
   if (!passed) {
     await dropCandidate(context.environment, repo, update.after);
     progress(`✗ ${branch} was not updated: ${short(update.after)} did not pass`);
@@ -245,13 +245,13 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     return `${branch} moved while checks ran; fetch, rebase and push again`;
   }
   if (landed !== "ok") return `storage refused the update: ${landed}`;
-  progress(`✓ ${branch} → ${short(update.after)}${answer.reused ? " (these files already passed; nothing ran)" : ""}`);
+  progress(`✓ ${branch} → ${short(update.after)}`);
   return undefined;
 }
 
 /** Stream a run's output on Git's progress channel until it ends. */
-async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, reused?: true) {
-  progress(`${label}: ${reused ? "same files already passed in" : "run"} ${context.runUrl(instanceId)}`);
+async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string) {
+  progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
   for (let attempt = 0; attempt < 400; attempt++) {
     const outcome = await runOutcome(context.workflow, instanceId);

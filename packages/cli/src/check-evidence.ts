@@ -119,8 +119,10 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
       return
     }
     const { repo: _, ...check } = subject
-    appendFileSync(evidencePath, JSON.stringify({ subject: check, evidence }) + "\n")
-  }).pipe(Effect.catch(error => Effect.logWarning(`${request.stepId}: could not report evidence to the host: ${String(error)}`))),
+    yield* Effect.try(() => appendFileSync(evidencePath, JSON.stringify({ subject: check, evidence }) + "\n")).pipe(
+      Effect.catch(error => Effect.logWarning(`${request.stepId}: could not report evidence to the host: ${String(error)}`)),
+    )
+  }),
 })
 
 /** The host's cache in its own container: reuse what it vouched for, and report new passes. */
