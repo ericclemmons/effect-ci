@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { artifactsPushToken, artifactsRunId, artifactsTarget, gitSendsArtifactsAuth, pushToArtifacts, hasGitRemote, setupArtifactsRemote } from "./push.ts"
+import { artifactsPushToken, artifactsRunId, artifactsTarget, candidateRef, fetchRevision, gitSendsArtifactsAuth, pushToArtifacts, hasGitRemote, remoteBranch, setupArtifactsRemote, type ArtifactsTarget } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
@@ -567,6 +567,16 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     }
   }
   const began = Date.now()
+  // The repository's default branch is protected: it moves only to a commit that passed.
+  // Only a branch that could be the default one costs the extra remote read.
+  const likelyDefault = gitOptional(root, "symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`)?.replace(`${name}/`, "")
+  if (branch === likelyDefault || (!likelyDefault && ["main", "master"].includes(branch))) {
+    const state = readRemoteBranch(root, target, branch, pushToken)
+    if (state && (state.defaultBranch ?? branch) === branch) {
+      const gated = await landThroughHost({ root, target, connection, format, command: "push", branch, revision, base: state.head, token: state.token, began })
+      if (gated) return
+    }
+  }
   const refspec = `HEAD:refs/heads/${branch}`
   // Git configured with its own Authorization header for this remote needs no token.
   let pushed = gitSendsArtifactsAuth(root, target) && pushToArtifacts(root, target, refspec, undefined) === 0
@@ -637,6 +647,180 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   // Where the time went: the git push, the host choosing the run, then the run's result.
   const timings = { pushMs: pushed_at - began, startMs: started_at - pushed_at, resultMs: Date.now() - started_at }
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "push", revision, ...(reused ? { reused } : {}), timings, result }))
+}
+
+type PushToken = (fresh: boolean) => { readonly token: string; readonly cached: boolean }
+
+/** The remote's default branch and where `branch` is, read with the same credentials a push uses. */
+const readRemoteBranch = (root: string, target: ArtifactsTarget, branch: string, pushToken: PushToken) => {
+  if (gitSendsArtifactsAuth(root, target)) {
+    const state = remoteBranch(root, target, branch, undefined)
+    if (state) return { ...state, token: undefined }
+  }
+  const first = pushToken(false)
+  const state = remoteBranch(root, target, branch, first.token)
+  if (state) return { ...state, token: first.token }
+  if (!first.cached) return undefined
+  const fresh = pushToken(true)
+  const retried = remoteBranch(root, target, branch, fresh.token)
+  return retried ? { ...retried, token: fresh.token } : undefined
+}
+
+interface MergeAnswer {
+  readonly merged?: true
+  readonly already?: true
+  readonly checking?: true
+  readonly reused?: true
+  readonly instanceId?: string
+  readonly error?: string
+  readonly head?: string
+}
+
+/** Move a protected branch through the host: park the commit on a candidate ref,
+ * let the host answer it with a passing run (its own, or one of the same files),
+ * and let the host move the branch with a compare-and-swap from `base`.
+ * Returns false when the host predates gated branches (the caller pushes as before). */
+const landThroughHost = async (options: {
+  readonly root: string
+  readonly target: ArtifactsTarget
+  readonly connection: ReturnType<typeof remoteConnection>
+  readonly format: OutputFormat
+  readonly command: "push" | "merge"
+  readonly branch: string
+  readonly revision: string
+  readonly base: string
+  readonly token: string | undefined
+  readonly began: number
+}): Promise<boolean> => {
+  const { root, target, connection, format, command, branch, revision, base, token, began } = options
+  const short = (sha: string) => sha.slice(0, 7)
+  const zeros = "0".repeat(40)
+  if (base !== zeros && base !== revision && gitOptional(root, "cat-file", "-e", `${base}^{commit}`) === undefined)
+    fetchRevision(root, target, base, token)
+  if (base !== zeros && base !== revision && gitOptional(root, "merge-base", "--is-ancestor", base, revision) === undefined)
+    throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
+      `${branch} is at ${short(base)}, which ${short(revision)} does not contain. Rebase onto it (git pull --rebase ${remoteNameFor(root, target) ?? "<remote>"} ${branch}) and try again.`)
+  if (pushToArtifacts(root, target, `${revision}:${candidateRef(revision)}`, token, format !== "text") !== 0)
+    throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; nothing was merged")
+  const pushedAt = Date.now()
+  const ask = async (instanceId?: string): Promise<{ status: number; body: MergeAnswer }> => {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(new URL("artifacts/merges", connection.remoteUrl), {
+        method: "POST", headers: await connection.requestHeaders(),
+        body: JSON.stringify({ repo: target.repo, branch, revision, base, ...(instanceId ? { instanceId } : {}) }),
+        redirect: "error", signal: AbortSignal.timeout(30_000),
+      }).catch(() => undefined)
+      if (response && response.status < 500) {
+        const text = await response.text()
+        let body: MergeAnswer
+        try { body = JSON.parse(text) as MergeAnswer } catch { body = { error: text.trim() } }
+        return { status: response.status, body }
+      }
+      if (attempt === 4) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The host could not check ${short(revision)} for ${branch}; ${branch} was not updated`)
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
+    }
+  }
+  if (format === "text") console.log(`Checking ${short(revision)} before ${branch} moves (${branch} is at ${base === zeros ? "nothing yet" : short(base)})…`)
+  let answer = await ask()
+  if (answer.status === 404 && !answer.body.instanceId) return false
+  const refuse = (answer: { status: number; body: MergeAnswer }): never => {
+    if (answer.status === 401 || answer.status === 403)
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; nothing was merged")
+    if (answer.body.error === "moved")
+      throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
+        `${branch} moved to ${short(answer.body.head ?? "")} while ${short(revision)} was checked; ${branch} was not updated. Rebase onto it and try again.`)
+    if (answer.body.error === "not-fast-forward")
+      throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure, `${short(revision)} does not contain ${branch} (${short(base)}). Rebase onto it and try again.`)
+    if (answer.body.error === "failed")
+      throw new CliFailure("CI_WORKFLOW_FAILED", ExitCode.workflowFailure, `Checks failed for ${short(revision)} (${answer.body.instanceId}); ${branch} was not updated`)
+    throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The host refused the merge (${answer.status}): ${answer.body.error ?? ""}`)
+  }
+  let followed: unknown
+  if (answer.status === 202 && answer.body.instanceId) {
+    const instanceId = answer.body.instanceId
+    if (format === "text") console.log(`Remote Workflow ${instanceId}`)
+    try {
+      followed = await followRemoteRun(connection, format, { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true })
+    } catch (error) {
+      if (error instanceof CliFailure && error.code === "CI_WORKFLOW_FAILED")
+        throw new CliFailure(error.code, error.exitCode, `${error.message}\n${branch} was not updated: ${short(revision)} did not pass`, error.details)
+      throw error
+    }
+    answer = await ask(instanceId)
+  }
+  if (!(answer.status === 200 && answer.body.merged)) refuse(answer)
+  // Git's view of the remote follows the host's move.
+  const remoteName = remoteNameFor(root, target)
+  if (remoteName) gitOptional(root, "update-ref", `refs/remotes/${remoteName}/${branch}`, revision)
+  const reused = answer.body.reused === true
+  if (format === "text") {
+    if (answer.body.already) console.log(`✓ ${branch} is already at ${short(revision)}`)
+    else console.log(`✓ ${branch} → ${short(revision)}${reused ? ` (these files already passed in ${answer.body.instanceId}; nothing ran)` : ""}`)
+  }
+  const timings = { pushMs: pushedAt - began, gateMs: Date.now() - pushedAt }
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision, base, merged: true,
+    instanceId: answer.body.instanceId, ...(reused ? { reused } : {}), ...(answer.body.already ? { already: true } : {}), timings,
+    ...(followed !== undefined ? { result: followed } : {}) }))
+  return true
+}
+
+/** The local name of the Git remote at `target`, when there is one. */
+const remoteNameFor = (root: string, target: ArtifactsTarget): string | undefined =>
+  (gitOptional(root, "remote") ?? "").split("\n").find(name => name && gitOptional(root, "remote", "get-url", name) === target.remote)
+
+/** `effect-ci merge [--squash] [--into <branch>] [--to <remote>]`: land the current
+ * branch on the protected branch through the host. Fast-forward by default;
+ * `--squash` lands one new commit with the same files, which a passing run of
+ * this branch already answers. */
+const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const { values } = (() => {
+    try {
+      return parseArgs({ args: [...input], options: { format: { type: "string" }, squash: { type: "boolean" },
+        into: { type: "string" }, to: { type: "string" }, message: { type: "string", short: "m" } }, allowPositionals: false })
+    } catch (error) {
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. Use effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]`)
+    }
+  })()
+  if (values.format !== undefined && values.format !== "text" && values.format !== "json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge supports --format=text or --format=json")
+  const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge runs inside a Git repository")
+  const name = values.to ?? "cloudflare"
+  const target = artifactsTarget(root, name)
+  if (!target) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Git remote "${name}" is not a Cloudflare Artifacts repository; run effect-ci push first`)
+  const remote = remoteConnection(cwd)
+  const connection = { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
+  const began = Date.now()
+  const pushToken: PushToken = fresh => {
+    try { return artifactsPushToken(target, fresh) }
+    catch (error) {
+      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+        `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
+    }
+  }
+  const probe = readRemoteBranch(root, target, values.into ?? "HEAD", pushToken)
+  const into = values.into ?? probe?.defaultBranch
+  if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
+  const state = values.into ? probe : readRemoteBranch(root, target, into, pushToken)
+  if (!state) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}/${into}`)
+  const head = git(root, "rev-parse", "HEAD")
+  const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: effect-ci push lands it through the host`)
+  let revision = head
+  if (values.squash && state.head !== "0".repeat(40)) {
+    if (gitOptional(root, "cat-file", "-e", `${state.head}^{commit}`) === undefined) fetchRevision(root, target, state.head, state.token)
+    if (gitOptional(root, "merge-base", "--is-ancestor", state.head, head) === undefined)
+      throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
+        `${into} is at ${state.head.slice(0, 7)}, which ${current ?? "HEAD"} does not contain. Rebase onto it (git pull --rebase ${name} ${into}) and try again.`)
+    if (state.head === head) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Nothing to merge: ${into} is already at ${head.slice(0, 7)}`)
+    const subjects = git(root, "log", "--format=* %s", `${state.head}..${head}`)
+    const message = values.message ?? `${current ?? head.slice(0, 7)}\n\n${subjects}`
+    // Same files as HEAD, one commit on top of the branch: a passing run of HEAD answers it by tree.
+    revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", state.head, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
+  }
+  await landThroughHost({ root, target, connection, format, command: "merge", branch: into, revision, base: state.head, token: state.token, began })
+    .then(gated => { if (!gated) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host cannot merge yet; update the host") })
 }
 
 interface ParsedInvocation {
@@ -1426,6 +1610,12 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await runPush(args.slice(1), cwd, format === "json" ? "json" : "text")
+      return
+    }
+    if (args[0] === "merge") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await runMerge(args.slice(1), cwd, format === "json" ? "json" : "text")
       return
     }
     if (args[0] === "login") {

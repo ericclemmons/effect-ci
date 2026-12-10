@@ -132,3 +132,25 @@ export const pushToArtifacts = (root: string, target: ArtifactsTarget, refspecs:
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
       GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}` } : {}) },
   }).status ?? 1
+
+const authEnvironment = (token: string | undefined) => ({ ...process.env, GIT_TERMINAL_PROMPT: "0",
+  ...(token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}` } : {}) })
+
+/** Where commits wait while the host checks them; the host starts no run for these refs. */
+export const candidateRef = (revision: string) => `refs/effect-ci/candidates/${revision}`
+
+/** The repository's default branch and the commit `branch` is at (all zeros if it does not exist), or undefined when Git could not read the remote. */
+export const remoteBranch = (root: string, target: ArtifactsTarget, branch: string, token: string | undefined):
+  { readonly defaultBranch?: string; readonly head: string } | undefined => {
+  const listed = spawnSync("git", ["ls-remote", "--symref", target.remote, "HEAD", `refs/heads/${branch}`],
+    { cwd: root, encoding: "utf8", env: authEnvironment(token) })
+  if (listed.status !== 0) return undefined
+  const lines = listed.stdout.split("\n")
+  const defaultBranch = lines.map(line => line.match(/^ref: refs\/heads\/(\S+)\tHEAD$/)?.[1]).find(Boolean)
+  const head = lines.map(line => line.match(new RegExp(`^([0-9a-f]{40})\\trefs/heads/${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))?.[1]).find(Boolean)
+  return { ...(defaultBranch ? { defaultBranch } : {}), head: head ?? "0".repeat(40) }
+}
+
+/** Fetch one commit from the remote, so ancestry can be checked locally. */
+export const fetchRevision = (root: string, target: ArtifactsTarget, revision: string, token: string | undefined): boolean =>
+  spawnSync("git", ["fetch", "--quiet", target.remote, revision], { cwd: root, stdio: "ignore", env: authEnvironment(token) }).status === 0

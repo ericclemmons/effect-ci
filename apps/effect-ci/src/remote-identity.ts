@@ -23,7 +23,7 @@ export const operatorRemote = async (request: Request, environment: OidcEnvironm
   const url = new URL(request.url)
   // Approving is operator authority only: never in allowedRoute, which workloads share.
   const approval = request.method === "POST" && /^\/runs\/[A-Za-z0-9_-]+\/approvals\/[^/]{1,256}$/.test(url.pathname)
-  if (!allowedRoute(request, url.pathname) && !approval && !(request.method === "POST" && ["/oidc/repositories", "/artifacts/runs"].includes(url.pathname))) return forward(request, environment)
+  if (!allowedRoute(request, url.pathname) && !approval && !(request.method === "POST" && ["/oidc/repositories", "/artifacts/runs", "/artifacts/merges"].includes(url.pathname))) return forward(request, environment)
   if (request.headers.has("authorization")) return forward(request, environment)
   const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site")
   if (origin !== null && origin !== url.origin || site !== null && !["none", "same-origin"].includes(site) ||

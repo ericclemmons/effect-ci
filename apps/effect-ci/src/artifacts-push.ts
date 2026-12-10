@@ -44,7 +44,7 @@ export const artifactsRepoName = (environment: ArtifactsEnvironment, repository:
  * subscription covers every repository in the namespace: no per-repo setup. */
 export const artifactsCapability = (environment: ArtifactsEnvironment) =>
   environment.ARTIFACTS && environment.EFFECT_CI_ARTIFACTS_NAMESPACE
-    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, events: "workflow" as const } : undefined;
+    ? { namespace: environment.EFFECT_CI_ARTIFACTS_NAMESPACE, events: "workflow" as const, merges: true as const } : undefined;
 
 /** Workflow `events` deliver this without the queue envelope's `metadata`
  * (no account ID), so the remote URL comes from the Artifacts binding. */
@@ -243,3 +243,147 @@ export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters:
     finally { await repo.revokeToken(token.plaintext).catch(() => false); }
   };
 };
+
+// ── Gated branches ──────────────────────────────────────────────────────────
+// A protected branch moves only through the host: `effect-ci push` (on the
+// branch) or `effect-ci merge` pushes the commit to a candidate ref, the host
+// answers it with a passing run (its own, or one of the same tree), then moves
+// the branch with a compare-and-swap. Main is never at a commit that has not passed.
+
+/** Where `effect-ci` parks a commit while the host checks it. Internal refs start no run. */
+export const candidateRef = (revision: string) => `refs/effect-ci/candidates/${revision}`;
+
+const pktLine = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  return new TextEncoder().encode((bytes.length + 4).toString(16).padStart(4, "0") + text);
+};
+
+/** A pack with no objects: every object the update names is already in the repository. */
+const emptyPack = async () => {
+  const header = new Uint8Array([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-1", header));
+  const pack = new Uint8Array(header.length + digest.length);
+  pack.set(header); pack.set(digest, header.length);
+  return pack;
+};
+
+/** Move one ref from `before` to `after` with Git's receive-pack, as a
+ * compare-and-swap: Artifacts answers `ng <ref> stale ref` when the ref is no
+ * longer at `before`. All-zero `before` creates the ref; all-zero `after` deletes it.
+ * Returns "ok" or the reason Artifacts gave. */
+export const updateRef = async (remote: string, token: string, ref: string, before: string, after: string,
+  fetcher: typeof fetch = fetch): Promise<"ok" | string> => {
+  const parts = [pktLine(`${before} ${after} ${ref}\0 report-status\n`), new TextEncoder().encode("0000")];
+  if (after !== zero) parts.push(await emptyPack());
+  const body = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  parts.reduce((offset, part) => (body.set(part, offset), offset + part.length), 0);
+  const response = await fetcher(`${remote}/git-receive-pack`, {
+    method: "POST", body,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/x-git-receive-pack-request",
+      accept: "application/x-git-receive-pack-result" },
+  });
+  const text = await response.text();
+  if (!response.ok) return `HTTP ${response.status}`;
+  if (text.includes(`ok ${ref}\n`)) return "ok";
+  return text.match(/ng \S+ ([^\n]*)/)?.[1] ?? "no report from Artifacts";
+};
+
+/** Whether `ancestor` is `revision` or one of its first `limit` ancestors. */
+const descends = async (artifacts: ArtifactsRepo, revision: string, ancestor: string, limit = 500): Promise<boolean> => {
+  const seen = new Set<string>();
+  const queue = [revision];
+  while (queue.length && seen.size < limit) {
+    const hash = queue.shift()!;
+    if (hash === ancestor) return true;
+    if (seen.has(hash)) continue;
+    seen.add(hash);
+    const commit = await artifacts.readCommit(hash).catch(() => null);
+    if (commit) queue.push(...commit.parents);
+  }
+  return false;
+};
+
+export type MergeAnswer =
+  | { readonly merged: true; readonly branch: string; readonly revision: string; readonly instanceId: string; readonly reused?: true; readonly already?: true }
+  | { readonly checking: true; readonly instanceId: string; readonly started: boolean; readonly reused?: true };
+
+/** `POST /artifacts/merges` `{ repo, branch, revision, base, instanceId? }`.
+ *
+ * Moves `branch` from `base` to `revision` only when a passing run answers
+ * `revision`. Without one, it starts (or names) the run and answers 202: follow
+ * it, then ask again with its `instanceId`. 409: the branch is no longer at
+ * `base` or `revision` does not contain it (rebase and retry). 422: the run failed. */
+export async function mergeArtifactsRun(
+  request: Request,
+  token: string | undefined,
+  environment: ArtifactsEnvironment,
+  workflow: Workflow<WorkflowParameters>,
+  index?: RunIndex,
+): Promise<Response> {
+  if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
+    return new Response("Unauthorized", { status: 401 });
+  if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE)
+    return new Response("This host does not accept Artifacts pushes", { status: 404 });
+  const input = await request.json().catch(() => undefined) as Record<string, unknown> | undefined;
+  const { repo, branch, revision, base, instanceId } = input ?? {};
+  if (typeof repo !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(repo) ||
+      typeof branch !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_./-]{0,199}$/.test(branch) || branch.includes("..") ||
+      typeof revision !== "string" || !sha.test(revision) || revision === zero ||
+      typeof base !== "string" || !sha.test(base) ||
+      instanceId !== undefined && (typeof instanceId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(instanceId)))
+    return new Response("Expected { repo, branch, revision: <SHA>, base: <SHA the branch is at, or 40 zeros>, instanceId? }", { status: 400 });
+  const ref = `refs/heads/${branch}`;
+  const timer = stepTimer();
+  const at = await repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined);
+  timer.mark("head");
+  if (!at) return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
+  const { remote: repository, head } = at;
+  if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
+  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "server-timing": timer.header() } });
+  const existing = await existingRun(workflow, repo, revision, index);
+  timer.mark("run");
+  if (head === revision) return json({ merged: true, already: true, branch, revision, instanceId: existing.current });
+  if ((head ?? zero) !== base) return json({ error: "moved", branch, head: head ?? zero }, 409);
+  using artifacts = await environment.ARTIFACTS.get(repo);
+  if (base !== zero && !await descends(artifacts, revision, base))
+    return json({ error: "not-fast-forward", branch, head: base }, 409);
+  timer.mark("ancestry");
+
+  // Which run answers the revision: the one the caller followed, or the run push would choose.
+  let answer: { instanceId: string; state: string | undefined; started: boolean; reused?: true };
+  if (typeof instanceId === "string") {
+    if (instanceId !== existing.own && instanceId !== existing.current)
+      return json({ error: "not this revision's run", instanceId }, 400);
+    answer = { instanceId, state: await runState(workflow, instanceId), started: false };
+  } else {
+    const tree = index ? await artifactsTree(environment.ARTIFACTS, repo, revision) : undefined;
+    const started = await startRun(workflow, repository, ref, revision, existing, repo,
+      index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined, timer.mark);
+    if ("retry" in started) return new Response("Could not start the run; try again", { status: 503 });
+    answer = { instanceId: started.instanceId, started: started.started, ...(started.reused ? { reused: true as const } : {}),
+      state: started.started ? "queued" : await runState(workflow, started.instanceId) };
+  }
+  timer.mark("status");
+  if (answer.state === "errored" || answer.state === "terminated")
+    return json({ error: "failed", branch, instanceId: answer.instanceId, state: answer.state }, 422);
+  if (answer.state !== "complete")
+    return json({ checking: true, instanceId: answer.instanceId, started: answer.started, ...(answer.reused ? { reused: true } : {}) }, 202);
+
+  // Passed: move the branch, only if it is still where the caller saw it.
+  const write = await artifacts.createToken("write", 120);
+  try {
+    const moved = await updateRef(repository, write.plaintext, ref, base, revision);
+    timer.mark("update-ref");
+    if (moved === "stale ref") {
+      const now = (await repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined))?.head ?? zero;
+      return json({ error: "moved", branch, head: now }, 409);
+    }
+    if (moved !== "ok") return json({ error: `Artifacts refused the update: ${moved}` }, 502);
+    // The candidate ref has done its job.
+    await updateRef(repository, write.plaintext, candidateRef(revision), revision, zero).catch(() => undefined);
+    console.info("[artifacts-merge]", { repo, branch, base, revision, instanceId: answer.instanceId });
+  } finally {
+    await artifacts.revokeToken(write.plaintext).catch(() => false);
+  }
+  return json({ merged: true, branch, revision, instanceId: answer.instanceId, ...(answer.reused ? { reused: true } : {}) });
+}
