@@ -173,7 +173,7 @@ test("real git: agents push to main at once; each waits its turn and lands, reba
   // Both edited file.txt: whichever queued first lands, the other hears why it cannot.
   const [won, lost] = by("conflict-a").status === 0 ? [by("conflict-a"), by("conflict-b")] : [by("conflict-b"), by("conflict-a")];
   assert.equal(won.status, 0, won.output);
-  assert.match(lost.output, /! \[remote rejected\] main -> main \(conflicts with \w{7} \(ahead of it in the queue\) in file\.txt; fetch, rebase and push again\)/, lost.output);
+  assert.match(lost.output, /! \[remote rejected\] main -> main \(conflicts with main \(\w{7}\) in file\.txt; fetch, rebase and push again\)/, lost.output);
   // main: every green change once, in a line, no broken one.
   const head = storageHead("refs/heads/main")!;
   const subjects = storageGit("log", "--first-parent", "--format=%s", head).split("\n");

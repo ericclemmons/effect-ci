@@ -24,6 +24,8 @@ export interface QueueEntry {
   onto?: string;
   built?: string;
   runId?: string;
+  /** The path it conflicts on with the queue ahead, while it waits for that to land. */
+  blocked?: string;
   readonly lines: string[];
   done?: QueueOutcome;
 }
@@ -61,7 +63,7 @@ export interface QueueDependencies {
   readonly depth?: number;
 }
 
-type Built = { readonly built: string } | { readonly error: string };
+type Built = { readonly built: string } | { readonly error: string } | { readonly conflict: string };
 
 export class BranchQueue implements MergeQueue {
   readonly #dependencies: QueueDependencies;
@@ -163,6 +165,19 @@ export class BranchQueue implements MergeQueue {
       if (entry.runId && entry.onto === onto) { onto = entry.built!; continue; }
       const stale = entry.built;
       const result = await this.#build(onto, entry);
+      // A conflict with commits that have not landed may go away if they fail: wait for them.
+      // Only a conflict with the branch itself refuses the push.
+      if ("conflict" in result && onto !== head) {
+        if (entry.blocked !== result.conflict) entry.lines.push(`waiting: ${result.conflict} conflicts with the queue ahead; deciding when it lands`);
+        entry.blocked = result.conflict;
+        break;
+      }
+      if ("conflict" in result) {
+        const error = `conflicts with ${branch} (${short(onto)}) in ${result.conflict}; fetch, rebase and push again`;
+        entry.lines.push(`✗ ${short(entry.after)} ${error}`);
+        finish(entry, { error });
+        continue;
+      }
       if ("error" in result) {
         entry.lines.push(`✗ ${short(entry.after)} ${result.error}`);
         finish(entry, result);
@@ -188,7 +203,7 @@ export class BranchQueue implements MergeQueue {
     using artifacts = await environment.ARTIFACTS.get(repo);
     const rebased = await rebase(artifacts, onto, entry.before, entry.after);
     if (rebased.kind === "conflict")
-      return { error: `conflicts with ${short(onto)} (ahead of it in the queue) in ${rebased.path}; fetch, rebase and push again` };
+      return { conflict: rebased.path };
     if (rebased.kind === "not-fast-forward") return { error: `is not a fast-forward of ${short(entry.before)}` };
     const { remote } = await artifacts.info();
     const write = await artifacts.createToken("write", 120);

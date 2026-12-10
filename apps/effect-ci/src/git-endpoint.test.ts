@@ -244,10 +244,28 @@ test("a real conflict with the queue ahead: ng with the path, and the queue move
   const later = commit(base, { "later.txt": 9 }, "later");
   const [a, b, c] = await Promise.all([push("refs/heads/main", base, ours), push("refs/heads/main", base, theirs), push("refs/heads/main", base, later)]);
   assert.deepEqual(a.report[1], "ok refs/heads/main");
-  assert.match(b.report[1]!, /^ng refs\/heads\/main conflicts with \w{7} \(ahead of it in the queue\) in README\.md; fetch, rebase and push again$/);
+  assert.match(b.report[1]!, /^ng refs\/heads\/main conflicts with main \(\w{7}\) in README\.md; fetch, rebase and push again$/);
   assert.deepEqual(c.report[1], "ok refs/heads/main");
   assert.deepEqual(history(), ["later", "ours", "base"]);
   assert.equal(refs.has(candidateRef(theirs)), false);
+});
+
+test("a conflict with a commit ahead that then fails is no conflict: the push waits, then lands", async t => {
+  const { commit, push, history, holdRuns, release, restore } = host();
+  t.after(restore);
+  const doomed = commit(base, { "README.md": 7, "broken.txt": 3 }, "doomed");
+  const theirs = commit(base, { "README.md": 8 }, "theirs");
+  holdRuns();
+  const first = push("refs/heads/main", base, doomed);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = push("refs/heads/main", base, theirs);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.match(a.report[1]!, /^ng refs\/heads\/main checks failed/);
+  assert.deepEqual(b.report, ["unpack ok", "ok refs/heads/main"], b.progress.join("\n"));
+  assert.ok(b.progress.includes("effect-ci: waiting: README.md conflicts with the queue ahead; deciding when it lands"), b.progress.join("\n"));
+  assert.deepEqual(history(), ["theirs", "base"]);
 });
 
 test("a push built on an older main is rebased onto main and lands", async t => {
