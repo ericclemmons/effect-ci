@@ -13,6 +13,8 @@ export type Mode =
   | "split"
   /** One action per Turbo task, outputs moved through a Turbo remote cache. */
   | "split-remote-cache"
+  /** The same, with each task a `CI.check`: no workspace snapshot after it. */
+  | "split-remote-cache-check"
 
 export interface BenchOptions {
   readonly mode: Mode
@@ -84,18 +86,25 @@ export const benchWorkflow = (options: BenchOptions) => {
       const body = yield* planned.readFile(".turbo-graph.json")
       if (!body) return yield* Effect.fail(Error("Turbo did not produce a task graph"))
       const graph = new Map(JSON.parse(body) as Array<[string, Array<string>]>)
-      type Task = () => Effect.Effect<CI.Workspace, unknown, any>
+      type Task = () => Effect.Effect<unknown, unknown, any>
       const factories = new Map<string, Task>()
       const factory = (id: string): Task => {
         const existing = factories.get(id)
         if (existing) return existing
         const parents: Array<Task> = graph.get(id)!.map(factory)
-        const run: Task = CI.action(`task:${id}`, function* () {
-          if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
-          // Turbo restores every prerequisite from the remote cache (they ran
-          // before this action started), runs this task, then uploads it.
-          return () => planned.exec(`${remote} run ${id} --cache=local:rw,remote:rw --output-logs=errors-only`, { cache: false })
-        })
+        // Turbo restores every prerequisite from the remote cache (they ran
+        // before this action started), runs this task, then uploads it.
+        const command = `${remote} run ${id} --cache=local:rw,remote:rw --output-logs=errors-only`
+        const run: Task = options.mode === "split-remote-cache-check"
+          // Dependents read the remote cache, never this workspace: don't snapshot it.
+          ? CI.check(`task:${id}`, function* () {
+            if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
+            return () => planned.exec(command, { cache: false })
+          }) as unknown as Task
+          : CI.action(`task:${id}`, function* () {
+            if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
+            return () => planned.exec(command, { cache: false })
+          })
         factories.set(id, run)
         return run
       }
