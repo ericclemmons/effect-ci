@@ -37,7 +37,7 @@ jobs:
       - name: Build standalone host without Cloudflare credentials or owned demo services
         run: pnpm --filter effect-ci check
       - name: Verify the Alchemy stack uses the managed image and local Workflow bindings
-        run: node --test apps/effect-ci/src/self-host-profile.test.ts
+        run: node --test apps/effect-ci/src/self-host-profile.test.ts apps/effect-ci/src/host-images.test.ts
       - name: Verify Cloudflare provider API contracts
         run: pnpm --filter @effect-ci-testbed/alchemy-cloudflare test
       - name: Verify the native CI image includes its normal build tools
@@ -91,7 +91,7 @@ jobs:
           - package-manager-cache
           - runner-selection
           - ordered-deploy
-          - custom-container-image
+          - customize-container
           - execution-policy
           - conditional-deploy
           - portable-artifacts
@@ -181,7 +181,7 @@ jobs:
           - artifacts-source
           - dynamic-worker-checks
           - ordered-deploy
-          - custom-container-image
+          - customize-container
           - deploy-hook
           - portable-artifacts
           - blacksmith
@@ -221,6 +221,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
+      # Locally, CI.Image only checks the Dockerfile; the runner brings Bun.
+      - if: matrix.example == 'customize-container'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
       - name: Run examples/${{ matrix.example }} (${{ matrix.mode }})
         env:
           EFFECT_CI_EVENT: ${{ matrix.example == 'deploy-hook' && 'deploy_hook' || 'pull_request' }}
@@ -558,9 +563,11 @@ jobs:
           - example: ordered-deploy
             workflow: examples/ordered-deploy/.cloudflare/ci/workflow.ts
             runs-on: '["ubuntu-latest"]'
-          - example: custom-container-image
-            workflow: examples/custom-container-image/.cloudflare/ci/workflow.ts
+          - example: customize-container
+            workflow: examples/customize-container/.cloudflare/ci/workflow.ts
             runs-on: '["ubuntu-latest"]'
+            # Locally, CI.Image only checks the Dockerfile; the runner brings Bun.
+            bun: true
           - example: workers-deploy
             workflow: examples/workers-deploy/.cloudflare/ci/workflow.ts
             runs-on: '["ubuntu-latest"]'
@@ -599,6 +606,7 @@ jobs:
       cache-key-files: ${{ matrix.cache-key-files || '' }}
       cache-path: ${{ matrix.cache-path || '' }}
       environment: ${{ matrix.environment || '' }}
+      bun: ${{ matrix.bun || false }}
     secrets: inherit
 
   hitl-deploy:

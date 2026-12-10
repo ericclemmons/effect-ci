@@ -47,6 +47,11 @@ on:
         required: false
         type: string
         default: ""
+      bun:
+        description: Install Bun on the runner (a workflow whose CI.Image adds it runs locally here)
+        required: false
+        type: boolean
+        default: false
     secrets:
       EFFECT_CI_APP_PRIVATE_KEY:
         description: Private key for the Effect CI GitHub App
@@ -78,6 +83,10 @@ jobs:
           node-version: 24
           cache: ${{ inputs.cache && 'pnpm' || '' }}
       - run: pnpm install
+      - if: inputs.bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
       - name: Infer runner cache
         id: cache
         if: matrix.mode == 'execute' && inputs.cache

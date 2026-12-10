@@ -2,8 +2,8 @@
 
 Bake tools into the runner image instead of installing them on every run.
 
-This changes the environment that runs CI. To build your application's own
-image, see [Build and publish a container image](../custom-container-image).
+This changes the image every run starts in. To give one workflow its own image
+on an Effect CI host, see [Customize a container](../customize-container).
 
 The snippets on this page come from this example's files, which CI runs end to
 end.

@@ -112,13 +112,13 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 ## Recipes
 
 - [Balance test shards](./timing-aware-splitting)
-- [Build a container image](./custom-container-image)
 - [Build a static site](./containerless-site)
 - [Cache package downloads](./package-manager-cache)
 - [Cache Turborepo tasks](./turborepo-cache)
 - [Cache Vite+ tasks](./vite-plus-cache)
 - [Call authenticated APIs](./secret-outbound)
 - [Choose a runner](./runner-selection)
+- [Customize a container](./customize-container)
 - [Customize caching](./cache-policy)
 - [Customize the runner image](./custom-runner-image)
 - [Deploy a Worker](./workers-deploy)

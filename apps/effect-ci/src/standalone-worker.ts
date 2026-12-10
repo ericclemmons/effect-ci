@@ -14,10 +14,13 @@ import { issueReceipt, trustedEvidence, type ReceiptEnvironment } from "./check-
 import { hostHome } from "./host-home.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
+import { githubDeploy, inRequiredImage, type ImageHost } from "./host-images.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci-testbed/github-cloudflare";
 export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
+import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
+import type { CheckReceipts } from "./check-receipts-store.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
 // Worker. Cloudflare Access on the whole Worker is the operator boundary.
@@ -35,9 +38,21 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
   /** Images built from the project's CI.Image Dockerfiles, comma-separated. */
   readonly EFFECT_CI_IMAGES?: string;
+  /** On-demand image builds: GitHub repository (owner/name) whose host.yml deploys
+   * this host, and a token that may dispatch it. Without them a run that needs a
+   * new image is recorded for the next deploy. */
+  readonly EFFECT_CI_IMAGE_DEPLOY_REPOSITORY?: string;
+  readonly EFFECT_CI_IMAGE_DEPLOY_TOKEN?: string;
+  readonly EFFECT_CI_IMAGE_DEPLOY_REF?: string;
+  /** This host's stage, the one a dispatched deploy deploys. */
+  readonly EFFECT_CI_HOST_STAGE?: string;
   /** The published effect-ci CLI version runs install in the workspace. */
   readonly EFFECT_CI_CLI_VERSION?: string;
 };
+
+/** Images runs asked for (CI.Image) live beside the receipts too. */
+const imageRequests = (exports: unknown) =>
+  (exports as { CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
 
 /** The run index lives beside the receipts, in the same Durable Object. */
 const runIndex = (exports: unknown): RunIndex =>
@@ -79,6 +94,8 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
+    // The host deploy builds the images runs asked for (CI.Image) before any deploy had.
+    if (path === "/images" && access && request.method === "GET") return Response.json(await imageRequests(context.exports).requestedImages());
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
       startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
     // The signed-in landing page: Access, or the configured API token.
@@ -144,10 +161,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   },
 );
 
-const requiredImage = (error: unknown) =>
-  /CI_IMAGE_REQUIRED: this workflow runs in the host's "(image-[0-9a-f]{12})" image \(([^)\n]{1,200})\)/
-    .exec(error instanceof Error ? error.message : String(error));
-
 /** Workflow step names are global to an instance; a rerun's names must not replay the first try's. */
 const prefixedSteps = (step: WorkflowStep, prefix: string): WorkflowStep => {
   // WorkflowStep is an RPC stub: call its methods directly, never via .call/.apply.
@@ -160,29 +173,31 @@ const prefixedSteps = (step: WorkflowStep, prefix: string): WorkflowStep => {
   } as unknown as WorkflowStep;
 };
 
-/** The project's workflow asked for its own image (CI.Image), like `runs-on`:
- * run it once more from a fresh checkout in that image. Its steps and
- * workspaces are its own, so nothing replays from the first try. */
-const inRequiredImage = async <R>(environment: Environment, event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>,
-  step: WorkflowStep, run: (event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) => Promise<R>): Promise<R> => {
-  try { return await run(event, step); }
-  catch (error) {
-    const required = requiredImage(error);
-    if (!required || GitHubCloudflare.runImage(event.payload)) throw error;
-    const [, image, dockerfile] = required;
-    if (!(environment.EFFECT_CI_IMAGES ?? "").split(",").includes(image!))
-      throw new Error(`The project workflow runs in an image built from ${dockerfile}, which this host has not deployed ` +
-        `(${image}). Deploy the host from a commit with this Dockerfile; the deploy builds every CI.Image it finds.`);
-    return await run({ ...event, payload: { ...event.payload, image } as unknown as GitHubCloudflare.WorkflowParameters },
-      prefixedSteps(step, `${image}:`));
-  }
-};
+/** The images this host can run in, and how it builds one a run needs (host-images.ts). */
+const imageHost = (environment: Environment, exports: unknown): ImageHost => ({
+  current: parameters => GitHubCloudflare.runImage(parameters as GitHubCloudflare.WorkflowParameters),
+  available: async image => (environment.EFFECT_CI_IMAGES ?? "").split(",").includes(image) ||
+    // The Durable Object runs the newest deploy, so it sees an image this Worker's environment predates.
+    await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+      .getByName("image-probe").getImageIdentity({ image }) !== undefined,
+  request: async (image, dockerfile) => {
+    const now = Date.now();
+    return await imageRequests(exports).requestImage(image, dockerfile, now) === now;
+  },
+  deploy: environment.EFFECT_CI_IMAGE_DEPLOY_REPOSITORY && environment.EFFECT_CI_IMAGE_DEPLOY_TOKEN
+    ? githubDeploy({ repository: environment.EFFECT_CI_IMAGE_DEPLOY_REPOSITORY, token: environment.EFFECT_CI_IMAGE_DEPLOY_TOKEN,
+        stage: environment.EFFECT_CI_HOST_STAGE ?? "effect-ci", ...(environment.EFFECT_CI_IMAGE_DEPLOY_REF ? { ref: environment.EFFECT_CI_IMAGE_DEPLOY_REF } : {}) })
+    : undefined,
+});
 
 /** The run, then revocation of any deploy token it minted, whatever the outcome. */
 export class EffectCIWorkflow extends RunWorkflow {
   override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
     try {
-      const result = await inRequiredImage(this.env as unknown as Environment, event, step, (event, step) => super.run(event, step));
+      // The project's workflow may ask for its own image (CI.Image), like `runs-on`:
+      // it runs once more, from a fresh checkout and with its own step names, in that image.
+      const result = await inRequiredImage(imageHost(this.env as unknown as Environment, this.ctx.exports), event, step,
+        (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
       // A failed run throws above, so only passing runs are indexed by tree.
       await step.do("record passing tree", () => recordPassingTree(this.env as unknown as Environment, this.ctx.exports, event));
       return result;
