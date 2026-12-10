@@ -1,4 +1,4 @@
-import type { CheckCache, CheckCacheRequest, CommandExecutionResult } from "@effect-ci-testbed/ci"
+import type { CheckCache, CheckCacheRequest, CommandExecutionResult } from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { hostedCheckBytes, type HostedCheckIdentity } from "./check-evidence.ts"
 

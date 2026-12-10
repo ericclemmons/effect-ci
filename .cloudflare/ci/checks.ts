@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import { check, test, build, tutorial } from "./workflow.ts";
 
 // Supporting GitHub recipe/compatibility checks have no deployment capability.

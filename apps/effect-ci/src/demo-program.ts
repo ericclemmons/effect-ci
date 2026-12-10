@@ -1,21 +1,21 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import manifest from "../../../test/fixtures/demo/package.json" with { type: "json" };
-import { syntaxCommand } from "@effect-ci-testbed/cloudflare/node-syntax-check";
-import { testCommand } from "@effect-ci-testbed/cloudflare/demo-test-check";
+import { syntaxCommand } from "@effect-ci/cloudflare/node-syntax-check";
+import { testCommand } from "@effect-ci/cloudflare/demo-test-check";
 import * as Effect from "effect/Effect";
 import { demoRemoteSelection } from "./demo-policy.ts";
 import { demoReleaseError, demoPublicationError } from "./demo-release-error.ts";
 import {
   demoCandidatePolicy,
   type DemoCandidateReceipt,
-} from "@effect-ci-testbed/cloudflare/demo-candidate";
+} from "@effect-ci/cloudflare/demo-candidate";
 import {
   demoAssetNames,
   demoAssets,
   demoSite,
   demoSiteUrl,
   type DemoAssets,
-} from "@effect-ci-testbed/cloudflare/demo-site";
+} from "@effect-ci/cloudflare/demo-site";
 
 /** Host-selected manifest data; no project module executes inside the host. */
 const inferred = CI.fromPackageJson(manifest);

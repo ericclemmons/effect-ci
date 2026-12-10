@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { CheckReceipt } from "@effect-ci-testbed/ci/input-evidence-match";
+import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;
@@ -32,7 +32,7 @@ export class CheckReceipts extends DurableObject {
     await this.ctx.storage.put(`#run-tree/${repo}/${key}`, instanceId);
   }
 
-  // Images runs built (CI.Image, host-images.ts). `#image/` keys never collide either.
+  // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.
   /** Remember an image a run built and pushed: its digest-pinned reference. */
   async recordImage(name: string, ref: string, now: number): Promise<void> {
     await this.ctx.storage.put(`#image/${name}`, { ref, usedAt: now });

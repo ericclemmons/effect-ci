@@ -13,7 +13,7 @@ const bundle = await build({
     build.onResolve({ filter: /\.cloudflare\/ci\/workflow\.ts$/ }, () => ({
       path: new URL("../../../.cloudflare/ci/workflow.ts", import.meta.url).href, external: true,
     }));
-    build.onResolve({ filter: /^@effect-ci-testbed\/github-cloudflare$/ }, () => ({ path: "host", namespace: "capture" }));
+    build.onResolve({ filter: /^@effect-ci\/github-cloudflare$/ }, () => ({ path: "host", namespace: "capture" }));
     build.onLoad({ filter: /.*/, namespace: "capture" }, () => ({ contents: `
       export const workflowEntrypoint=()=>class {
         constructor(ctx){this.ctx=ctx;}

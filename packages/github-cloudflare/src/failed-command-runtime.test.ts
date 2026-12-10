@@ -20,7 +20,7 @@ for (const logMode of ["inline", "snippet", "lost-ack"] as const) test(`native f
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject} from 'cloudflare:workers';
-    import * as CI from '@effect-ci-testbed/ci';import * as Effect from 'effect/Effect';
+    import * as CI from '@effect-ci/ci';import * as Effect from 'effect/Effect';
     import {workflowEntrypoint} from './index.ts';
     export {PrivateSlackImages} from '../../../apps/effect-ci/src/private-images.ts';
     const sent=[],files=[];let sequence=0,runs=0;

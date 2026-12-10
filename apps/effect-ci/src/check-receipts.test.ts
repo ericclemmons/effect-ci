@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import type { InputEvidence, ReceiptSubject } from "@effect-ci-testbed/ci/input-evidence-match";
+import type { InputEvidence, ReceiptSubject } from "@effect-ci/ci/input-evidence-match";
 import { artifactsRepoName, receiptIdentityAllowed, signReceipt, verifyReceipt } from "./check-receipts.ts";
 
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });

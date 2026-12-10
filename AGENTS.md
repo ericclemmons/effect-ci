@@ -44,6 +44,15 @@ Use standalone Markdown links with the title `"source"` for code examples instea
 of copied code fences. Select declarations with `#symbol=name` or JSON properties
 with `#json=key`. See `apps/docs/README.md` for the authoring convention.
 
+Public API follows Effect casing: PascalCase for types, classes, services/tags,
+namespace objects and schemas; camelCase for every function and value. `CI`
+(`@effect-ci/ci`, `effect-ci` on npm) is the public surface; runtime internals
+that only the CLI, runners and hosts use live in `@effect-ci/ci/internal`. The
+docs build fails on gaps (`apps/docs/scripts/api-reference.test.mjs`): an
+undocumented `CI` export, wrong casing, a CLI command or flag missing from
+`packages/cli/README.md`, or an `EFFECT_CI_*` variable that is neither
+documented nor in the test's internal allowlist.
+
 Docs are read by developers and agents: show code, terminal output and diffs
 instead of prose that describes a feature, using tabs to save space. Keep every
 comparison apples-to-apples: the same commands and inputs on both sides, with
@@ -127,7 +136,7 @@ optimization project.
 - Oracle-specific lint: not available here (the repository has no ESLint, and typescript-eslint
   does not support its TypeScript 7 yet).
 - Typecheck each oracle file after you edit it (Vitest strips types without
-  checking them): `pnpm --filter @effect-ci-testbed/ci check`.
+  checking them): `pnpm --filter @effect-ci/ci check`.
 - Oracle files: `packages/*/src/**/*.oracle.ts`, each package with its own
   `vitest.oracle.config.ts`. Run them all with `pnpm -r --if-present test:oracles`.
   Gap check, from the package directory, with `--config vitest.oracle.config.ts --seed 20261205`:

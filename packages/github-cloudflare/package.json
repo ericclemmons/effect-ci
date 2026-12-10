@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/github-cloudflare",
+  "name": "@effect-ci/github-cloudflare",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,9 +16,9 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*",
-    "@effect-ci-testbed/github": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*",
+    "@effect-ci/github": "workspace:*",
     "@resvg/resvg-wasm": "2.6.2",
     "effect": "4.2.1",
     "jose": "6.2.12"

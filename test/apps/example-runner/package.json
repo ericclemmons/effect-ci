@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/example-runner",
+  "name": "@effect-ci/example-runner",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,10 +9,10 @@
     "dev": "cf dev"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*",
-    "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
-    "@effect-ci-testbed/source-tools": "workspace:*"
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*",
+    "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
+    "@effect-ci/source-tools": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-beta.sha-52b0dc0e9",

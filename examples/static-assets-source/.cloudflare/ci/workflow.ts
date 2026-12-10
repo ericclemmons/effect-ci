@@ -1,6 +1,6 @@
-import * as CI from "@effect-ci-testbed/ci";
-import { StaticAssets } from "@effect-ci-testbed/cloudflare/static-assets-service";
-import type { StaticAssetReceipt } from "@effect-ci-testbed/cloudflare/static-assets-journal";
+import * as CI from "@effect-ci/ci";
+import { StaticAssets } from "@effect-ci/cloudflare/static-assets-service";
+import type { StaticAssetReceipt } from "@effect-ci/cloudflare/static-assets-journal";
 const capture = CI.action<string>("capture pinned static source", () => function* () {
   if ((yield* CI.executionMode) === "plan") return "";
   return yield* (yield* StaticAssets).capture;

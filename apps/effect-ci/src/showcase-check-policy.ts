@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { runnerReceiptDigest } from "@effect-ci-testbed/cloudflare/runner-check-receipt";
-import type { HostedCheckIdentity } from "@effect-ci-testbed/cloudflare/check-evidence";
+import { runnerReceiptDigest } from "@effect-ci/cloudflare/runner-check-receipt";
+import type { HostedCheckIdentity } from "@effect-ci/cloudflare/check-evidence";
 import inputs from "../showcase-check-inputs.json" with { type: "json" };
 import { ShowcaseDigest, ShowcaseRevision, ShowcaseVersion } from "./showcase-protocol.ts";
 import { showcaseRepository, showcaseRoot } from "./showcase-runner-policy.ts";

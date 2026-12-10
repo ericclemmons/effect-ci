@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
 export const filesystemSource = (path: string): CI.SourceService => ({

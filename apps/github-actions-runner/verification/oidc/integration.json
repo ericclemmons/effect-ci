@@ -135,7 +135,7 @@
             "status": "completed"
           }
         ],
-        "url": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/39884915360/job/120190724736"
+        "url": "https://github.com/ericclemmons/effect-ci/actions/runs/39884915360/job/120190724736"
       },
       {
         "completedAt": "2026-10-23T01:36:37Z",
@@ -258,10 +258,10 @@
             "status": "completed"
           }
         ],
-        "url": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/39884915360/job/120190725109"
+        "url": "https://github.com/ericclemmons/effect-ci/actions/runs/39884915360/job/120190725109"
       }
     ],
-    "url": "https://github.com/ericclemmons/effect-ci-testbed/actions/runs/39884915360"
+    "url": "https://github.com/ericclemmons/effect-ci/actions/runs/39884915360"
   },
   "cleanup": {
     "independentlyVerified": true,

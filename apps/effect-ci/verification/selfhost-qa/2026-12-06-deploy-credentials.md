@@ -11,7 +11,7 @@ const deploy = CI.action("deploy", function* () {
   const workspace = yield* build();
   const pm = yield* CI.PackageManager.JavaScript(workspace);
   return function* () {
-    yield* CI.Secret("CLOUDFLARE_API_TOKEN");
+    yield* CI.secret("CLOUDFLARE_API_TOKEN");
     return yield* pm.exec("cf deploy");
   };
 });

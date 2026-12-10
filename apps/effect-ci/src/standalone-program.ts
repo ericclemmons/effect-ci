@@ -1,5 +1,6 @@
-import * as CI from "@effect-ci-testbed/ci";
-import type { TrustedEvidence } from "@effect-ci-testbed/ci/input-evidence-match";
+import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal"
+import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
 import * as Effect from "effect/Effect";
 import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
 
@@ -24,12 +25,12 @@ interface WorkspaceApprovalRequest {
 /** The request the workspace CLI reported on stderr, or (an older CLI) its error. */
 const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
   const output = `${error.output?.stderr ?? ""}\n${error.details ?? ""}`;
-  const line = output.split("\n").reverse().find(line => line.startsWith(CI.approvalRequestMarker));
+  const line = output.split("\n").reverse().find(line => line.startsWith(CIInternal.approvalRequestMarker));
   if (line) {
     try {
-      const value = JSON.parse(line.slice(CI.approvalRequestMarker.length)) as Record<string, unknown>;
+      const value = JSON.parse(line.slice(CIInternal.approvalRequestMarker.length)) as Record<string, unknown>;
       const stepId = text(value.stepId, 128), title = text(value.title, 200), summary = text(value.summary, 2000);
-      if (stepId && title && summary && CI.approvalEnvironmentName(stepId) !== "EFFECT_CI_APPROVAL_") {
+      if (stepId && title && summary && CIInternal.approvalEnvironmentName(stepId) !== "EFFECT_CI_APPROVAL_") {
         const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
         return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), legacy: false };
       }
@@ -74,7 +75,7 @@ export const standaloneContainerOptions = {
   readyCommand: "/usr/local/bin/node -e 'if(process.getuid()!==1000)process.exit(1)'",
 } as const;
 
-/** An image with Docker Engine (a workflow's CI.Image Dockerfile installs it)
+/** An image with Docker Engine (a workflow's CI.image Dockerfile installs it)
  * gets the daemon like ubuntu-latest: started as root after every start, since
  * snapshots keep files but not processes. `node` may use it, like the runner user. */
 export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker info >/dev/null 2>&1 && exit 0; " +
@@ -96,7 +97,7 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
     "echo 'Docker daemon did not start:' >&2; tail -20 /var/log/dockerd.log >&2; exit 1; }; }",
 });
 
-/** The container a run builds its CI.Image in: the host's image plus Docker
+/** The container a run builds its CI.image in: the host's image plus Docker
  * Engine, installed as root at start (Debian's docker.io, as in the
  * docker-in-docker recipe) and started like any image with dockerd. `node`
  * runs the build; the run's credentials never reach it. */
@@ -113,7 +114,7 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
   setupCommand: imageBuilderSetup,
 });
 
-/** The steps a run adds to build the CI.Image it needs (host-images.ts):
+/** The steps a run adds to build the CI.image it needs (host-images.ts):
  * check out the run's commit, `docker build` from it with no credentials, then
  * push with the short-lived registry credential only that step receives. */
 export function imageBuildProgram(required: RequiredImage) {
@@ -211,7 +212,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const command = (approved: ReadonlyArray<string>, legacy: boolean) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
-      ...approved.map(step => `${CI.approvalEnvironmentName(step)}=true`),
+      ...approved.map(step => `${CIInternal.approvalEnvironmentName(step)}=true`),
       ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
       "$r run", ...goals,
       ...(workflow ? [`--workflow=${workflow}`] : []),

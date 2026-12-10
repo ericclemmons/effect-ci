@@ -9,8 +9,8 @@
     "trigger": "wrangler workflows trigger effect-ci-secret-outbound"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*"
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261001.1",

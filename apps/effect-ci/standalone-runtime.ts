@@ -10,7 +10,7 @@ export function prepareStandaloneRuntime() {
   const temporary = mkdtempSync(join(app, ".standalone-runtime-build-"));
   const destination = join(app, ".standalone-runtime");
   try {
-    const result = spawnSync("pnpm", ["--filter", "@effect-ci-testbed/cli", "deploy",
+    const result = spawnSync("pnpm", ["--filter", "@effect-ci/cli", "deploy",
       "--prod", "--frozen-lockfile", "--ignore-scripts", "--os=linux", "--cpu=x64", join(temporary, "runtime")], {
       cwd: fileURLToPath(new URL("../..", import.meta.url)), stdio: "inherit",
     });

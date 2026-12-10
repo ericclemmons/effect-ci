@@ -5,7 +5,7 @@ instance/attempt gets an immutable signed record. No branch alias or latest-pass
 flag replaces the history.
 
 ```ts
-import { executionCommitName, executionJournal } from "@effect-ci-testbed/cloudflare/execution-journal";
+import { executionCommitName, executionJournal } from "@effect-ci/cloudflare/execution-journal";
 
 export const CommitExecutions = executionJournal({
   keys: environment => host.trustedPublicKeys(environment),

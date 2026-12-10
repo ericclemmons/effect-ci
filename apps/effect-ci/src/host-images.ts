@@ -1,4 +1,4 @@
-/** Runs in a workflow's own image (CI.Image), built in the run when the host lacks it.
+/** Runs in a workflow's own image (CI.image), built in the run when the host lacks it.
  *
  * A run starts in the host's image. When its workflow asks for another image
  * (CI_IMAGE_REQUIRED, named after its Dockerfile's content), the host:
@@ -76,7 +76,7 @@ export const missingImage = ({ image, path }: RequiredImage, reason: string) =>
  * in that image, building the image in this run first when the host lacks it. */
 export const inRequiredImage = async <P, R>(
   host: ImageHost, event: { readonly payload: P }, step: ImageSteps, root: string,
-  /** `image` is set on the run again in a CI.Image; it needs step names of its own. */
+  /** `image` is set on the run again in a CI.image; it needs step names of its own. */
   run: (event: { readonly payload: P }, image: string | undefined) => Promise<R>,
 ): Promise<R> => {
   try { return await run(event, undefined) }
@@ -89,7 +89,7 @@ export const inRequiredImage = async <P, R>(
       const builder = host.builder
       if (!builder) throw new Error(missingImage(needed,
         "To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`), " +
-        `then retry: \`${retryCommand}\`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.Image.`))
+        `then retry: \`${retryCommand}\`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.`))
       try {
         await builder.build(needed)
         ref = await step.do(`${image}: prepare`, () => builder.publish(image))

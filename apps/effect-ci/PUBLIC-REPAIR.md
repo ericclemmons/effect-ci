@@ -37,7 +37,7 @@ checks admission before starting the repair Workflow. Its verifier/writer may
 propose an unmerged PR; this flow does not merge or deploy the repair.
 
 Baseline: incident source at `600a0e6`, host readiness at `5a3f88d`, deployed
-during [PR #428](https://github.com/ericclemmons/effect-ci-testbed/pull/428).
+during [PR #428](https://github.com/ericclemmons/effect-ci/pull/428).
 This documentation change proposes no new API or runtime behavior. Failure paths
 retain the existing state.
 
@@ -94,7 +94,7 @@ or Workflow. Installing the App does not enroll every repository in that pipelin
 the separate GitHub Actions runner keeps its own routing.
 
 The automatic repair Workflow then **errored** during final PR identity validation:
-the App had been renamed from `effect-ci-testbed` to `effect-ci`. Historical PR3
+the App had been renamed to `effect-ci`. Historical PR3
 and new PR4 have the same bot ID `334321206`, and the native check belongs to
 the same App `5089816`; the stale login comparison was wrong. The failed history
 and failed permanent writer slot are retained, not reset or relabeled complete.

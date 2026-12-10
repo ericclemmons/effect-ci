@@ -110,6 +110,7 @@ lists them.
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
+| | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
 | | `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
 
@@ -277,7 +278,7 @@ token, and neither does a host without this setting. You never copy a token.
    const deploy = CI.action("deploy", function* () {
      const workspace = yield* build();
      return function* () {
-       yield* CI.Secret("CLOUDFLARE_API_TOKEN"); // granted only on main
+       yield* CI.secret("CLOUDFLARE_API_TOKEN"); // granted only on main
        return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
      };
    });
@@ -308,6 +309,7 @@ redacted.
 | --- | --- | --- |
 | `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
 | `EFFECT_CI_DEPLOY_CREDENTIALS` | `false` | Create the token issuer (`--deploy-credentials`) |
+| `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
 Every command in the run's workflow can read the token, including lint and
 build. Only list a deploy ref if you trust its code. To disable deployment,
@@ -355,13 +357,13 @@ cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
 
 | Worker secret | What a run gets |
 | --- | --- |
-| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.Secret("<NAME>")` resolves it. Checkout and install never see it. |
+| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
 Runs use the Worker version the last host deploy pinned, so deploy the host
 again after adding or changing a secret. Deploys keep these secrets.
 
-An environment variable becomes a secret when `CI.Secret` asks for it: the CLI
+An environment variable becomes a secret when `CI.secret` asks for it: the CLI
 keeps it out of the commands it runs and scrubs its value from their output.
 The host also scrubs every value it injected from command output, whatever the
 variable is called. Scrubbing matches the whole value; a command that prints
@@ -419,7 +421,7 @@ names its own Dockerfile, like `runs-on` or a job `container:`:
 
 ```ts
 const workflow = CI.workflow("docker-in-docker", function* () {
-  yield* CI.Image(new URL("./Dockerfile", import.meta.url))
+  yield* CI.image(new URL("./Dockerfile", import.meta.url))
   return yield* actions.runImage()
 })
 ```
@@ -427,12 +429,12 @@ const workflow = CI.workflow("docker-in-docker", function* () {
 The path resolves from the workflow file; a missing Dockerfile fails the plan,
 locally too. Each image is named after its Dockerfile's content
 (`image-<sha256[:12]>`), so identical Dockerfiles share one image and an
-unchanged one is never rebuilt. A run starts in the host's image; `CI.Image`
+unchanged one is never rebuilt. A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
-A host deploy (Docker required) builds every `CI.Image` in the project's
+A host deploy (Docker required) builds every `CI.image` in the project's
 `.cloudflare/ci/*.ts`. When a run needs an image the host lacks, such as a pull
 request's changed Dockerfile, the run builds it itself, so that pull request
 runs in its own image:
@@ -481,7 +483,7 @@ so the host never redeploys itself. Building needs [deploy credentials](#deploy-
 ```console
 ✗ This run needs image image-3f9c2a1b7e40 built from .cloudflare/ci/Dockerfile, which the host doesn't have.
   To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`),
-  then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.Image.
+  then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.
 ```
 
 A failed build or push fails the run like any step and prints `Retry: effect-ci push`:
@@ -489,7 +491,7 @@ pushing the same commit again starts a new attempt.
 
 `GET /images` lists the images runs built. Each build deletes, from the
 registry and that list, every one no run used in 14 days. Images a host
-deploy built are the deploy's. Locally, `CI.Image` only checks the Dockerfile exists.
+deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile exists.
 
 ## What runs where
 

@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/cloudflare",
+  "name": "@effect-ci/cloudflare",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -35,7 +35,7 @@
     "test:oracles": "vitest run --config vitest.oracle.config.ts"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import { DurableObject } from "cloudflare:workers";
 import { workflowEntrypoint, type WorkflowEnvironment } from "./index.ts";
 import { executionCommitName, executionJournal } from "./execution-journal.ts";

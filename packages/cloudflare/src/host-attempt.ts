@@ -1,4 +1,4 @@
-import type * as CI from "@effect-ci-testbed/ci";
+import type * as CI from "@effect-ci/ci";
 import type { WorkflowStep } from "cloudflare:workers";
 
 export interface HostAttemptContext<Environment, Parameters> {

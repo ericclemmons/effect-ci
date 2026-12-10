@@ -1,4 +1,4 @@
-import * as GitHub from "@effect-ci-testbed/github"
+import * as GitHub from "@effect-ci/github"
 import * as Schema from "effect/Schema"
 import { slackInteraction, type SlackApprovalEnvironment } from "./slack-interactions.ts"
 

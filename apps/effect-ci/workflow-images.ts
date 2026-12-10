@@ -1,20 +1,20 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
-import { imageName } from "@effect-ci-testbed/ci"
+import { imageName } from "@effect-ci/ci/internal"
 
 export interface WorkflowImage {
-  /** `image-<content hash>`, the name CI.Image computes in the run. */
+  /** `image-<content hash>`, the name CI.image computes in the run. */
   readonly name: string
   /** Absolute Dockerfile path; its directory is the build context. */
   readonly dockerfile: string
 }
 
 const skipped = new Set(["node_modules", ".git", ".alchemy", "dist", ".turbo", ".wrangler", ".standalone-runtime"])
-// `CI.Image(new URL("<path>", import.meta.url))`: the path is relative to the workflow file.
-const call = /\bCI\.Image\(\s*new URL\(\s*(["'`])([^"'`\n]{1,300})\1\s*,\s*import\.meta\.url\s*\)\s*\)/g
+// `CI.image(new URL("<path>", import.meta.url))`: the path is relative to the workflow file.
+const call = /\bCI\.image\(\s*new URL\(\s*(["'`])([^"'`\n]{1,300})\1\s*,\s*import\.meta\.url\s*\)\s*\)/g
 
 /** Every Dockerfile a project's workflows ask for with
- * `CI.Image(new URL("<path>", import.meta.url))`, found in each
+ * `CI.image(new URL("<path>", import.meta.url))`, found in each
  * `.cloudflare/ci/*.ts` below `directory`. Each path resolves from the file
  * that names it, as `import.meta.url` does in the run, and stays in its project. */
 export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> => {
@@ -35,7 +35,7 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
       for (const [, , path] of readFileSync(join(ci, file), "utf8").matchAll(call)) {
         const dockerfile = resolve(ci, path!)
         if (relative(project, dockerfile).startsWith(`..${sep}`) || !existsSync(dockerfile))
-          throw Error(`${relative(directory, join(ci, file))}: CI.Image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
+          throw Error(`${relative(directory, join(ci, file))}: CI.image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
         const name = imageName(readFileSync(dockerfile))
         if (!images.has(name)) images.set(name, { name, dockerfile })
       }

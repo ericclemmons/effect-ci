@@ -4,8 +4,9 @@ import { generateKeyPairSync } from "node:crypto"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import * as CI from "@effect-ci-testbed/ci"
-import { inputEvidenceCheckCache } from "@effect-ci-testbed/github"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
+import { inputEvidenceCheckCache } from "@effect-ci/github"
 import * as Effect from "effect/Effect"
 
 import workflow from "../inputs.ts"
@@ -47,7 +48,7 @@ const run = async (checkout: string, checkCache: CI.CheckCache) => {
     },
     output: "silent",
     source: { checkout: Effect.sync(() => CI.Workspace.local(checkout)) },
-  }).pipe(Effect.provideService(CI.VitePlusAvailable, () => true)))
+  }).pipe(Effect.provideService(CIInternal.VitePlusAvailable, () => true)))
   return result.plan.nodes.find((node) => node.id === "squash-safe lint")?.status
 }
 

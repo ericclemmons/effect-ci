@@ -1,9 +1,10 @@
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
-import { Notifications, notificationLayer } from "@effect-ci-testbed/github-cloudflare/notifications";
-import { RunCard, type RunSnapshot } from "@effect-ci-testbed/github-cloudflare/run-card";
+import { Notifications, notificationLayer } from "@effect-ci/github-cloudflare/notifications";
+import { RunCard, type RunSnapshot } from "@effect-ci/github-cloudflare/run-card";
 import { fixtureMode } from "./mode.ts";
 
 const once = { retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds" } as const;
@@ -45,7 +46,7 @@ export class ProviderIsolation extends WorkflowEntrypoint<{ WORKER_METADATA: { i
       revision: `worker-version:${workerVersion}` });
     const invocations = { rejecting: 0, journal: 0 };
     const observerInvocations = { rejecting: 0, journal: 0 };
-    const observers = mode.startsWith("observer-") ? CI.makeRuntimeObservers([
+    const observers = mode.startsWith("observer-") ? CIInternal.makeRuntimeObservers([
       { id: "rejecting", deliver: async () => {
         observerInvocations.rejecting++;
         await capabilities.RejectingDestination().deliver();

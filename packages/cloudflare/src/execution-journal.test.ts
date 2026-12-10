@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { realpathSync } from "node:fs";
 import test from "node:test";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import { hostAttemptProgram } from "../../github-cloudflare/src/host-attempt.fixture.ts";
 import { signExecutionReceipt, verifyExecutionReceipt, type ExecutionIdentity } from "./execution-receipt.ts";
 

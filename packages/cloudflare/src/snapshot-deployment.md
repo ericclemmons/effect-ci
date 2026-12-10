@@ -8,7 +8,7 @@ if (yield* workspace.changed("dist/**")) yield* deploy()
 ```
 
 The host configures `snapshotDeployment` from
-`@effect-ci-testbed/cloudflare/snapshot-deployment` with a runner, private
+`@effect-ci/cloudflare/snapshot-deployment` with a runner, private
 `SnapshotDeploymentBaselines` Durable Object, destination, patterns, serving
 configuration identity and `verifyCurrent` callback. Pass `destination.changes`
 as `RunOptions.workspaceChanges`. Native and GitHub-Cloudflare entrypoints also

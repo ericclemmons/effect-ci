@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { staticAssetsCsp } from "@effect-ci-testbed/cloudflare/static-assets-publish";
+import { staticAssetsCsp } from "@effect-ci/cloudflare/static-assets-publish";
 
 const enabled = process.env.LIVE_OWNED_STATIC_BUILD === "1";
 const current = enabled && process.env.LIVE_OWNED_STATIC_BUILD_CURRENT === "1";

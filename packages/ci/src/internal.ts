@@ -1,0 +1,259 @@
+/**
+ * Runtime internals shared by the effect-ci CLI, runners and hosts. Not part of
+ * the public `CI` API: workflows import `@effect-ci/ci` (`effect-ci` on npm),
+ * and only runtime packages import `@effect-ci/ci/internal`.
+ */
+import { createHash } from "node:crypto"
+import * as Context from "effect/Context"
+import type { ActionTarget, Condition, WorkflowEventShape, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+
+export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
+export { makeRuntimeObservers } from "./observers.ts"
+
+/** Action factories `CI.action` created; `isAction` recognizes them. */
+export const actionFactories = new WeakSet<Function>()
+
+export class WorkflowPlanError extends Error {
+  readonly _tag = "WorkflowPlanError"
+
+  constructor(message: string) {
+    super(message)
+  }
+}
+
+/**
+ * Selects the requested nodes and everything that transitively consumes them.
+ * Ordering-only `after` edges do not carry values and therefore do not
+ * invalidate downstream work.
+ */
+export const planRerun = (
+  plan: WorkflowPlan,
+  requested: ReadonlyArray<string>,
+): WorkflowRerunPlan => {
+  const nodes = new Map(plan.nodes.map((node) => [node.id, node]))
+  const requestedIds = new Set(requested)
+  const uniqueRequested = [...requestedIds]
+
+  for (const id of uniqueRequested) {
+    if (!nodes.has(id)) {
+      throw new WorkflowPlanError(`Unknown workflow node: ${id}`)
+    }
+  }
+
+  const dependents = new Map<string, Set<string>>()
+  for (const node of plan.nodes) {
+    for (const dependency of node.dependencies) {
+      const children = dependents.get(dependency) ?? new Set<string>()
+      children.add(node.id)
+      dependents.set(dependency, children)
+    }
+  }
+
+  const affected = new Set(uniqueRequested)
+  const pending = [...uniqueRequested]
+  for (let index = 0; index < pending.length; index += 1) {
+    const id = pending[index]!
+    for (const dependent of dependents.get(id) ?? []) {
+      if (affected.has(dependent)) continue
+      affected.add(dependent)
+      pending.push(dependent)
+    }
+  }
+
+  return {
+    requested: plan.nodes.filter((node) => requestedIds.has(node.id)).map((node) => node.id),
+    rerun: plan.nodes.filter((node) => affected.has(node.id)).map((node) => node.id),
+    reuse: plan.nodes.filter((node) => !affected.has(node.id)).map((node) => node.id),
+  }
+}
+
+/** The provider did not acknowledge the checkpoint; no process exit is known. */
+export class CommandCheckpointError extends Error {
+  readonly _tag = "CommandCheckpointError"
+  readonly stage = "checkpoint-ack"
+  readonly processExitCode = null
+  readonly effects = "unknown"
+  readonly stepId: string
+  readonly command: string
+  readonly cwd: string
+  readonly checkpoint: string | undefined
+  constructor(stepId: string, command: string, cwd: string, checkpoint?: string) {
+    super(`Native command checkpoint acknowledgement failed (stage=checkpoint-ack; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically`)
+    this.name = "CommandCheckpointError"
+    this.stepId = stepId
+    this.command = command
+    this.cwd = cwd
+    this.checkpoint = checkpoint
+  }
+}
+
+/** The container executor returned no process result. This is not an exit 1. */
+export class CommandExecutionError extends Error {
+  readonly _tag = "CommandExecutionError"
+  readonly stage = "container-execution"
+  readonly processExitCode = null
+  readonly effects = "unknown"
+  readonly stepId: string
+  readonly command: string
+  readonly cwd: string
+  constructor(stepId: string, command: string, cwd: string) {
+    super(`Container command result unavailable (stage=container-execution; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically`)
+    this.name = "CommandExecutionError"
+    this.stepId = stepId
+    this.command = command
+    this.cwd = cwd
+  }
+}
+
+/** `EFFECT_CI_APPROVAL_DEPLOY=true` answers only the `deploy` action's request. */
+export const approvalEnvironmentName = (stepId: string): string =>
+  `EFFECT_CI_APPROVAL_${stepId.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
+
+/** The stderr line a hosted workspace run writes when it stops for approval. */
+export const approvalRequestMarker = "::effect-ci-approval-request::"
+
+/** The host image name for a Dockerfile: from its content, so the host's deploy
+ * (which finds every `CI.image` in a project's workflows) and the run agree
+ * without configuration. Edit the Dockerfile and the host deploys a new image. */
+export const imageName = (dockerfile: string | Uint8Array): string =>
+  `image-${createHash("sha256").update(dockerfile).digest("hex").slice(0, 12)}`
+
+export class ImageRequiredError extends Error {
+  readonly _tag = "ImageRequiredError"
+  readonly image: string
+
+  /** `dockerfile` is relative to the project: a host that lacks the image
+   * builds it from the run's own checkout. */
+  constructor(dockerfile: string, image: string, current: string) {
+    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
+    this.image = image
+  }
+}
+
+/**
+ * Package-manager caches under `.effect-ci/cache`, which remote runners persist between runs.
+ * Remote runners set these on every command, relative to its directory, so a plain
+ * `npm ci` or `pnpm install` reuses the downloads. Local commands keep the user's caches.
+ */
+export const packageCacheEnvironment: Readonly<Record<string, string>> = {
+  npm_config_cache: ".effect-ci/cache/npm",
+  npm_config_store_dir: ".effect-ci/cache/pnpm",
+  pnpm_config_store_dir: ".effect-ci/cache/pnpm",
+  YARN_CACHE_FOLDER: ".effect-ci/cache/yarn",
+  BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
+}
+
+/**
+ * The `effect-ci-trace` binary that caches local commands by the files they touch (see trace.ts).
+ * Undefined turns tracing off. The CLI provides it for local runs.
+ */
+export const TraceBinary = Context.Reference<() => string | undefined>(
+  "@effect-ci/TraceBinary",
+  { defaultValue: () => () => undefined },
+)
+
+/**
+ * Whether the host can run `vp` in a workspace. When it can, `workspace.exec` runs a
+ * package.json script such as `pnpm lint` through Vite+. The CLI enables it for local workspaces where `vp` resolves.
+ */
+export const VitePlusAvailable = Context.Reference<(workspace: Workspace) => boolean>(
+  "@effect-ci/VitePlusAvailable",
+  { defaultValue: () => () => false },
+)
+
+export const matchesCondition = (
+  condition: Condition,
+  event: WorkflowEventShape,
+): boolean => {
+  const payloadRef = event.payload && typeof event.payload === "object" &&
+      "ref" in event.payload && typeof event.payload.ref === "string"
+    ? event.payload.ref
+    : undefined
+  const ref = event.ref ?? payloadRef
+
+  switch (condition._tag) {
+    case "event":
+      return condition.oneOf.includes(event.type)
+    case "ref":
+      return ref !== undefined && condition.oneOf.includes(ref)
+    case "all":
+      return condition.conditions.every((child) => matchesCondition(child, event))
+    case "any":
+      return condition.conditions.some((child) => matchesCondition(child, event))
+    case "not":
+      return !matchesCondition(condition.condition, event)
+  }
+}
+
+/** Identifies action factories exported as direct CLI targets. */
+export const isAction = (value: unknown): value is ActionTarget =>
+  typeof value === "function" && actionFactories.has(value)
+
+export const formatCondition = (condition: Condition): string => {
+  switch (condition._tag) {
+    case "event":
+      return `event in [${condition.oneOf.join(", ")}]`
+    case "ref":
+      return `ref in [${condition.oneOf.join(", ")}]`
+    case "all":
+      return condition.conditions.map(formatCondition).join(" and ")
+    case "any":
+      return `(${condition.conditions.map(formatCondition).join(" or ")})`
+    case "not":
+      return `not (${formatCondition(condition.condition)})`
+  }
+}
+
+export const formatPlan = (plan: WorkflowPlan): string => {
+  const lines = [
+    `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,
+    `Environment: ${plan.environment}`,
+  ]
+
+  for (const node of plan.nodes) {
+    const after = node.after.length > 0 ? ` after ${node.after.join(", ")}` : ""
+    const dependencies = node.dependencies.length > 0
+      ? ` depends on ${node.dependencies.join(", ")}`
+      : ""
+    const optional = node.optional ? " (optional)" : ""
+    const rollback = node.rollbackFor
+      ? ` rolls back ${node.rollbackFor}`
+      : ""
+    const suffix = `${dependencies}${after}${rollback}${optional}`
+    const status = node.status === "complete"
+      ? "✓"
+      : node.status === "reused"
+      ? "↻"
+      : node.status === "verified"
+      ? "◆"
+      : node.status === "warning"
+      ? "⚠"
+      : node.status === "failed"
+      ? "×"
+      : node.status === "skipped"
+      ? "–"
+      : "○"
+    lines.push("", `${status} ${node.id}${suffix}`)
+    if (node.condition) {
+      lines.push(`  if: ${formatCondition(node.condition)}`)
+    }
+    if (plan.mode === "plan") {
+      if (node.approval) {
+        lines.push(`  approval: ${node.approval.title}`)
+      }
+      if (node.secrets.length > 0) {
+        lines.push(`  secrets: ${node.secrets.join(", ")}`)
+      }
+      for (const artifact of node.artifacts) {
+        lines.push(
+          `  artifact ${artifact.direction}: ${artifact.name} (${artifact.paths.join(", ")})`,
+        )
+      }
+      for (const entry of node.commands) {
+        lines.push(`  $ ${entry.command}`, `    cwd: ${entry.cwd}`)
+      }
+    }
+  }
+
+  return lines.join("\n")
+}

@@ -2,8 +2,8 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
-import type { RuntimeEvent } from "@effect-ci-testbed/ci"
-import { Reporter } from "@effect-ci-testbed/github"
+import type { RuntimeEvent } from "@effect-ci/ci"
+import { Reporter } from "@effect-ci/github"
 
 const required = (name: string): string => {
   const value = process.env[name]

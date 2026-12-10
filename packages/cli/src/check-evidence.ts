@@ -1,9 +1,9 @@
 import { readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
-import type { CheckCache } from "@effect-ci-testbed/ci"
+import type { CheckCache } from "@effect-ci/ci"
 import {
   canonical, inputEvidenceCheckCache, inputEvidenceMismatchAt, receiptSubject, traceRun, type TrustedEvidence,
-} from "@effect-ci-testbed/ci/input-evidence"
+} from "@effect-ci/ci/input-evidence"
 import * as Effect from "effect/Effect"
 
 // A PEM value, or a path to a PEM file (relative to the project root).

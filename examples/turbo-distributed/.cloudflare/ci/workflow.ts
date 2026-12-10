@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import { makeSnapshotRunner } from "@effect-ci-testbed/local-container/snapshots"
+import * as CI from "@effect-ci/ci"
+import { makeSnapshotRunner } from "@effect-ci/local-container/snapshots"
 
 export const local = ({ root }: { readonly root: string }) => makeSnapshotRunner({ root, paths: ["app"] })
 
@@ -18,7 +18,7 @@ const install = CI.action("install", function* () {
 export default CI.workflow("turbo-distributed", function* () {
   return yield* CI.action("Turbo CI", function* () {
     const workspace = yield* install()
-    const turbo = yield* CI.Toolchain.Turbo(workspace)
+    const turbo = yield* CI.Toolchain.turbo(workspace)
     return () => turbo.tags("ci")
   })()
 })

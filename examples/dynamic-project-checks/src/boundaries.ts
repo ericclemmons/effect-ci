@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { projectPolicy, runProjectChecks } from "@effect-ci-testbed/cloudflare-dynamic-worker/project";
+import { projectPolicy, runProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project";
 import { fixedMode } from "./mode.ts";
 
 /** Owned fixed hostile fixtures, never arbitrary operator modules or capabilities. */

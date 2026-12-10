@@ -1,4 +1,4 @@
-import * as GitHubCloudflare from "@effect-ci-testbed/github-cloudflare";
+import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { exampleCache, exampleDetailsUrl, selectedExample } from "./hosted-examples.ts";
 import { standaloneContainerOptions } from "./standalone-program.ts";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { notificationChannels } from "./notification-policy.ts"
 import { sendNotification } from "../../../packages/github-cloudflare/src/notifications.ts"
-import type { WorkerEnvironment, WorkflowParameters } from "@effect-ci-testbed/github-cloudflare"
+import type { WorkerEnvironment, WorkflowParameters } from "@effect-ci/github-cloudflare"
 
 test("only the explicit release notification example posts; builds and duplicate suite runs stay quiet", async () => {
   const environment = { SLACK_BOT_TOKEN: "private", SLACK_CHANNEL_ID: "C1" } as WorkerEnvironment

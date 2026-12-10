@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import { readSourceManifest } from "./source-manifest.ts"
 
 const revision = "a".repeat(40)

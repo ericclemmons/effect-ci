@@ -8,7 +8,7 @@ runtime, invent agent classes or call Wrangler.
 ```ts
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { flue, flueWorkerConfig } from "@flue/vite";
-import { generatedFlueWorkerConfig } from "@effect-ci-testbed/flue-cloudflare-config";
+import { generatedFlueWorkerConfig } from "@effect-ci/flue-cloudflare-config";
 import { defineConfig } from "vite";
 
 const agents = flue();
@@ -40,8 +40,8 @@ generator/workerd test with only that policy change. No new install script was
 approved and no release-age exception added.
 
 ```sh
-pnpm --filter @effect-ci-testbed/flue-cloudflare-config test
-pnpm --filter @effect-ci-testbed/flue-cloudflare-config check
+pnpm --filter @effect-ci/flue-cloudflare-config test
+pnpm --filter @effect-ci/flue-cloudflare-config check
 ```
 
 Verification includes the real generator/build and local workerd/SQLite settled

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CIInternal from "@effect-ci/ci/internal";
 import {
   buildCommand, builtImageRef, deleteImage, inRequiredImage, prepareImage, pushCommand, pushedImage, registry, requiredImage,
   staleImages, type ImageBuilder, type ImageHost, type ImageSteps,
 } from "./host-images.ts";
 
 const dockerfile = "FROM node:24\nCOPY --from=oven/bun:1.3.5 /usr/local/bin/bun /usr/local/bin/bun\n";
-const image = CI.imageName(dockerfile);
-const required = new CI.ImageRequiredError(".cloudflare/ci/Dockerfile", image, "default");
+const image = CIInternal.imageName(dockerfile);
+const required = new CIInternal.ImageRequiredError(".cloudflare/ci/Dockerfile", image, "default");
 const account = "0db135ec469e2f216fcea26426f29755";
 const digest = `sha256:${"a".repeat(64)}`;
 const built = `registry.cloudflare.com/${account}/effect-ci-bench-ci-images@${digest}`;

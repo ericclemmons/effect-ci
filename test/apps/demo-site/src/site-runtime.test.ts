@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { realpath } from "node:fs/promises";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { demoSite, demoSiteUrl } from "@effect-ci-testbed/cloudflare/demo-site";
+import { demoSite, demoSiteUrl } from "@effect-ci/cloudflare/demo-site";
 test(
   "real SQLite/RPC publishes once, persists across reload, and public HTTP cannot write",
   { timeout: 30000 },

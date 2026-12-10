@@ -1,4 +1,4 @@
-import { decodeCommandDiagnostics } from "@effect-ci-testbed/ci"
+import { decodeCommandDiagnostics } from "@effect-ci/ci/internal"
 
 export const remoteErrorMessage = (message: string | undefined) => {
   const d = decodeCommandDiagnostics(message)

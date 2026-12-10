@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { cleanCheckoutCommand } from "../../../../packages/cloudflare/src/source-checkout.ts"
-import { taskCachePaths } from "@effect-ci-testbed/ci/task-cache"
+import { taskCachePaths } from "@effect-ci/ci/task-cache"
 
 test("fresh checkout retains only the declared nested task cache", async () => {
   const directory = await mkdtemp(join(tmpdir(), "effect-ci-cache-checkout-"))

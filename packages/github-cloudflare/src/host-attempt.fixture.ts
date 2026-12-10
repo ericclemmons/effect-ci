@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 
 /** Typechecked host program used by the local native adapter tests. */
 export function hostAttemptProgram(fail = false, workspace = false, onBody = () => {}) {

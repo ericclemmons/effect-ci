@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci";
-import { additionalRunId, detailsUrl, type WorkerEnvironment, type WorkerOptions, type WorkflowParameters } from "@effect-ci-testbed/github-cloudflare/worker";
+import * as CI from "@effect-ci/ci";
+import { additionalRunId, detailsUrl, type WorkerEnvironment, type WorkerOptions, type WorkflowParameters } from "@effect-ci/github-cloudflare/worker";
 import cachePolicy from "../../../examples/cache-policy/.cloudflare/ci/workflow.ts";
 import conditionalDeploy from "../../../examples/conditional-deploy/.cloudflare/ci/workflow.ts";
 import executionPolicy from "../../../examples/execution-policy/.cloudflare/ci/workflow.ts";

@@ -8,8 +8,8 @@
     "test": "node --test .cloudflare/ci/tests/*.test.ts"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/github": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/github": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

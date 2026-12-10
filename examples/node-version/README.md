@@ -24,10 +24,10 @@ Check out the source first:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
 
-Install the declared version. `CI.Toolchain.Node` reads the version files from
+Install the declared version. `CI.Toolchain.node` reads the version files from
 the checked-out workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installNode "source 'CI.Toolchain.Node(workspace)'")
+[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installNode "source 'CI.Toolchain.node(workspace)'")
 
 Run commands with that version through `node.exec`. This example checks that the
 running Node.js matches the declared version:

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { verifyRunnerStepReceipt } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import { verifyRunnerStepReceipt } from "@effect-ci/cloudflare/runner-step-result";
 const require = createRequire(import.meta.url);
 const plugin = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
 const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
@@ -14,7 +14,7 @@ test("native runs reuse a signed build snapshot, publish its bytes, and rebuild 
   const output = await build({ stdin: { contents: `
     import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
     import manifest from '../../../test/fixtures/demo/package.json';
-    import {demoSite,demoSiteUrl} from '@effect-ci-testbed/cloudflare/demo-site';
+    import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
     export {DemoCIWorkflow} from './demo-workflow.ts';
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const snapshots=new Map(),commands=[],publications=[];let sequence=0,builds=0;

@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import type { Files, Site } from "../../src/site.ts";

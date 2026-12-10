@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 export const checkout = CI.action("prepare", function* () {
   const source = yield* CI.Source
   return () => source.checkout

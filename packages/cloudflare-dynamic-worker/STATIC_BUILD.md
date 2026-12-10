@@ -43,7 +43,7 @@ argument.
 
 ```sh
 pnpm exec node --test packages/cloudflare-dynamic-worker/src/static-build*.test.ts
-pnpm --filter @effect-ci-testbed/cloudflare-dynamic-worker check
+pnpm --filter @effect-ci/cloudflare-dynamic-worker check
 VERIFY_STATIC_BUILD_BUNDLE=1 pnpm exec node --test examples/static-assets-source/src/compiled-runtime.test.ts
 ```
 

@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/r2-source-example",
+  "name": "@effect-ci/r2-source-example",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,8 +10,8 @@
     "deploy": "cf deploy"
   },
   "dependencies": {
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cloudflare": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {

@@ -51,7 +51,7 @@ explicit script name and are not added to local exports.
 
 ## Verification
 
-`pnpm --filter @effect-ci-testbed/alchemy-cloudflare test` exercises the real
+`pnpm --filter @effect-ci/alchemy-cloudflare test` exercises the real
 Distilled HTTP serializers against a local API fixture: fresh/adopted secrets,
 Workflow creation and concurrency updates, event registration and removal.
 This catches request/response contract mistakes without account credentials.

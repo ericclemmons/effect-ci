@@ -1,4 +1,4 @@
-import type { WorkerOptions } from "@effect-ci-testbed/github-cloudflare/worker";
+import type { WorkerOptions } from "@effect-ci/github-cloudflare/worker";
 
 export const monorepoAllowed = (input: {
   repository: string; repositoryName: string; revision: string; installationId: number; ref?: string;

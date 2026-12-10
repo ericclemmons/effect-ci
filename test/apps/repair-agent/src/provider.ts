@@ -4,7 +4,7 @@ import { getCloudflareContext, getDurableObjectIdentity } from "@flue/runtime/cl
 import {
   budgetedFlueProvider,
   type FlueBudgetService,
-} from "@effect-ci-testbed/flue-budget-provider";
+} from "@effect-ci/flue-budget-provider";
 
 export const HOST_RUN = "friday-flue-proposal-v1";
 const scope = new AsyncLocalStorage<{ reservation: string }>();

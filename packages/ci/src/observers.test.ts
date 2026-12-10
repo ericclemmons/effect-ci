@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as CI from "./index.ts"
+import * as CIInternal from "./internal.ts"
 import * as Effect from "effect/Effect"
 
 const event = (i = 0): CI.RuntimeEvent => ({ type: "step.output", workflowId: "owned", stepId: "business",
@@ -8,7 +9,7 @@ const event = (i = 0): CI.RuntimeEvent => ({ type: "step.output", workflowId: "o
 
 test("throw, rejection and timeout are redacted, independently bounded and quarantined", async () => {
   let throws = 0, rejects = 0, stalls = 0, healthy = 0, aborted = false
-  const observers = CI.makeRuntimeObservers([
+  const observers = CIInternal.makeRuntimeObservers([
     { id: "throws", deliver() { throws++; throw Error("secret endpoint") } },
     { id: "rejects", deliver() { rejects++; return Promise.reject(Error("secret token")) } },
     { id: "stalls", deliver(_, signal) { stalls++; signal.addEventListener("abort", () => { aborted = true }); return new Promise(() => {}) } },
@@ -31,7 +32,7 @@ test("observers cannot replace success, original business failure, or trigger ro
     const original = Error("Original business failure")
     const business = CI.action<string>("business", () => function* () { runs++; if (fail) return yield* Effect.fail(original); return "done" })
     const workflow = CI.workflow("observer-isolation", function* () { yield* first(); return yield* business() })
-    const observers = CI.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("Observer defect") } }], 10)
+    const observers = CIInternal.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("Observer defect") } }], 10)
     const promise = CI.runPromise(workflow, { output: "silent", observers, onAttempt(attempt) { conclusion = attempt.conclusion } })
     if (fail) await assert.rejects(promise, /Original business failure/)
     else assert.equal((await promise).value, "done")
@@ -44,7 +45,7 @@ test("observers cannot replace success, original business failure, or trigger ro
 
 test("required onEvent/onAttempt failures and approval rejection still fail closed", async () => {
   const workflow = CI.workflow("required", () => "done")
-  const observers = CI.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("presentation") } }])
+  const observers = CIInternal.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("presentation") } }])
   await assert.rejects(CI.runPromise(workflow, { output: "silent", observers, onEvent() { throw Error("Required event persistence") } }), /Required event persistence/)
   assert.equal(observers.snapshot().receipts.length, 0)
   await assert.rejects(CI.runPromise(workflow, { output: "silent", observers, onAttempt() { throw Error("Required attempt persistence") } }), /Required attempt persistence/)
@@ -64,7 +65,7 @@ test("presentation failure does not consume or add business retries", async () =
     if (calls === 1) return yield* Effect.fail(Error("Retryable business error"))
     return "recovered"
   }, { retries: { limit: 1, delay: 1 } })
-  const observers = CI.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("Do not retry business") } }])
+  const observers = CIInternal.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("Do not retry business") } }])
   const result = await CI.runPromise(CI.workflow("retry-contract", () => action()), { output: "silent", observers })
   assert.equal(result.value, "recovered")
   assert.equal(calls, 2)
@@ -73,13 +74,13 @@ test("presentation failure does not consume or add business retries", async () =
 
 test("delivery and diagnostic bounds do not reopen failed destinations", async () => {
   let calls = 0
-  const observers = CI.makeRuntimeObservers([{ id: "healthy", deliver() { calls++ } }])
+  const observers = CIInternal.makeRuntimeObservers([{ id: "healthy", deliver() { calls++ } }])
   for (let i = 0; i < 260; i++) await observers.publish(event(i))
   assert.equal(calls, 256)
   assert.deepEqual({ size: observers.snapshot().receipts.length, dropped: observers.snapshot().droppedEvents }, { size: 256, dropped: 4 })
-  assert.throws(() => CI.makeRuntimeObservers([{ id: "same", deliver() {} }, { id: "same", deliver() {} }]))
-  for (const timeout of [0, -1, 20_001, NaN]) assert.throws(() => CI.makeRuntimeObservers([], timeout))
-  const many = CI.makeRuntimeObservers([{ id: "a", deliver() {} }, { id: "b", deliver() {} }])
+  assert.throws(() => CIInternal.makeRuntimeObservers([{ id: "same", deliver() {} }, { id: "same", deliver() {} }]))
+  for (const timeout of [0, -1, 20_001, NaN]) assert.throws(() => CIInternal.makeRuntimeObservers([], timeout))
+  const many = CIInternal.makeRuntimeObservers([{ id: "a", deliver() {} }, { id: "b", deliver() {} }])
   for (let i = 0; i < 256; i++) await many.publish(event(i))
   assert.equal(many.snapshot().receipts.length, 256)
   assert.equal(many.snapshot().omittedReceipts, 256)

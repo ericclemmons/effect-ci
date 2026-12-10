@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { INCIDENT_PROPOSAL_INSTANCE } from "@effect-ci-testbed/github/incident-proposal";
+import { INCIDENT_PROPOSAL_INSTANCE } from "@effect-ci/github/incident-proposal";
 
 test("retained native incident evidence reader, no dispatch", {
   skip: !process.env.LIVE_INCIDENT_EVIDENCE,

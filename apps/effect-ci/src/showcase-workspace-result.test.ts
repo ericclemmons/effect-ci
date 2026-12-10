@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { realpath } from "node:fs/promises";
-import { verifyRunnerStepReceipt } from "@effect-ci-testbed/cloudflare/runner-step-result";
+import { verifyRunnerStepReceipt } from "@effect-ci/cloudflare/runner-step-result";
 
 test("the showcase consumes a signed checked build in another run and rebuilds expired snapshots", { timeout: 30_000 }, async () => {
   const require = createRequire(import.meta.url);
@@ -12,7 +12,7 @@ test("the showcase consumes a signed checked build in another run and rebuilds e
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
     import manifest from '../../../examples/demo/package.json';
-    import {demoSite,demoSiteUrl} from '@effect-ci-testbed/cloudflare/demo-site';
+    import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
     export {ShowcaseCIWorkflow} from './showcase-workflow.ts';
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const snapshots=new Map(),publications=[];let sequence=0,builds=0,published;

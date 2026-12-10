@@ -1,4 +1,4 @@
-import { WorkspaceContainer as Base } from "@effect-ci-testbed/cloudflare";
+import { WorkspaceContainer as Base } from "@effect-ci/cloudflare";
 import * as Schema from "effect/Schema";
 import { platformApps } from "../../../.cloudflare/ci/workflow.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";

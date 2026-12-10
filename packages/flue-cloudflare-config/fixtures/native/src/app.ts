@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { init, setProvider } from "@flue/runtime";
 import { getCloudflareContext } from "@flue/runtime/cloudflare";
-import { budgetedFlueProvider, MODEL } from "@effect-ci-testbed/flue-budget-provider";
+import { budgetedFlueProvider, MODEL } from "@effect-ci/flue-budget-provider";
 import { OwnedProposal } from "./agent.ts";
 const body =
   'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\ndata: [DONE]\n\n';

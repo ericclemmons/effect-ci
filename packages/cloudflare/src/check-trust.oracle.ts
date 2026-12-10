@@ -54,7 +54,7 @@ import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracl
 import * as Effect from "effect/Effect"
 import * as fc from "fast-check"
 import { createHash } from "node:crypto"
-import type * as CI from "@effect-ci-testbed/ci"
+import type * as CI from "@effect-ci/ci"
 import type * as Cache from "./check-cache.ts"
 import type * as Evidence from "./check-evidence.ts"
 

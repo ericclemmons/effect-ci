@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 
@@ -21,7 +21,7 @@ assert.equal(String(executed.value), "<redacted:GITHUB_TOKEN>")
 assert.doesNotMatch(JSON.stringify(executed), new RegExp(secret))
 
 const missing = CI.action<Redacted.Redacted<string>>("missing secret", () => function* () {
-  return yield* CI.Secret("EFFECT_CI_TEST_MISSING_SECRET")
+  return yield* CI.secret("EFFECT_CI_TEST_MISSING_SECRET")
 })
 
 await assert.rejects(

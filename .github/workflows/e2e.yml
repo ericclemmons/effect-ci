@@ -39,7 +39,7 @@ jobs:
       - name: Verify the Alchemy stack uses the managed image and local Workflow bindings
         run: node --test apps/effect-ci/src/self-host-profile.test.ts apps/effect-ci/src/host-images.test.ts
       - name: Verify Cloudflare provider API contracts
-        run: pnpm --filter @effect-ci-testbed/alchemy-cloudflare test
+        run: pnpm --filter @effect-ci/alchemy-cloudflare test
       - name: Verify the native CI image includes its normal build tools
         run: |
           docker build --file apps/effect-ci/Dockerfile.ci --tag effect-ci-native-ci-image apps/effect-ci
@@ -142,8 +142,8 @@ jobs:
           fi
 
           git -C "$example_root" init --initial-branch=main
-          git -C "$example_root" config user.name effect-ci-testbed
-          git -C "$example_root" config user.email effect-ci-testbed@users.noreply.github.com
+          git -C "$example_root" config user.name effect-ci
+          git -C "$example_root" config user.email effect-ci@users.noreply.github.com
           git -C "$example_root" add .
           git -C "$example_root" commit -m "Stage $EXAMPLE"
 
@@ -221,7 +221,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      # Locally, CI.Image only checks the Dockerfile; the runner brings Bun.
+      # Locally, CI.image only checks the Dockerfile; the runner brings Bun.
       - if: matrix.example == 'customize-container'
         uses: oven-sh/setup-bun@v2
         with:
@@ -566,7 +566,7 @@ jobs:
           - example: customize-container
             workflow: examples/customize-container/.cloudflare/ci/workflow.ts
             runs-on: '["ubuntu-latest"]'
-            # Locally, CI.Image only checks the Dockerfile; the runner brings Bun.
+            # Locally, CI.image only checks the Dockerfile; the runner brings Bun.
             bun: true
           - example: workers-deploy
             workflow: examples/workers-deploy/.cloudflare/ci/workflow.ts
@@ -686,7 +686,7 @@ jobs:
             package: effect-ci-secret-outbound-fixture
             workflow: effect-ci-secret-outbound
           - example: containerless-site
-            package: '@effect-ci-testbed/containerless-site'
+            package: '@effect-ci/containerless-site'
             workflow: effect-ci-containerless-site-build
             # Its source reader accepts only an immutable commit.
             revision: sha
@@ -813,17 +813,17 @@ jobs:
       - name: Verify standalone containerless site boundaries and configuration
         run: |
           node --test examples/containerless-site/src/*.test.ts
-          pnpm --filter @effect-ci-testbed/containerless-site exec tsc --noEmit
+          pnpm --filter @effect-ci/containerless-site exec tsc --noEmit
           pnpm effect-ci --workflow examples/containerless-site/.cloudflare/ci/workflow.ts plan
       - name: Verify production Worker bundle
         run: |
-          EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci-testbed/app build
-          EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci-testbed/app exec cf deploy --prebuilt --dry-run
-          pnpm --filter @effect-ci-testbed/example-runner exec cf deploy --dry-run
+          EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci/app build
+          EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci/app exec cf deploy --prebuilt --dry-run
+          pnpm --filter @effect-ci/example-runner exec cf deploy --dry-run
           pnpm --filter effect-ci-cloudflare-hitl-release-fixture exec cf deploy --dry-run
           pnpm --filter effect-ci-artifacts-source-fixture exec cf deploy --dry-run
-          pnpm --filter @effect-ci-testbed/repair-ai exec cf deploy --dry-run
-          pnpm --filter @effect-ci-testbed/containerless-site exec cf deploy --dry-run
+          pnpm --filter @effect-ci/repair-ai exec cf deploy --dry-run
+          pnpm --filter @effect-ci/containerless-site exec cf deploy --dry-run
       - name: Verify Cloudflare HITL locally
         env:
           EFFECT_CI_APPROVAL: approved
@@ -848,29 +848,29 @@ jobs:
           VERIFY_STATIC_BUILD_BUNDLE=1 node --test examples/static-assets-source/src/compiled-runtime.test.ts
       - name: Verify actual Flue generation and modern Cloudflare config locally
         run: |
-          pnpm --filter @effect-ci-testbed/flue-budget-provider check
-          pnpm --filter @effect-ci-testbed/flue-cloudflare-config check
-          pnpm --filter @effect-ci-testbed/flue-cloudflare-config test
+          pnpm --filter @effect-ci/flue-budget-provider check
+          pnpm --filter @effect-ci/flue-cloudflare-config check
+          pnpm --filter @effect-ci/flue-cloudflare-config test
       - name: Verify private generated Flue host without paid inference
         run: |
-          pnpm --filter @effect-ci-testbed/repair-agent check
-          pnpm --filter @effect-ci-testbed/repair-agent test
-          pnpm --filter @effect-ci-testbed/repair-agent exec cf build
+          pnpm --filter @effect-ci/repair-agent check
+          pnpm --filter @effect-ci/repair-agent test
+          pnpm --filter @effect-ci/repair-agent exec cf build
       - name: Verify private owned incident source without native emission
         run: |
-          pnpm --filter @effect-ci-testbed/repair-incident check
-          pnpm --filter @effect-ci-testbed/repair-incident test
-          pnpm --filter @effect-ci-testbed/repair-incident exec cf build
+          pnpm --filter @effect-ci/repair-incident check
+          pnpm --filter @effect-ci/repair-incident test
+          pnpm --filter @effect-ci/repair-incident exec cf build
       - name: Verify bounded Issue notification capture without external delivery
         run: |
-          pnpm --filter @effect-ci-testbed/repair-events check
-          pnpm --filter @effect-ci-testbed/repair-events test
-          pnpm --filter @effect-ci-testbed/repair-events exec cf build
+          pnpm --filter @effect-ci/repair-events check
+          pnpm --filter @effect-ci/repair-events test
+          pnpm --filter @effect-ci/repair-events exec cf build
       - name: Verify optional GitHub Actions runner without registration or deployment
         run: |
-          pnpm --filter @effect-ci-testbed/github-actions-runner check
-          pnpm --filter @effect-ci-testbed/github-actions-runner test
-          pnpm --filter @effect-ci-testbed/github-actions-runner build
+          pnpm --filter @effect-ci/github-actions-runner check
+          pnpm --filter @effect-ci/github-actions-runner test
+          pnpm --filter @effect-ci/github-actions-runner build
       - name: Verify standalone Worker starts locally and refuses unauthenticated requests
         run: node --test apps/effect-ci/src/standalone-worker-runtime.test.ts
 

@@ -7,7 +7,7 @@ container using a mounted workspace. It does not provide immutable snapshots.
 
 ## File snapshots
 
-The `@effect-ci-testbed/local-container/snapshots` entrypoint exports
+The `@effect-ci/local-container/snapshots` entrypoint exports
 `makeSnapshotRunner({ root, paths }): CI.RunConfiguration`. Use it when a local
 workflow needs independent working copies of one immutable revision. It runs
 trusted commands on the host; it is not a container or security sandbox.

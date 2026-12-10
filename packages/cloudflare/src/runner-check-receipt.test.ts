@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci-testbed/ci"
+import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { runnerCheckCache, runnerCheckFingerprint, signRunnerCheckReceipt, verifyRunnerCheckReceipt,
   type RunnerCheckClaim } from "./runner-check-receipt.ts"

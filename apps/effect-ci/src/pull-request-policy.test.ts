@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
 import authored, { approve } from "./workflows/pull-request.ts";
 import { pullRequestPolicy } from "./pull-request-policy.ts";
@@ -21,7 +22,7 @@ test("org approval is an ordinary inspectable action; planning invokes no capabi
   assert.deepEqual(result.plan.nodes, []);
   const approvalPlan = await CI.runPromise(CI.workflow("approval-plan", () => actions.approve()), { mode: "plan", output: "silent" });
   assert.equal(approvalPlan.plan.nodes[0]?.options.retries?.limit, 0);
-  assert.equal(CI.isAction(approve), true);
+  assert.equal(CIInternal.isAction(approve), true);
   assert.deepEqual((await CI.runPromise(authored, { mode: "plan", output: "silent" })).plan.nodes, []);
   await assert.rejects(CI.runPromise(CI.workflow("unbound-approval", () => approve()), { output: "silent" }), /requires its trusted host capabilities/);
 });

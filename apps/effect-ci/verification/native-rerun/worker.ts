@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import * as CI from "@effect-ci-testbed/ci";
-import { makeRunner, WorkspaceContainer as PlatformWorkspace } from "@effect-ci-testbed/cloudflare";
+import * as CI from "@effect-ci/ci";
+import { makeRunner, WorkspaceContainer as PlatformWorkspace } from "@effect-ci/cloudflare";
 import * as Effect from "effect/Effect";
 import { repository, sourceRoot as root, original, changed, programChanged, publicSource } from "./source.ts";
 import { emptyParameters, scopedSteps, cleanupOnce } from "./control.ts";

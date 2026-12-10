@@ -1,8 +1,8 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { HostFailure } from "@effect-ci-testbed/github-cloudflare";
-import { prepareExecutionClaim } from "@effect-ci-testbed/cloudflare/execution-receipt";
+import type { HostFailure } from "@effect-ci/github-cloudflare";
+import { prepareExecutionClaim } from "@effect-ci/cloudflare/execution-receipt";
 import { showcaseInspectCommand, showcaseTestCommand } from "./showcase-check-policy.ts";
 import { showcaseAuthorityName, showcaseRoot } from "./showcase-runner-policy.ts";
 import { ShowcaseDigest, ShowcaseRevision } from "./showcase-protocol.ts";

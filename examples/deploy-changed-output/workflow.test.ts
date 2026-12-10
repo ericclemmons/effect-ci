@@ -16,8 +16,8 @@ test("standalone CLI publishes only changed output, including a shared-only edit
     mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
     const workflow = join(root, ".cloudflare/ci/workflow.ts")
     writeFileSync(workflow, readFileSync(new URL("./.cloudflare/ci/workflow.ts", import.meta.url), "utf8")
-      .replace('"@effect-ci-testbed/ci"', JSON.stringify(fileURLToPath(new URL("../../packages/ci/src/index.ts", import.meta.url))))
-      .replace('"@effect-ci-testbed/ci/directory-deployment"', JSON.stringify(fileURLToPath(new URL("../../packages/ci/src/directory-deployment.ts", import.meta.url)))))
+      .replace('"@effect-ci/ci"', JSON.stringify(fileURLToPath(new URL("../../packages/ci/src/index.ts", import.meta.url))))
+      .replace('"@effect-ci/ci/directory-deployment"', JSON.stringify(fileURLToPath(new URL("../../packages/ci/src/directory-deployment.ts", import.meta.url)))))
     const invoke = (command = "run", success = true) => {
       const result = spawnSync(process.execPath, [bin, command, "--workflow", workflow, "--format=json"], {
         cwd: root, encoding: "utf8", timeout: 20_000, env: { ...process.env, AI_AGENT: "test" },

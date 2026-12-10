@@ -10,7 +10,7 @@ import {
 import {
   INCIDENT_PROPOSAL_INSTANCE,
   INCIDENT_PROPOSAL_INSPECT,
-} from "@effect-ci-testbed/github/incident-proposal";
+} from "@effect-ci/github/incident-proposal";
 export default {
   async fetch(request: Request) {
     const input = (await request.json()) as {

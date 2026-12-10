@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.29",
+  "version": "0.1.31",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -16,6 +16,10 @@
     ".": {
       "types": "./dist/types/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./internal": {
+      "types": "./dist/types/internal.d.ts",
+      "default": "./dist/internal.js"
     },
     "./command-diagnostics": {
       "types": "./dist/types/command-diagnostics.d.ts",
@@ -94,10 +98,10 @@
     }
   },
   "devDependencies": {
-    "@effect-ci-testbed/app": "workspace:*",
-    "@effect-ci-testbed/ci": "workspace:*",
-    "@effect-ci-testbed/cli": "workspace:*",
-    "@effect-ci-testbed/cloudflare-dynamic-worker": "workspace:*",
+    "@effect-ci/app": "workspace:*",
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cli": "workspace:*",
+    "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
     "@types/node": "^26.6.3",
     "esbuild": "0.28.2",
     "typescript": "catalog:"

@@ -55,7 +55,7 @@ Select runtimes and OS tools before adding a custom image. A runner image is not
 | [Install runtimes with Mise](./mise-toolchain) | ✅ | ✅ | ✅ | ✅ |
 | [Install system tools](./system-package) | ✅ | ✅ | ✅ | ✅ |
 | [Install Python on Cloudflare](./cloudflare-toolchain) | ✅ | ✅ | ✅ | ✅ |
-| [Customize the CI container](./custom-runner-image) | — | ✅ | — | ✅ |
+| [Use a custom runner image](./custom-runner-image) | — | ✅ | — | ✅ |
 | [Build and run Docker in CI](./docker-in-docker) | — | ✅ | — | 🔜 |
 | [Customize a container](./customize-container) | ✅ | ✅ | ✅ | 🔜 |
 

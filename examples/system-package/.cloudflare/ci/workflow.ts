@@ -1,5 +1,5 @@
-import * as CI from "@effect-ci-testbed/ci"
-import * as LocalContainer from "@effect-ci-testbed/local-container"
+import * as CI from "@effect-ci/ci"
+import * as LocalContainer from "@effect-ci/local-container"
 
 import * as actions from "./actions.ts"
 

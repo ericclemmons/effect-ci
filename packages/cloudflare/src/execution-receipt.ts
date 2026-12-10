@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci-testbed/ci";
+import * as CI from "@effect-ci/ci";
 
 /** Host-computed identities. A signature does not prove their input closure. */
 export interface ExecutionIdentity {

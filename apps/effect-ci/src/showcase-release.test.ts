@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { HostFinalization } from "@effect-ci-testbed/github-cloudflare";
-import { RunCard } from "@effect-ci-testbed/github-cloudflare/run-card";
+import type { HostFinalization } from "@effect-ci/github-cloudflare";
+import { RunCard } from "@effect-ci/github-cloudflare/run-card";
 import { finalizeShowcaseRun } from "./showcase-release.ts";
 import { showcaseReleaseRef } from "./showcase-policy.ts";
 

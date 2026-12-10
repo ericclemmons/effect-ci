@@ -1,4 +1,4 @@
-import type * as CI from "@effect-ci-testbed/ci"
+import type * as CI from "@effect-ci/ci"
 
 /** Actions whose workspace is snapshotted when committed: more than one action
  * consumes it. A sole consumer continues in the live container; a second one

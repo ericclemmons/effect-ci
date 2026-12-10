@@ -1,5 +1,6 @@
 import * as Graph from "effect/Graph"
-import { WorkflowPlanError, type PlanNode, type WorkflowPlan } from "@effect-ci-testbed/ci"
+import { type PlanNode, type WorkflowPlan } from "@effect-ci/ci"
+import { WorkflowPlanError } from "@effect-ci/ci/internal"
 
 type PlanEdge = "dependency" | "after" | "rollback"
 

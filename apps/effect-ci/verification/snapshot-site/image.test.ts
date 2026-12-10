@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { readOutputManifest } from "@effect-ci-testbed/cloudflare/output-manifest"
+import { readOutputManifest } from "@effect-ci/cloudflare/output-manifest"
 
 test("the snapshot-site image independently reads binary output without network or root writes", {
   skip: process.env.VERIFY_SNAPSHOT_SITE_IMAGE !== "1", timeout: 60_000,

@@ -1,5 +1,5 @@
 {
-  "name": "@effect-ci-testbed/hmd-demo",
+  "name": "@effect-ci/hmd-demo",
   "version": "0.0.0",
   "private": true,
   "type": "module",

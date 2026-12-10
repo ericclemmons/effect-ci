@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "commandSpelling": "Normalized to the current executable name; this historical run was not repeated.",
   "recipe": "developer-loop",
-  "repository": "https://github.com/ericclemmons/effect-ci-testbed",
+  "repository": "https://github.com/ericclemmons/effect-ci",
   "sourceRevision": "4ebc193aba8b828b87bff44b6328e860583d8dea",
   "runId": "01a133b4-c6f6-7de8-a000-48bc1794cfae",
   "environment": "Effect CI Local",

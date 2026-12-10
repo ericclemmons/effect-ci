@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import {
   INCIDENT_IDENTITY,
   INCIDENT_ADMITTED_AT,
-} from "@effect-ci-testbed/github/incident-proposal";
+} from "@effect-ci/github/incident-proposal";
 test(
   "generated private agent uses a durable contextual slot and recovers without a second fake inference",
   { timeout: 120_000 },

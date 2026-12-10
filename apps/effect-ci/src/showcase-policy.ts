@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { detailsUrl, type WorkerOptions, type WorkerEnvironment } from "@effect-ci-testbed/github-cloudflare/worker";
+import { detailsUrl, type WorkerOptions, type WorkerEnvironment } from "@effect-ci/github-cloudflare/worker";
 import { ShowcaseSelection, ShowcaseRevision, ShowcaseRerun } from "./showcase-protocol.ts";
 
 export const showcasePreviewRef = "refs/heads/demo/showcase-preview";

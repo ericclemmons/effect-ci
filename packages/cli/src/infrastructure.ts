@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import type { HostSource } from "@effect-ci-testbed/app/host-source"
+import type { HostSource } from "@effect-ci/app/host-source"
 
 export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSource | undefined => {
   for (let directory = dirname(from); directory !== dirname(directory); directory = dirname(directory)) {
@@ -54,7 +54,7 @@ Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are reta
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
     EFFECT_CI_DEPLOY_CREDENTIALS: values["deploy-credentials"] ? "true" : values["no-deploy-credentials"] ? "false" : undefined }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
-  const { deployHost } = await import("@effect-ci-testbed/app/infrastructure")
+  const { deployHost } = await import("@effect-ci/app/infrastructure")
   const result = await deployHost(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false })
   if ((values.format ?? options.format) === "json") console.log(JSON.stringify({ ok: true, command: "setup", ...result }))
   else console.log(setupText(result as SetupResult))

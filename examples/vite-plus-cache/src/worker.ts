@@ -1,8 +1,8 @@
-import * as Cloudflare from "@effect-ci-testbed/cloudflare"
+import * as Cloudflare from "@effect-ci/cloudflare"
 
 import workflow from "../.cloudflare/ci/workflow.ts"
 
-export { WorkspaceContainer } from "@effect-ci-testbed/cloudflare"
+export { WorkspaceContainer } from "@effect-ci/cloudflare"
 
 export default {
   fetch() {
