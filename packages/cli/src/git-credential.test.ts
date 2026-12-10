@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+import { helperCommand, hostToken, installGitCredentialHelper, parseCredential, runGitCredential, type TokenSources } from "./git-credential.ts"
+
+const now = 1_800_000_000
+const jwt = (exp: number) => `e30.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.sig`
+const valid = jwt(now + 3600), expired = jwt(now - 10)
+const origin = "https://ci.example"
+const ask = (host = "ci.example", protocol = "https") => `protocol=${protocol}\nhost=${host}\npath=git/app.git\n\n`
+const sources = (overrides: Partial<TokenSources> & { session?: string[] } = {}): TokenSources & { logins: string[] } => {
+  const logins: string[] = []
+  const sessions = overrides.session ?? [valid]
+  return {
+    env: {}, configured: () => origin, now: () => now,
+    accessToken: () => sessions.length > 1 ? sessions.shift() : sessions[0],
+    login: value => { logins.push(value) },
+    fetch: (async () => { throw new Error("no network") }) as unknown as typeof fetch,
+    ...overrides, logins,
+  }
+}
+
+test("parses Git's credential request", () => {
+  assert.deepEqual(parseCredential("protocol=https\nhost=ci.example\nwwwauth[]=Basic realm=\"effect-ci\"\n\n"),
+    { protocol: "https", host: "ci.example", "wwwauth[]": "Basic realm=\"effect-ci\"" })
+})
+
+test("get answers with the Access session as the password and its expiry", async () => {
+  assert.equal(await runGitCredential("get", ask(), sources()),
+    `username=effect-ci\npassword=${valid}\npassword_expiry_utc=${now + 3600}\n`)
+})
+
+test("get refreshes an expired session with a login, once", async () => {
+  const fake = sources({ session: [expired, valid] })
+  assert.match(await runGitCredential("get", ask(), fake), new RegExp(`password=${valid}`))
+  assert.deepEqual(fake.logins, [origin])
+  const stillExpired = sources({ session: [expired] })
+  assert.equal(await runGitCredential("get", ask(), stillExpired), "", "nothing to offer: Git reports the 401")
+  assert.deepEqual(stillExpired.logins, [origin])
+})
+
+test("store and erase do nothing: the Access session owns the token", async () => {
+  const fake = sources()
+  assert.equal(await runGitCredential("store", `${ask()}username=effect-ci\npassword=${valid}\n`, fake), "")
+  assert.equal(await runGitCredential("erase", `${ask()}username=effect-ci\npassword=${valid}\n`, fake), "")
+  assert.deepEqual(fake.logins, [])
+})
+
+test("env credentials go only to the configured host; plain http only for localhost", async () => {
+  const env = { EFFECT_CI_REMOTE_TOKEN: "api-token" }
+  assert.match(await runGitCredential("get", ask(), sources({ env })), /password=api-token\n$/)
+  assert.match(await runGitCredential("get", ask("other.example"), sources({ env })), new RegExp(`password=${valid}`), "another host gets its own Access session")
+  assert.equal(await runGitCredential("get", ask("ci.example", "http"), sources({ env })), "")
+  assert.equal(await runGitCredential("get", ask("localhost:8787", "http"), sources({ env, configured: () => "http://localhost:8787" })),
+    "username=effect-ci\npassword=api-token\n")
+})
+
+test("an Access service token is exchanged for the JWT Access sets as CF_Authorization", async () => {
+  const seen: Headers[] = []
+  const token = await hostToken(origin, sources({
+    env: { CF_ACCESS_CLIENT_ID: "id.access", CF_ACCESS_CLIENT_SECRET: "secret" },
+    fetch: (async (_url: string, init: RequestInit) => {
+      seen.push(new Headers(init.headers))
+      return new Response("", { status: 200, headers: { "set-cookie": `CF_Authorization=${valid}; Path=/; Secure; HttpOnly` } })
+    }) as unknown as typeof fetch,
+  }))
+  assert.equal(token, valid)
+  assert.equal(seen[0]?.get("cf-access-client-id"), "id.access")
+})
+
+test("install points Git at the helper for one origin, idempotently", () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-git-credential-"))
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: join(directory, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" }
+  const git = (args: ReadonlyArray<string>) => execFileSync("git", args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  try {
+    const command = helperCommand("/usr/local/bin/node", "/opt/effect ci's/effect-ci.js")
+    assert.equal(command, `!'/usr/local/bin/node' '/opt/effect ci'\\''s/effect-ci.js' git-credential`)
+    assert.equal(installGitCredentialHelper(`${origin}/`, command, git), true)
+    assert.equal(installGitCredentialHelper(origin, command, git), false)
+    assert.equal(git(["config", "--global", "--get-all", `credential.${origin}.helper`]), `\n${command}\n`)
+    assert.equal(installGitCredentialHelper(origin, "!other", git), true)
+    assert.equal(git(["config", "--global", "--get-all", `credential.${origin}.helper`]), "\n!other\n")
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test("git itself runs the installed helper and gets the host's token", () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-git-credential-"))
+  const cli = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: join(directory, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1",
+    EFFECT_CI_REMOTE_URL: origin, EFFECT_CI_REMOTE_TOKEN: "api-token", EFFECT_CI_CONFIG: join(directory, "config.json") }
+  const git = (args: ReadonlyArray<string>) => execFileSync("git", args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  try {
+    installGitCredentialHelper(origin, helperCommand(process.execPath, cli), git)
+    const filled = spawnSync("git", ["credential", "fill"], { env, input: ask(), encoding: "utf8" })
+    assert.equal(filled.status, 0, filled.stderr)
+    assert.match(filled.stdout, /^protocol=https\nhost=ci\.example\nusername=effect-ci\npassword=api-token\n/)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})

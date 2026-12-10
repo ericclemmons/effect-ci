@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
+import { installGitCredentialHelper } from "./git-credential.ts"
 
 /** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
  * repository in its own Cloudflare Artifacts namespace, mints the storage tokens
@@ -44,16 +45,11 @@ export const useHostRemote = (root: string, name: string, hostOrigin: string, re
   return { remote, repo }
 }
 
-/** Git with the host's credentials as request headers, scoped to the host and
- * never written to argv, the remote URL or Git config files. */
-export const hostGitEnvironment = (hostOrigin: string, headers: Headers): NodeJS.ProcessEnv => {
-  const values = [...headers].filter(([name]) => /^(authorization|cf-access-[a-z-]+)$/i.test(name)).map(([name, value]) => `${name}: ${value}`)
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: String(values.length) }
-  values.forEach((value, index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = `http.${hostOrigin}/.extraHeader`
-    env[`GIT_CONFIG_VALUE_${index}`] = value
-  })
-  return env
+/** Git signs in to the host through `effect-ci git-credential` (installed for the
+ * host's origin if it isn't yet), so `effect-ci push` and plain `git push` are one path. */
+export const hostGitEnvironment = (hostOrigin: string, install: (origin: string) => boolean = installGitCredentialHelper): NodeJS.ProcessEnv => {
+  install(hostOrigin)
+  return { ...process.env, GIT_TERMINAL_PROMPT: "0" }
 }
 
 export interface PushResult {

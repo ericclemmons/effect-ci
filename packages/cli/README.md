@@ -5,8 +5,8 @@ Cloudflare CI app. Run `effect-ci --help` for execution and planning commands.
 
 ```sh
 pnpm add -D effect-ci@latest                       # CLI + SDK (import * as CI from "effect-ci")
-pnpm exec effect-ci login https://<your-host>      # optional: sign in to your host via Cloudflare Access
-pnpm exec effect-ci push                           # push HEAD to Cloudflare Artifacts and follow its run
+pnpm exec effect-ci login https://<your-host>      # sign in (Cloudflare Access); plain git signs in too
+pnpm exec effect-ci push                           # or: git push cloudflare <branch>
 ```
 
 ## Remote host and authentication
@@ -25,7 +25,7 @@ and `CF_ACCESS_CLIENT_SECRET`.
 | --- | --- |
 | `effect-ci setup [--name <worker>]` | Deploy or update your Effect CI host on Cloudflare (after `cf auth login`). See [self-hosting](../../apps/effect-ci/SELF-HOST.md). |
 | `effect-ci setup --plan` | Preview the host's infrastructure changes. |
-| `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`) and remember the host. |
+| `effect-ci login [url]` | Sign in to your host's Cloudflare Access app (`cf access login`), remember the host, and make it Git's credential helper for the host. |
 | `effect-ci push [--to <git remote>]` | Push `HEAD` to Cloudflare Artifacts and follow its CI run. On the default branch, the branch moves only once the commit passed (see [Protected main](#protected-main)). |
 | `effect-ci merge [--squash] [-m <message>] [--into <branch>]` | Land the current branch on the default branch (or `--into`) once it passed: a fast-forward, or with `--squash` one new commit. Main runs its own checks; each check replays from a signed receipt when its inputs already passed. |
 | `effect-ci list` | Runnable project goals. |
@@ -47,8 +47,49 @@ and `CF_ACCESS_CLIENT_SECRET`.
 ## Push to your host
 
 Your host is the Git remote. `effect-ci push` adds `cloudflare` →
-`https://<host>/git/<repo>.git` on first use and runs `git push` to it with your
-host sign-in (an Access login or service token) as request headers. The host keeps
+`https://<host>/git/<repo>.git` on first use and runs `git push` to it. Plain Git
+works the same after `effect-ci login`:
+
+```console
+$ effect-ci login https://<host>
+git now signs in to https://<host> with effect-ci (credential.https://<host>.helper)
+$ git clone https://<host>/git/my-app.git && cd my-app
+$ git push origin my-branch
+remote: effect-ci: my-branch 5df4365: run https://<host>/runs/artifacts-my-app-5df4365…
+remote: effect-ci: ✓ my-branch 5df4365: checks passed
+ * [new branch]      my-branch -> my-branch
+```
+
+Login (and `effect-ci push`, if it's missing) adds this to `~/.gitconfig`:
+
+```ini
+[credential "https://<host>"]
+	helper =
+	helper = !'/path/to/node' '/path/to/effect-ci' git-credential
+```
+
+The empty entry keeps other helpers (a keychain) away from the host. Git asks
+`effect-ci git-credential get` for each push and sends the answer as HTTP Basic:
+
+```console
+$ printf 'protocol=https\nhost=<host>\n\n' | effect-ci git-credential get
+username=effect-ci
+password=eyJhbGciOiJSUzI1NiIs…        # your Access JWT for the host (cf access token)
+password_expiry_utc=1796893591
+```
+
+| Signed in with | Password |
+| --- | --- |
+| `effect-ci login` (browser) | The Access session's JWT; an expired one runs `cf access login` again. |
+| `CF_ACCESS_CLIENT_ID` + `CF_ACCESS_CLIENT_SECRET` | The JWT Access issues for the service token. |
+| `CF_ACCESS_TOKEN` | That JWT. |
+| `EFFECT_CI_REMOTE_TOKEN` | The host API token. |
+
+`store` and `erase` do nothing: the Access session owns the token. The host
+checks the JWT's signature and that its audience is the host's Access app
+([git-auth.ts](../../apps/effect-ci/src/git-auth.ts#symbol=verifyGitSignIn "source")).
+
+The host keeps
 the repository in its own Cloudflare Artifacts namespace and mints storage tokens
 itself; you never hold one. Each pushed commit's run streams back as `remote:`
 lines, and the push waits for it.

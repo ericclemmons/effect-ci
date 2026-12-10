@@ -210,6 +210,14 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
     },
   })
+  // Plain `git push` can't do Access's browser login, so Access skips /git/* (as it
+  // skips the OIDC and webhook paths); the Worker verifies the token Git sends
+  // (an Access JWT for this app's audience, or the API token) in git-auth.ts.
+  yield* Cloudflare.Access.Application("GitAccess", {
+    name: `${profile.name}-git`, type: "self_hosted", appLauncherVisible: false,
+    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
+    policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
+  })
   yield* Providers.WriteOnceWorkerSecret("ReceiptKeyBinding", {
     scriptName: worker.workerName, name: "EFFECT_CI_RECEIPT_KEY",
     value: Output.map(keys.privateKey, key => Redacted.make(JSON.stringify(createPrivateKey(Redacted.value(key)).export({ format: "jwk" })))),
