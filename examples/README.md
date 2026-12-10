@@ -92,6 +92,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Mise](./mise-toolchain)
 - [Node](./node-version)
 - [Turbo](./turbo-distributed)
+- [Turbo split benchmark](./turbo-split-bench)
 
 ## CI.workflow
 

@@ -1,0 +1,10 @@
+[
+ {
+  "id": "cf_5143b9ec8d8c16b3a1590e83413df1d5a5308f01659166c7260b0f15a0ce5028",
+  "size": "10x12",
+  "mode": "split",
+  "revision": "b0419709d504e95496b8ddfa9631ec7a0e40c676",
+  "status": "errored",
+  "error": "turbo plan action: Error: Turbo prototype result exceeds 48 KiB (the 30-task dry-run plan is larger than the adapter limit)"
+ }
+]
