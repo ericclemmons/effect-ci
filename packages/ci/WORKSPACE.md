@@ -64,3 +64,27 @@ network requests, deployments, or other external side effects. Restoration can
 fail if the runner cannot access the saved revision.
 
 [Checkpoint example](../../examples/workspace) · [Snapshot runner](../local-container)
+
+## Command errors
+
+A failed `workspace.exec` fails with one of three errors. `CommandError` carries
+the exit code and bounded output. `CommandExecutionError` and
+`CommandCheckpointError` mean the outcome is unknown: reconcile, do not retry
+blindly.
+
+[Command errors](./src/index.ts#symbol=CommandError "source")
+
+Hosts serialize the diagnostics with `CI.encodeCommandDiagnostics` and
+`CI.decodeCommandDiagnostics`, keeping the last `CI.commandDiagnosticLimit`
+bytes. `CI.boundedCommandOutput(stdout, stderr)` keeps the tail of each stream.
+
+[Command diagnostics](./src/command-diagnostics.ts#L1-L23 "source")
+
+## Command environment
+
+Remote runners set `CI.packageCacheEnvironment` on every command so package
+managers download into `.effect-ci/cache`. The CLI provides `CI.TraceBinary`
+(file-traced command caching) and `CI.VitePlusAvailable` (run package scripts
+through Vite+) for local runs; hosts can provide their own.
+
+[Package cache environment](./src/index.ts#symbol=packageCacheEnvironment "source")

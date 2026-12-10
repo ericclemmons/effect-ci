@@ -33,3 +33,12 @@ hashing and cache behavior. Ordinary planning does not expand that graph.
 [Run tagged tasks](../../examples/turbo-distributed/.cloudflare/ci/workflow.ts#symbol=default "source")
 
 [Turbo](../../examples/turbo-distributed)
+
+## Package managers
+
+Zero-config CI detects the package manager with `CI.packageManagerOf(workspace)`
+from `package.json#packageManager` or a lockfile, then runs its
+`CI.lockedInstall` command. `CI.fromPackageJson(manifest)` turns package scripts
+into selectable actions. An authored workflow names its own install.
+
+[Locked installs](./src/index.ts#symbol=lockedInstall "source")

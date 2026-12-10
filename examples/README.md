@@ -62,6 +62,12 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [pnpm](./node-pnpm)
 - [Python](./cloudflare-toolchain)
 
+## CI.Image
+
+[API](../packages/ci/IMAGE.md)
+
+- [Container image](./custom-container-image)
+
 ## CI.Secret
 
 [API](../packages/ci/SECRET.md)

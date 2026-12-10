@@ -16,3 +16,12 @@ The host owns request delivery, reviewer identity, and response handling. An
 approval does not independently authorize credentials or deployment targets.
 
 [GitHub](../../examples/hitl-deploy) · [Slack](../../examples/cloudflare-hitl-release)
+
+## Host wiring
+
+A host that approves through environment variables reads
+`CI.approvalEnvironmentName(stepId)`, such as `EFFECT_CI_APPROVAL_DEPLOY`. A
+command-line runner prints `CI.approvalRequestMarker` before the request so the
+host can prompt for it.
+
+[Environment name](./src/index.ts#symbol=approvalEnvironmentName "source")
