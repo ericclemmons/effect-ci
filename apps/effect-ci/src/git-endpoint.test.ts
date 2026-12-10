@@ -3,7 +3,7 @@ import test from "node:test";
 import { artifactsRunId, candidateRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { gitEndpoint, pkt, readPkts } from "./git-endpoint.ts";
+import { eventLines, gitEndpoint, pkt, readPkts } from "./git-endpoint.ts";
 import { memoryQueues } from "./merge-queue.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -303,4 +303,11 @@ test("updateRef reads Artifacts' report: ok, or the reason it refused", async ()
   const report = (text: string) => (async () => new Response(text)) as unknown as typeof fetch;
   assert.equal(await updateRef(remote, "t", "refs/heads/main", base, squash, report("000eunpack ok\n0017ok refs/heads/main\n0000")), "ok");
   assert.equal(await updateRef(remote, "t", "refs/heads/main", base, squash, report("000eunpack ok\n0021ng refs/heads/main stale ref\n0000")), "stale ref");
+});
+
+test("a failed command streams its output to the pusher, not its JSON or npm's chatter", () => {
+  const error = { version: 1, stepId: "project workflow", exitCode: 1,
+    output: { stdout: "✔ counter works\n✖ queue race: broken on purpose\nℹ fail 1\n", stderr: "npm warn peer effect\nnpm notice New major version\nError [CI_COMMAND_FAILED]: vp run test\n" } };
+  const lines = eventLines({ type: "step_failed", error: { message: `[effect-ci-command-error-v1]${JSON.stringify(error)}\n    at run (worker.js:1)` } });
+  assert.deepEqual(lines, ["project workflow failed (exit 1)", "Error [CI_COMMAND_FAILED]: vp run test", "✔ counter works", "✖ queue race: broken on purpose", "ℹ fail 1", "    at run (worker.js:1)"]);
 });

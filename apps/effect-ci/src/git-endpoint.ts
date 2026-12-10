@@ -314,18 +314,18 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
 }
 
 /** What `effect-ci push` prints for a step: its command output. */
-const eventLines = (event: { type?: string; output?: unknown; error?: { message?: unknown } }): string[] => {
+export const eventLines = (event: { type?: string; output?: unknown; error?: { message?: unknown } }): string[] => {
   // A failed step or run: its error is what the pusher needs to read.
   if (typeof event.error?.message === "string" && event.error.message.trim()) {
-    let message = event.error.message.trim();
-    // A failed command's error is JSON (stepId, command, output): show its output, not the JSON.
-    const json = message.match(/^\[effect-ci-command-error-v1\](\{.*\})$/s)?.[1];
-    if (json) {
+    // A failed command's error is a JSON line (stepId, command, output): show its output, not the JSON.
+    const message = event.error.message.trim().split("\n").map(line => {
+      const json = line.match(/\[effect-ci-command-error-v1\](\{.*\})\s*$/)?.[1];
+      if (!json) return line;
       try {
         const error = JSON.parse(json) as { stepId?: string; exitCode?: number; output?: { stdout?: string; stderr?: string } };
-        message = [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`, error.output?.stdout ?? "", error.output?.stderr ?? ""].join("\n");
-      } catch { /* show it as it is */ }
-    }
+        return [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`, error.output?.stderr ?? "", error.output?.stdout ?? ""].join("\n");
+      } catch { return line; }
+    }).join("\n");
     return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line)).slice(-40);
   }
   if (event.type !== "step_completed") return [];
