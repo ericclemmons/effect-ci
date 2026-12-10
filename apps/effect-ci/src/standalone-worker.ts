@@ -1,10 +1,11 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { operatorRemote } from "./remote-identity.ts";
+import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, landPendingMerge, mergeArtifactsRun, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, artifactsTree, dispatchArtifactsPush, landPendingMerge, passedRunKey, startArtifactsRun, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -93,9 +94,27 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
     if (path === "/artifacts/runs") return operatorRemote(request, environment, async (verified, auth) =>
       startArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
-    // A protected branch moves only here, to a commit a passing run answers.
-    if (path === "/artifacts/merges") return operatorRemote(request, environment, async (verified, auth) =>
-      mergeArtifactsRun(verified, auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN, environment, effectCIWorkflow(context), runIndex(context.exports)), verify);
+    // The host is the Git remote (git-endpoint.ts): Access, or the configured API token.
+    if (isGitRoute(path)) {
+      const token = environment.EFFECT_CI_API_TOKEN;
+      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
+        return new Response("Sign in: Cloudflare Access (service token headers) or the host API token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
+      if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+      const origin = new URL(request.url).origin;
+      return gitEndpoint(request, {
+        environment: environment as Environment & { ARTIFACTS: Artifacts },
+        workflow: effectCIWorkflow(context),
+        index: runIndex(context.exports),
+        runUrl: id => `${origin}/runs/${id}`,
+        events: (id, cursor) => {
+          // The host's own event stream, under a one-request API token (as operatorRemote does).
+          const internal = crypto.randomUUID();
+          const target = new URL(`/runs/${id}/events`, origin);
+          if (cursor !== undefined) target.searchParams.set("cursor", String(cursor));
+          return ci.fetch(new Request(target, { headers: { authorization: `Bearer ${internal}` } }), { ...environment, EFFECT_CI_API_TOKEN: internal }, context);
+        },
+      });
+    }
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
       const token = environment.EFFECT_CI_API_TOKEN;

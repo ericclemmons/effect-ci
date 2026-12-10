@@ -1,156 +1,103 @@
-import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { execFileSync, spawn } from "node:child_process"
 
-const artifactsRemote = /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/([a-z0-9][a-z0-9_-]{0,62})\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
-
-export interface ArtifactsTarget {
+/** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
+ * repository in its own Cloudflare Artifacts namespace, mints the storage tokens
+ * itself, streams each pushed commit's run back as `remote:` lines, and moves the
+ * default branch only to a commit that passed. */
+export interface HostRemote {
   readonly remote: string
-  readonly namespace: string
   readonly repo: string
 }
 
-/** The Artifacts remote named `cloudflare`, or the one passed with `--to`. */
+const hostGitPath = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
+const artifactsRemote = /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[a-z0-9][a-z0-9_-]{0,62}\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
+
 export const hasGitRemote = (root: string, name: string): boolean => {
   try { execFileSync("git", ["remote", "get-url", name], { cwd: root, stdio: "ignore" }); return true }
   catch { return false }
 }
 
-export const artifactsTarget = (root: string, name: string): ArtifactsTarget | undefined => {
-  let remote: string
-  try { remote = execFileSync("git", ["remote", "get-url", name], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() }
+const remoteUrl = (root: string, name: string): string | undefined => {
+  try { return execFileSync("git", ["remote", "get-url", name], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() }
   catch { return undefined }
-  const match = artifactsRemote.exec(remote)
-  return match ? { remote, namespace: match[1]!, repo: match[2]! } : undefined
 }
 
-/** Must match the host's `artifactsRunId`: one run per pushed commit. */
-export const artifactsRunId = (repo: string, revision: string): string =>
-  `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`
-
-/** Push tokens are minted once per machine and repository, then reused until
- * a day before they expire: minting one costs a `cf` API call (1.5-3 s) on
- * every push otherwise. The cache is a 0600 file beside the host credentials. */
-const tokenTtlSeconds = 30 * 24 * 60 * 60
-const tokenCachePath = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci", "artifacts-tokens.json")
-type TokenCache = Record<string, { readonly token: string; readonly expiresAt: number }>
-const readTokenCache = (): TokenCache => {
+/** `name` when it is this host's Git URL. */
+export const hostRemote = (root: string, name: string, hostOrigin: string): HostRemote | undefined => {
+  const remote = remoteUrl(root, name)
+  if (!remote) return undefined
   try {
-    const parsed = JSON.parse(readFileSync(tokenCachePath(), "utf8")) as unknown
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as TokenCache : {}
-  } catch { return {} }
+    const url = new URL(remote)
+    const repo = url.origin === hostOrigin ? hostGitPath.exec(url.pathname)?.[1] : undefined
+    return repo ? { remote: `${url.origin}${url.pathname}`, repo } : undefined
+  } catch { return undefined }
 }
-const writeTokenCache = (cache: TokenCache) => {
-  const path = tokenCachePath()
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, JSON.stringify(cache), { mode: 0o600 })
-  chmodSync(temporary, 0o600)
-  renameSync(temporary, path)
-}
-const tokenKey = (target: ArtifactsTarget) => target.remote
 
-/** Whether Git already sends its own Authorization header to this remote
- * (`git config http.<url>.extraHeader`); then no token is needed at all. */
-export const gitSendsArtifactsAuth = (root: string, target: ArtifactsTarget): boolean => {
+/** The repository name of an older remote that pointed at the host's Artifacts storage directly. */
+export const directArtifactsRepo = (root: string, name: string): string | undefined =>
+  artifactsRemote.exec(remoteUrl(root, name) ?? "")?.[1]
+
+/** Point `name` at the host's Git URL for `repo`, adding the remote if needed. */
+export const useHostRemote = (root: string, name: string, hostOrigin: string, repo: string): HostRemote => {
+  const remote = `${hostOrigin}/git/${repo}.git`
+  execFileSync("git", hasGitRemote(root, name) ? ["remote", "set-url", name, remote] : ["remote", "add", name, remote], { cwd: root })
+  return { remote, repo }
+}
+
+/** Git with the host's credentials as request headers, scoped to the host and
+ * never written to argv, the remote URL or Git config files. */
+export const hostGitEnvironment = (hostOrigin: string, headers: Headers): NodeJS.ProcessEnv => {
+  const values = [...headers].filter(([name]) => /^(authorization|cf-access-[a-z-]+)$/i.test(name)).map(([name, value]) => `${name}: ${value}`)
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: String(values.length) }
+  values.forEach((value, index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = `http.${hostOrigin}/.extraHeader`
+    env[`GIT_CONFIG_VALUE_${index}`] = value
+  })
+  return env
+}
+
+export interface PushResult {
+  readonly status: number
+  /** What the host said (`remote: effect-ci: …`), without the prefix. */
+  readonly lines: ReadonlyArray<string>
+}
+
+/** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines. */
+export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
+  show: boolean): Promise<PushResult> => new Promise((resolve, reject) => {
+  const child = spawn("git", ["push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
+  const lines: string[] = []
+  let buffer = ""
+  child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
+  child.stderr.on("data", (chunk: Buffer) => {
+    if (show) process.stderr.write(chunk)
+    buffer += chunk.toString("utf8")
+    const parts = buffer.split(/\r?\n|\r/)
+    buffer = parts.pop() ?? ""
+    for (const part of parts) {
+      const line = part.match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
+      if (line !== undefined) lines.push(line)
+    }
+  })
+  child.on("error", reject)
+  child.on("close", status => resolve({ status: status ?? 1, lines }))
+})
+
+/** Fetch one ref from the host, so ancestry can be checked locally. */
+export const gitFetch = (root: string, target: HostRemote, ref: string, env: NodeJS.ProcessEnv): string | undefined => {
   try {
-    return execFileSync("git", ["config", "--get-urlmatch", "http.extraHeader", target.remote],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).toLowerCase().includes("authorization:")
-  } catch { return false }
+    execFileSync("git", ["fetch", "--quiet", target.remote, ref], { cwd: root, env, stdio: "ignore" })
+    return execFileSync("git", ["rev-parse", "FETCH_HEAD"], { cwd: root, encoding: "utf8" }).trim()
+  } catch { return undefined }
 }
 
-/** A write token: EFFECT_CI_ARTIFACTS_TOKEN, else this machine's cached one, else
- * one minted with the caller's own `cf` login. `fresh` skips the cache (after a
- * rejected push). Returns whether the token came from the cache. */
-export const artifactsPushToken = (target: ArtifactsTarget, fresh = false): { readonly token: string; readonly cached: boolean } => {
-  if (process.env.EFFECT_CI_ARTIFACTS_TOKEN) return { token: process.env.EFFECT_CI_ARTIFACTS_TOKEN, cached: false }
-  const cache = readTokenCache()
-  const entry = cache[tokenKey(target)]
-  if (!fresh && typeof entry?.token === "string" && entry.token && entry.expiresAt > Date.now() + 24 * 60 * 60 * 1000)
-    return { token: entry.token, cached: true }
-  const output = execFileSync("cf", ["artifacts", "namespaces", "tokens", "create", target.namespace,
-    "--repo", target.repo, "--scope", "write", "--ttl", String(tokenTtlSeconds)], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] })
-  const parsed = JSON.parse(output) as { plaintext?: unknown; expires_at?: unknown }
-  const token = parsed.plaintext
-  if (typeof token !== "string" || !token) throw new Error("cf did not return an Artifacts token")
-  const expiresAt = typeof parsed.expires_at === "string" ? Date.parse(parsed.expires_at) : Date.now() + tokenTtlSeconds * 1000
-  try { writeTokenCache({ ...cache, [tokenKey(target)]: { token, expiresAt } }) } catch { /* reuse is an optimization */ }
-  return { token, cached: false }
-}
-
-const cf = (...args: ReadonlyArray<string>): unknown =>
-  JSON.parse(execFileSync("cf", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))
-
-/** First push: create the repository in the host's namespace, subscribe its
- * pushes to the host's queue (hosts without a Workflow event subscription), and
- * add the `cloudflare` remote. Uses the caller's own `cf` login; the host never
- * receives account credentials. */
-export const setupArtifactsRemote = (root: string, name: string, repo: string,
-  host: { readonly namespace: string; readonly queue?: string }, branch: string, log: (line: string) => void,
-): ArtifactsTarget => {
-  let remote: string
+/** The host's default branch (the protected one) and where it is; undefined when Git could not read the remote. */
+export const remoteHead = (root: string, target: HostRemote, env: NodeJS.ProcessEnv):
+  { readonly defaultBranch?: string; readonly head?: string } | undefined => {
   try {
-    remote = (cf("artifacts", "namespaces", "repos", "get", repo, "--namespace", host.namespace) as { remote: string }).remote
-  } catch {
-    remote = (cf("artifacts", "namespaces", "repos", "create", host.namespace, "--name", repo, "--default-branch", branch) as { remote: string }).remote
-    log(`Created Artifacts repository ${host.namespace}/${repo}`)
-  }
-  if (host.queue) subscribeToQueue(host.namespace, host.queue, repo, log)
-  execFileSync("git", ["remote", "add", name, remote], { cwd: root })
-  log(`Added Git remote ${name} → ${remote}`)
-  const match = artifactsRemote.exec(remote)
-  if (!match) throw new Error("Artifacts returned an unexpected remote URL")
-  return { remote, namespace: match[1]!, repo: match[2]! }
+    const listed = execFileSync("git", ["ls-remote", "--symref", target.remote, "HEAD"], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const defaultBranch = listed.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1]
+    const head = listed.match(/^([0-9a-f]{40})\tHEAD$/m)?.[1]
+    return { ...(defaultBranch ? { defaultBranch } : {}), ...(head ? { head } : {}) }
+  } catch { return undefined }
 }
-
-const subscribeToQueue = (namespace: string, queueName: string, repo: string, log: (line: string) => void) => {
-  const host = { namespace, queue: queueName }
-  const queue = (cf("queues", "list") as ReadonlyArray<{ queue_id: string; queue_name: string }>)
-    .find(entry => entry.queue_name === host.queue)
-  if (!queue) throw new Error(`Queue ${host.queue} not found; deploy the host first`)
-  const subscription = `${host.queue}-${repo}`.slice(0, 64)
-  const listed = cf("queues", "subscriptions", "list") as ReadonlyArray<{ name: string }> | { result?: ReadonlyArray<{ name: string }> }
-  const existing = (Array.isArray(listed) ? listed : (listed as { result?: ReadonlyArray<{ name: string }> }).result ?? [])
-    .some(entry => entry.name === subscription)
-  if (!existing) {
-    cf("queues", "subscriptions", "create", "--body", JSON.stringify({
-      name: subscription, enabled: true, events: ["pushed"],
-      source: { type: "artifacts.repo", namespace: host.namespace, repo_name: repo },
-      destination: { type: "queues.queue", queue_id: queue.queue_id },
-    }))
-    log(`Subscribed ${host.namespace}/${repo} pushes to ${host.queue}`)
-  }
-}
-
-/** Push without putting the token in argv, the remote URL or Git config files. */
-export const pushToArtifacts = (root: string, target: ArtifactsTarget, refspecs: string | ReadonlyArray<string>,
-  token: string | undefined, quiet = false): number =>
-  spawnSync("git", ["push", ...(quiet ? ["--quiet"] : []), target.remote, ...[refspecs].flat()], {
-    cwd: root,
-    stdio: ["ignore", quiet ? "ignore" : "inherit", quiet ? "ignore" : "inherit"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
-      GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}` } : {}) },
-  }).status ?? 1
-
-const authEnvironment = (token: string | undefined) => ({ ...process.env, GIT_TERMINAL_PROMPT: "0",
-  ...(token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}` } : {}) })
-
-/** Where commits wait while the host checks them; the host starts no run for these refs. */
-export const candidateRef = (revision: string) => `refs/effect-ci/candidates/${revision}`
-
-/** The repository's default branch and the commit `branch` is at (all zeros if it does not exist), or undefined when Git could not read the remote. */
-export const remoteBranch = (root: string, target: ArtifactsTarget, branch: string, token: string | undefined):
-  { readonly defaultBranch?: string; readonly head: string } | undefined => {
-  const listed = spawnSync("git", ["ls-remote", "--symref", target.remote, "HEAD", `refs/heads/${branch}`],
-    { cwd: root, encoding: "utf8", env: authEnvironment(token) })
-  if (listed.status !== 0) return undefined
-  const lines = listed.stdout.split("\n")
-  const defaultBranch = lines.map(line => line.match(/^ref: refs\/heads\/(\S+)\tHEAD$/)?.[1]).find(Boolean)
-  const head = lines.map(line => line.match(new RegExp(`^([0-9a-f]{40})\\trefs/heads/${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))?.[1]).find(Boolean)
-  return { ...(defaultBranch ? { defaultBranch } : {}), head: head ?? "0".repeat(40) }
-}
-
-/** Fetch one commit from the remote, so ancestry can be checked locally. */
-export const fetchRevision = (root: string, target: ArtifactsTarget, revision: string, token: string | undefined): boolean =>
-  spawnSync("git", ["fetch", "--quiet", target.remote, revision], { cwd: root, stdio: "ignore", env: authEnvironment(token) }).status === 0

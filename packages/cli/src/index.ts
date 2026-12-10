@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { artifactsPushToken, artifactsRunId, artifactsTarget, candidateRef, fetchRevision, gitSendsArtifactsAuth, pushToArtifacts, hasGitRemote, remoteBranch, setupArtifactsRemote, type ArtifactsTarget } from "./push.ts"
+import { directArtifactsRepo, gitFetch, gitPush, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
@@ -524,6 +524,55 @@ const followRemoteRun = async (
   return { ...run, events }
 }
 
+/** The host's Git remote for this project, set up on first use: `cloudflare` by default.
+ * An older remote that pointed at the host's Artifacts storage moves to the host. */
+const pushTarget = (root: string, name: string, connection: ReturnType<typeof remoteConnection>, log: (line: string) => void) => {
+  const origin = new URL(connection.remoteUrl).origin
+  const existing = hostRemote(root, name, origin)
+  if (existing) return existing
+  const direct = directArtifactsRepo(root, name)
+  if (!direct && hasGitRemote(root, name))
+    throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Git remote "${name}" is not this host's Git URL (${origin}/git/<repo>.git)`)
+  const repo = direct ?? (basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project")
+  const target = useHostRemote(root, name, origin, repo)
+  log(`${direct ? "Moved" : "Added"} Git remote ${name} → ${target.remote}`)
+  return target
+}
+
+const hostConnection = (cwd: string) => {
+  const remote = remoteConnection(cwd)
+  return { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
+}
+
+/** Push through the host and report what it said. A push to the default branch
+ * succeeds only when the host moved it, after the commit passed. A branch push
+ * fails when its run failed (the branch itself moved). */
+const pushThroughHost = async (options: {
+  readonly root: string
+  readonly target: HostRemote
+  readonly env: NodeJS.ProcessEnv
+  readonly format: OutputFormat
+  readonly command: "push" | "merge"
+  readonly refspec: string
+  readonly revision: string
+  readonly branch: string
+}) => {
+  const { root, target, env, format, command, refspec, revision, branch } = options
+  const began = Date.now()
+  const result = await gitPush(root, target, [refspec], env, format === "text")
+  const failed = result.lines.find(line => line.startsWith("✗"))
+  const reused = result.lines.some(line => line.includes("already passed"))
+  const timings = { totalMs: Date.now() - began }
+  if (result.status !== 0 || failed) {
+    const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
+    throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
+      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, timings })
+  }
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision,
+    ...(reused ? { reused } : {}), timings, lines: result.lines }))
+}
+
+/** `effect-ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
 const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
   if (requested !== undefined && requested !== "text" && requested !== "json")
@@ -534,244 +583,18 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci push [--to <git remote>]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push runs inside a Git repository")
-  const name = to ?? "cloudflare"
-  const remote = remoteConnection(cwd)
-  const connection = { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
-  const log = (line: string) => { if (format === "text") console.log(line) }
-  let target = artifactsTarget(root, name)
-  if (!target) {
-    if (hasGitRemote(root, name)) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable,
-      `Git remote "${name}" is not a Cloudflare Artifacts repository`)
-    const response = await fetch(new URL("capabilities", connection.remoteUrl), {
-      headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
-    const host = response?.ok ? (await response.json() as { artifacts?: { namespace?: unknown; queue?: unknown } }).artifacts : undefined
-    if (typeof host?.namespace !== "string" || (host.queue !== undefined && typeof host.queue !== "string"))
-      throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host does not accept Artifacts pushes. Update the host, or add an Artifacts remote yourself.")
-    const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
-    try {
-      target = setupArtifactsRemote(root, name, repo, { namespace: host.namespace, ...(typeof host.queue === "string" ? { queue: host.queue } : {}) }, branch, log)
-    }
-    catch (error) {
-      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-        `Could not set up the Artifacts repository (${error instanceof Error ? error.message : String(error)}). Run cf auth login and try again.`)
-    }
-  }
-  const revision = git(root, "rev-parse", "HEAD")
-  const pushToken = (fresh: boolean) => {
-    try { return artifactsPushToken(target!, fresh) }
-    catch (error) {
-      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-        `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
-    }
-  }
-  const began = Date.now()
-  // The repository's default branch is protected: it moves only to a commit that passed.
-  // Only a branch that could be the default one costs the extra remote read.
-  const likelyDefault = gitOptional(root, "symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`)?.replace(`${name}/`, "")
-  if (branch === likelyDefault || (!likelyDefault && ["main", "master"].includes(branch))) {
-    const state = readRemoteBranch(root, target, branch, pushToken)
-    if (state && (state.defaultBranch ?? branch) === branch) {
-      const gated = await landThroughHost({ root, target, connection, format, command: "push", branch, revision, base: state.head, token: state.token, began })
-      if (gated) return
-    }
-  }
-  const refspec = `HEAD:refs/heads/${branch}`
-  // Git configured with its own Authorization header for this remote needs no token.
-  let pushed = gitSendsArtifactsAuth(root, target) && pushToArtifacts(root, target, refspec, undefined) === 0
-  if (!pushed) {
-    const first = pushToken(false)
-    pushed = pushToArtifacts(root, target, refspec, first.token) === 0
-    // A cached token may have been revoked: mint once and retry.
-    if (!pushed && first.cached) pushed = pushToArtifacts(root, target, refspec, pushToken(true).token) === 0
-  }
-  if (!pushed)
-    throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; no run was started")
-  const pushed_at = Date.now()
-  // The host may answer with a passing run of the same files, or a new attempt
-  // after a failure; older hosts answer nothing and use the commit's run.
-  let instanceId = artifactsRunId(target.repo, revision)
-  let reused = false
-  // The host named the run: it exists, no need to wait for it to appear.
-  let named = false
-  // A passing run that already finished comes back with its result.
-  let finished: { output: unknown } | undefined
-  if (format === "text") console.log(`Waiting for the run of ${revision.slice(0, 7)} on ${connection.remoteUrl}…`)
-  // Start the run now: a new event subscription drops its first pushed events.
-  // The pushed event, when it arrives, finds the same run and does nothing.
-  // Older hosts without this route (404) still start the run from the event.
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const response = await fetch(new URL("artifacts/runs", connection.remoteUrl), {
-      method: "POST", headers: await connection.requestHeaders(),
-      body: JSON.stringify({ repo: target.repo, ref: `refs/heads/${branch}`, revision }),
-      redirect: "error", signal: AbortSignal.timeout(15_000),
-    }).catch(() => undefined)
-    const detail = response && !response.ok ? (await response.text().catch(() => "")).trim() : ""
-    if (response?.ok) {
-      const body = await response.json().catch(() => undefined) as { instanceId?: unknown; reused?: unknown; status?: unknown; output?: unknown } | undefined
-      if (body?.status === "complete" && body.output !== undefined) finished = { output: body.output }
-      if (typeof body?.instanceId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(body.instanceId)) { instanceId = body.instanceId; named = true }
-      reused = body?.reused === true
-    }
-    if (response?.status === 401 || response?.status === 403)
-      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; the push succeeded, but its run cannot be started or followed")
-    if (response?.status === 400)
-      throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The push succeeded, but the host could not start its run: ${detail}`, { instanceId })
-    // 409: the host does not see the pushed ref yet. 5xx or no response: transient.
-    if (response?.ok || response?.status === 404 || attempt === 4) break
-    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
-  }
-  const run: RemoteRunResponse = { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true }
-  if (reused && format === "text") console.log(`The same files already passed in ${instanceId}`)
-  const deadline = Date.now() + 60_000
-  while (!named) {
-    const response = await fetch(remoteEventUrl(connection.remoteUrl, run.statusUrl), {
-      headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000),
-    }).catch(() => undefined)
-    if (response?.status === 401 || response?.status === 403)
-      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; the push succeeded, but its run cannot be followed")
-    if (response?.ok) break
-    await response?.body?.cancel().catch(() => {})
-    if (Date.now() > deadline)
-      throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable,
-        `The push succeeded, but no run started for ${revision} within 60 seconds. Check the Artifacts event subscription for ${target.namespace}/${target.repo}.`, { instanceId })
-    await new Promise(resolve => setTimeout(resolve, 1000))
-  }
-  const started_at = Date.now()
-  if (format === "text") console.log(`Remote Workflow ${instanceId}`)
-  // The host answered with a run that already passed for these files (its id names the commit).
-  if (reused && format === "text") console.log(`✓ These files already passed in ${instanceId.split("-").at(-1)?.slice(0, 7)}`)
-  if (finished && format === "text") console.log("✓ Workflow completed")
-  const result = finished ? { ...run, events: [], output: finished.output } : await followRemoteRun(connection, format, run)
-  // Where the time went: the git push, the host choosing the run, then the run's result.
-  const timings = { pushMs: pushed_at - began, startMs: started_at - pushed_at, resultMs: Date.now() - started_at }
-  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "push", revision, ...(reused ? { reused } : {}), timings, result }))
+  const connection = hostConnection(cwd)
+  const target = pushTarget(root, to ?? "cloudflare", connection, line => { if (format === "text") console.log(line) })
+  const env = hostGitEnvironment(new URL(connection.remoteUrl).origin, await connection.requestHeaders())
+  await pushThroughHost({ root, target, env, format, command: "push", refspec: `HEAD:refs/heads/${branch}`,
+    revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
-type PushToken = (fresh: boolean) => { readonly token: string; readonly cached: boolean }
-
-/** The remote's default branch and where `branch` is, read with the same credentials a push uses. */
-const readRemoteBranch = (root: string, target: ArtifactsTarget, branch: string, pushToken: PushToken) => {
-  if (gitSendsArtifactsAuth(root, target)) {
-    const state = remoteBranch(root, target, branch, undefined)
-    if (state) return { ...state, token: undefined }
-  }
-  const first = pushToken(false)
-  const state = remoteBranch(root, target, branch, first.token)
-  if (state) return { ...state, token: first.token }
-  if (!first.cached) return undefined
-  const fresh = pushToken(true)
-  const retried = remoteBranch(root, target, branch, fresh.token)
-  return retried ? { ...retried, token: fresh.token } : undefined
-}
-
-interface MergeAnswer {
-  readonly merged?: true
-  readonly already?: true
-  readonly checking?: true
-  readonly reused?: true
-  readonly instanceId?: string
-  readonly error?: string
-  readonly head?: string
-}
-
-/** Move a protected branch through the host: park the commit on a candidate ref,
- * let the host answer it with a passing run (its own, or one of the same files),
- * and let the host move the branch with a compare-and-swap from `base`.
- * Returns false when the host predates gated branches (the caller pushes as before). */
-const landThroughHost = async (options: {
-  readonly root: string
-  readonly target: ArtifactsTarget
-  readonly connection: ReturnType<typeof remoteConnection>
-  readonly format: OutputFormat
-  readonly command: "push" | "merge"
-  readonly branch: string
-  readonly revision: string
-  readonly base: string
-  readonly token: string | undefined
-  readonly began: number
-}): Promise<boolean> => {
-  const { root, target, connection, format, command, branch, revision, base, token, began } = options
-  const short = (sha: string) => sha.slice(0, 7)
-  const zeros = "0".repeat(40)
-  if (base !== zeros && base !== revision && gitOptional(root, "cat-file", "-e", `${base}^{commit}`) === undefined)
-    fetchRevision(root, target, base, token)
-  if (base !== zeros && base !== revision && gitOptional(root, "merge-base", "--is-ancestor", base, revision) === undefined)
-    throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
-      `${branch} is at ${short(base)}, which ${short(revision)} does not contain. Rebase onto it (git pull --rebase ${remoteNameFor(root, target) ?? "<remote>"} ${branch}) and try again.`)
-  if (pushToArtifacts(root, target, `${revision}:${candidateRef(revision)}`, token, format !== "text") !== 0)
-    throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, "git push to Artifacts failed; nothing was merged")
-  const pushedAt = Date.now()
-  const ask = async (instanceId?: string): Promise<{ status: number; body: MergeAnswer }> => {
-    for (let attempt = 0; ; attempt++) {
-      const response = await fetch(new URL("artifacts/merges", connection.remoteUrl), {
-        method: "POST", headers: await connection.requestHeaders(),
-        body: JSON.stringify({ repo: target.repo, branch, revision, base, ...(instanceId ? { instanceId } : {}) }),
-        redirect: "error", signal: AbortSignal.timeout(30_000),
-      }).catch(() => undefined)
-      if (response && response.status < 500) {
-        const text = await response.text()
-        let body: MergeAnswer
-        try { body = JSON.parse(text) as MergeAnswer } catch { body = { error: text.trim() } }
-        return { status: response.status, body }
-      }
-      if (attempt === 4) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The host could not check ${short(revision)} for ${branch}; ${branch} was not updated`)
-      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
-    }
-  }
-  if (format === "text") console.log(`Checking ${short(revision)} before ${branch} moves (${branch} is at ${base === zeros ? "nothing yet" : short(base)})…`)
-  let answer = await ask()
-  if (answer.status === 404 && !answer.body.instanceId) return false
-  const refuse = (answer: { status: number; body: MergeAnswer }): never => {
-    if (answer.status === 401 || answer.status === 403)
-      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "The host rejected this login; nothing was merged")
-    if (answer.body.error === "moved")
-      throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
-        `${branch} moved to ${short(answer.body.head ?? "")} while ${short(revision)} was checked; ${branch} was not updated. Rebase onto it and try again.`)
-    if (answer.body.error === "not-fast-forward")
-      throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure, `${short(revision)} does not contain ${branch} (${short(base)}). Rebase onto it and try again.`)
-    if (answer.body.error === "failed")
-      throw new CliFailure("CI_WORKFLOW_FAILED", ExitCode.workflowFailure, `Checks failed for ${short(revision)} (${answer.body.instanceId}); ${branch} was not updated`)
-    throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `The host refused the merge (${answer.status}): ${answer.body.error ?? ""}`)
-  }
-  let followed: unknown
-  if (answer.status === 202 && answer.body.instanceId) {
-    const instanceId = answer.body.instanceId
-    if (format === "text") console.log(`Remote Workflow ${instanceId}`)
-    try {
-      followed = await followRemoteRun(connection, format, { instanceId, eventsUrl: `runs/${instanceId}/events`, statusUrl: `runs/${instanceId}`, resultAvailable: true })
-    } catch (error) {
-      if (error instanceof CliFailure && error.code === "CI_WORKFLOW_FAILED")
-        throw new CliFailure(error.code, error.exitCode, `${error.message}\n${branch} was not updated: ${short(revision)} did not pass`, error.details)
-      throw error
-    }
-    answer = await ask(instanceId)
-  }
-  if (!(answer.status === 200 && answer.body.merged)) refuse(answer)
-  // Git's view of the remote follows the host's move.
-  const remoteName = remoteNameFor(root, target)
-  if (remoteName) gitOptional(root, "update-ref", `refs/remotes/${remoteName}/${branch}`, revision)
-  const reused = answer.body.reused === true
-  if (format === "text") {
-    if (answer.body.already) console.log(`✓ ${branch} is already at ${short(revision)}`)
-    else console.log(`✓ ${branch} → ${short(revision)}${reused ? ` (these files already passed in ${answer.body.instanceId}; nothing ran)` : ""}`)
-  }
-  const timings = { pushMs: pushedAt - began, gateMs: Date.now() - pushedAt }
-  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision, base, merged: true,
-    instanceId: answer.body.instanceId, ...(reused ? { reused } : {}), ...(answer.body.already ? { already: true } : {}), timings,
-    ...(followed !== undefined ? { result: followed } : {}) }))
-  return true
-}
-
-/** The local name of the Git remote at `target`, when there is one. */
-const remoteNameFor = (root: string, target: ArtifactsTarget): string | undefined =>
-  (gitOptional(root, "remote") ?? "").split("\n").find(name => name && gitOptional(root, "remote", "get-url", name) === target.remote)
-
-/** `effect-ci merge [--squash] [--into <branch>] [--to <remote>]`: land the current
- * branch on the protected branch through the host. Fast-forward by default;
- * `--squash` lands one new commit with the same files, which a passing run of
- * this branch already answers. */
+/** `effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]`: land the
+ * current branch on the default branch with a `git push` the host gates. Fast-forward
+ * by default; `--squash` pushes one new commit with the same files. */
 const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const { values } = (() => {
     try {
@@ -787,40 +610,27 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge runs inside a Git repository")
   const name = values.to ?? "cloudflare"
-  const target = artifactsTarget(root, name)
-  if (!target) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Git remote "${name}" is not a Cloudflare Artifacts repository; run effect-ci push first`)
-  const remote = remoteConnection(cwd)
-  const connection = { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
-  const began = Date.now()
-  const pushToken: PushToken = fresh => {
-    try { return artifactsPushToken(target, fresh) }
-    catch (error) {
-      throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-        `Could not create an Artifacts push token (${error instanceof Error ? error.message : String(error)}). Run cf auth login, or set EFFECT_CI_ARTIFACTS_TOKEN.`)
-    }
-  }
-  const probe = readRemoteBranch(root, target, values.into ?? "HEAD", pushToken)
-  const into = values.into ?? probe?.defaultBranch
+  const connection = hostConnection(cwd)
+  const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
+  const env = hostGitEnvironment(new URL(connection.remoteUrl).origin, await connection.requestHeaders())
+  const remote = remoteHead(root, target, env)
+  const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
-  const state = values.into ? probe : readRemoteBranch(root, target, into, pushToken)
-  if (!state) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}/${into}`)
-  const head = git(root, "rev-parse", "HEAD")
   const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: effect-ci push lands it through the host`)
+  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: effect-ci push (or git push) lands it`)
+  const head = git(root, "rev-parse", "HEAD")
+  const base = gitFetch(root, target, `refs/heads/${into}`, env)
+  if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
+    throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
+      `${into} is at ${base.slice(0, 7)}, which ${current ?? "HEAD"} does not contain. Rebase onto it (git pull --rebase ${name} ${into}) and try again.`)
+  if (base === head) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Nothing to merge: ${into} is already at ${head.slice(0, 7)}`)
   let revision = head
-  if (values.squash && state.head !== "0".repeat(40)) {
-    if (gitOptional(root, "cat-file", "-e", `${state.head}^{commit}`) === undefined) fetchRevision(root, target, state.head, state.token)
-    if (gitOptional(root, "merge-base", "--is-ancestor", state.head, head) === undefined)
-      throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
-        `${into} is at ${state.head.slice(0, 7)}, which ${current ?? "HEAD"} does not contain. Rebase onto it (git pull --rebase ${name} ${into}) and try again.`)
-    if (state.head === head) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Nothing to merge: ${into} is already at ${head.slice(0, 7)}`)
-    const subjects = git(root, "log", "--format=* %s", `${state.head}..${head}`)
-    const message = values.message ?? `${current ?? head.slice(0, 7)}\n\n${subjects}`
-    // Same files as HEAD, one commit on top of the branch: a passing run of HEAD answers it by tree.
-    revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", state.head, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
+  if (values.squash && base) {
+    const message = values.message ?? `${current ?? head.slice(0, 7)}\n\n${git(root, "log", "--format=* %s", `${base}..${head}`)}`
+    // Same files as HEAD, one commit on top of the branch.
+    revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", base, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
   }
-  await landThroughHost({ root, target, connection, format, command: "merge", branch: into, revision, base: state.head, token: state.token, began })
-    .then(gated => { if (!gated) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, "This host cannot merge yet; update the host") })
+  await pushThroughHost({ root, target, env, format, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
 }
 
 interface ParsedInvocation {
@@ -1233,10 +1043,10 @@ const projectRoot = (workflowPath: string): string =>
  * token), passing `reuse: true` checks are submitted to the host for receipts. */
 const hostReceipts = (root: string): CI.CheckCache | undefined => {
   if (process.env.EFFECT_CI_RECEIPTS === "0") return undefined
-  const target = artifactsTarget(root, "cloudflare")
-  if (!target) return undefined
   try {
     const connection = remoteConnection(root)
+    const target = hostRemote(root, "cloudflare", new URL(connection.remoteUrl).origin)
+    if (!target) return undefined
     if (connection.workload || !connection.accessOnly) return undefined
     return receiptCheckCache({ url: new URL(connection.remoteUrl).origin, repo: target.repo, headers: connection.requestHeaders })
   } catch {

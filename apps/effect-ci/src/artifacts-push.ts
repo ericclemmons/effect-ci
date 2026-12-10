@@ -314,100 +314,85 @@ const descends = async (artifacts: ArtifactsRepo, revision: string, ancestor: st
   return false;
 };
 
-export type MergeAnswer =
-  | { readonly merged: true; readonly branch: string; readonly revision: string; readonly instanceId: string; readonly reused?: true; readonly already?: true }
-  | { readonly checking: true; readonly instanceId: string; readonly started: boolean; readonly reused?: true };
+/** What answers `revision` for a gated `branch` that the pusher saw at `base`. */
+export type GateAnswer =
+  | { readonly kind: "already" }
+  | { readonly kind: "moved"; readonly head: string }
+  | { readonly kind: "not-fast-forward" }
+  | { readonly kind: "run"; readonly instanceId: string; readonly started: boolean; readonly reused?: true; readonly state: string | undefined };
 
-/** `POST /artifacts/merges` `{ repo, branch, revision, base, instanceId? }`.
- *
- * Moves `branch` from `base` to `revision` only when a passing run answers
- * `revision`. Without one, it starts (or names) the run and answers 202: follow
- * it, then ask again with its `instanceId`. 409: the branch is no longer at
- * `base` or `revision` does not contain it (rebase and retry). 422: the run failed. */
-export async function mergeArtifactsRun(
-  request: Request,
-  token: string | undefined,
-  environment: ArtifactsEnvironment,
-  workflow: Workflow<WorkflowParameters>,
-  index?: RunIndex,
-): Promise<Response> {
-  if (token === undefined || request.headers.get("authorization") !== `Bearer ${token}`)
-    return new Response("Unauthorized", { status: 401 });
-  if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE)
-    return new Response("This host does not accept Artifacts pushes", { status: 404 });
-  const input = await request.json().catch(() => undefined) as Record<string, unknown> | undefined;
-  const { repo, branch, revision, base, instanceId } = input ?? {};
-  if (typeof repo !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(repo) ||
-      typeof branch !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_./-]{0,199}$/.test(branch) || branch.includes("..") ||
-      typeof revision !== "string" || !sha.test(revision) || revision === zero ||
-      typeof base !== "string" || !sha.test(base) ||
-      instanceId !== undefined && (typeof instanceId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(instanceId)))
-    return new Response("Expected { repo, branch, revision: <SHA>, base: <SHA the branch is at, or 40 zeros>, instanceId? }", { status: 400 });
+/** The run that decides whether `branch` may move from `base` to `revision`:
+ * the commit's own run, or a passing run of the same files (startRun). Nothing moves here. */
+export const gateRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
+  repo: string, branch: string, revision: string, base: string): Promise<GateAnswer> => {
   const ref = `refs/heads/${branch}`;
-  const timer = stepTimer();
-  const at = await repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined);
-  timer.mark("head");
-  if (!at) return new Response(`Artifacts repository ${repo} not found`, { status: 404 });
-  const { remote: repository, head } = at;
-  if (!artifactsCheckoutRepository(repository)) return new Response("Unsupported Artifacts remote", { status: 400 });
-  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "server-timing": timer.header() } });
-  const existing = await existingRun(workflow, repo, revision, index);
-  timer.mark("run");
-  if (head === revision) return json({ merged: true, already: true, branch, revision, instanceId: existing.current });
-  if ((head ?? zero) !== base) return json({ error: "moved", branch, head: head ?? zero }, 409);
-  using artifacts = await environment.ARTIFACTS.get(repo);
-  if (base !== zero && !await descends(artifacts, revision, base))
-    return json({ error: "not-fast-forward", branch, head: base }, 409);
-  timer.mark("ancestry");
-
-  // Which run answers the revision: the one the caller followed, or the run push would choose.
-  let answer: { instanceId: string; state: string | undefined; started: boolean; reused?: true };
-  if (typeof instanceId === "string") {
-    if (instanceId !== existing.own && instanceId !== existing.current)
-      return json({ error: "not this revision's run", instanceId }, 400);
-    answer = { instanceId, state: await runState(workflow, instanceId), started: false };
-  } else {
-    const tree = index ? await artifactsTree(environment.ARTIFACTS, repo, revision) : undefined;
-    const started = await startRun(workflow, repository, ref, revision, existing, repo,
-      index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined, timer.mark);
-    if ("retry" in started) return new Response("Could not start the run; try again", { status: 503 });
-    answer = { instanceId: started.instanceId, started: started.started, ...(started.reused ? { reused: true as const } : {}),
-      state: started.started ? "queued" : await runState(workflow, started.instanceId) };
+  const binding = environment.ARTIFACTS!;
+  const [at, existing, tree] = await Promise.all([
+    repositoryAt(binding, repo, ref),
+    existingRun(workflow, repo, revision, index),
+    index ? artifactsTree(binding, repo, revision) : undefined,
+  ]);
+  if (at.head === revision) return { kind: "already" };
+  if ((at.head ?? zero) !== base) return { kind: "moved", head: at.head ?? zero };
+  if (base !== zero) {
+    using artifacts = await binding.get(repo);
+    if (!await descends(artifacts, revision, base)) return { kind: "not-fast-forward" };
   }
-  timer.mark("status");
-  if (answer.state === "errored" || answer.state === "terminated")
-    return json({ error: "failed", branch, instanceId: answer.instanceId, state: answer.state }, 422);
-  if (answer.state !== "complete")
-    return json({ checking: true, instanceId: answer.instanceId, started: answer.started, ...(answer.reused ? { reused: true } : {}) }, 202);
+  const started = await startRun(workflow, at.remote, ref, revision, existing, repo,
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
+  if ("retry" in started) throw Error(`Could not start the run for ${revision}`);
+  return { kind: "run", instanceId: started.instanceId, started: started.started, ...(started.reused ? { reused: true as const } : {}),
+    state: started.started ? "queued" : await runState(workflow, started.instanceId) };
+};
 
-  // Passed: move the branch, only if it is still where the caller saw it.
-  const write = await artifacts.createToken("write", 120);
-  try {
-    await index?.setHostMoved?.(repo, branch, revision);
-    const moved = await updateRef(repository, write.plaintext, ref, base, revision);
-    timer.mark("update-ref");
-    if (moved === "stale ref") {
-      const now = (await repositoryAt(environment.ARTIFACTS, repo, ref).catch(() => undefined))?.head ?? zero;
-      return json({ error: "moved", branch, head: now }, 409);
-    }
-    if (moved !== "ok") return json({ error: `Artifacts refused the update: ${moved}` }, 502);
-    // The candidate ref has done its job.
-    await updateRef(repository, write.plaintext, candidateRef(revision), revision, zero).catch(() => undefined);
-    console.info("[artifacts-merge]", { repo, branch, base, revision, instanceId: answer.instanceId });
-  } finally {
-    await artifacts.revokeToken(write.plaintext).catch(() => false);
-  }
-  return json({ merged: true, branch, revision, instanceId: answer.instanceId, ...(answer.reused ? { reused: true } : {}) });
-}
+/** A pushed branch commit's run: its own, or a passing run of the same files. */
+export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
+  index: RunIndex | undefined, repo: string, ref: string, revision: string) => {
+  const binding = environment.ARTIFACTS!;
+  const [at, tree, existing] = await Promise.all([
+    repositoryAt(binding, repo, ref),
+    index ? artifactsTree(binding, repo, revision) : undefined,
+    existingRun(workflow, repo, revision, index),
+  ]);
+  const result = await startRun(workflow, at.remote, ref, revision, existing, repo,
+    index ? { index, ...(tree ? { key: passedRunKey(environment, tree) } : {}) } : undefined);
+  return "retry" in result ? undefined : result;
+};
+
+/** Whether a run passed, failed, or is still going. */
+export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
+  const state = await runState(workflow, instanceId);
+  return state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
+};
+
+/** After a passing run: move `branch` from `base` to `revision` (compare-and-swap), then drop the candidate ref. */
+export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
+  branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {
+  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
+  if (moved === "stale ref") return "moved";
+  if (moved === "ok") await dropCandidate(environment, repo, revision);
+  if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
+  return moved;
+};
+
+/** A candidate ref has done its job, landed or not. */
+export const dropCandidate = async (environment: ArtifactsEnvironment, repo: string, revision: string) => {
+  using artifacts = await environment.ARTIFACTS!.get(repo);
+  const { remote } = await artifacts.info();
+  const write = await artifacts.createToken("write", 60);
+  try { await updateRef(remote, write.plaintext, candidateRef(revision), revision, zero); }
+  catch { /* already gone */ }
+  finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+};
 
 /** Move `branch` as the host, remembering the move so its own pushed event passes through. */
-const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, branch: string,
+const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, branch: string,
   before: string, after: string): Promise<"ok" | string> => {
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const { remote } = await artifacts.info();
   const write = await artifacts.createToken("write", 120);
   try {
-    await index.setHostMoved?.(repo, branch, after);
+    await index?.setHostMoved?.(repo, branch, after);
     return await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
   } finally {
     await artifacts.revokeToken(write.plaintext).catch(() => false);
@@ -448,14 +433,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
 export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string) => {
   const pending = await index.takePendingMerge?.(repo, revision);
   if (!pending || !environment.ARTIFACTS) return null;
-  const moved = await hostUpdateRef(environment, index, repo, pending.branch, pending.base, revision);
-  if (moved === "ok") {
-    using artifacts = await environment.ARTIFACTS.get(repo);
-    const { remote } = await artifacts.info();
-    const write = await artifacts.createToken("write", 60);
-    try { await updateRef(remote, write.plaintext, candidateRef(revision), revision, zero); }
-    finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
-  }
+  const moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };
 };
