@@ -1506,9 +1506,6 @@ importers:
       '@alchemy.run/github':
         specifier: 2.0.0-beta.88
         version: 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@4.2.1)
-      '@cloudflare/workers-auth':
-        specifier: 0.19.4
-        version: 0.19.4(vitest@5.1.1)
       '@distilled.cloud/cloudflare':
         specifier: 1.0.0-rc.23
         version: 1.0.0-rc.23(effect@4.2.1)
@@ -1524,12 +1521,18 @@ importers:
       effect:
         specifier: ^4.2.1
         version: 4.2.1
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
       miniflare:
         specifier: '>=5.20260930.0-alpha'
         version: 5.20260930.0-alpha(@types/node@26.6.3)
       picomatch:
         specifier: ^4.0.7
         version: 4.0.7
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
       vite-plus:
         specifier: '>=1.8.0'
         version: 1.8.0(@astrojs/compiler-rs@0.5.2)(@types/node@26.6.3)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.1.1-rc)(yaml@2.9.1)
@@ -1537,6 +1540,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@cloudflare/workers-auth':
+        specifier: 0.19.4
+        version: 0.19.4(vitest@5.1.1)
       '@effect-ci/app':
         specifier: workspace:*
         version: link:../../apps/effect-ci
