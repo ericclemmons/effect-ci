@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { operatorRemote } from "./remote-identity.ts";
 import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
+import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
@@ -82,25 +83,15 @@ export default {
 
 async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
   {
-    // Fail closed: without Access in front (or an explicitly configured API
-    // token), this host serves nothing, rather than an open CI endpoint.
-    const access = accessAuthenticated(context, environment);
-    if (!access && !environment.EFFECT_CI_API_TOKEN)
-      return new Response("Cloudflare Access is required. Run the deploy script, which protects this Worker.", { status: 401 });
     const path = new URL(request.url).pathname;
-    const verify = async () => access;
-    const forward = async (verified: Request, auth: OidcEnvironment) =>
-      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
-    if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
-    // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
-    if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
-    // The images runs built (CI.image), with when a run last used each.
-    if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
-    // The host is the Git remote (git-endpoint.ts): Access, or the configured API token.
+    const access = accessAuthenticated(context, environment);
+    // The host is the Git remote (git-endpoint.ts). Access skips /git/*, so plain
+    // git reaches here; the host verifies the sign-in itself (git-auth.ts).
     if (isGitRoute(path)) {
-      const token = environment.EFFECT_CI_API_TOKEN;
-      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
-        return new Response("Sign in: Cloudflare Access (service token headers) or the host API token\n", { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
+      const signIn = access ? undefined : await verifyGitSignIn(request, environment);
+      if (signIn && !signIn.ok)
+        return new Response(`effect-ci: sign in to ${new URL(request.url).origin} (${signIn.reason}). Run: effect-ci login ${new URL(request.url).origin}\n`,
+          { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
       const origin = new URL(request.url).origin;
       return gitEndpoint(request, {
@@ -118,6 +109,18 @@ async function route(request: Request, environment: Environment, context: Execut
         },
       });
     }
+    // Fail closed: without Access in front (or an explicitly configured API
+    // token), this host serves nothing, rather than an open CI endpoint.
+    if (!access && !environment.EFFECT_CI_API_TOKEN)
+      return new Response("Cloudflare Access is required. Run the deploy script, which protects this Worker.", { status: 401 });
+    const verify = async () => access;
+    const forward = async (verified: Request, auth: OidcEnvironment) =>
+      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+    if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
+    // Agents (Access service token or `effect-ci login`) submit evidence; the host signs.
+    if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
+    // The images runs built (CI.image), with when a run last used each.
+    if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
       const token = environment.EFFECT_CI_API_TOKEN;

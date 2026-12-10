@@ -75,5 +75,6 @@ export const setupText = (result: SetupResult): string => {
   }
   return [`Effect CI host ${result.host} is deployed at ${result.url}`,
     `Agent token: ${result.credentialsFile}`, "", "Next:",
-    `  effect-ci login ${result.url}`, "  effect-ci push"].join("\n")
+    `  effect-ci login ${result.url}`,
+    `  git push ${result.url}/git/<repo>.git main    # or: effect-ci push`].join("\n")
 }

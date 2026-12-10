@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { installGitCredentialHelper } from "./git-credential.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 import { remoteOrigin } from "./remote-protocol.ts"
 
@@ -48,6 +49,7 @@ export interface LoginDependencies {
   readonly fetch?: typeof fetch
   readonly log?: (line: string) => void
   readonly configPath?: string
+  readonly installHelper?: (origin: string) => boolean
 }
 
 /** `effect-ci login [url]`: remember the host, sign in to its Access app, verify. */
@@ -90,7 +92,9 @@ setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token
   writeUserConfig({ remoteUrl: url }, deps.configPath)
   log(`Saved ${url} to ${deps.configPath ?? userConfigPath()}`)
   if (response.ok) {
-    log(`Signed in to ${origin}. Next: effect-ci push`)
+    if ((deps.installHelper ?? installGitCredentialHelper)(origin))
+      log(`git now signs in to ${origin} with effect-ci (credential.${origin}.helper)`)
+    log(`Signed in to ${origin}. Next: git push (or effect-ci push)`)
     return
   }
   throw new Error(response.status >= 300 && response.status < 400

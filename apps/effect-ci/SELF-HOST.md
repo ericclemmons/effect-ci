@@ -170,13 +170,28 @@ Each push streams the commit's run back as `remote:` lines until it finishes, an
 the default branch moves only to a commit that passed (see
 [Push to your host](../../packages/cli/README.md#push-to-your-host)).
 
-Plain Git works the same once it sends your Access credentials, for example an
-agent's service token:
+Plain Git works the same: `effect-ci login` makes itself Git's credential
+helper for the host.
 
 ```sh
-git config http.https://effect-ci.<subdomain>.workers.dev/.extraHeader "cf-access-client-id: $CF_ACCESS_CLIENT_ID"
-git config --add http.https://effect-ci.<subdomain>.workers.dev/.extraHeader "cf-access-client-secret: $CF_ACCESS_CLIENT_SECRET"
-git push cloudflare main
+pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+git clone https://effect-ci.<subdomain>.workers.dev/git/my-app.git
+git push origin main
+```
+
+Access skips `/git/*` (setup adds a bypass Access app, `<worker>-git`, as for the
+OIDC and webhook paths). The Worker checks the sign-in itself: a Cloudflare Access
+JWT signed by your team with the host app's audience, or the host API token.
+Setup pins the team: it reads `https://<team>.cloudflareaccess.com` from Access's
+login redirect and stores it as the Worker secret `EFFECT_CI_ACCESS_ISSUER`. A JWT
+from any other team, a host without that secret, or an expired token gets a 401.
+
+```console
+$ curl -si https://effect-ci.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
+HTTP/2 401
+www-authenticate: Basic realm="effect-ci"
+
+effect-ci: sign in to https://effect-ci.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci.<subdomain>.workers.dev
 ```
 
 ### Agents and CI
@@ -188,7 +203,14 @@ pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
-`CF_ACCESS_CLIENT_SECRET`; nothing else is needed to push.
+`CF_ACCESS_CLIENT_SECRET`; nothing else is needed to push. Plain Git takes the
+same variables once the helper is installed:
+
+```sh
+set -a; . ~/.config/effect-ci/<worker>.env; set +a
+pnpx effect-ci login                  # service token: no browser; installs the helper
+git push origin my-branch             # the helper trades the service token for an Access JWT
+```
 
 ### Agents run checks, the host reuses them
 

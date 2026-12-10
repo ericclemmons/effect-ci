@@ -586,7 +586,7 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? "cloudflare", connection, line => { if (format === "text") console.log(line) })
-  const env = hostGitEnvironment(new URL(connection.remoteUrl).origin, await connection.requestHeaders())
+  const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
   await pushThroughHost({ root, target, env, format, command: "push", refspec: `HEAD:refs/heads/${branch}`,
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
@@ -611,7 +611,7 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const name = values.to ?? "cloudflare"
   const connection = hostConnection(cwd)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
-  const env = hostGitEnvironment(new URL(connection.remoteUrl).origin, await connection.requestHeaders())
+  const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
   const remote = remoteHead(root, target, env)
   const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
@@ -774,6 +774,7 @@ Usage:
   effect-ci setup [--name <worker>]  Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   effect-ci setup --plan            Preview infrastructure changes
   effect-ci login [url]             Sign in to your Effect CI host (Cloudflare Access) and remember it
+  effect-ci git-credential get      Git's credential helper for the host (effect-ci login installs it)
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
                                     (on the default branch: it moves only once the commit passed)
   effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]

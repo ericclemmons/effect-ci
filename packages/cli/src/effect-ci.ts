@@ -4,6 +4,16 @@
 import { deferToLocalCli } from "./local-cli.ts"
 import "./sdk-loader.ts"
 
+// Git's credential helper (installed by `effect-ci login`): answer this CLI's own
+// protocol before deferring to a project's effect-ci, which may predate it.
+if (process.argv[2] === "git-credential") {
+  const { runGitCredential } = await import("./git-credential.ts")
+  let input = ""
+  for await (const chunk of process.stdin) input += chunk
+  process.stdout.write(await runGitCredential(process.argv[3], input))
+  process.exit(0)
+}
+
 const local = deferToLocalCli()
 if ("exitCode" in local) process.exit(local.exitCode)
 

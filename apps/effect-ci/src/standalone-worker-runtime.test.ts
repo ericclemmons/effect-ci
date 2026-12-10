@@ -97,7 +97,8 @@ test(
       for (const path of ["/capabilities", "/runs", "/git/app.git/info/refs", "/"]) {
         const response = await open.dispatchFetch("https://acme.invalid" + path);
         assert.equal(response.status, 401, path);
-        assert.match(await response.text(), /Cloudflare Access is required/);
+        // Git clients get the credential-helper hint; everything else the Access message.
+        assert.match(await response.text(), path.startsWith("/git/") ? /effect-ci login https:\/\/acme\.invalid/ : /Cloudflare Access is required/, path);
       }
     } finally {
       await open.dispose();
