@@ -14,15 +14,44 @@ const sides = [
   ["effect", "Effect CI", "effect-ci push"],
   ["github", "GitHub Actions", "ubuntu-latest"],
 ] as const
-const LABELS: Record<string, string> = { push: "Push", wait: "Start", setup: "Setup + checkout", install: "Install", checks: "Checks", wrapup: "Report" }
-const NOTES: Record<string, Record<string, string>> = {
-  github: { push: "git push, then open the pull request", wait: "run queued, waiting for a runner VM", setup: "boot, setup-node, cache download, checkout", install: "pnpm install", checks: "lint, typecheck, test, build", wrapup: "post steps, then GitHub marks the run complete" },
-  effect: { push: "git push to Artifacts", wait: "host starts the run; Workflows queue", setup: "saved environment keyed to the lockfile, then checkout", install: "pnpm install, already warm", checks: "lint, typecheck, test, build", wrapup: "record the result" },
-  reused: { push: "git push to Artifacts", wait: "host finds a passing run of these files", wrapup: "record the result" },
+// One row per step, the same commands on both sides. Each reason is read from that side's
+// own log lines or names the real mechanism (workspace snapshot, check reuse by tree).
+const STEPS = [
+  { key: "push", label: "Push", cmd: "git push" },
+  { key: "wait", label: "Start the run", cmd: "queue → runner" },
+  { key: "setup", label: "Set up + checkout", cmd: "checkout, node, pnpm" },
+  { key: "install", label: "Install", cmd: "pnpm install --frozen-lockfile" },
+  { key: "checks", label: "Checks", cmd: "lint · typecheck · test · build" },
+  { key: "wrapup", label: "Report", cmd: "mark the commit green" },
+] as const
+const phaseOf = (side: Side, key: string) => side.phases.find(p => p.key === key)
+const linesIn = (side: Side, phase: Phase) => side.lines.filter(([at]) => at >= phase.start && (at < phase.end || (phase === side.phases.at(-1) && at <= phase.end)))
+const find = (side: Side, re: RegExp) => side.lines.map(([, text]) => text.match(re)).find(Boolean)
+const reasons = (scene: Scene) => {
+  const reused = find(scene.effect, /These files already passed in (\w+)/)?.[1]
+  const pnpm = (side: Side) => find(side, /Done in (\S+) using pnpm/)?.[1]
+  const miss = find(scene.effect, /cache miss: (.+?), executing/)?.[1]
+  const cacheSize = find(scene.github, /Cache Size: (~\S+ \S+)/)?.[1]
+  return {
+    effect: {
+      push: "pushed to Cloudflare Artifacts",
+      wait: reused ? `check reuse by tree: these files already passed in ${reused}` : "host starts a Workflow; no runner VM to wait for",
+      setup: "warm snapshot: workspace restored from the saved environment",
+      install: `warm snapshot: packages already in the store (pnpm took ${pnpm(scene.effect)})`,
+      checks: miss ? `cache miss: ${miss}, so all four ran` : "ran",
+      wrapup: "host records the result",
+      skipped: `skipped: reused ${reused}`,
+    } as Record<string, string>,
+    github: {
+      push: scene.id === "branch" ? "git push, then gh pr create" : "merge button: GitHub writes the merge commit",
+      wait: "queued, waiting for a runner VM",
+      setup: `fresh VM: download actions, install pnpm, restore ${cacheSize ?? "the"} cache`,
+      install: `store from actions/cache (pnpm took ${pnpm(scene.github)})`,
+      checks: "no cache: every check runs",
+      wrapup: "post steps, then GitHub completes the run",
+    } as Record<string, string>,
+  }
 }
-const notes = (scene: Scene, side: string) => side === "effect"
-  ? scene.effect.phases.some(p => p.key === "install") ? NOTES.effect : NOTES.reused
-  : scene.id === "branch" ? NOTES.github : { ...NOTES.github, push: "the merge button: GitHub writes the merge commit" }
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
 const pct = (n: number, max: number) => `${(n / max) * 100}%`
 // Log-style stamp, from the push: 0:04.56
@@ -30,7 +59,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
 ---
 <section class="replay" aria-labelledby="run-replay" data-replay>
   <div class="top">
-    <h2 id="run-replay">Push to green, replayed</h2>
+    <h2 id="run-replay">Effect CI vs GitHub</h2>
     <div class="tabs" role="tablist" aria-label="Scenario">
       {scenes.map((scene, index) => <button type="button" role="tab" id={`replay-tab-${scene.id}`} aria-controls={`replay-${scene.id}`}
         aria-selected={index === 0 ? "true" : "false"} tabindex={index === 0 ? 0 : -1} data-tab={scene.id}>
@@ -43,28 +72,59 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   {scenes.map((scene, index) => {
     const max = Math.max(scene.github.total, scene.effect.total)
     return <div class="scene" role="tabpanel" id={`replay-${scene.id}`} aria-labelledby={`replay-tab-${scene.id}`} data-scene={scene.id} data-max={max} hidden={index !== 0}>
-      <div class="bars" style={`--max:${max}`}>
-        {sides.map(([id, name]) => {
-          const side = scene[id]
-          return <div class="bar" data-side={id} data-total={side.total}>
-            <span class="who">{id === "github" ? "GitHub" : name}</span>
-            <div class="track" role="img" aria-label={`${name}: ${s(side.total)}. ${side.phases.map(p => `${LABELS[p.key]} ${s(p.end - p.start)}`).join(", ")}.`}>
-              {side.phases.map(phase => <div class="seg" data-phase={phase.key} data-start={phase.start} data-end={phase.end}
-                style={`left:${pct(phase.start, max)};width:${pct(phase.end - phase.start, max)}`}><i></i></div>)}
+      <div class="steps" role="table" aria-label={`${scene.title}: step by step`}>
+        <div class="row head" role="row">
+          <span role="columnheader">Step</span>
+          <span role="columnheader" class="legend">Timeline</span>
+          {sides.map(([id, name]) => <span role="columnheader" class="cell" data-side={id}><span><i class="swatch"></i>{id === "github" ? "GitHub" : name}</span><b data-total={scene[id].total}>{s(scene[id].total)}</b></span>)}
+        </div>
+        {STEPS.map(step => {
+          const why = reasons(scene)
+          return <details class="step" data-step={step.key} role="row">
+            <summary>
+              <span class="name" role="rowheader"><b>{step.label}</b><code>{step.cmd}</code></span>
+              <span class="track" aria-hidden="true">
+                {sides.map(([id]) => {
+                  const phase = phaseOf(scene[id], step.key)
+                  return <span class="lane" data-side={id}>{phase && <span class="seg" data-start={phase.start} data-end={phase.end}
+                    style={`left:${pct(phase.start, max)};width:${pct(phase.end - phase.start, max)}`}><i></i></span>}</span>
+                })}
+              </span>
+              {sides.map(([id]) => {
+                const phase = phaseOf(scene[id], step.key)
+                return <span class="cell" role="cell" data-side={id} data-skipped={!phase || undefined}>
+                  {phase ? <b data-start={phase.start} data-end={phase.end}>{s(phase.end - phase.start)}</b> : <b>—</b>}
+                  <small>{phase ? why[id][step.key] : why.effect.skipped}</small>
+                </span>
+              })}
+            </summary>
+            <div class="logs">
+              {sides.map(([id, name]) => {
+                const phase = phaseOf(scene[id], step.key)
+                const lines = phase ? linesIn(scene[id], phase) : []
+                return <div class="log" data-side={id}>
+                  <span class="who">{name}</span>
+                  {lines.length ? lines.map(([at, text, kind]) => <div class="ln" data-kind={kind}><span class="ts">{stamp(at)}</span><span class="tx">{text}</span></div>)
+                    : <div class="ln"><span class="ts"></span><span class="tx">{phase ? "(no output)" : why.effect.skipped}</span></div>}
+                </div>
+              })}
             </div>
-            <span class="time" data-time>{s(side.total)}</span>
-          </div>
+          </details>
         })}
-        <div class="scrubber">
-          <span class="playhead" data-playhead aria-hidden="true"></span>
-          <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: move to see what each CI was doing" />
+        <div class="row axis">
+          <span class="name">Seconds since push</span>
+          <span class="track scrubber">
+            <span class="tick">0s</span><span class="tick end">{s(max)}</span>
+            <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: move to see what each CI was doing" />
+          </span>
+          <span></span><span></span>
         </div>
       </div>
 
       <div class="terms">
         {sides.map(([id, name, subtitle]) => {
           const side = scene[id]
-          const n = notes(scene, id)
+          const n = reasons(scene)[id]
           return <div class="term" data-side={id} data-total={side.total}>
             <div class="chrome">
               <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -76,7 +136,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
             </div>
             <div class="now" aria-live="off">
               {side.phases.map(phase => <span data-now={phase.key} data-start={phase.start} data-end={phase.end} hidden>
-                <i data-phase={phase.key}></i><b>{LABELS[phase.key]}</b> {n[phase.key]}
+                <i data-phase={phase.key}></i><b>{STEPS.find(step => step.key === phase.key)!.label}</b> {n[phase.key]}
               </span>)}
               <span data-now="done"><i class="ok"></i><b>Green</b> in {s(side.total)}</span>
             </div>
@@ -88,7 +148,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
         One real run of each, replayed at real speed: run <code>{scene.sample}</code>, near the median of {scene.n} paired runs
         ({s(scene.median.effect)} on Effect CI, {s(scene.median.github)} on GitHub). Effect CI's side is what <code>effect-ci push</code>
         printed; GitHub's is its own job log{scene.github.url && <>{" "}<a href={scene.github.url}>from the run</a></>}, with groups
-        collapsed as in the Actions UI. Every line is stamped with its time since the push; hover the timeline to compare any moment.
+        collapsed as in the Actions UI. Every line is stamped with its time since the push. Open a step to see the lines each side printed during it; hover a timeline to compare any moment.
       </p>
     </div>
   })}
@@ -112,15 +172,21 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
       at = Math.min(Math.max(t, 0), max)
       const scrub = scene.querySelector<HTMLInputElement>("[data-scrub]")!
       scrub.value = String(at)
-      scene.querySelector<HTMLElement>("[data-playhead]")!.style.left = `${(at / max) * 100}%`
+      scene.style.setProperty("--at", String(at / max))
       for (const seg of scene.querySelectorAll<HTMLElement>(".seg")) {
         const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
         seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (at - start) / (end - start || 1)))))
       }
-      for (const bar of scene.querySelectorAll<HTMLElement>(".bar")) {
-        const total = Number(bar.dataset.total)
-        bar.querySelector("[data-time]")!.textContent = fmt(Math.min(at, total))
-        bar.dataset.done = String(at >= total)
+      // Each step's time counts up while it runs; each column's total counts to green.
+      for (const time of scene.querySelectorAll<HTMLElement>(".cell b[data-start]")) {
+        const start = Number(time.dataset.start), end = Number(time.dataset.end)
+        time.textContent = fmt(Math.max(0, Math.min(at, end) - start))
+        time.dataset.state = at >= end ? "done" : at >= start ? "running" : "pending"
+      }
+      for (const total of scene.querySelectorAll<HTMLElement>("b[data-total]")) {
+        const end = Number(total.dataset.total)
+        total.textContent = fmt(Math.min(at, end))
+        total.dataset.state = at >= end ? "done" : "running"
       }
       for (const term of scene.querySelectorAll<HTMLElement>(".term")) {
         const total = Number(term.dataset.total)
@@ -193,7 +259,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
     // Mouse: hovering the timeline shows that moment; leaving returns to the replay
     // where it was; a click pins the hovered moment.
     let hover: { at: number; playing: boolean } | undefined
-    for (const area of root.querySelectorAll<HTMLElement>(".scrubber")) {
+    for (const area of root.querySelectorAll<HTMLElement>(".track")) {
       const moment = (event: PointerEvent) => {
         const box = area.getBoundingClientRect()
         return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * Number(scene.dataset.max)
@@ -266,22 +332,45 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   .tabs button small b { color: var(--nb-success); font-weight: 600; }
   .tabs [aria-selected="true"] { background: var(--nb-card); color: var(--nb-foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
 
-  .bars { --who: 7.5rem; --num: 3.5rem; --gap: .75rem; position: relative; display: grid; gap: .45rem; margin-bottom: .9rem; }
-  .bar { display: grid; grid-template-columns: var(--who) 1fr var(--num); align-items: center; gap: var(--gap); }
-  /* The scrubber spans both tracks: one playhead, one moment for both CIs. */
-  .scrubber { position: absolute; top: -.35rem; bottom: -.35rem; left: calc(var(--who) + var(--gap)); right: calc(var(--num) + var(--gap)); }
-  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--nb-foreground); pointer-events: none; }
-  .playhead::before { content: ""; position: absolute; top: -.2rem; left: -.3rem; width: .65rem; height: .65rem; border-radius: 50%; background: var(--nb-foreground); }
-  .scrubber { cursor: crosshair; }
+  /* Steps: one row per command, like a collapsed Actions job. Columns: step, timeline, Effect CI, GitHub. */
+  .steps { --cols: minmax(7.5rem, 11rem) minmax(4rem, 1fr) minmax(7rem, 11rem) minmax(7rem, 11rem); --effect: var(--nb-success); --github: var(--nb-muted-foreground);
+    display: grid; margin-bottom: .9rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; font-size: .82rem; }
+  .row, .step > summary { display: grid; grid-template-columns: var(--cols); align-items: center; gap: .75rem; padding: .5rem .7rem; }
+  .head { font-size: .75rem; font-weight: 600; color: var(--nb-muted-foreground); background: var(--nb-muted); }
+  .head b { font-family: var(--nb-font-mono); font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .head [data-side="effect"] b[data-state="done"] { color: var(--nb-success); }
+  .swatch { display: inline-block; width: .6rem; height: .6rem; margin-right: .35rem; border-radius: 2px; background: var(--c); }
+  [data-side="effect"] { --c: var(--effect); } [data-side="github"] { --c: var(--github); }
+  .step { border-top: 1px solid var(--nb-border); }
+  .step > summary { cursor: pointer; list-style: none; }
+  .step > summary::-webkit-details-marker { display: none; }
+  .step > summary:hover { background: color-mix(in srgb, var(--nb-muted) 60%, transparent); }
+  .name { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+  .name b { color: var(--nb-foreground); }
+  .name b::before { content: "▸"; display: inline-block; width: 1em; color: var(--nb-muted-foreground); transition: transform .15s; }
+  .step[open] .name b::before { transform: rotate(90deg); }
+  .name code { font-size: .7rem; color: var(--nb-muted-foreground); background: none; padding: 0 0 0 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track { position: relative; display: grid; gap: 3px; align-self: stretch; align-content: center; cursor: crosshair; }
+  /* One playhead per track at the same moment (--at, 0..1, set on the scene). */
+  .track::after { content: ""; position: absolute; top: -.5rem; bottom: -.5rem; left: calc(var(--at, 1) * 100%); width: 2px; margin-left: -1px; background: var(--nb-foreground); opacity: .55; pointer-events: none; }
+  .lane { position: relative; height: .5rem; border-radius: 3px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
+  .seg { position: absolute; top: 0; bottom: 0; min-width: 3px; }
+  .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .cell { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+  .cell b { font-family: var(--nb-font-mono); font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .cell b[data-state="pending"] { color: var(--nb-muted-foreground); opacity: .5; }
+  .cell small { font-size: .72rem; line-height: 1.3; color: var(--nb-muted-foreground); }
+  .cell[data-side="effect"] small { color: color-mix(in srgb, var(--nb-success) 75%, var(--nb-foreground)); }
+  .cell[data-skipped] b, .cell[data-skipped] small { color: var(--nb-muted-foreground); }
+  .logs { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: #262c36; border-top: 1px solid var(--nb-border); }
+  .log { min-width: 0; max-height: 16rem; overflow: auto; padding: .5rem .7rem; background: #0d1117; color: #d1d7e0; font-family: var(--nb-font-mono); font-size: .7rem; line-height: 1.45; }
+  .log .who { display: block; margin-bottom: .3rem; font-family: var(--nb-font-sans, inherit); font-weight: 600; color: #f0f3f6; }
+  .axis { border-top: 1px solid var(--nb-border); padding-block: .35rem; font-size: .7rem; color: var(--nb-muted-foreground); }
+  .axis .track { height: 1.1rem; }
+  .axis .tick { position: absolute; top: .1rem; left: 0; font-family: var(--nb-font-mono); } .axis .tick.end { left: auto; right: 0; }
   .scrubber input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: crosshair; }
   @media (hover: hover) and (pointer: fine) { .scrubber input { pointer-events: none; } }
-  .scrubber:has(input:focus-visible) .playhead { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
-  .who { font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); text-align: right; }
-  .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
-  .seg { position: absolute; top: 0; bottom: 0; padding-right: 2px; box-sizing: border-box; }
-  .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
-  .time { font-family: var(--nb-font-mono); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
-  .bar[data-side="effect"][data-done="true"] .time, .bar[data-side="effect"]:not([data-done]) .time { color: var(--nb-success); }
+  .scrubber:has(input:focus-visible)::after { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
 
   .terms { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
   .term { position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: var(--nb-radius); overflow: hidden; background: #0d1117; color: #d1d7e0; border: 1px solid #262c36; }
@@ -316,7 +405,8 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
   @media (max-width: 48rem) {
     .terms { grid-template-columns: 1fr; }
     .screen { height: 13rem; }
-    .bars { --who: 4.5rem; --num: 3rem; --gap: .5rem; }
-    .who { font-size: .78rem; }
+    .steps { --cols: minmax(0, 1fr) 6.5rem 6.5rem; }
+    .step .track, .head .legend, .axis { display: none; }
+    .logs { grid-template-columns: 1fr; }
   }
 </style>

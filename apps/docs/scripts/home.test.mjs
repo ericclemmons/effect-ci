@@ -42,12 +42,32 @@ test("About is separate from Getting started and Install keeps the setup instruc
   assert.match(homepage, /href="\/install\/"/)
 })
 
-test("the homepage has a linked benefits checklist", () => {
-  assert.match(homepage, /id="why-effect-ci"/)
-  const checklist = homepage.match(/<ul class="checklist"[\s\S]*?<\/ul>/)?.[0]
-  assert.ok(checklist)
-  assert.equal([...checklist.matchAll(/<li[ >]/g)].length, 5)
-  for (const [, href] of checklist.matchAll(/href="([^"]+)"/g)) {
+test("Effect CI vs GitHub breaks each run into the same steps, each with its reason", () => {
+  assert.match(homepage, /id="run-replay"[^>]*>Effect CI vs GitHub</)
+  for (const scene of replay.scenes) {
+    const panel = homepage.match(new RegExp(`id="replay-${scene.id}"[^]*?class="row axis"`))?.[0]
+    assert.ok(panel, scene.id)
+    const steps = [...panel.matchAll(/data-step="(\w+)"/g)].map(([, key]) => key)
+    assert.deepEqual(steps, ["push", "wait", "setup", "install", "checks", "wrapup"], `${scene.id} has the same steps on both sides`)
+    // Every GitHub phase is a step with its real duration.
+    for (const phase of scene.github.phases) assert.ok(steps.includes(phase.key), `${scene.id} github ${phase.key}`)
+    if (scene.effect.phases.some(phase => phase.key === "install")) assert.match(panel, /warm snapshot/)
+    else assert.match(panel, /check reuse by tree: these files already passed in \w{7}/)
+    assert.match(panel, /waiting for a runner VM/)
+  }
+})
+
+test("How it works and Why Effect CI show files and terminal output in tabs", () => {
+  const text = html => html.replace(/<[^>]*>/g, "")
+  const how = homepage.slice(homepage.indexOf('id="how-it-works"'), homepage.indexOf('id="why-effect-ci"'))
+  for (const label of ["package.json", "vite.config.ts", ".cloudflare/ci/workflow.ts"]) assert.ok(how.includes(`data-nb-tab-label="${label}"`), label)
+  assert.match(text(how), /CI plan: node-pnpm\/build/)
+  const why = homepage.slice(homepage.indexOf('id="why-effect-ci"'))
+  const tabs = why.slice(0, why.indexOf("</section>"))
+  assert.equal([...tabs.matchAll(/data-nb-tab-label="/g)].length, 5)
+  assert.match(text(tabs), /cache hit, replaying/)
+  assert.match(text(tabs), /These files already passed in/)
+  for (const [, href] of tabs.matchAll(/href="(\/[^"]+)"/g)) {
     const url = new URL(href, "https://docs.example")
     const page = readFileSync(resolve(output, `.${url.pathname}`, "index.html"), "utf8")
     if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
