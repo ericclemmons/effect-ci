@@ -270,7 +270,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         buffer = done ? "" : lines.pop() ?? "";
         for (const line of lines) {
           if (!line.trim()) continue;
-          let event: { eventId?: number; type?: string; output?: unknown };
+          let event: { eventId?: number; type?: string; output?: unknown; error?: { message?: unknown } };
           try { event = JSON.parse(line); } catch { continue; }
           if (typeof event.eventId === "number") cursor = event.eventId;
           for (const text of eventLines(event)) progress(text);
@@ -283,7 +283,10 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
 }
 
 /** What `effect-ci push` prints for a step: its command output. */
-const eventLines = (event: { type?: string; output?: unknown }): string[] => {
+const eventLines = (event: { type?: string; output?: unknown; error?: { message?: unknown } }): string[] => {
+  // A failed step or run: its error is what the pusher needs to read.
+  if (typeof event.error?.message === "string" && event.error.message.trim())
+    return event.error.message.trim().split("\n").slice(-40);
   if (event.type !== "step_completed") return [];
   let value = event.output;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { /* plain text */ } }
