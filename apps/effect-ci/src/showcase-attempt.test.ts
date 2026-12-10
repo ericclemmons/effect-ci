@@ -11,19 +11,19 @@ test("an explicit compute rerun preserves the previous attempt and restores prer
   const counts = { checkout: 0, install: 0, lint: 0, test: 0, build: 0 };
   let owner = firstOwner;
   const checkout = CI.action("checkout", () => function* () {
-    counts.checkout++; return CI.Workspace.remote(owner, "/workspace/repository/examples/demo");
+    if ((yield* CI.executionMode) === "execute") counts.checkout++; return CI.Workspace.remote(owner, "/workspace/repository/examples/demo");
   });
   const install = CI.action("install", function* () {
     const workspace = yield* checkout();
-    return function* () { counts.install++; return workspace; };
+    return function* () { if ((yield* CI.executionMode) === "execute") counts.install++; return workspace; };
   });
-  const lint = CI.check("lint", () => function* () { yield* install(); counts.lint++; });
+  const lint = CI.check("lint", () => function* () { yield* install(); if ((yield* CI.executionMode) === "execute") counts.lint++; });
   const check = CI.check("test", () => function* () {
-    const workspace = yield* install(); assert.equal(workspace.id, owner); counts.test++;
+    const workspace = yield* install(); assert.equal(workspace.id, owner); if ((yield* CI.executionMode) === "execute") counts.test++;
   });
   const build = CI.action("build", function* () {
-    yield* CI.parallel([lint(), check()]); const workspace = yield* install();
-    return function* () { counts.build++; assert.equal(workspace.id, owner); return workspace; };
+    yield* lint(); yield* check(); const workspace = yield* install();
+    return function* () { if ((yield* CI.executionMode) === "execute") counts.build++; assert.equal(workspace.id, owner); return workspace; };
   });
   const workflow = CI.workflow("demo", () => build());
   let attempt!: CI.WorkflowAttempt;

@@ -79,7 +79,12 @@ export function makeSourceQueries(source: SourceService, options: {
   readonly event: WorkflowEventShape
   readonly mode: "plan" | "execute"
 }): SourceQueries {
+  // One comparison per run: plan discovery and execution share its answer.
+  const memo = new Map<string, SourceChanges>()
   const changes = (comparison?: SourceComparison): Effect.Effect<SourceChanges, unknown> => {
+    const key = JSON.stringify(comparison ?? null)
+    const hit = memo.get(key)
+    if (hit) return Effect.succeed(hit)
     const query = Effect.gen(function* () {
       // Arbitrary if/else cannot describe both branches. Planning does not fetch
       // source or inspect the developer's filesystem to choose one silently.
@@ -98,7 +103,8 @@ export function makeSourceQueries(source: SourceService, options: {
       return parseGitSourceChanges(result)
     })
     return query.pipe(Effect.timeout("30 seconds"), Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
-      () => Effect.succeed({ status: "unknown", reason: "unavailable" } as const)))
+      () => Effect.succeed({ status: "unknown", reason: "unavailable" } as const)),
+      Effect.tap(result => Effect.sync(() => { memo.set(key, result) })))
   }
   return {
     checkout: source.checkout,

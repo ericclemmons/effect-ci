@@ -84,7 +84,8 @@ export function makeDemoProgram(
         });
       };
     },
-    { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
+    // Ordered: publish only after the workflow's syntax policy and checks passed.
+    { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute", ordered: true },
   );
   const prepare = CI.action<DemoCandidateReceipt>(
     "prepare release",
@@ -117,7 +118,7 @@ export function makeDemoProgram(
           catch: demoReleaseError,
         });
     },
-    { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" },
+    { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes", ordered: true },
   );
   return {
     ...inferred,
@@ -125,11 +126,10 @@ export function makeDemoProgram(
       if (selection) {
         // Explicit goals are computation-only. Do not reach the default suite,
         // syntax policy, publisher, candidate creation or release finalizer.
-        return yield* CI.parallel(
-          selection.map((target) =>
-            target === "test" ? testSuite() : inferred.actions[target]!(),
-          ),
-        );
+        for (const target of selection) {
+          yield* target === "test" ? testSuite() : inferred.actions[target]!();
+        }
+        return;
       }
       yield* syntax();
       for (const name of ["lint", "check", "typecheck", "test", "build"]) {

@@ -22,8 +22,8 @@ Checkout, install, lint, and format follow the same shape. See the
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs lint and an optional format in
-parallel, then build:
+Create `.cloudflare/ci/workflow.ts`. Lint, an optional format and build start
+together; build waits only for test, which it yields:
 
 [`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
 

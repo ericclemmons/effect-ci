@@ -49,7 +49,14 @@ export const tutorial = CI.check("test and build tutorial", function* () {
   };
 });
 
-const validate = () => CI.parallel([check(), test(), oracles(), build(), tutorial()]);
+// Independent checks: each starts as soon as its own prerequisites are ready.
+function* validate() {
+  yield* check();
+  yield* test();
+  yield* oracles();
+  yield* build();
+  yield* tutorial();
+}
 
 const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function* () {
   yield* validate();
@@ -63,7 +70,8 @@ const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function*
   // before the Worker upload. A deploy normally takes ~8.5 minutes, but one
   // image preparation alone has taken 11 minutes. 30 minutes is the Workflows
   // step maximum: https://developers.cloudflare.com/workflows/build/rules-of-workflows/#limit-timeouts-to-30-minutes-or-less
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }));
+  // Ordered: deploy one app at a time, in platformApps order.
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, ordered: true }));
 
 export const deploy = CI.action<void>("deploy", function* () {
   yield* validate();

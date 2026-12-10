@@ -284,7 +284,7 @@ token, and neither does a host without this setting. You never copy a token.
    });
 
    export default CI.workflow("app", function* () {
-     yield* CI.parallel([lint(), build()]);
+     yield* lint();
      return yield* CI.when(
        CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
        deploy(),

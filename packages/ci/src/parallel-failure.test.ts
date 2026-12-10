@@ -4,12 +4,12 @@ import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
 import * as CIInternal from "./internal.ts"
 
-test("parallel actions preserve one typed failure as the original Error, not an array", async () => {
+test("concurrent actions preserve one typed failure as the original Error, not an array", async () => {
   const original = new CIInternal.CommandExecutionError("test", "node --test", "/fixture")
   let completed = false
   const failed = CI.action<void>("test", () => function* () { yield* Effect.fail(original) })
   const sibling = CI.action<void>("check", () => function* () { completed = true })
-  await assert.rejects(CI.runPromise(CI.workflow("parallel", () => CI.parallel([failed(), sibling()])), {
+  await assert.rejects(CI.runPromise(CI.workflow("parallel", function* () { yield* failed(); yield* sibling() }), {
     output: "silent",
   }), error => {
     assert.equal(error, original)
@@ -18,17 +18,17 @@ test("parallel actions preserve one typed failure as the original Error, not an 
   assert.equal(completed, true, "validation still waits for independent siblings")
 })
 
-test("multiple typed parallel failures have a native-serializable Error message", async () => {
+test("multiple typed concurrent failures have a native-serializable Error message", async () => {
   const originals = [Error("first"), Error("second")]
   const actions = originals.map((error, index) => CI.action<void>(String(index), () => function* () {
     yield* Effect.fail(error)
   }))
-  await assert.rejects(CI.runPromise(CI.workflow("parallel", () => CI.parallel(actions.map(action => action()))), {
+  await assert.rejects(CI.runPromise(CI.workflow("parallel", function* () { for (const action of actions) yield* action() }), {
     output: "silent",
   }), error => {
     assert.ok(error instanceof AggregateError)
     assert.deepEqual(error.errors, originals)
-    assert.equal(error.message, "2 parallel actions failed. Inspect the failed action checkpoints.")
+    assert.equal(error.message, "2 actions failed. Inspect the failed action checkpoints.")
     return true
   })
 })
@@ -41,7 +41,7 @@ test("a shared prerequisite is one failure, not one error per dependent", async 
     yield* prepare()
     return function* () { bodies++ }
   })
-  await assert.rejects(CI.runPromise(CI.workflow("shared-failure", () => CI.parallel([dependent("lint")(), dependent("test")()])), {
+  await assert.rejects(CI.runPromise(CI.workflow("shared-failure", function* () { yield* dependent("lint")(); yield* dependent("test")() }), {
     output: "silent",
   }), error => error === original)
   assert.equal(preparations, 1)

@@ -21,6 +21,11 @@ order. Cancellation does not promise that an external side effect was undone.
 
 [Rollback option](./src/index.ts#symbol=ActionOptions "source")
 
+Actions start early, concurrently with their siblings, when nothing they yield
+depends on them. Pass `{ ordered: true }` to an action with an external side
+effect, such as a deploy, so it starts only when the code that yields it
+reaches it. See [Concurrency](./WORKFLOW.md#concurrency).
+
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
 

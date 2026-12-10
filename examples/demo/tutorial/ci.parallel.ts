@@ -55,7 +55,7 @@ export default CI.workflow("walkthrough", function* () {
     changes.paths.every((path) => path.endsWith(".md"))
   )
     return;
-  yield* CI.parallel([lint(), build()]);
+  yield* lint();
   const workspace = yield* build();
   if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
   return yield* deploy();

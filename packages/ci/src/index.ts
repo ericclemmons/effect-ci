@@ -9,6 +9,7 @@ import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Semaphore from "effect/Semaphore"
@@ -110,9 +111,17 @@ export interface ExecOptions {
 
 const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
 
-type InternalStepOptions = StepOptions & Pick<CheckOptions, "reuse">
+type InternalStepOptions = StepOptions & Pick<CheckOptions, "reuse"> & Pick<ActionOptions, "ordered">
 
 export interface ActionOptions extends StepOptions {
+  /**
+   * Start this action only when the code that yields it reaches it. By default an
+   * action whose parent has started may begin early, concurrently with its
+   * siblings. Use `ordered` for external side effects that must follow the
+   * preceding `yield*`s, such as a deploy after an approval. Actions with a
+   * `rollback`, and actions wrapped in `CI.when`, are always ordered.
+   */
+  readonly ordered?: boolean
   /**
    * Reverses external state introduced by this action. Rollbacks run after the
    * action exhausts its retries, then unwind in reverse completion order.
@@ -321,14 +330,25 @@ export interface RuntimeShape {
   readonly nodes: Map<string, RuntimeNode>
   readonly afterEdges: Set<string>
   readonly edges: Set<string>
+  /** Actions the workflow body yields directly, in program order. */
+  readonly roots: ReadonlyArray<string>
   readonly optionalSteps: Set<string>
+  /** Actions that start only when program order reaches them (`CI.when`). */
+  readonly orderedSteps: Set<string>
   readonly outputs: Map<string, unknown>
   readonly cache: Cache.Cache<string, unknown, unknown, Runtime>
   readonly addDependency: (parent: string, child: string) => Effect.Effect<void>
-  readonly addParallel: (
-    parent: string,
-    steps: ReadonlyArray<{ readonly id: string; readonly optional: boolean }>,
-  ) => Effect.Effect<void>
+  /** Starts the discovered, unordered children of a started parent. */
+  readonly speculate: (parent: string) => Effect.Effect<void>
+  /**
+   * Discovery runs the workflow body and action constructions (never handlers),
+   * and stops a step at its first command or approval, or its first read of a
+   * value plan mode only approximates (workspace changes, file contents, the
+   * execution mode). It never runs a branch it cannot predict.
+   */
+  readonly diverge: (stepId: string) => Effect.Effect<void>
+  /** Waits for speculative work and combines its failures with the body's. */
+  readonly settle: <A>(exit: Exit.Exit<A, unknown>) => Effect.Effect<A, unknown>
   readonly markOptional: (stepId: string) => Effect.Effect<void>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
@@ -416,7 +436,10 @@ export class Attempt extends Context.Service<Attempt, number>()("@effect-ci/Atte
 
 /** Capability-backed actions must be able to declare dependencies without executing during planning. */
 export const executionMode = Effect.gen(function* () {
-  return (yield* Runtime).mode
+  const runtime = yield* Runtime
+  const step = yield* Effect.serviceOption(CurrentStep)
+  if (step._tag === "Some") yield* runtime.diverge(step.value)
+  return runtime.mode
 })
 
 /** Whether this run skips cache reuse, so toolchains can bypass their own caches too. */
@@ -1391,10 +1414,13 @@ export const Condition = {
 } as const
 
 const actionDefinitions = new WeakMap<object, StepDefinition>()
+// Definitions learned by plan discovery and started early. A later call of an
+// equivalent factory (same id, new identity) reuses the started one.
+const adoptedDefinitions = new WeakSet<StepDefinition>()
 
 const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): void => {
   const existing = runtime.definitions.get(definition.id)
-  if (existing && existing !== definition &&
+  if (existing && existing !== definition && !adoptedDefinitions.has(existing) &&
       (!definition.identity || existing.identity !== definition.identity)) {
     throw new Error(`Duplicate CI action id: ${definition.id}`)
   }
@@ -1466,7 +1492,6 @@ const runStep = <A>(
 
 const actionIds = new WeakMap<object, string>()
 const actionFactoryIds = new WeakMap<Function, string>()
-const optionalEffects = new WeakSet<object>()
 
 export const optional = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -1488,7 +1513,6 @@ export const optional = <A, E, R>(
   actionIds.set(optionalEffect as object, stepId)
   const definition = actionDefinitions.get(effect as object)
   if (definition) actionDefinitions.set(optionalEffect as object, definition)
-  optionalEffects.add(optionalEffect as object)
   return optionalEffect
 }
 
@@ -1508,6 +1532,7 @@ export const when = <A, E, R>(
     const runtime = yield* Runtime
     const definition = actionDefinitions.get(effect as object)
     if (definition) registerDefinition(runtime, definition)
+    runtime.orderedSteps.add(stepId)
     const parent = yield* CurrentStep
 
     if (runtime.mode === "plan") {
@@ -1529,34 +1554,6 @@ export const when = <A, E, R>(
   const definition = actionDefinitions.get(effect as object)
   if (definition) actionDefinitions.set(conditional as object, definition)
   return conditional
-}
-
-export const parallel = <Effects extends ReadonlyArray<Effect.Effect<any, any, any>>>(
-  effects: Effects,
-) => {
-  const steps = effects.map((effect) => {
-    const id = actionIds.get(effect as object)
-    if (!id) throw new Error("CI.parallel expects CI actions or steps")
-    return { id, optional: optionalEffects.has(effect as object) }
-  })
-
-  return Effect.gen(function* () {
-    const runtime = yield* Runtime
-    const parent = yield* CurrentStep
-    yield* runtime.addParallel(parent, steps)
-    return yield* Effect.validate(
-      effects,
-      (effect) => effect,
-      { concurrency: "unbounded", discard: true },
-    ).pipe(Effect.mapError(errors => {
-      // Memoized prerequisites can fail through several dependent paths.
-      // Preserve that original failure once; do not invent independent errors.
-      const distinct = [...new Set(errors)]
-      return distinct.length === 1 ? distinct[0] : new AggregateError(
-        distinct, `${distinct.length} parallel actions failed. Inspect the failed action checkpoints.`,
-      )
-    }))
-  })
 }
 
 export const step = <A>(
@@ -1722,6 +1719,21 @@ const withStepPolicy = <A, E, R>(
   return timed.pipe(Effect.retry({ times: retries.limit, schedule }))
 }
 
+/**
+ * The plan-mode graph used to start independent actions early. `children` maps a
+ * started parent (or `$workflow`) to the actions its body will yield.
+ */
+interface Discovery {
+  readonly children: ReadonlyMap<string, ReadonlyArray<string>>
+  readonly definitions: ReadonlyMap<string, StepDefinition>
+  readonly optional: ReadonlySet<string>
+  /** Actions that may start before their parent's code reaches them. */
+  readonly speculative: ReadonlySet<string>
+}
+
+const isOrdered = (definition: StepDefinition | undefined): boolean =>
+  !definition || definition.options.ordered === true || definition.rollback !== undefined
+
 const makeRuntime = (
   workflowId: string,
   ci: boolean,
@@ -1746,6 +1758,8 @@ const makeRuntime = (
   stepResultCache?: StepResultCache,
   workspaceChanges?: WorkspaceChangeProvider,
   force = false,
+  discovery?: Discovery,
+  discovering = false,
 ) =>
   Effect.gen(function* () {
     const definitions = new Map<string, StepDefinition>()
@@ -1761,7 +1775,12 @@ const makeRuntime = (
     const failureOrigins = new Map<unknown, string>()
     const optionalSteps = new Set<string>()
     const outputs = new Map<string, unknown>()
-    const parallelSteps = new Set<string>()
+    // Children each parent demanded, in program order; ordered actions run after them.
+    const demandedBy = new Map<string, Array<string>>()
+    const demanded = new Set<string>()
+    const orderedSteps = new Set<string>()
+    const speculations = new Map<string, Fiber.Fiber<unknown, unknown>>()
+    for (const id of discovery?.optional ?? []) optionalSteps.add(id)
     const completedRollbacks: Array<{
       readonly primaryId: string
       readonly rollbackId: string
@@ -1771,10 +1790,18 @@ const makeRuntime = (
     const previousNodes = new Map(
       rerun?.previous.plan.nodes.map((node) => [node.id, node]) ?? [],
     )
-    let workflowBarrier: {
-      readonly after: ReadonlyArray<string>
-      readonly dependencies: ReadonlyArray<string>
-    } = { after: [], dependencies: [] }
+    const cacheStarted = new Set<string>()
+    // Whether `from` already depends, directly or transitively, on `to`.
+    const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+      if (from === to) return true
+      if (seen.has(from)) return false
+      seen.add(from)
+      for (const edge of edges) {
+        const [parent, child] = edge.split("->") as [string, string]
+        if (parent === from && reaches(child, to, seen)) return true
+      }
+      return false
+    }
     let runtime!: RuntimeShape
 
     for (const id of reusable) {
@@ -1825,6 +1852,7 @@ const makeRuntime = (
       lookup: (id) => {
         const definition = definitions.get(id)
         if (!definition) return Effect.fail(new WorkflowOperationError(`Unknown CI step: ${id}`))
+        cacheStarted.add(id)
 
         const node: RuntimeNode = nodes.get(id) ?? {
           id,
@@ -1871,7 +1899,9 @@ const makeRuntime = (
         const commit = (value: unknown) => mode === "execute" && value instanceof Workspace
           ? workspacePersistence.commit({ stepId: id, workflowId, workspace: value })
           : Effect.succeed(value)
-        const body = prepared.pipe(Effect.flatMap((leaf) => {
+        // Discovery runs only the construction, where actions yield their
+        // prerequisites; it never runs the returned handler, which does the work.
+        const body = discovering ? prepared.pipe(Effect.as(undefined)) : prepared.pipe(Effect.flatMap((leaf) => {
           if (mode === "execute" && actionExecutor && definition.options.checkpoint !== "command" &&
             (definition.options.retries !== undefined || definition.options.timeout !== undefined)) {
             node.status = "running"
@@ -1916,6 +1946,8 @@ const makeRuntime = (
         // of its prerequisites, so a hit need not recreate those dependencies.
         // Rollback-bearing actions always execute their normal lifecycle.
         // A forced run still records, so the next run can reuse its fresh result.
+        // Once this action really runs (not reused), its discovered children may start.
+        const started = runtime.speculate(id).pipe(Effect.andThen(body))
         const reusableBody = mode === "execute" && stepResultCache && !definition.rollback
           ? (force ? Effect.undefined : cacheOrElse(() => stepResultCache.lookup(resultRequest), undefined)).pipe(
               Effect.flatMap((stored) => {
@@ -1923,11 +1955,11 @@ const makeRuntime = (
                   resultReused = true
                   return Effect.succeed(stored.value)
                 }
-                return body.pipe(Effect.tap((value) =>
+                return started.pipe(Effect.tap((value) =>
                   cacheOrElse(() => stepResultCache.record(resultRequest, value), undefined)))
               }),
             )
-          : body
+          : started
 
         return queued.pipe(
           Effect.andThen(reusableBody),
@@ -1937,7 +1969,7 @@ const makeRuntime = (
             outputs.set(id, value)
           })),
           Effect.tap(() => {
-            if (!definition.rollback) return Effect.void
+            if (!definition.rollback || discovering) return Effect.void
 
             if (mode === "plan") {
               return runtime.registerRollback(
@@ -2013,9 +2045,14 @@ const makeRuntime = (
             }
             return status
           }),
+          // Discovery is best effort: keep walking siblings past a failed action.
+          discovering ? Effect.catchCause(() => Effect.undefined) : (self) => self,
         )
       },
     })
+
+    const speculatable = (id: string): boolean =>
+      mode === "execute" && !discovering && !reusable.has(id) && !!discovery?.speculative.has(id)
 
     runtime = {
       definitions,
@@ -2026,25 +2063,25 @@ const makeRuntime = (
       nodes,
       afterEdges,
       edges,
+      get roots() { return demandedBy.get("$workflow") ?? [] },
       optionalSteps,
+      orderedSteps,
       outputs,
       cache,
       addDependency: (parent, child) => Effect.gen(function* () {
-        if (parent === "$workflow") {
-          if (parallelSteps.delete(child)) return
-          // Reading a result from the current barrier adds no ordering.
-          if (workflowBarrier.dependencies.includes(child) || workflowBarrier.after.includes(child)) return
-          for (const dependency of workflowBarrier.dependencies) {
-            edges.add(`${child}->${dependency}`)
+        demanded.add(child)
+        const siblings = demandedBy.get(parent) ?? []
+        demandedBy.set(parent, siblings)
+        if (!siblings.includes(child)) {
+          // An ordered action follows everything its parent yielded before it.
+          if (isOrdered(definitions.get(child)) || orderedSteps.has(child)) {
+            for (const sibling of siblings) {
+              if (!reaches(sibling, child)) afterEdges.add(`${child}->${sibling}`)
+            }
           }
-          for (const dependency of workflowBarrier.after) {
-            afterEdges.add(`${child}->${dependency}`)
-          }
-          workflowBarrier = optionalSteps.has(child)
-            ? { after: [child], dependencies: [] }
-            : { after: [], dependencies: [child] }
-          return
+          siblings.push(child)
         }
+        if (parent === "$workflow") return
         edges.add(`${parent}->${child}`)
         yield* emitEvent({
           type: "dependency.added",
@@ -2054,22 +2091,43 @@ const makeRuntime = (
           timestamp: new Date().toISOString(),
         })
       }),
-      addParallel: (parent, steps) => Effect.sync(() => {
-        if (parent !== "$workflow") return
-        for (const step of steps) {
-          if (step.optional) optionalSteps.add(step.id)
-          parallelSteps.add(step.id)
-          for (const dependency of workflowBarrier.dependencies) {
-            edges.add(`${step.id}->${dependency}`)
-          }
-          for (const dependency of workflowBarrier.after) {
-            afterEdges.add(`${step.id}->${dependency}`)
-          }
+      diverge: (stepId) => discovering
+        ? Effect.die(new DiscoveryStop(stepId))
+        : Effect.void,
+      speculate: (parent) => Effect.forEach(discovery?.children.get(parent) ?? [], (child) => Effect.suspend(() => {
+        if (speculations.has(child) || !speculatable(child) || cacheStarted.has(child)) return Effect.void
+        const definition = discovery!.definitions.get(child)!
+        adoptedDefinitions.add(definition)
+        registerDefinition(runtime, definition)
+        return Effect.forkDetach(Cache.get(cache, child).pipe(Effect.provideService(Runtime, runtime))).pipe(
+          Effect.tap((fiber) => Effect.sync(() => { speculations.set(child, fiber) })),
+        )
+      }), { discard: true }),
+      settle: <A>(exit: Exit.Exit<A, unknown>) => Effect.gen(function* () {
+        if (speculations.size === 0) return yield* exit
+        // A typed failure lets independent work finish; a defect or interruption stops it.
+        const failed = Exit.isFailure(exit) && Cause.hasFails(exit.cause) && !Cause.hasDies(exit.cause)
+        if (!failed) {
+          // Work the body never asked for (its plan branch was not taken) is cancelled.
+          yield* Fiber.interruptAll([...speculations].filter(([id]) => !demanded.has(id)).map(([, fiber]) => fiber))
+          if (Exit.isFailure(exit)) yield* Fiber.interruptAll(speculations.values())
         }
-        workflowBarrier = {
-          after: steps.filter((step) => step.optional).map((step) => step.id),
-          dependencies: steps.filter((step) => !step.optional).map((step) => step.id),
+        // Independent work that already started finishes, and every
+        // distinct failure stays visible.
+        const settled = yield* Effect.forEach([...speculations], ([id, fiber]) =>
+          Fiber.await(fiber).pipe(Effect.map((result) => [id, result] as const)))
+        if (!failed) return yield* exit
+        const failures: Array<unknown> = [Cause.squash((exit as Exit.Failure<A, unknown>).cause)]
+        for (const [id, result] of settled) {
+          if (Exit.isSuccess(result) || !(Cause.hasFails(result.cause) || Cause.hasDies(result.cause))) continue
+          if (optionalSteps.has(id) && (yield* runtime.recoverOptional(id))) continue
+          failures.push(Cause.squash(result.cause))
         }
+        const distinct = [...new Set(failures)]
+        if (distinct.length === 1) return yield* exit
+        return yield* Effect.fail(new AggregateError(
+          distinct, `${distinct.length} actions failed. Inspect the failed action checkpoints.`,
+        ))
       }),
       markOptional: (stepId) => Effect.sync(() => {
         optionalSteps.add(stepId)
@@ -2115,14 +2173,9 @@ const makeRuntime = (
 
         if (mode !== "plan") return
 
-        const barrier = workflowBarrier
-        workflowBarrier = { after: [], dependencies: [] }
         yield* rollback.pipe(
           Effect.provideService(CurrentStep, "$rollback"),
           Effect.asVoid,
-          Effect.ensuring(Effect.sync(() => {
-            workflowBarrier = barrier
-          })),
         )
         const planned = nodes.get(rollbackId)
         if (planned) planned.rollbackFor = primaryId
@@ -2195,6 +2248,7 @@ const makeRuntime = (
         return true
       }),
       execute: (stepId, workspace, command, execOptions) => {
+        if (discovering) return runtime.diverge(stepId).pipe(Effect.as(workspace))
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
@@ -2298,22 +2352,16 @@ const makeRuntime = (
           }),
         )
       },
-      changed: (stepId, workspace, input) => Effect.suspend(() => {
+      changed: (stepId, workspace, input) => runtime.diverge(stepId).pipe(Effect.andThen(() => {
         const patterns = pathPatterns(input)
         if (mode === "plan" || !workspaceChanges) return Effect.succeed(true)
         return cacheOrElse(() => workspaceChanges.changed({ workflowId, stepId, workspace, patterns })
           .pipe(Effect.timeout("30 seconds")), undefined).pipe(Effect.map(value => value !== false))
-      }),
-      readFile: (stepId, workspace, path) => workspaceFileSystem.readFile(
-        workspace,
-        path,
-        stepId,
-      ),
-      exists: (stepId, workspace, path) => workspaceFileSystem.exists(
-        workspace,
-        path,
-        stepId,
-      ),
+      })),
+      readFile: (stepId, workspace, path) => runtime.diverge(stepId).pipe(
+        Effect.andThen(() => workspaceFileSystem.readFile(workspace, path, stepId))),
+      exists: (stepId, workspace, path) => runtime.diverge(stepId).pipe(
+        Effect.andThen(() => workspaceFileSystem.exists(workspace, path, stepId))),
       checkpoint: (stepId, workspace, name) => {
         if (mode === "plan") {
           return Effect.succeed(new WorkspaceCheckpoint(
@@ -2340,6 +2388,7 @@ const makeRuntime = (
         ? Effect.succeed(checkpoint.workspace)
         : workspacePersistence.restore({ checkpoint, stepId, workflowId }),
       requestApproval: (stepId, request) => {
+        if (discovering) return runtime.diverge(stepId).pipe(Effect.as({ decision: "approved" as const }))
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
@@ -2477,7 +2526,9 @@ const toPlan = (
     mode: runtime.mode,
     nodes: ordered.map((node) => ({
       id: node.id,
-      after: [...(after.get(node.id) ?? [])].sort(),
+      // An ordering edge already implied by a dependency adds nothing.
+      after: [...(after.get(node.id) ?? [])]
+        .filter((id) => !(dependencies.get(node.id) ?? []).includes(id)).sort(),
       dependencies: [...(dependencies.get(node.id) ?? [])].sort(),
       commands: [...node.commands],
       artifacts: [...node.artifacts],
@@ -2491,6 +2542,60 @@ const toPlan = (
     })),
   }
 }
+
+/**
+ * Runs the workflow once in plan mode, without events or remote services, to
+ * learn which actions each started action will yield. Execution uses this graph
+ * to start independent actions concurrently; it never changes what the body asks
+ * for. A plan-mode failure only ends discovery of that branch.
+ */
+class DiscoveryStop extends Error {
+  constructor(stepId: string) { super(`Plan discovery stopped at ${stepId}`) }
+}
+
+const discover = <A>(
+  workflowDefinition: Workflow<A>,
+  event: WorkflowEventShape,
+  options: RunOptions,
+  source: SourceQueries,
+  // A rerun's reused steps keep their recorded results; discovery does not plan them again.
+  rerun: Parameters<typeof makeRuntime>[11],
+): Effect.Effect<Discovery> => Effect.gen(function* () {
+  const local = makeLocalCommandExecutor("silent")
+  const runtime = yield* makeRuntime(workflowDefinition.id, options.ci ?? false, "plan", "silent",
+    () => Effect.void, event, undefined, local, undefined, undefined, undefined, rerun,
+    undefined, undefined, undefined, false, undefined, true).pipe(Effect.orDie)
+  const secrets: SecretResolver = options.secrets ?? {
+    resolve: (name) => Effect.succeed(Redacted.make("", { label: name })),
+  }
+  yield* workflowDefinition.effect.pipe(
+    Effect.provideService(Runtime, runtime),
+    Effect.provideService(CurrentStep, "$workflow"),
+    Effect.provideService(PolicyBody, false),
+    Effect.provideService(Attempt, 1),
+    // Source comparisons are run inputs, not approximations: discovery asks the
+    // execution's own (memoized) queries, so both take the same branch. It never
+    // checks out source just to discover the graph.
+    Effect.provideService(Source, { ...source, checkout: localSource.checkout }),
+    Effect.provideService(WorkflowEvent, event),
+    Effect.provideService(Approval, { request: () => Effect.succeed({ decision: "approved" as const }) }),
+    Effect.provideService(SecretStore, secrets),
+    Effect.exit,
+  )
+  const plan = toPlan(workflowDefinition.id, runtime, "discovery")
+  const children = new Map<string, Array<string>>()
+  for (const edge of runtime.edges) {
+    const [parent, child] = edge.split("->") as [string, string]
+    children.set(parent, [...(children.get(parent) ?? []), child])
+  }
+  children.set("$workflow", [...runtime.roots])
+  const speculative = new Set(plan.nodes
+    .filter((node) => !node.condition && !node.rollbackFor && !runtime.orderedSteps.has(node.id) &&
+      runtime.definitions.get(node.id)?.identity !== undefined &&
+      !isOrdered(runtime.definitions.get(node.id)))
+    .map((node) => node.id))
+  return { children, definitions: runtime.definitions, optional: runtime.optionalSteps, speculative }
+}).pipe(Effect.scoped)
 
 const interpret = <A>(
   workflowDefinition: Workflow<A>,
@@ -2524,6 +2629,10 @@ const interpret = <A>(
       timestamp: new Date().toISOString(),
     })
 
+    const sourceQueries = makeSourceQueries(options.source ?? localSource, {
+      executor: options.executor ?? makeLocalCommandExecutor(options.output),
+      workflowId: workflowDefinition.id, event, mode,
+    })
     const runtime = yield* makeRuntime(
       workflowDefinition.id,
       options.ci ?? (typeof process !== "undefined" && process.env.CI !== undefined),
@@ -2541,6 +2650,10 @@ const interpret = <A>(
       options.stepResultCache,
       options.workspaceChanges,
       options.force,
+      mode === "execute"
+        ? yield* discover(workflowDefinition, event, options, sourceQueries,
+          previous && selection ? { previous, selection } : undefined)
+        : undefined,
     )
     const approval: ApprovalService = {
       request: (request) => Effect.gen(function* () {
@@ -2558,7 +2671,10 @@ const interpret = <A>(
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }
-    const result = yield* workflowDefinition.effect.pipe(
+    const result = yield* runtime.speculate("$workflow").pipe(
+      Effect.andThen(workflowDefinition.effect),
+      Effect.exit,
+      Effect.flatMap(runtime.settle),
       Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
         cause => runtime.unwind(Cause.squash(cause)).pipe(
           Effect.flatMap(() => Effect.failCause(cause)),
@@ -2567,10 +2683,7 @@ const interpret = <A>(
       Effect.provideService(CurrentStep, "$workflow"),
       Effect.provideService(PolicyBody, false),
       Effect.provideService(Attempt, 1),
-      Effect.provideService(Source, makeSourceQueries(options.source ?? localSource, {
-        executor: options.executor ?? makeLocalCommandExecutor(options.output),
-        workflowId: workflowDefinition.id, event, mode,
-      })),
+      Effect.provideService(Source, sourceQueries),
       Effect.provideService(WorkflowEvent, event),
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
@@ -2715,8 +2828,9 @@ export const fromPackageJson = (manifest: {
     /** Shared preparation for trusted runner-added checks; not a CLI target. */
     checkout,
     workflow: workflow(manifest.name ?? "ci", function* () {
-      const runtime = yield* Runtime
-      if (runtime.mode === "execute") return yield* Effect.fail(
+      // executionMode (not Runtime.mode) so plan discovery stops here and never
+      // starts every discovered script early.
+      if ((yield* executionMode) === "execute") return yield* Effect.fail(
         new WorkflowOperationError("Auto-discovered projects require an explicit action; choose from the discovered actions"),
       )
       let workspace: Workspace | undefined

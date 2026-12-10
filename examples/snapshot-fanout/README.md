@@ -33,10 +33,10 @@ Create one check per branch:
 
 ## Run the branches in parallel
 
-Create `.cloudflare/ci/workflow.ts`. It runs both checks with `CI.parallel`.
-`prepare()` runs once:
+Create `.cloudflare/ci/workflow.ts`. Neither check yields the other, so both run
+at once. `prepare()` runs once:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5,8-11}")
+[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5,8-9}")
 
 The workflow also exports a [local adapter](./.cloudflare/ci/local.ts) for
 `effect-ci run`. It copies the example's `app/` directory per action. It
