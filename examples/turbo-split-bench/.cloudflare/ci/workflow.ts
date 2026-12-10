@@ -13,6 +13,8 @@ export type Mode =
   | "split"
   /** One action per Turbo task, outputs moved through a Turbo remote cache. */
   | "split-remote-cache"
+  /** The same, with each task a `CI.check`: it returns no workspace to snapshot. */
+  | "split-remote-cache-check"
 
 export interface BenchOptions {
   readonly mode: Mode
@@ -93,10 +95,16 @@ export const benchWorkflow = (options: BenchOptions) => {
         // Turbo restores every prerequisite from the remote cache (they ran
         // before this action started), runs this task, then uploads it.
         const command = `${remote} run ${id} --cache=local:rw,remote:rw --output-logs=errors-only`
-        const run: Task = CI.action(`task:${id}`, function* () {
-          if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
-          return () => planned.exec(command, { cache: false })
-        })
+        const run: Task = options.mode === "split-remote-cache-check"
+          // Dependents read the remote cache, never this workspace.
+          ? CI.check(`task:${id}`, function* () {
+            if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
+            return () => Effect.asVoid(planned.exec(command, { cache: false }))
+          })
+          : CI.action(`task:${id}`, function* () {
+            if (parents.length) yield* CI.parallel(parents.map(parent => parent()))
+            return () => planned.exec(command, { cache: false })
+          })
         factories.set(id, run)
         return run
       }
