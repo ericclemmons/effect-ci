@@ -6,6 +6,9 @@ import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts"
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
+// Where the run's CLI reports its own passing checks: inside `.git`, which no traced
+// directory listing includes, and which a workspace snapshot carries to the host.
+const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
 /** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval). */
 const approvalExitCode = 4;
 const maxApprovals = 16;
@@ -136,7 +139,7 @@ export function imageBuildProgram(required: RequiredImage) {
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in the unprivileged workspace through the same CLI used locally. */
 export function standaloneProgram(root: string, targets: ReadonlyArray<string> = [], workflow?: string, verbose?: 1 | 2, force?: true,
-  trusted?: () => Promise<ReadonlyArray<TrustedEvidence>>) {
+  trusted?: () => Promise<ReadonlyArray<TrustedEvidence>>, report?: (lines: string) => Promise<unknown>) {
   const relativePath = (value: string) => value.length <= 1024 && /^[a-zA-Z0-9_@./-]+$/.test(value) &&
     value.split("/").every(part => part !== "" && part !== "." && part !== "..");
   if ((root !== "." && !relativePath(root)) || (workflow !== undefined && workflow !== "." && !relativePath(workflow))) {
@@ -209,7 +212,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
     // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
     // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
+    // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
+    // A monorepo project's run reports into the repository's own `.git`, above its directory.
+    const reporting = report !== undefined && !targets.length && !force;
+    const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
     const command = (approved: ReadonlyArray<string>, legacy: boolean) => ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
+      // A host deployed with EFFECT_CI_CLI_PACKAGE (testing an unreleased CLI) runs that build.
+      "[ -z \"${EFFECT_CI_CLI_PACKAGE:-}\" ] || r=\"env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci\";",
+      ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
       ...(evidence.length ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approved.map(step => `${CIInternal.approvalEnvironmentName(step)}=true`),
@@ -249,7 +259,16 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           return yield* attempt(restored, [...approved, request.stepId], legacy || request.legacy);
         }),
       ));
-    return yield* attempt(workspace, [], false);
+    const passed = yield* attempt(workspace, [], false);
+    if (reporting) {
+      // A workspace reads only below itself: read from the repository root.
+      const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
+      const repository = root === "." ? passed : passed.kind === "remote"
+        ? CI.Workspace.remote(passed.id!, base, passed.revision) : CI.Workspace.local(base);
+      const lines = yield* repository.readFile(hostEvidenceFile).pipe(Effect.orElseSucceed(() => undefined));
+      if (lines) yield* Effect.promise(() => report(lines));
+    }
+    return passed;
   });
   return {
     workflow: CI.workflow("hosted-ci", () => run()),

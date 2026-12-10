@@ -164,18 +164,19 @@ the CLI you invoked, so keep running it as `pnpx effect-ci@latest setup`.
 Open the host's URL in a browser (signed in through Access) for its version,
 status and these next steps; `Accept: application/json` gets the same as JSON.
 
-The first push uses your `cf` login to create the repository `my-app` in the
-host's Artifacts namespace and adds a `cloudflare` Git remote. Each push asks
-the host to start the run for that commit and streams it until it finishes.
+The host is the Git remote. The first push creates the repository `my-app` in
+the host's Artifacts namespace and adds `cloudflare` → `https://<host>/git/my-app.git`.
+Each push streams the commit's run back as `remote:` lines until it finishes, and
+the default branch moves only to a commit that passed (see
+[Push to your host](../../packages/cli/README.md#push-to-your-host)).
 
-A plain Git push starts the same kind of run without streaming it. Artifacts
-starts the host's `effect-ci-push` Workflow for every push to the namespace; it
-starts the commit's run unless one already exists. Runs are named
-`artifacts-<repo>-<sha>`, so `effect-ci push` and its own push event never run a
-commit twice. Plain Git needs a short-lived write token:
+Plain Git works the same once it sends your Access credentials, for example an
+agent's service token:
 
 ```sh
-git -c http.extraHeader="Authorization: Bearer $(cf artifacts namespaces tokens create effect-ci --repo my-app --scope write --ttl 600 | jq -r .plaintext)" push cloudflare main
+git config http.https://effect-ci.<subdomain>.workers.dev/.extraHeader "cf-access-client-id: $CF_ACCESS_CLIENT_ID"
+git config --add http.https://effect-ci.<subdomain>.workers.dev/.extraHeader "cf-access-client-secret: $CF_ACCESS_CLIENT_SECRET"
+git push cloudflare main
 ```
 
 ### Agents and CI
@@ -187,8 +188,7 @@ pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
-`CF_ACCESS_CLIENT_SECRET`. Pushing still needs a `cf` login (or
-`EFFECT_CI_ARTIFACTS_TOKEN`) for the Artifacts write token.
+`CF_ACCESS_CLIENT_SECRET`; nothing else is needed to push.
 
 ### Agents run checks, the host reuses them
 

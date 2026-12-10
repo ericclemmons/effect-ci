@@ -77,17 +77,24 @@ instead of GitHub:
 pnpx effect-ci push
 ```
 
-The first `effect-ci push` uses your own `cf` login to create the repository in
-the host's Artifacts namespace (the Worker name) and add a `cloudflare` Git remote.
-After the push the CLI asks the host to start the run (`POST /artifacts/runs`); the
-host checks that the branch points at that commit. Independently, the host's
-`ArtifactsPushWorkflow` is subscribed to `cf.artifacts.repo.pushed` events for the
-whole namespace (Workflow `events` in [`cloudflare.config.ts`](./cloudflare.config.ts "source")),
-so a plain `git push cloudflare main` starts a run too, with no per-repository subscription.
-Each pushed commit starts one run (`artifacts-<repo>-<sha>`): whichever of the CLI
-and the push event comes second finds the run and does nothing. The host mints a
-10-minute read token for checkout and revokes it afterwards. `effect-ci push`
-streams that run. Without an authored workflow, the run uses the package's `check`,
+The host is the Git remote: `/git/<repo>.git` serves Git's smart HTTP behind
+Cloudflare Access and forwards it to the repository in the host's Artifacts
+namespace (the Worker name) with tokens the host mints and revokes; the first push
+creates the repository. After a push the host starts each pushed commit's run
+(`artifacts-<repo>-<sha>`) and streams it on Git's progress channel, so `git push`
+and `effect-ci push` are the same thing. The default branch is protected: its push
+waits on `refs/effect-ci/candidates/<sha>` and the host moves the branch only when
+the commit passed (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
+See the [Git endpoint](./src/git-endpoint.ts "source").
+
+The host's `ArtifactsPushWorkflow` is still subscribed to `cf.artifacts.repo.pushed`
+events for the whole namespace (Workflow `events` in [`cloudflare.config.ts`](./cloudflare.config.ts "source")),
+so a push made straight to Artifacts with an account token starts its run too.
+Such a push to the default branch is taken back: the branch returns to where it
+was within about five seconds, and the commit's run lands it when it passes.
+The host mints a 10-minute read token for each run's checkout and revokes it afterwards.
+
+Without an authored workflow, the run uses the package's `check`,
 `lint`, `test` and `build` scripts. See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 

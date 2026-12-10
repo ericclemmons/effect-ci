@@ -261,7 +261,7 @@ const isGitHubRun = (
 ): parameters is GitHubWorkflowParameters => parameters.trigger === "github"
 
 export const workflowEntrypoint = <A>(
-  workflow: CI.Workflow<A> | ((environment: Environment, parameters: WorkflowParameters, exports: unknown) => CI.Workflow<A>),
+  workflow: CI.Workflow<A> | ((environment: Environment, parameters: WorkflowParameters, exports: unknown, instanceId: string) => CI.Workflow<A>),
   options: WorkflowEntrypointOptions<A> = {},
 ) => class GitHubCloudflareWorkflow extends WorkflowEntrypoint<
   Environment,
@@ -272,7 +272,7 @@ export const workflowEntrypoint = <A>(
     step: WorkflowStep,
   ) {
     // Factories are trusted host code, never source uploaded by a remote caller.
-    const definition = typeof workflow === "function" ? workflow(this.env, event.payload, this.ctx.exports) : workflow
+    const definition = typeof workflow === "function" ? workflow(this.env, event.payload, this.ctx.exports, event.instanceId) : workflow
     const binding = this.env.Workspace ??
       (this.ctx.exports as unknown as {
         readonly WorkspaceContainer?: DurableObjectNamespace

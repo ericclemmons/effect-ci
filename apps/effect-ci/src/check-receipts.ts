@@ -138,6 +138,31 @@ export async function issueReceipt(request: Request, environment: ReceiptEnviron
   return Response.json({ claim: receipt.claim, signature: receipt.signature }, { status: 201 });
 }
 
+/**
+ * Receipts for a host run's own passing `reuse: true` checks. The run's container
+ * reports one `{ subject, evidence }` line per check that ran and passed (the CLI's
+ * EFFECT_CI_HOST_EVIDENCE); the host signs each as `host-run:<run>`. A later run of
+ * the same files, on any ref, replays those checks instead of running them, and
+ * steps that are not checks (a deploy on main) still run. Returns the receipts signed.
+ */
+export const issueHostReceipts = async (environment: ReceiptEnvironment, exports: unknown,
+  parameters: { readonly repository: string }, instanceId: string, report: string): Promise<number> => {
+  const repo = artifactsRepoName(parameters.repository, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
+  if (!repo || !environment.EFFECT_CI_RECEIPT_KEY || report.length > 16 * maximumBody) return 0;
+  let signed = 0;
+  for (const line of report.split("\n").slice(0, 200)) {
+    let input: { subject?: unknown; evidence?: unknown };
+    try { input = JSON.parse(line); } catch { continue; }
+    if (!isSubject(input.subject) || !isEvidence(input.evidence)) continue;
+    const { subject } = input;
+    const bound: ReceiptSubject = { repo, workflowId: subject.workflowId, stepId: subject.stepId, task: subject.task,
+      command: subject.command, scope: "inputs" };
+    await store(exports).add(repo, await subjectKey(bound), await signReceipt(environment, bound, input.evidence, `host-run:${instanceId}`));
+    signed++;
+  }
+  return signed;
+};
+
 /** The Artifacts repository name of a run's remote, as `effect-ci push` named it. */
 export const artifactsRepoName = (repository: string, namespace: string | undefined): string | undefined => {
   try {

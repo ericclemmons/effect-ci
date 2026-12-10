@@ -94,7 +94,7 @@ test(
         exports: { EffectCIWorkflow: { type: "workflow", name: "acme-open-workflow" } } } }],
     });
     try {
-      for (const path of ["/capabilities", "/runs", "/artifacts/runs", "/"]) {
+      for (const path of ["/capabilities", "/runs", "/git/app.git/info/refs", "/"]) {
         const response = await open.dispatchFetch("https://acme.invalid" + path);
         assert.equal(response.status, 401, path);
         assert.match(await response.text(), /Cloudflare Access is required/);
