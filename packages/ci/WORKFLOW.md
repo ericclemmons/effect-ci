@@ -43,13 +43,16 @@ once during discovery and again during the run.
 When one action fails, independent actions that already started finish, and
 every distinct failure is reported. A thrown defect interrupts them instead.
 
-Use `ordered: true` for side effects that must follow the preceding `yield*`s,
-such as a deploy after checks or an approval. Actions with a `rollback`, and
-actions in `CI.when`, are always ordered. The plan shows the order as `after`:
+Order comes from dependencies. When an action must wait for another, such as a
+publication gated on the test suite, yield that action in its construction. The
+plan then shows the edge:
 
-```console frame="terminal"
-○ deploy depends on build after lint
-```
+[Publication gated on the suite](../../apps/effect-ci/src/demo-program.ts#symbol=demoSuite "source")
+
+`ordered: true` is the escape hatch for an order with no dependency behind it:
+the action starts only when the code that yields it reaches it, and the plan
+shows `after` its earlier siblings. Actions with a `rollback`, and actions in
+`CI.when`, are always ordered.
 
 [Ordered option](./src/index.ts#symbol=ActionOptions "source")
 

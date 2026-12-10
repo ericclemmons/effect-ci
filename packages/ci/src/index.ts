@@ -117,8 +117,8 @@ export interface ActionOptions extends StepOptions {
   /**
    * Start this action only when the code that yields it reaches it. By default an
    * action whose parent has started may begin early, concurrently with its
-   * siblings. Use `ordered` for external side effects that must follow the
-   * preceding `yield*`s, such as a deploy after an approval. Actions with a
+   * siblings. Prefer a dependency: an action waits for what it yields. Use
+   * `ordered` only for an order with no dependency behind it. Actions with a
    * `rollback`, and actions wrapped in `CI.when`, are always ordered.
    */
   readonly ordered?: boolean

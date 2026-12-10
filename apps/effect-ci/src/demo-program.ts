@@ -47,6 +47,14 @@ const verifyBuild = CI.action(
       return yield* workspace.exec("node .cloudflare/ci/verify-build.ts");
     },
 );
+/** The package suite a publication is gated on. */
+function* demoSuite() {
+  yield* syntax();
+  for (const name of ["lint", "check", "typecheck", "test", "build"]) {
+    if (name === "test") yield* testSuite();
+    else yield* inferred.actions[name]!();
+  }
+}
 export function makeDemoProgram(
   publisher?: {
     revision: string;
@@ -59,6 +67,8 @@ export function makeDemoProgram(
   const publish = CI.action<{ revision: string; digest: string; url: string }>(
     "publish site",
     function* () {
+      // Publication depends on the whole suite, so the plan shows it.
+      yield* demoSuite();
       const workspace = yield* verifyBuild();
       return function* () {
         const assets = {} as DemoAssets;
@@ -84,8 +94,7 @@ export function makeDemoProgram(
         });
       };
     },
-    // Ordered: publish only after the workflow's syntax policy and checks passed.
-    { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute", ordered: true },
+    { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
   );
   const prepare = CI.action<DemoCandidateReceipt>(
     "prepare release",
@@ -118,7 +127,7 @@ export function makeDemoProgram(
           catch: demoReleaseError,
         });
     },
-    { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes", ordered: true },
+    { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" },
   );
   return {
     ...inferred,
@@ -131,11 +140,7 @@ export function makeDemoProgram(
         }
         return;
       }
-      yield* syntax();
-      for (const name of ["lint", "check", "typecheck", "test", "build"]) {
-        if (name === "test") yield* testSuite();
-        else yield* inferred.actions[name]!();
-      }
+      yield* demoSuite();
       return publisher?.prepare
         ? yield* prepare()
         : publisher

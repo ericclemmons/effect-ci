@@ -70,8 +70,7 @@ const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function*
   // before the Worker upload. A deploy normally takes ~8.5 minutes, but one
   // image preparation alone has taken 11 minutes. 30 minutes is the Workflows
   // step maximum: https://developers.cloudflare.com/workflows/build/rules-of-workflows/#limit-timeouts-to-30-minutes-or-less
-  // Ordered: deploy one app at a time, in platformApps order.
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, ordered: true }));
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }));
 
 export const deploy = CI.action<void>("deploy", function* () {
   yield* validate();
