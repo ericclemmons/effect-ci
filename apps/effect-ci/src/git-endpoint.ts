@@ -302,8 +302,18 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       // Stopped while the request was on its way: the listener came too late to hear it.
       if (signal?.aborted) cancel();
       let buffer = "", read = 0;
+      // Live Workflows' event stream does not end when the run does: ask the run itself
+      // whenever the stream is quiet, and stop reading once it ended.
+      let next = reader.read();
       for (;;) {
-        const { done, value } = await reader.read();
+        const quiet = Symbol("quiet");
+        const result = await Promise.race([next, new Promise<typeof quiet>(resolve => setTimeout(() => resolve(quiet), context.pollMs ?? 2000))]);
+        if (result === quiet) {
+          if (await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running") { cancel(); read++; break; }
+          continue;
+        }
+        next = reader.read();
+        const { done, value } = result;
         buffer += value ?? "";
         const lines = buffer.split("\n");
         buffer = done ? "" : lines.pop() ?? "";
