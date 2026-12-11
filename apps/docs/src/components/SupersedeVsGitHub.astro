@@ -1,0 +1,84 @@
+---
+// The same pushes, two answers. GitHub's side is measured: Effect-TS/effect's real week of
+// `Check` runs (examples/supersede-by-inputs/data/github-week.json, copied from the
+// effect-replay data). Effect CI's side is its behavior on those pushes, shown by the
+// supersede-by-inputs example's real terminal output. Nothing here is estimated.
+import week from "../../../../examples/supersede-by-inputs/data/github-week.json"
+import run from "../../../../examples/supersede-by-inputs/data/branch-run.txt?raw"
+
+const n = (value: number) => Math.round(value).toLocaleString("en-US")
+const percent = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`
+const [agentFast, agentPushes] = week.pushGapMinutes.underSevenMinutes.agent.split("/").map(Number) as [number, number]
+const [humanFast, humanPushes] = week.pushGapMinutes.underSevenMinutes.human.split("/").map(Number) as [number, number]
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+
+const rows = [
+  {
+    label: "A new push lands while CI runs",
+    github: `${percent(agentFast, agentPushes)} of agent pushes and ${percent(humanFast, humanPushes)} of human pushes were followed by another within 7 minutes. The next push changed a median of ${week.pushToPush.filesChanged.p50} files.`,
+    effect: "The same pushes.",
+  },
+  {
+    label: "What gets cancelled",
+    github: `The whole run (cancel-in-progress). ${n(week.cancelledRunnerMinutes)} runner minutes, ${percent(week.cancelledRunnerMinutes, week.runnerMinutes)} of the week, went to cancelled runs. ${n(week.cancelled.pr.killedAt75PercentOrMore)} of ${n(week.cancelled.pr.killedJobs)} killed jobs had used at least 75% of their usual time.`,
+    effect: "Only the checks whose traced inputs changed. The others keep running, and their result counts for the new commit.",
+  },
+  {
+    label: "Checks that already passed",
+    github: `Thrown away with the run: ${n(week.cancelled.pr.finishedGreenMinutesDiscarded)} minutes of passed jobs.`,
+    effect: "Kept by their inputs. The next run replays them when its inputs match.",
+  },
+  {
+    label: "main",
+    github: `One concurrency group. Of ${week.main.commitsWithRuns} commits pushed to main, ${week.main.cancelled} were cancelled and never got a verdict. ${week.main.green} went green.`,
+    effect: "Never cancelled. The merge queue verifies every commit before it lands.",
+  },
+  {
+    label: "Inputs didn't change",
+    github: `Runs anyway. The dprint plugin job's inputs changed in ${week.dprintPlugin.touchedItsInputs} of ${n(week.dprintPlugin.diffKnown)} runs; the others spent ${n(week.dprintPlugin.minutesOnUntouchedInputs)} minutes rechecking them.`,
+    effect: "Skipped: the passed result replays, matched by the files the check read. No path filters.",
+  },
+]
+---
+<section class="supersede" aria-labelledby="supersede-vs-github">
+  <h2 id="supersede-vs-github">The next push: GitHub cancelled {percent(week.cancelledRunnerMinutes, week.runnerMinutes)} of Effect's week. Effect CI cancels only what changed.</h2>
+  <p class="source">GitHub: Effect-TS/effect, {n(week.runs)} <code>Check</code> runs, {day(week.window.from)}–{day(week.window.to)} 2026, measured. Effect CI: what it does with the same pushes.</p>
+  <div class="table" role="table" aria-label="A push while CI runs: GitHub Actions and Effect CI">
+    <div class="row head" role="row">
+      <span role="columnheader"></span>
+      <span role="columnheader">GitHub Actions</span>
+      <span role="columnheader">Effect CI</span>
+    </div>
+    {rows.map(row => <div class="row" role="row">
+      <span role="rowheader"><b>{row.label}</b></span>
+      <span role="cell">{row.github}</span>
+      <span role="cell" class="effect">{row.effect}</span>
+    </div>)}
+  </div>
+  <details class="run">
+    <summary>Two checks, two folders: commit 2 changes <code>a/</code> while both run. <a href="/examples/supersede-by-inputs/">Example</a></summary>
+    <pre><code>{run}</code></pre>
+  </details>
+</section>
+
+<style>
+  .supersede { margin: 0 0 2.5rem; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card); }
+  h2 { margin: 0 0 .35rem; font-size: 1.35rem; line-height: 1.3; color: var(--nb-foreground); text-wrap: balance; }
+  .source { margin: 0 0 1rem; font-size: .8rem; color: var(--nb-muted-foreground); }
+  .table { display: grid; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; font-size: .85rem; line-height: 1.45; }
+  .row { display: grid; grid-template-columns: minmax(7rem, 11rem) 1fr 1fr; gap: .75rem; padding: .6rem .75rem; border-top: 1px solid var(--nb-border); }
+  .row.head { border-top: 0; font-size: .75rem; font-weight: 600; color: var(--nb-muted-foreground); background: var(--nb-muted); }
+  .row b { color: var(--nb-foreground); }
+  .effect { color: var(--nb-foreground); }
+  .run { margin-top: .9rem; font-size: .85rem; }
+  .run summary { cursor: pointer; color: var(--nb-muted-foreground); }
+  .run summary a { margin-left: .35rem; }
+  .run pre { margin: .6rem 0 0; padding: .75rem; overflow-x: auto; font-size: .75rem; border-radius: var(--nb-radius); background: var(--nb-muted); }
+  @media (max-width: 40rem) {
+    .row { grid-template-columns: 1fr; gap: .25rem; }
+    .row.head { display: none; }
+    .row > span[role="cell"]::before { display: block; font-size: .7rem; font-weight: 600; color: var(--nb-muted-foreground); }
+    .row > span[role="cell"]:nth-child(2)::before { content: "GitHub Actions"; }
+    .row > span[role="cell"]:nth-child(3)::before { content: "Effect CI"; }
+  }
+</style>

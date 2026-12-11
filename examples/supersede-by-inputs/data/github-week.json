@@ -1,0 +1,73 @@
+{
+  "source": "examples/effect-replay/data/{github-summary,opportunities}.json on branch t3/replay-effect-ci-history: Effect-TS/effect GitHub Check runs",
+  "window": {
+    "from": "2026-12-03T00:01:05Z",
+    "to": "2026-12-10T21:06:01Z"
+  },
+  "runs": 1684,
+  "runnerMinutes": 107985.98,
+  "cancelledRunnerMinutes": 55463.53,
+  "prRuns": 1434,
+  "cancelled": {
+    "pr": {
+      "runs": 692,
+      "finishedGreenMinutesDiscarded": 15390.85,
+      "killedMinutes": 36248.9,
+      "killedJobs": 8846,
+      "killedAt75PercentOrMore": 4578,
+      "neverStartedJobs": 0
+    },
+    "main": {
+      "runs": 164,
+      "finishedGreenMinutesDiscarded": 1169.85,
+      "killedMinutes": 2467.37,
+      "killedJobs": 2232,
+      "killedAt75PercentOrMore": 388,
+      "neverStartedJobs": 0
+    }
+  },
+  "pushGapMinutes": {
+    "agent": {
+      "n": 548,
+      "p10": 2.42,
+      "p50": 6.28,
+      "p90": 63.12
+    },
+    "human": {
+      "n": 600,
+      "p10": 2.08,
+      "p50": 8.57,
+      "p90": 811.13
+    },
+    "underSevenMinutes": {
+      "agent": "295/548",
+      "human": "276/600"
+    }
+  },
+  "pushToPush": {
+    "pairs": 902,
+    "filesChanged": {
+      "p50": 2,
+      "p90": 9
+    },
+    "oneOrTwoFiles": 517,
+    "docsOrChangesetOnly": 12
+  },
+  "main": {
+    "commitsWithRuns": 199,
+    "green": 59,
+    "cancelled": 138,
+    "unverifiedStretchMinutes": {
+      "n": 59,
+      "p10": 9.13,
+      "p50": 58.33,
+      "p90": 649.28
+    }
+  },
+  "dprintPlugin": {
+    "runs": 1138,
+    "diffKnown": 1009,
+    "touchedItsInputs": 34,
+    "minutesOnUntouchedInputs": 1651.7
+  }
+}
