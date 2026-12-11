@@ -9,7 +9,7 @@
 // `! [remote rejected] main -> main (<reason>)`.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { candidateRef, descends, dropCandidate, runOutcome, startArtifactsBranchRun,
+import { candidateRef, descends, dropCandidate, receivePack, runOutcome, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 
@@ -93,6 +93,48 @@ const parseReport = (body: Uint8Array) => {
   return { unpack, status };
 };
 
+const gunzip = async (bytes: Uint8Array) =>
+  new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+
+/** A protocol v0 fetch request that is a round without `done`, and whether it sent haves. */
+const roundWithoutDone = (request: Uint8Array) => decoder.decode(request.subarray(Math.max(0, request.length - 9))).endsWith("0009done\n") ? undefined
+  : { haves: decoder.decode(request).includes("have ") };
+
+/** The answer to a v0 round without `done` ends where Git's does: after the shallow
+ * list when the round sent no haves, else at its ACK/NAK. Live Artifacts answers a
+ * shallow fetch's round as if it said `done`, NAK and pack included, and Git then reads
+ * those leftovers as the next round's answer (`expected shallow list`). A pack that
+ * follows `ACK … ready` (no-done) is Git's own and stays. */
+const endRound = (haves: boolean) => {
+  let buffer = new Uint8Array(), passing = false;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      if (passing) return controller.enqueue(chunk);
+      buffer = concat(buffer, chunk);
+      let offset = 0;
+      while (offset + 4 <= buffer.length) {
+        const length = Number.parseInt(decoder.decode(buffer.subarray(offset, offset + 4)), 16);
+        if (!Number.isFinite(length)) { passing = true; break; }
+        const size = length === 0 ? 4 : length;
+        if (offset + size > buffer.length) break;
+        const payload = buffer.subarray(offset + 4, offset + size);
+        if (payload.length && (payload[0]! <= 3 || decoder.decode(payload.subarray(0, 4)) === "PACK")) {
+          controller.enqueue(buffer.subarray(0, offset));
+          controller.terminate();
+          return;
+        }
+        offset += size;
+        if (length === 0 && !haves) { controller.enqueue(buffer.subarray(0, offset)); controller.terminate(); return; }
+        if (/^ACK \S+ ready/.test(decoder.decode(payload))) { passing = true; break; }
+      }
+      if (passing) { controller.enqueue(buffer); return; }
+      controller.enqueue(buffer.subarray(0, offset));
+      buffer = buffer.subarray(offset);
+    },
+    flush(controller) { if (buffer.length) controller.enqueue(buffer); },
+  });
+};
+
 export interface GitHost {
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
   readonly workflow: Workflow<WorkflowParameters>;
@@ -142,20 +184,46 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     return new Response(body, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
   }
   if (service === "git-upload-pack") {
-    const response = await upstream("/git-upload-pack", { method: "POST", body: request.body,
-      headers: { "content-type": "application/x-git-upload-pack-request", ...(request.headers.get("content-encoding") ? { "content-encoding": request.headers.get("content-encoding")! } : {}) },
-      // @ts-expect-error duplex is required to stream a request body
-      duplex: "half" });
+    const encoding = request.headers.get("content-encoding");
+    const body = new Uint8Array(await request.arrayBuffer());
+    const response = await upstream("/git-upload-pack", { method: "POST", body: body as Uint8Array<ArrayBuffer>,
+      headers: { "content-type": "application/x-git-upload-pack-request", ...(encoding ? { "content-encoding": encoding } : {}) } });
+    const v0Round = request.headers.get("git-protocol")?.includes("version=2") ? undefined : roundWithoutDone(encoding === "gzip" ? await gunzip(body) : body);
     // Revoke once the pack has been sent.
-    const body = response.body?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
-    return new Response(body, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
+    const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
+      ?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
+    return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   }
-  return receivePack(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, upstream, revoke });
+  return forwardPush(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}` });
 }
 
-async function receivePack(body: Uint8Array, context: GitHost & {
+/** What receive-pack answers for the other refs of an atomic push that failed. */
+const atomicFailure = "atomic push failure";
+
+/** Send ref updates and the pack to storage; the error for each ref that did not move. */
+async function forward(context: { readonly repo: string; readonly remote: string; readonly authorization: string },
+  updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>, pack: Uint8Array, shallow: ReadonlyArray<Uint8Array>) {
+  // Never `quiet`: Artifacts answers a quiet push with an empty body, no report at all,
+  // and the pusher then reads that as a broken protocol (`bad band`).
+  const caps = ["report-status", ...capabilities.filter(cap => /^(object-format=|agent=|ofs-delta$|atomic$)/.test(cap))];
+  const commands = updates.map((update, index) => pkt(`${update.before} ${update.after} ${update.ref}${index === 0 ? `\0 ${caps.join(" ")}` : ""}\n`));
+  // Storage sometimes answers a push with no report at all: send it again.
+  let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+    const { response, bytes } = await receivePack(fetch, `${context.remote}/git-receive-pack`, concat(...shallow.map(line => pkt(line)), ...commands, flush, pack), context.authorization);
+    answer = response.ok ? { ...parseReport(bytes), raw: decoder.decode(bytes).slice(0, 200) } : { unpack: `error HTTP ${response.status}`, status: new Map(), raw: decoder.decode(bytes).slice(0, 200) };
+    if (updates.every(update => answer.status.has(update.ref))) break;
+    console.error("[git] storage gave no report", { repo: context.repo, attempt, status: response.status, raw: answer.raw });
+  }
+  const errors = new Map(updates.map(update => [update.ref, answer.status.has(update.ref) ? answer.status.get(update.ref)
+    : answer.unpack === "ok" ? `no report from storage${answer.raw ? `: ${JSON.stringify(answer.raw.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120))}` : ""}` : answer.unpack]));
+  return { unpack: answer.unpack, errors };
+}
+
+async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
-  readonly upstream: (path: string, init: RequestInit) => Promise<Response>; readonly revoke: () => Promise<unknown>;
+  readonly authorization: string; readonly revoke: () => Promise<unknown>;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
@@ -172,27 +240,18 @@ async function receivePack(body: Uint8Array, context: GitHost & {
     else if (update.after === zero) results.set(update.ref, `${defaultBranch} is protected: it cannot be deleted`);
     else { gated.push(update); forwarded.push({ before: zero, after: update.after, ref: candidateRef(update.after) }); }
   }
+  // `git push --atomic`: all or nothing. The other refs wait for the default branch's checks.
+  const atomic = capabilities.includes("atomic");
+  if (atomic && results.size) for (const update of updates) if (!results.has(update.ref)) results.set(update.ref, atomicFailure);
+  const held = atomic && gated.length ? forwarded.filter(update => !gated.some(entry => candidateRef(entry.after) === update.ref)) : [];
   let unpack = "ok";
-  if (forwarded.length) {
-    // Never `quiet`: Artifacts answers a quiet push with an empty body, no report at all,
-    // and the pusher then reads that as a broken protocol (`bad band`).
-    const caps = ["report-status", ...capabilities.filter(cap => /^(object-format=|agent=|ofs-delta$)/.test(cap))];
-    const commands = forwarded.map((update, index) => pkt(`${update.before} ${update.after} ${update.ref}${index === 0 ? `\0 ${caps.join(" ")}` : ""}\n`));
-    // Storage sometimes answers a push that arrives beside others with no report at all: send it again.
-    let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
-      const response = await context.upstream("/git-receive-pack", { method: "POST", body: concat(...shallow.map(line => pkt(line)), ...commands, flush, pack),
-        headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result" } });
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      answer = response.ok ? { ...parseReport(bytes), raw: decoder.decode(bytes).slice(0, 200) } : { unpack: `error HTTP ${response.status}`, status: new Map(), raw: decoder.decode(bytes).slice(0, 200) };
-      if (forwarded.every(update => answer.status.has(update.ref))) break;
-      console.error("[git] storage gave no report", { repo, attempt, status: response.status, raw: answer.raw });
-    }
+  if (atomic && results.size) forwarded.length = 0;
+  const now = forwarded.filter(update => !held.includes(update));
+  if (now.length) {
+    const answer = await forward(context, now, capabilities, pack, shallow);
     unpack = answer.unpack;
-    for (const update of forwarded) {
-      const error = answer.status.has(update.ref) ? answer.status.get(update.ref)
-        : unpack === "ok" ? `no report from storage${answer.raw ? `: ${JSON.stringify(answer.raw.replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120))}` : ""}` : unpack;
+    for (const update of now) {
+      const error = answer.errors.get(update.ref);
       const candidate = gated.find(entry => candidateRef(entry.after) === update.ref);
       // A candidate ref left by an earlier push of the same commit is fine: its objects are here.
       if (candidate) { if (error && !/stale|exists|reject/.test(error)) results.set(candidate.ref, error); }
@@ -204,20 +263,35 @@ async function receivePack(body: Uint8Array, context: GitHost & {
   const finish = async (progress: (line: string) => void) => {
     const tasks: Promise<void>[] = [];
     // Pushed branches: start each commit's run and stream it; the branch already moved.
-    for (const update of updates) {
-      if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) continue;
+    const runBranch = (update: RefUpdate) => {
+      if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
       tasks.push((async () => {
         const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after);
         if (!run) return;
         await follow(context, run.instanceId, progress, `${update.ref.slice(11)} ${update.after.slice(0, 7)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
-    }
+    };
+    updates.filter(update => !held.includes(update)).forEach(runBranch);
     // The default branch: check first, then move it.
-    for (const update of gated) {
-      if (results.get(update.ref)) continue;
-      tasks.push((async () => {
-        results.set(update.ref, await gate(context, update, progress));
-      })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
+    const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
+      results.set(update.ref, await gate(context, update, progress));
+    })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
+    tasks.push(...gates);
+    if (held.length) {
+      await Promise.all(gates);
+      if (gated.some(update => results.get(update.ref))) {
+        // The default branch was refused: so is the rest (Git's own words for it).
+        held.forEach(update => results.set(update.ref, atomicFailure));
+        progress(`✗ --atomic: ${held.map(update => update.ref.replace(/^refs\/heads\//, "")).join(", ")} not updated either`);
+      } else {
+        using artifacts = await context.environment.ARTIFACTS.get(repo);
+        const token = await artifacts.createToken("write", 600);
+        try {
+          const answer = await forward({ ...context, authorization: `Bearer ${token.plaintext}` }, held, capabilities, pack, shallow);
+          held.forEach(update => results.set(update.ref, answer.errors.get(update.ref)));
+        } finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
+        held.forEach(runBranch);
+      }
     }
     await Promise.all(tasks);
   };
@@ -304,8 +378,18 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       // Stopped while the request was on its way: the listener came too late to hear it.
       if (signal?.aborted) cancel();
       let buffer = "", read = 0;
+      // Live Workflows' event stream does not end when the run does: ask the run itself
+      // whenever the stream is quiet, and stop reading once it ended.
+      let next = reader.read();
       for (;;) {
-        const { done, value } = await reader.read();
+        const quiet = Symbol("quiet");
+        const result = await Promise.race([next, new Promise<typeof quiet>(resolve => setTimeout(() => resolve(quiet), context.pollMs ?? 2000))]);
+        if (result === quiet) {
+          if (await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running") { cancel(); read++; break; }
+          continue;
+        }
+        next = reader.read();
+        const { done, value } = result;
         buffer += value ?? "";
         const lines = buffer.split("\n");
         buffer = done ? "" : lines.pop() ?? "";

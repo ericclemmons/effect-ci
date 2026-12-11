@@ -193,6 +193,24 @@ const emptyPack = async () => {
   return pack;
 };
 
+/** Artifacts takes one receive-pack per repository at a time: another one in the
+ * meantime is answered `ERR artifacts_git_receive_pack_busy` (band 3 with side-band). */
+export const storageBusy = (bytes: Uint8Array) => new TextDecoder().decode(bytes.subarray(0, 64)).includes("artifacts_git_receive_pack_busy");
+
+/** POST a receive-pack request to Artifacts, again while it is busy with another push
+ * to the same repository (up to `patienceMs`). A plain Git server never refuses this way. */
+export const receivePack = async (fetcher: typeof fetch, url: string, body: Uint8Array<ArrayBuffer>, authorization: string,
+  patienceMs = 60_000): Promise<{ response: Response; bytes: Uint8Array }> => {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetcher(url, { method: "POST", body,
+      headers: { authorization, "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result" } });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!response.ok || !storageBusy(bytes) || Date.now() - started > patienceMs) return { response, bytes };
+    await new Promise(resolve => setTimeout(resolve, Math.min(2000, 50 * 2 ** attempt) * (0.5 + Math.random())));
+  }
+};
+
 /** Move one ref from `before` to `after` with Git's receive-pack, as a
  * compare-and-swap: Artifacts answers `ng <ref> stale ref` when the ref is no
  * longer at `before`. All-zero `before` creates the ref; all-zero `after` deletes it.
@@ -203,13 +221,10 @@ export const updateRef = async (remote: string, token: string, ref: string, befo
   if (after !== zero) parts.push(pack ?? await emptyPack());
   const body = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
   parts.reduce((offset, part) => (body.set(part, offset), offset + part.length), 0);
-  const response = await fetcher(`${remote}/git-receive-pack`, {
-    method: "POST", body,
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/x-git-receive-pack-request",
-      accept: "application/x-git-receive-pack-result" },
-  });
-  const text = await response.text();
+  const { response, bytes } = await receivePack(fetcher, `${remote}/git-receive-pack`, body, `Bearer ${token}`);
+  const text = new TextDecoder().decode(bytes);
   if (!response.ok) return `HTTP ${response.status}`;
+  if (storageBusy(bytes)) return "storage stayed busy";
   if (text.includes(`ok ${ref}\n`)) return "ok";
   return text.match(/ng \S+ ([^\n]*)/)?.[1] ?? "no report from Artifacts";
 };
