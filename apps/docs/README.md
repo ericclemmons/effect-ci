@@ -37,6 +37,10 @@ browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
 
+Right after the replay, the home page renders `ABOUT.md`: "How it beats GitHub
+Actions" is a table of the differences behind the replay, each true of the current
+release. The walkthrough links to it instead of keeping its own copy.
+
 After it, "A real week of Effect's CI" replays every push of the effect-replay pilot (20 merged
 Effect-TS/effect PRs and their merges, Dec 3–10) at its real time, compressed to 80 seconds with
 quiet stretches shortened: GitHub's measured runs above, Effect CI's simulated runs below, one lane
@@ -47,12 +51,12 @@ into view, or shows the finished week with reduced motion.
 
 [Effect week](./src/components/EffectWeek.astro "source")
 
-Above the replay, "The next push" compares what happens when a new push lands
-while CI runs. GitHub's column is Effect-TS/effect's measured week of `Check`
-runs, copied from the effect-replay data into
+`/examples/supersede-by-inputs/` ends with "The next push", which compares what
+happens when a new push lands while CI runs. GitHub's column is Effect-TS/effect's
+measured week of `Check` runs, copied from the effect-replay data into
 `examples/supersede-by-inputs/data/github-week.json`. Effect CI's column is its
-behavior on the same pushes, with the supersede-by-inputs example's real terminal
-output. It shows no estimated Effect CI numbers.
+behavior on the same pushes, which the example's real terminal output above it
+shows. It shows no estimated Effect CI numbers.
 
 [The next push](./src/components/SupersedeVsGitHub.astro "source")
 
