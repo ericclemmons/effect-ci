@@ -296,7 +296,8 @@ const mainCases: Case[] = [
     const main = (await c.refs()).get("refs/heads/main");
     if (c.target.host) {
       expect(run.status !== 0 && /! \[remote rejected\] main \(main is protected: it cannot be deleted\)/.test(run.output), "refused: protected", run);
-      expect(main === base, "main still there");
+      // Live, the host may still be taking back the seed: main exists, wherever it is.
+      expect(c.target.host === "any" ? main !== undefined : main === base, "main still there");
     } else expect(run.status === 0 ? main === undefined : main === base, "deleted, or refused and kept", run);
   } },
   { name: "push --atomic main + branch (all or nothing)", main: true, run: async c => {
