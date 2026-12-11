@@ -121,6 +121,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Choose a runner](./runner-selection)
 - [Customize a container](./customize-container)
 - [Customize caching](./cache-policy)
+- [Fan out checks from a lockfile image](./image-fanout)
 - [Use a custom runner image](./custom-runner-image)
 - [Deploy a Worker](./workers-deploy)
 - [Deploy in order](./ordered-deploy)
