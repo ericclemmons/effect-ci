@@ -135,10 +135,12 @@ export const setup = async (options: StorageOptions = {}) => {
   // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
-  const events = async (id: string, cursor?: number) => new Response(states.get(id) === "waiting" && cursor === undefined
-    ? `${JSON.stringify({ eventId: 1, type: "step_completed", stepName: "approval:request:deploy-1", output: { approval: {
-      requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
-      path: `runs/${id}/approvals/deploy-request` } } })}\n` : "");
+  // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
+  const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed",
+      stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
+        path: `runs/${id}/approvals/deploy-request` } } })}\n`));
+  } }));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
     const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
