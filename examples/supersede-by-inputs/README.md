@@ -223,6 +223,6 @@ Not yet:
 - The branch head is the last commit whose run started. Two runs started out
   of order can move it back; nothing checks ancestry yet.
 
-The data behind the docs homepage's comparison is in
+The data behind the GitHub Actions comparison at the end of this page is in
 [`data/github-week.json`](./data/github-week.json): Effect-TS/effect's measured
 GitHub week, copied from the effect-replay data.

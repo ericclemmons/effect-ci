@@ -47,12 +47,12 @@ into view, or shows the finished week with reduced motion.
 
 [Effect week](./src/components/EffectWeek.astro "source")
 
-Above the replay, "The next push" compares what happens when a new push lands
-while CI runs. GitHub's column is Effect-TS/effect's measured week of `Check`
-runs, copied from the effect-replay data into
+`/examples/supersede-by-inputs/` ends with "The next push", which compares what
+happens when a new push lands while CI runs. GitHub's column is Effect-TS/effect's
+measured week of `Check` runs, copied from the effect-replay data into
 `examples/supersede-by-inputs/data/github-week.json`. Effect CI's column is its
-behavior on the same pushes, with the supersede-by-inputs example's real terminal
-output. It shows no estimated Effect CI numbers.
+behavior on the same pushes, which the example's real terminal output above it
+shows. It shows no estimated Effect CI numbers.
 
 [The next push](./src/components/SupersedeVsGitHub.astro "source")
 
