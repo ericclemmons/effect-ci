@@ -98,12 +98,17 @@ export const makeTurboToolchain = <Environment>(
     return Effect.gen(function* () {
       const planned = yield* discover()
       if ((yield* CI.executionMode) === "plan") return planned
-      if (planned.kind !== "remote" || !planned.revision) {
-        return yield* Effect.fail(Error("Distributed Turbo requires a snapshot-backed runner; use makeSnapshotRunner or Cloudflare"))
-      }
       const body = yield* planned.readFile(planFile)
       if (!body) return yield* Effect.fail(Error("Native Turbo did not produce a task plan"))
       const plan = yield* Effect.try({ try: () => parsePlan(body), catch: TurboError.from })
+      // Only a runner whose revisions start new workspaces can split the graph. One
+      // workspace (a directory, one Container) runs it with Turbo's own scheduler.
+      if (planned.kind !== "remote" || !planned.revision) {
+        return yield* CI.action(`${prefix}:run`, function* () {
+          yield* discover()
+          return () => planned.exec(command({ operation: "all", file: planFile, tasks: plan.tasks.map(task => task.taskId) }), { cache: false })
+        })()
+      }
       const hashes = Object.fromEntries(plan.tasks.map(task => [task.taskId, task.hash]))
       const tasks = new Map(plan.tasks.map(task => [task.taskId, task]))
       const factories = new Map<string, TurboAction>()
