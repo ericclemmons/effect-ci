@@ -15,5 +15,5 @@ jobs:
       cache-key: turbo-task
       cache-key-files: app/package-lock.json
       cache-path: app/.turbo/cache
-      workflow: .cloudflare/ci/workflow.ts
+      workflow: .agents/ci.ts
     secrets: inherit

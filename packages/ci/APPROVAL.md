@@ -10,7 +10,7 @@ host's decision. Approval returns the decision and optional actor. Rejection or
 an unavailable handler fails with `ApprovalError`, so later work does not run.
 Planning records the request without asking a reviewer.
 
-[Request before deployment](../../examples/hitl-deploy/.cloudflare/ci/actions.ts#symbol=deploy "source")
+[Request before deployment](../../examples/hitl-deploy/.agents/ci/actions.ts#symbol=deploy "source")
 
 The host owns request delivery, reviewer identity, and response handling. An
 approval does not independently authorize credentials or deployment targets.

@@ -4,17 +4,17 @@ A shared package changed, but the app did not. Should it deploy?
 Compare the rebuilt output, not just the app's source files.
 
 The snippets on this page come from this example's files, which CI runs end to
-end. All of them live in one file, `.cloudflare/ci/workflow.ts`.
+end. All of them live in one file, `.agents/ci.ts`.
 
 ## Choose a deployment destination
 
 Start with the imports. The directory adapter ships with the SDK:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#L1-L3 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L1-L3 "source")
 
 Create the destination. `paths` lists the build output to deploy:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=destination "source {3}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=destination "source {3}")
 
 This example copies `dist` to a local directory. The
 [directory adapter](../../packages/ci/src/directory-deployment.md) compares paths,
@@ -25,25 +25,25 @@ publication do not advance the last-successful baseline.
 
 Check out the source, then build the app in its `app` directory:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=checkout "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=build "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
 Publish the built workspace to the destination:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=deploy "source 'destination.publish(workspace)'")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=deploy "source 'destination.publish(workspace)'")
 
 ## Compare output with the last deployment
 
 Tell local runs to compare workspace changes against the destination's last
 successful deployment:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=local "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=local "source")
 
 The workflow builds, then deploys only when `dist/**` differs from that
 baseline:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=default "source {3}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {3}")
 
 ## Try it
 

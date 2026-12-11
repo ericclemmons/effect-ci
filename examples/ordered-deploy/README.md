@@ -15,39 +15,39 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source and install the workspace once:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
 Build both applications in one action. Each deployment depends on this shared
 build, so it runs once:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
 Deploy the backend from the build output. The frontend deployment calls
 `deployBackend()`, so it cannot start until the backend is deployed:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deployBackend "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deployBackend "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deployFrontend "source 'yield* deployBackend()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deployFrontend "source 'yield* deployBackend()'")
 
 Export one aggregate deploy action that calls the two deployments in order:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source")
 
 ## Condition the whole group
 
-Create `.cloudflare/ci/workflow.ts`. `CI.when` gates the aggregate deploy action,
+Create `.agents/ci.ts`. `CI.when` gates the aggregate deploy action,
 so both deployments and their shared build run only for the listed events. The
 condition appears in the plan.
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6-9}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6-9}")
 
 ## Run it
 

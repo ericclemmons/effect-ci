@@ -3,7 +3,7 @@ import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker"
 import * as Tools from "@effect-ci/source-tools"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
-import workflow from "../../../../examples/dynamic-worker-checks/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/dynamic-worker-checks/.agents/ci.ts"
 
 class DynamicFormatterError extends Error {
   readonly _tag = "DynamicFormatterError"

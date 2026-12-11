@@ -1,5 +1,5 @@
---- a/.cloudflare/ci/ci.ts
-+++ b/.cloudflare/ci/ci.ts
+--- a/.agents/ci.ts
++++ b/.agents/ci.ts
 @@ -16,5 +16,13 @@
  });
  

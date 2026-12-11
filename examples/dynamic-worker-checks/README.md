@@ -7,25 +7,25 @@ end.
 
 ## Define the format check
 
-Create `.cloudflare/ci/actions.ts`. Start with the imports. `Tools` provides the
+Create `.agents/ci/actions.ts`. Start with the imports. `Tools` provides the
 formatter:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L3 "source {3}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L3 "source {3}")
 
 Check out the source:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Read the file as text, format it, and fail if the result differs. Project source
 is input text, not code executed by the formatter's host:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=format "source 'Tools.format'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=format "source 'Tools.format'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`:
+Create `.agents/ci.ts`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 

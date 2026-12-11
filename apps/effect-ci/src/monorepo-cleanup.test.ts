@@ -10,8 +10,8 @@ const bundle = await build({
   entryPoints: [new URL("./monorepo-workflow.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "esm", target: "esnext",
   plugins: [{ name: "capture-monorepo-lifecycle", setup(build: any) {
-    build.onResolve({ filter: /\.cloudflare\/ci\/workflow\.ts$/ }, () => ({
-      path: new URL("../../../.cloudflare/ci/workflow.ts", import.meta.url).href, external: true,
+    build.onResolve({ filter: /\.agents\/ci\.ts$/ }, () => ({
+      path: new URL("../../../.agents/ci.ts", import.meta.url).href, external: true,
     }));
     build.onResolve({ filter: /^@effect-ci\/github-cloudflare$/ }, () => ({ path: "host", namespace: "capture" }));
     build.onLoad({ filter: /.*/, namespace: "capture" }, () => ({ contents: `

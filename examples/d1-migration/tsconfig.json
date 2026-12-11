@@ -11,7 +11,7 @@
     "types": ["@cloudflare/workers-types", "node"]
   },
   "include": [
-    ".cloudflare/**/*.ts",
+    ".agents/**/*.ts",
     "cloudflare.config.ts",
     "src/**/*.ts",
     "vite.config.ts"

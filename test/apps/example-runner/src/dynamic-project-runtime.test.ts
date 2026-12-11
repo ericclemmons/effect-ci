@@ -40,7 +40,7 @@ test("real workerd executes project modules while denying network, parent bindin
     import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/project";
     import * as CI from "@effect-ci/ci";
     import * as Effect from "effect/Effect";
-    import workflow from "../../../../examples/dynamic-project-checks/.cloudflare/ci/workflow.ts";
+    import workflow from "../../../../examples/dynamic-project-checks/.agents/ci.ts";
     export default { async fetch(req, env) {
       try {
         const input = await req.json();

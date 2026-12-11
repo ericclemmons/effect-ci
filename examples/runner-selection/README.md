@@ -10,11 +10,11 @@ end.
 The actions and workflow say nothing about where they run. These actions check
 out the source, install dependencies, and run `npm test`:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
 The workflow runs the test action:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Select the runner in the GitHub entrypoint
 

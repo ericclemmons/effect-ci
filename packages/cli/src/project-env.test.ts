@@ -25,9 +25,9 @@ test("automatic environment loading stops at the repo and honors local/directory
     assert.equal(projectEnvironment(nested).VALUE, "nested")
     // Exercise actual startup, including shell and explicit-file precedence.
     await writeFile(join(root, "package.json"), '{"type":"module"}')
-    await mkdir(join(root, ".cloudflare/ci"), { recursive: true })
+    await mkdir(join(root, ".agents"), { recursive: true })
     const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
-    await writeFile(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(sdk)}; export default CI.workflow(process.env.VALUE, function* () {});`)
+    await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}; export default CI.workflow(process.env.VALUE, function* () {});`)
     const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
     const run = (value?: string, explicit = false) => {
       const env = { ...process.env }

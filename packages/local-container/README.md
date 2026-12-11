@@ -14,7 +14,7 @@ trusted commands on the host; it is not a container or security sandbox.
 
 [Snapshot runner](./src/snapshots.ts#symbol=makeSnapshotRunner "source")
 
-[Workflow configuration](../../examples/turbo-distributed/.cloudflare/ci/workflow.ts#symbol=local "source")
+[Workflow configuration](../../examples/turbo-distributed/.agents/ci.ts#symbol=local "source")
 
 - `root` is the project directory; `paths` explicitly selects relative directories
   to copy. Other project files are not included. Selected directories cannot be

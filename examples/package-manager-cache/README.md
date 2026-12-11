@@ -10,31 +10,31 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source. The project lives in `app/`, so the action returns that
 directory as the workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source 'workspace.directory(\"app\")'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source 'workspace.directory(\"app\")'")
 
 Install with `npm ci`, pointing `npm_config_cache` at `.effect-ci/cache/npm`
 so the download cache lives where the runner persists it. The optional `offline` setting adds `--offline`, which fails the install
 if a package is not already cached:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'npm_config_cache'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source 'npm_config_cache'")
 
 Run the project's script on the installed workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verify "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verify "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It passes an optional `offline` parameter
+Create `.agents/ci.ts`. It passes an optional `offline` parameter
 from the event payload to the install:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {13-15}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {13-15}")
 
 ## Persist the cache directory
 

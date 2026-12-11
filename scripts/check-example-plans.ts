@@ -16,7 +16,7 @@ const recipeEnvironment = Object.fromEntries(Object.entries(process.env)
 
 for (const example of examples) {
   const root = join("examples", example)
-  const workflow = join(root, ".cloudflare", "ci", "workflow.ts")
+  const workflow = join(root, ".agents", "ci.ts")
   const readme = join(root, "README.md")
 
   try {

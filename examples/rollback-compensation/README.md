@@ -11,22 +11,22 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Add a checkout that both the deployment and its rollback use:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Define the recovery action. Here it redeploys the previous version:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=rollback "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=rollback "source")
 
 Attach it to the deployment with the `rollback` option. The deployment retries
 twice before the runner gives up and runs the rollback:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source {6-7}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {6-7}")
 
 The deployment and reversal print messages; they do not change a real release.
 A filesystem snapshot cannot reverse a database migration or deployment—supply
@@ -34,10 +34,10 @@ the appropriate recovery action.
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs the deployment; the rollback needs
+Create `.agents/ci.ts`. It runs the deployment; the rollback needs
 no separate call:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 

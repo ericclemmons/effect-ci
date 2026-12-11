@@ -15,5 +15,5 @@ jobs:
       cache-key: npm-downloads
       cache-key-files: app/package-lock.json
       cache-path: app/.effect-ci/cache/npm
-      workflow: .cloudflare/ci/workflow.ts
+      workflow: .agents/ci.ts
     secrets: inherit

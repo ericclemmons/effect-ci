@@ -23,10 +23,10 @@ GitHub App:
 
 ## Preview it locally
 
-Create `.cloudflare/ci/workflow.ts`. Its approval action only prints the
+Create `.agents/ci.ts`. Its approval action only prints the
 decision and writes no GitHub review:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Try it
 

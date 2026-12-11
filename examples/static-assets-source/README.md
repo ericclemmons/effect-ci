@@ -17,12 +17,12 @@ and click **Verify compiled JavaScript**.
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Each action asks the `StaticAssets` host
+Create `.agents/ci.ts`. Each action asks the `StaticAssets` host
 service for one step: capture the pinned source, upload and deploy it, then
 check the served site. In plan mode the actions return placeholders and make no
 calls:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 The workflow supports `publish` for the three `site/` files and `build` for the
 three `build-site/` files.

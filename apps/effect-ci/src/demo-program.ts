@@ -44,7 +44,7 @@ const verifyBuild = CI.action(
   () =>
     function* () {
       const workspace = yield* inferred.actions.build!();
-      return yield* workspace.exec("node .cloudflare/ci/verify-build.ts");
+      return yield* workspace.exec("node .agents/ci/verify-build.ts");
     },
 );
 /** The package suite a publication is gated on. */

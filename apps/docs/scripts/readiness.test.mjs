@@ -23,7 +23,7 @@ test("each feature expands to compare GitHub Actions and Effect CI side by side"
   assert.match(html, /class="environment-percent"[^>]*>\d+%<\/span>/)
   const npm = html.slice(html.indexOf('data-recipe="node-npm"'), html.indexOf("</details>", html.indexOf('data-recipe="node-npm"')))
   assert.match(npm, /<summary/)
-  for (const file of ["github.yml", "workflow.ts", "actions.ts"]) assert.ok(npm.includes(`data-nb-tab-label="${file}"`), file)
+  for (const file of ["github.yml", "ci.ts", "actions.ts"]) assert.ok(npm.includes(`data-nb-tab-label="${file}"`), file)
   assert.ok(npm.includes("astro-code"), "implementations are highlighted at build time")
 })
 

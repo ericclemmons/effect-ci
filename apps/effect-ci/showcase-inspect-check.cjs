@@ -17,7 +17,7 @@ for (let directory = root; directory !== "/"; directory = path.dirname(directory
   if (directory === "/workspace") break;
 }
 const allowed = new Set([...Object.keys(fixed).map(name => name.split("/")[0]), "packages", "node_modules", "dist",
-  "README.md", ".gitignore", ".github", "tutorial", "wrangler.jsonc", ".cloudflare", ".effect-ci"]);
+  "README.md", ".gitignore", ".github", "tutorial", "wrangler.jsonc", ".agents", ".cloudflare", ".effect-ci"]);
 if (fs.readdirSync(".").some(name => !allowed.has(name))) throw Error("Unexpected showcase input");
 for (const directory of ["src", "packages", "packages/greeting"]) {
   const stat = fs.lstatSync(directory);

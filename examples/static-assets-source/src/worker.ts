@@ -9,7 +9,7 @@ import { prepareStaticBuildSource } from "@effect-ci/cloudflare/static-assets-bu
 import { buildStaticTypeScript, verifyStaticBuildIsolation } from "@effect-ci/cloudflare-dynamic-worker/static-build";
 import { readFileSync } from "node:fs";
 import { publishStaticAssets, verifyStaticAssets, reconcileStaticAssets } from "@effect-ci/cloudflare/static-assets-publish";
-import workflow from "../.cloudflare/ci/workflow.ts";
+import workflow from "../.agents/ci.ts";
 import { parameters } from "./parameters.ts";
 export { StaticAssetRevisions };
 interface Environment {

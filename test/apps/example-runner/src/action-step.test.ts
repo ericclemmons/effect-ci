@@ -7,7 +7,7 @@ import * as Exit from "effect/Exit"
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers"
 import { makeActionExecutor } from "../../../../packages/cloudflare/src/action-step.ts"
 import { ActionCheckpointError } from "../../../../packages/cloudflare/src/action-checkpoint-error.ts"
-import rollbackWorkflow from "../../../../examples/rollback-compensation/.cloudflare/ci/workflow.ts"
+import rollbackWorkflow from "../../../../examples/rollback-compensation/.agents/ci.ts"
 
 class FixtureError extends Error {
   readonly _tag = "FixtureError"

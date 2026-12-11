@@ -56,7 +56,7 @@ execFileSync("docker", ["build", "--quiet", "--platform", "linux/amd64", "-t", i
 
 // A fresh checkout of the example, as its own Git repository.
 const directory = mkdtempSync(join(tmpdir(), "effect-ci-supersede-host-"))
-for (const path of [".cloudflare", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
+for (const path of [".agents", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
 const git = (...args: Array<string>) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
 git("init", "-q", "-b", "main")
 git("config", "user.email", "ci@example.com")

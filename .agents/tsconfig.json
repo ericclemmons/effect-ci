@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["ci.ts", "ci/**/*.ts", "../scripts/monorepo-ci.test.ts"]
+}

@@ -3,7 +3,7 @@ import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/project";
 import * as Effect from "effect/Effect";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import workflow from "../.cloudflare/ci/workflow.ts";
+import workflow from "../.agents/ci.ts";
 import index from "../app/index.js?raw";
 import lib from "../app/lib.js?raw";
 import { fixedMode } from "./mode.ts";

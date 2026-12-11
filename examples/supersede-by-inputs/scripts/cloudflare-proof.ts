@@ -50,7 +50,7 @@ const remote = repo.remote
 
 // A fresh checkout of the example, as its own Git repository.
 const directory = mkdtempSync(join(tmpdir(), "effect-ci-supersede-cf-"))
-for (const path of [".cloudflare", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
+for (const path of [".agents", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
 const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
 git("init", "-q", "-b", "main")
 git("config", "user.email", "ci@example.com")

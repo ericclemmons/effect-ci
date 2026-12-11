@@ -1,6 +1,6 @@
 import { WorkspaceContainer as Base } from "@effect-ci/cloudflare";
 import * as Schema from "effect/Schema";
-import { platformApps } from "../../../.cloudflare/ci/workflow.ts";
+import { platformApps } from "../../../.agents/ci.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 import { showcaseProcessPrefix } from "./showcase-process-policy.ts";

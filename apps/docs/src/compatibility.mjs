@@ -6,7 +6,7 @@ export const products = [
   { id: "effect", label: "Effect CI", headline: "Effect CI on Cloudflare" },
 ]
 
-const effectOrder = ["workflow.ts", "ci.ts", "actions.ts"]
+const effectOrder = ["ci.ts", "actions.ts"]
 
 // Source files that implement a recipe for each product, in reading order, from paths relative to examples/<recipe>/.
 export function implementationFiles(recipe, paths) {
@@ -15,7 +15,7 @@ export function implementationFiles(recipe, paths) {
   const rank = name => (effectOrder.indexOf(name) + 1 || effectOrder.length + 1)
   return {
     github: own.filter(path => path === ".github/workflows/github.yml"),
-    effect: own.filter(path => /^\.cloudflare\/ci\/[^/]+\.ts$/.test(path))
+    effect: own.filter(path => /^\.agents\/(?:ci\/)?[^/]+\.ts$/.test(path))
       .sort((a, b) => rank(a.split("/").at(-1)) - rank(b.split("/").at(-1)) || a.localeCompare(b)),
   }
 }

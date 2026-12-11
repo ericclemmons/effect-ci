@@ -29,8 +29,8 @@ test("an untraced cached run is never replayed, and vp cache clean caches the tr
     writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "untraced", lockfileVersion: 3,
       packages: { "": { name: "untraced" } } }))
     // No install step: npm would prune the linked vite-plus.
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
-    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+    mkdirSync(join(root, ".agents"), { recursive: true })
+    writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
   return () => source.checkout

@@ -74,11 +74,11 @@ const advantages = [
   { label: "Reuse checks", title: "Reuse verified checks", href: "/examples/verification-evidence/",
     blocks: [{ code: terminal.push, lang: "text", meta: 'title="Terminal: a merge commit whose files already passed"' }] },
   { label: "Parallel", title: "Share prerequisites, parallelize work", href: "/examples/exported-actions/",
-    blocks: [{ code: action("node-pnpm/.cloudflare/ci/actions.ts", "test"), lang: "ts", meta: 'title=".cloudflare/ci/actions.ts"' }] },
+    blocks: [{ code: action("node-pnpm/.agents/ci/actions.ts", "test"), lang: "ts", meta: 'title=".agents/ci/actions.ts"' }] },
   { label: "Inspect", title: "Inspect before you execute", href: "/walkthrough/#2-see-your-ci-before-it-runs",
     blocks: [{ code: terminal.mermaid, lang: "text", meta: 'title="Terminal"' }] },
   { label: "Credentials", title: "Keep credentials outside workloads", href: "/examples/secret-outbound/",
-    blocks: [{ code: example("secret-outbound/.cloudflare/ci/actions.ts").split("\n\n").at(-1)!, lang: "ts", meta: 'title=".cloudflare/ci/actions.ts: the command sends a placeholder; the host adds the credential"' }] },
+    blocks: [{ code: example("secret-outbound/.agents/ci/actions.ts").split("\n\n").at(-1)!, lang: "ts", meta: 'title=".agents/ci/actions.ts: the command sends a placeholder; the host adds the credential"' }] },
 ]
 ---
 <section class="about">
@@ -91,8 +91,8 @@ const advantages = [
     <TabItem label="vite.config.ts">
       <Code code={example("vite-plus-cache/app/vite.config.ts")} lang="ts" meta='title="vite.config.ts: a Vite+ task, cached with no input globs"' />
     </TabItem>
-    <TabItem label=".cloudflare/ci/workflow.ts">
-      <Code code={example("node-pnpm/.cloudflare/ci/workflow.ts")} lang="ts" meta='title=".cloudflare/ci/workflow.ts"' />
+    <TabItem label=".agents/ci.ts">
+      <Code code={example("node-pnpm/.agents/ci.ts")} lang="ts" meta='title=".agents/ci.ts"' />
       <Code code={terminal.plan} lang="text" meta='title="Terminal: the plan, before anything runs"' />
     </TabItem>
   </Tabs>

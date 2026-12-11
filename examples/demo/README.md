@@ -107,10 +107,10 @@ No YAML, no runner, no GitHub. The same graph you ran in step 3.
 
 ## 5. Ship with a human in the loop
 
-Create `.cloudflare/ci/ci.ts`. `CI.all` runs lint and build side by side; deploy
+Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
 waits for both, then asks you. Actions you yield one after another run in order:
 
-[`.cloudflare/ci/ci.ts`](./tutorial/ci.walkthrough.ts "source {24,26-30}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {24,26-30}")
 
 See the new graph:
 
@@ -194,7 +194,7 @@ Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint --deny-warnings
 
 **Deploy only from `main`.** Wrap the deploy in a condition. The plan shows it before anything runs:
 
-```ts title=".cloudflare/ci/ci.ts" ins={2-5}
+```ts title=".agents/ci.ts" ins={2-5}
 export default CI.workflow("walkthrough", function* () {
   return yield* CI.when(
     CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),

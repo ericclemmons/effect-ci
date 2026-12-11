@@ -13,7 +13,7 @@ its dependency lineage.
 successful deployment baseline. It returns `true` when that comparison is
 unavailable. Source changes and built-output changes answer different questions.
 
-[Compare built output](../../examples/deploy-changed-output/.cloudflare/ci/workflow.ts#symbol=default "source")
+[Compare built output](../../examples/deploy-changed-output/.agents/ci.ts#symbol=default "source")
 
 ## checkpoint
 
@@ -21,7 +21,7 @@ unavailable. Source changes and built-output changes answer different questions.
 a `WorkspaceCheckpoint`. The runner must provide workspace persistence; the
 default local filesystem alone cannot create checkpoints.
 
-[Save, edit, and restore](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=restore "source")
+[Save, edit, and restore](../../examples/workspace/.agents/ci/actions.ts#symbol=restore "source")
 
 ## directory
 
@@ -29,7 +29,7 @@ default local filesystem alone cannot create checkpoints.
 It keeps the workspace identity and revision. Absolute paths and `..` are rejected.
 Use it to run project-relative commands in a monorepo.
 
-[Select a directory](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=checkout "source")
+[Select a directory](../../examples/workspace/.agents/ci/actions.ts#symbol=checkout "source")
 
 ## exec
 
@@ -37,7 +37,7 @@ Use it to run project-relative commands in a monorepo.
 workspace. A nonzero exit fails the action with command diagnostics. A missing
 execution result is an unknown outcome, not proof the command did not run.
 
-[Run a command](../../examples/local-container/.cloudflare/ci/actions.ts#symbol=verifyContainer "source")
+[Run a command](../../examples/local-container/.agents/ci/actions.ts#symbol=verifyContainer "source")
 
 [Local container](../../examples/local-container)
 
@@ -47,7 +47,7 @@ execution result is an unknown outcome, not proof the command did not run.
 optional project configuration or to report a useful error before reading a
 required input. It returns a boolean; provider errors can still fail the action.
 
-[Check and read a required file](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=inspect "source")
+[Check and read a required file](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
 
 ## readFile
 
@@ -55,7 +55,7 @@ required input. It returns a boolean; provider errors can still fail the action.
 It works through the runner's filesystem capability, so hosted code does not
 need a host-local path. Absolute paths and `..` are rejected.
 
-[Read project input](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=inspect "source")
+[Read project input](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
 
 ## restore
 

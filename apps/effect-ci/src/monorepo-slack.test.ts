@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
-import workflow from "../../../.cloudflare/ci/workflow.ts";
+import workflow from "../../../.agents/ci.ts";
 import { RunCard } from "../../../packages/github-cloudflare/src/run-card.ts";
 
 // Capture the actual host's presentation options, without starting a Workflow.

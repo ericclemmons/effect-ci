@@ -12,7 +12,7 @@ one.
 
 Two checks. `check-a` reads `a/`, `check-b` reads `b/`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=checkA "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=checkA "source")
 
 [`check.mjs`](./check.mjs "source")
 

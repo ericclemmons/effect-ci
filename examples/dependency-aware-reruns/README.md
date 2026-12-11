@@ -14,34 +14,34 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source first:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 `install` depends on `checkout` because it yields it:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'yield* checkout()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source 'yield* checkout()'")
 
 Each check yields `install`, so a rerun of `install` also reruns every check:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=lint "source 'yield* install()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source 'yield* install()'")
 
 `format` and `test` follow the same shape. `build` yields `test`, so build
 depends on test:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source 'yield* test()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'yield* test()'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Lint, the optional format check and build
+Create `.agents/ci.ts`. Lint, the optional format check and build
 (with its test) start together once install is ready. Build depends on test, so
 rerunning `test` also reruns `build`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6-9}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6-9}")
 
 ## Plan a rerun
 
@@ -50,11 +50,11 @@ takes a workflow plan and the actions to rerun. It returns the actions to
 execute again and the actions to reuse. The example's test checks each case
 above:
 
-[`.cloudflare/ci/tests/dependency-aware-reruns.test.ts`](./.cloudflare/ci/tests/dependency-aware-reruns.test.ts#L7-L16 "source")
+[`.agents/ci/tests/dependency-aware-reruns.test.ts`](./.agents/ci/tests/dependency-aware-reruns.test.ts#L7-L16 "source")
 
 An unknown action name fails with `WorkflowPlanError`:
 
-[`.cloudflare/ci/tests/dependency-aware-reruns.test.ts`](./.cloudflare/ci/tests/dependency-aware-reruns.test.ts#L30-L34 "source")
+[`.agents/ci/tests/dependency-aware-reruns.test.ts`](./.agents/ci/tests/dependency-aware-reruns.test.ts#L30-L34 "source")
 
 [Immutable attempts](../immutable-attempts) shows how to create the next run
 without changing the previous one.

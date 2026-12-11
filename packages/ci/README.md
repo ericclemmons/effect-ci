@@ -48,7 +48,7 @@ export const build = CI.action("build", function* () {
 
 This assumes `test` returns a workspace. A pure `CI.check` returns `void`; get its
 workspace from the shared install action instead. See the complete
-[pnpm actions](../../examples/node-pnpm/.cloudflare/ci/actions.ts).
+[pnpm actions](../../examples/node-pnpm/.agents/ci/actions.ts).
 
 Putting lint before test only in the default workflow is not enough: a caller can
 request `effect-ci run test` directly. The test action must own its required validation.

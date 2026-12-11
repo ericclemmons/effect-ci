@@ -7,7 +7,7 @@
     ]
   },
   "include": [
-    ".cloudflare/**/*.ts",
+    ".agents/**/*.ts",
     "src/**/*.ts"
   ]
 }

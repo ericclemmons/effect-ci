@@ -10,7 +10,7 @@ progress and review controls. Project commands run in containers, not in the hos
 
 ## This repository's CI/CD
 
-The signed GitHub App event selects the [root workflow](../../.cloudflare/ci/workflow.ts):
+The signed GitHub App event selects the [root workflow](../../.agents/ci.ts):
 install, check, test, build, and test/build the tutorial. Main then deploys the two
 product apps, `github-actions-runner` and `effect-ci`, sequentially:
 
@@ -68,7 +68,7 @@ The `standalone` profile runs each check of a push in its own Container:
 
 1. `project workflow` checks out the commit, installs dependencies and plans the
    project with the same CLI (`effect-ci plan --format=json`, and `effect-ci list`
-   for the action names). It discovers `.cloudflare/ci/workflow.ts` or conventional
+   for the action names). It discovers `.agents/ci.ts` or conventional
    package scripts at the repository root by default.
 2. Each check (an action nothing else runs on its way) starts its own Container from
    the run's image, checks the commit out, installs, and runs `effect-ci run <check>`.

@@ -8,24 +8,24 @@ To bake tools into every run's image instead, see
 
 ## Write the Dockerfile
 
-[`.cloudflare/ci/Dockerfile`](./.cloudflare/ci/Dockerfile "source {8}")
+[`.agents/ci/Dockerfile`](./.agents/ci/Dockerfile "source {8}")
 
 ## Name it from the workflow
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6}")
 
 The path resolves from the workflow file, like an import. A typo fails the plan:
 
 ```console
 $ effect-ci plan
-Error [CI_WORKFLOW_FAILED]: CI.image: no Dockerfile at …/.cloudflare/ci/Dockerfil. Name it relative to the workflow file: CI.image(new URL("./Dockerfile", import.meta.url))
+Error [CI_WORKFLOW_FAILED]: CI.image: no Dockerfile at …/.agents/ci/Dockerfil. Name it relative to the workflow file: CI.image(new URL("./Dockerfile", import.meta.url))
 ```
 
 ## Use what the image adds
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=bunVersion "source 'bun --version'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=bunVersion "source 'bun --version'")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=runWithBun "source 'bun hello.ts'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=runWithBun "source 'bun hello.ts'")
 
 [`hello.ts`](./hello.ts "source")
 
@@ -65,7 +65,7 @@ pull request's own run uses the new image:
 | --- | --- |
 | Yes (unchanged Dockerfile, or a run built it in the last 14 days) | Runs in it at once |
 | No | Adds `build image-<hash>` and `push image-<hash>` steps, builds from its own checkout, then runs in the new image |
-| No, and the host has no deploy credentials | Fails: `This run needs image image-<hash> built from .cloudflare/ci/Dockerfile, which the host doesn't have.` plus what to do |
+| No, and the host has no deploy credentials | Fails: `This run needs image image-<hash> built from .agents/ci/Dockerfile, which the host doesn't have.` plus what to do |
 
 A failed build prints `Retry: effect-ci push`.
 

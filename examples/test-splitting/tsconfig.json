@@ -8,7 +8,7 @@
     "allowJs": true
   },
   "include": [
-    ".cloudflare/**/*.ts",
+    ".agents/**/*.ts",
     "app/scripts/*.mjs",
     "src/**/*.ts"
   ]

@@ -11,21 +11,21 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts` with your usual actions. Nothing in them
+Create `.agents/ci/actions.ts` with your usual actions. Nothing in them
 refers to the container. This example adds one action that proves the commands
 run on Linux:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verifyContainer "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyContainer "source")
 
 It also defines `checkout`, `install`, and `test`, as in the
-[npm example](../node-npm). See the [full actions file](./.cloudflare/ci/actions.ts).
+[npm example](../node-npm). See the [full actions file](./.agents/ci/actions.ts).
 
 ## Select the container in the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Export a `local` runner that names the
+Create `.agents/ci.ts`. Export a `local` runner that names the
 image. `effect-ci run` uses it for local runs:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {2,12-13}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {2,12-13}")
 
 ## Run it
 

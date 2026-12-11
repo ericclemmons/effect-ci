@@ -4,7 +4,7 @@ import * as Tools from "@effect-ci/source-tools";
 import * as Effect from "effect/Effect";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import workflow from "../.cloudflare/ci/workflow.ts";
+import workflow from "../.agents/ci.ts";
 import formatted from "../app/src/index.ts?raw";
 import unformatted from "../fixtures/unformatted.txt?raw";
 import { fixtureMode } from "./mode.ts";

@@ -10,29 +10,29 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out, install, and build. Each action calls the one before it:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
 Deploy after the build passes. The action asks `CI.Approval` for a decision
 before it runs the deploy command. The example's deploy command only prints a
 message:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source {3-8}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {3-8}")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It deploys only on manual runs:
+Create `.agents/ci.ts`. It deploys only on manual runs:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {8-10}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {8-10}")
 
 ## Run it on GitHub with an environment
 

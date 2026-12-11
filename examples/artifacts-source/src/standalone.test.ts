@@ -12,12 +12,12 @@ test("the example owns its binding, native dispatch and container image", () => 
   assert.match(config, /dockerfile: "\.\/Dockerfile"/)
   assert.match(read("Dockerfile"), /sandbox-shim/)
   assert.match(read("src/worker.ts"), /this\.env\.ARTIFACTS\.get\(event\.payload\.repository\)/)
-  assert.match(read("src/worker.ts"), /import workflow from "\.\.\/\.cloudflare\/ci\/workflow\.ts"/)
+  assert.match(read("src/worker.ts"), /import workflow from "\.\.\/\.agents\/ci\.ts"/)
 })
 
 test("no example implementation or configuration imports another example or app", () => {
   for (const path of ["cloudflare.config.ts", "vite.config.ts", "tsconfig.json", "Dockerfile", "src/worker.ts",
-    ".cloudflare/ci/workflow.ts", ".cloudflare/ci/actions.ts"]) {
+    ".agents/ci.ts", ".agents/ci/actions.ts"]) {
     assert.doesNotMatch(read(path), /(?:\.\.\/){2,}.*(?:apps|examples)\//, path)
     assert.doesNotMatch(read(path), /apps\/example-runner|custom-runner-image/, path)
   }

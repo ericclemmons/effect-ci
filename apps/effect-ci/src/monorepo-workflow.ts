@@ -1,6 +1,6 @@
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
-import workflow, { platformApps } from "../../../.cloudflare/ci/workflow.ts";
+import workflow, { platformApps } from "../../../.agents/ci.ts";
 import { monorepoAllowed } from "./monorepo-policy.ts";
 
 // Run the root workflow directly, exactly like the consumer examples.

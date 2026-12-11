@@ -8,32 +8,32 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the imports and a checkout that
+Create `.agents/ci/actions.ts`. Start with the imports and a checkout that
 returns the `app` directory as the workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L2 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L2 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Inspect files with `exists` and `readFile`:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=inspect "source {3,6}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=inspect "source {3,6}")
 
 Save a checkpoint, make a temporary edit, then restore the saved revision:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=restore "source {3,5}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=restore "source {3,5}")
 
 Compare the source with its base revision. The result lists the changed paths,
 or explains why they are unknown:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=compare "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=compare "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs the three actions in order. The
+Create `.agents/ci.ts`. It runs the three actions in order. The
 `local` export gives the CLI a snapshot runner that copies only `app/`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5-6}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5-6}")
 
 ## Run it
 

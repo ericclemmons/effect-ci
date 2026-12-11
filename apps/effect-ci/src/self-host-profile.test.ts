@@ -111,40 +111,45 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
   const named = (path: string) => `yield* CI.image(new URL(${JSON.stringify(path)}, import.meta.url))`;
   try {
     const dockerfile = "FROM node:24\nRUN apt-get install docker.io\n";
-    for (const project of ["a", "b"]) {
-      mkdirSync(join(root, project, ".cloudflare/ci"), { recursive: true });
-      writeFileSync(join(root, project, ".cloudflare/ci/Dockerfile"), dockerfile);
-      writeFileSync(join(root, project, ".cloudflare/ci/workflow.ts"), named("./Dockerfile"));
-    }
-    mkdirSync(join(root, "node_modules/x/.cloudflare/ci"), { recursive: true });
-    writeFileSync(join(root, "node_modules/x/.cloudflare/ci/workflow.ts"), named("./missing"));
+    // a uses .agents/ci.ts with a helper directory; b keeps the older .cloudflare/ci layout.
+    mkdirSync(join(root, "a/.agents/ci"), { recursive: true });
+    writeFileSync(join(root, "a/.agents/ci/Dockerfile"), dockerfile);
+    writeFileSync(join(root, "a/.agents/ci.ts"), named("./ci/Dockerfile"));
+    mkdirSync(join(root, "b/.cloudflare/ci"), { recursive: true });
+    writeFileSync(join(root, "b/.cloudflare/ci/Dockerfile"), dockerfile);
+    writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("./Dockerfile"));
+    mkdirSync(join(root, "node_modules/x/.agents"), { recursive: true });
+    writeFileSync(join(root, "node_modules/x/.agents/ci.ts"), named("./missing"));
     // Identical Dockerfiles are one image, named as the run names it; paths resolve from the workflow file.
     const images = workflowImages(root);
     assert.equal(images.length, 1);
     assert.equal(images[0]!.name, CIInternal.imageName(dockerfile));
-    assert.equal(images[0]!.dockerfile, join(root, "a/.cloudflare/ci/Dockerfile"));
+    assert.equal(images[0]!.dockerfile, join(root, "a/.agents/ci/Dockerfile"));
     assert.match(images[0]!.name, /^image-[0-9a-f]{12}$/);
+    writeFileSync(join(root, "a/.agents/ci/build.ts"), named("./Dockerfil"));
+    assert.throws(() => workflowImages(root), /a\/\.agents\/ci\/build\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
+    rmSync(join(root, "a/.agents/ci/build.ts"));
     writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("./Dockerfil"));
-    assert.throws(() => workflowImages(root), /b\/\.cloudflare\/ci\/workflow\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
-    writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("../../../a/.cloudflare/ci/Dockerfile"));
+    assert.throws(() => workflowImages(root), /b\/\.cloudflare\/ci\/workflow\.ts: CI\.image/);
+    writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("../../../a/.agents/ci/Dockerfile"));
     assert.throws(() => workflowImages(root), /inside the project/);
 
     // In the run: a typo fails everywhere; otherwise a no-op locally, passes in its
     // own image, and elsewhere asks for it by its path, for the run to build.
-    const url = new URL("a/.cloudflare/ci/Dockerfile", `file://${root}/`);
+    const url = new URL("a/.agents/ci/Dockerfile", `file://${root}/`);
     const previous = { cwd: process.cwd(), image: process.env.EFFECT_CI_IMAGE };
     process.chdir(join(root, "a"));
     try {
       delete process.env.EFFECT_CI_IMAGE;
-      await assert.rejects(Effect.runPromise(CI.image(new URL("./Dockerfil", url))), /CI\.image: no Dockerfile at .*\/a\/\.cloudflare\/ci\/Dockerfil\./);
+      await assert.rejects(Effect.runPromise(CI.image(new URL("./Dockerfil", url))), /CI\.image: no Dockerfile at .*\/a\/\.agents\/ci\/Dockerfil\./);
       await Effect.runPromise(CI.image(url));
       process.env.EFFECT_CI_IMAGE = images[0]!.name;
       await Effect.runPromise(CI.image(url));
       process.env.EFFECT_CI_IMAGE = "default";
       const required = await Effect.runPromise(Effect.flip(CI.image(url)));
-      assert.match(required.message, new RegExp(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${images[0]!.name}" image \\(\\.cloudflare/ci/Dockerfile\\)`));
+      assert.match(required.message, new RegExp(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${images[0]!.name}" image \\(\\.agents/ci/Dockerfile\\)`));
       // The host builds it from the checkout: the path is the project's, never the Dockerfile text.
-      assert.deepEqual(requiredImage(required, "a"), { image: images[0]!.name, path: "a/.cloudflare/ci/Dockerfile" });
+      assert.deepEqual(requiredImage(required, "a"), { image: images[0]!.name, path: "a/.agents/ci/Dockerfile" });
       assert.doesNotMatch(required.message, /FROM node/);
     } finally {
       process.chdir(previous.cwd);
@@ -157,13 +162,13 @@ test("an image is named after its Dockerfile and the context files it copies, li
   const root = mkdtempSync(join(tmpdir(), "effect-ci-image-inputs-"));
   try {
     // The Dockerfile sits at the project root, so the lockfile is in its build context.
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
+    mkdirSync(join(root, ".agents"), { recursive: true });
     writeFileSync(join(root, "Dockerfile.ci"), "FROM node:24\nCOPY --from=docker.io/cloudflare/sandbox:1.0.0 /usr/local/bin/sandbox-shim /usr/local/bin/\n" +
       "COPY pnpm-lock.yaml pnpm-workspace.yaml ./\nRUN pnpm fetch\n");
     writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: []\n");
     writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
     writeFileSync(join(root, "README.md"), "not copied\n");
-    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), 'yield* CI.image(new URL("../../Dockerfile.ci", import.meta.url))');
+    writeFileSync(join(root, ".agents/ci.ts"), 'yield* CI.image(new URL("../Dockerfile.ci", import.meta.url))');
     const named = () => workflowImages(root)[0]!.name;
     const first = named();
     // What the run computes is what the host deploy built: CI.image passes in it.
@@ -191,7 +196,7 @@ test("an image is named after its Dockerfile and the context files it copies, li
 test("this repository's container recipes name two CI.image Dockerfiles", () => {
   const images = workflowImages(fileURLToPath(new URL("../../../examples", import.meta.url)));
   assert.deepEqual(images.map(image => image.dockerfile.split("/examples/")[1]).sort(),
-    ["customize-container/.cloudflare/ci/Dockerfile", "docker-in-docker/.cloudflare/ci/Dockerfile"]);
+    ["customize-container/.agents/ci/Dockerfile", "docker-in-docker/.agents/ci/Dockerfile"]);
 });
 
 test("the Worker accepts exactly the instance types the deploy profile accepts", () => {
@@ -204,13 +209,13 @@ test("standalone selects authored goals in root and nested workspaces without ru
   try {
   for (const root of [".", "apps/web"]) {
     const project = join(repository, root);
-    mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
+    mkdirSync(join(project, ".agents"), { recursive: true });
     writeFileSync(join(project, "package.json"), JSON.stringify({ type: "module", packageManager: "pnpm@12.8.1" }));
     // Exercise the real frozen CI install, not an ambient local-mode install.
     // Reuse the tracked no-dependency fixture's locked package-manager identity.
     writeFileSync(join(project, "pnpm-lock.yaml"),
       readFileSync(new URL("../../../examples/node-pnpm/pnpm-lock.yaml", import.meta.url), "utf8"));
-    writeFileSync(join(project, ".cloudflare/ci/workflow.ts"), `
+    writeFileSync(join(project, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
       const setup = CI.action("shared setup", () => function* () {
         const source = yield* CI.Source;
@@ -281,11 +286,11 @@ test("standalone selects authored goals in root and nested workspaces without ru
   } finally { rmSync(repository, { recursive: true, force: true }); }
 });
 
-test("standalone treats a committed empty ci.ts marker as the usual CI scripts", async () => {
+for (const marker of [".agents/ci.ts", ".cloudflare/ci/ci.ts"]) test(`standalone treats a committed empty ${marker} marker as the usual CI scripts`, async () => {
   const project = mkdtempSync(join(tmpdir(), "effect-ci-marker-"));
   try {
-    mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
-    writeFileSync(join(project, ".cloudflare/ci/ci.ts"), "");
+    mkdirSync(join(project, marker, ".."), { recursive: true });
+    writeFileSync(join(project, marker), "");
     writeFileSync(join(project, "package.json"), JSON.stringify({ packageManager: "pnpm@12.8.1", scripts: { dev: "vp dev", lint: "vp lint", build: "vp build" } }));
     const commands: string[] = [];
     await CI.runPromise(standaloneProgram(".").workflow, {
@@ -358,7 +363,7 @@ const twoChecks = () => {
   const project = mkdtempSync(join(tmpdir(), "effect-ci-host-checks-"));
   const example = fileURLToPath(new URL("../../../examples/supersede-by-inputs/", import.meta.url));
   mkdirSync(join(project, ".git"));
-  for (const file of ["check.mjs", "a/input.txt", "b/input.txt", ".cloudflare/ci/workflow.ts"]) {
+  for (const file of ["check.mjs", "a/input.txt", "b/input.txt", ".agents/ci.ts"]) {
     mkdirSync(join(project, file, ".."), { recursive: true });
     writeFileSync(join(project, file), readFileSync(join(example, file)));
   }
@@ -473,8 +478,8 @@ test("a host run reports its passing checks for receipts from a monorepo subfold
     writeFileSync(cli, `printf '{"check":"lint"}\\n' >> "$EFFECT_CI_HOST_EVIDENCE"\n`);
     for (const root of [".", "packages/a"]) {
       const project = join(repository, root);
-      mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
-      writeFileSync(join(project, ".cloudflare/ci/workflow.ts"), "export default {}\n");
+      mkdirSync(join(project, ".agents"), { recursive: true });
+      writeFileSync(join(project, ".agents/ci.ts"), "export default {}\n");
       const reports: string[] = [];
       await CI.runPromise(standaloneProgram(root, [], undefined, undefined, undefined, undefined,
         async lines => { reports.push(lines); }).workflow, {

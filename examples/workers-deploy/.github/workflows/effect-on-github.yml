@@ -14,5 +14,5 @@ jobs:
   ci:
     uses: ./.github/workflows/effect-ci.yml
     with:
-      workflow: examples/workers-deploy/.cloudflare/ci/workflow.ts
+      workflow: examples/workers-deploy/.agents/ci.ts
     secrets: inherit

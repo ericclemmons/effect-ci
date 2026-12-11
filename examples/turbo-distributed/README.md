@@ -44,26 +44,26 @@ unused check and the legacy package do not run. The
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Start with the imports:
+Create `.agents/ci.ts`. Start with the imports:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#L1-L2 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L1-L2 "source")
 
 Check out `app` and install its dependencies:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=checkout "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=install "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=install "source")
 
 Then ask Turbo for its graph. `turbo.tags(...labels)` selects a union of
 positive labels using Turbo's resolved-tag query, and turns each selected task
 into a dependency-linked CI action:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=default "source {4-5}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {4-5}")
 
 Finally, export a `local` runner so the CLI can give each task its own
 snapshot. [Run it](#run-it) explains what it does.
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=local "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=local "source")
 
 ## Run it
 

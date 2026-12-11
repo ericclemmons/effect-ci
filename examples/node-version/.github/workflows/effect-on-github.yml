@@ -15,4 +15,4 @@ jobs:
       cache-key: node-version
       cache-key-files: .node-version
       cache-path: .effect-ci/cache/mise
-      workflow: .cloudflare/ci/workflow.ts
+      workflow: .agents/ci.ts

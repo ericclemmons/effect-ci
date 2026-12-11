@@ -157,7 +157,7 @@ cd ~/my-app
 pnpx effect-ci push
 ```
 
-If the project's `.cloudflare/ci/ci.ts` imports `effect-ci`, add it as a dev
+If the project's `.agents/ci.ts` imports `effect-ci`, add it as a dev
 dependency (`pnpm add -D effect-ci@latest`) before you push, so lint and
 type-checking on the host can resolve it.
 Once it is installed, a global or `pnpx` effect-ci runs that project's copy
@@ -279,7 +279,7 @@ token, and neither does a host without this setting. You never copy a token.
    value in its encrypted record and reuses it on redeploy; there is no implicit
    rotation or fallback to a long-lived deployment token. Existing credentials on
    adopted Workers remain in place unless explicitly changed.
-3. Gate the deploy in your `.cloudflare/ci/ci.ts`:
+3. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts
    const deploy = CI.action("deploy", function* () {
@@ -440,13 +440,13 @@ stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
-A host deploy (Docker required) builds every `CI.image` in the project's
-`.cloudflare/ci/*.ts`. When a run needs an image the host lacks, such as a pull
+A host deploy (Docker required) builds every `CI.image` named in the project's
+`.agents/` source files (or the older `.cloudflare/ci/*.ts`). When a run needs an image the host lacks, such as a pull
 request's changed Dockerfile, the run builds it itself, so that pull request
 runs in its own image:
 
 ```console
-$ effect-ci push        # a commit that changed .cloudflare/ci/Dockerfile
+$ effect-ci push        # a commit that changed .agents/ci/Dockerfile
 #10 [stage-0 4/4] COPY greeting.txt /etc/effect-ci-greeting
 #11 naming to docker.io/effect-ci/image-8df00dd04e81 done
 The push refers to repository [registry.cloudflare.com/<account>/effect-ci-bench-ci-images]
@@ -487,7 +487,7 @@ so the host never redeploys itself. Building needs [deploy credentials](#deploy-
 (the token issuer) on any branch; without them the run fails with what to do:
 
 ```console
-✗ This run needs image image-3f9c2a1b7e40 built from .cloudflare/ci/Dockerfile, which the host doesn't have.
+✗ This run needs image image-3f9c2a1b7e40 built from .agents/ci/Dockerfile, which the host doesn't have.
   To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`),
   then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.
 ```

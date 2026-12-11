@@ -52,7 +52,7 @@ test("actual local native Workflow rejects mutable input before any container bi
 
 test("owned configuration and image do not import another app/example implementation", async () => {
   const root = new URL("../", import.meta.url);
-  for (const file of ["src/worker.ts", "src/reference.ts", "cloudflare.config.ts", "vite.config.ts", ".cloudflare/ci/standalone.ts"])
+  for (const file of ["src/worker.ts", "src/reference.ts", "cloudflare.config.ts", "vite.config.ts", ".agents/ci/standalone.ts"])
     assert.doesNotMatch(await readFile(new URL(file, root), "utf8"), /(?:\.\.\/)+(?:apps|examples)\//);
   assert.doesNotMatch(await readFile(new URL("tsconfig.json", root), "utf8"), /"extends"/);
   assert.match(await readFile(new URL("Dockerfile", root), "utf8"), /ca-certificates git python3/);

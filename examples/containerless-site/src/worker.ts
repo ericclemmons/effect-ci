@@ -3,7 +3,7 @@ import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
-import workflow, { SiteHost } from "../.cloudflare/ci/workflow.ts";
+import workflow, { SiteHost } from "../.agents/ci.ts";
 import {
   LIMITS,
   revisionFor,

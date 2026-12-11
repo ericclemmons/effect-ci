@@ -7,21 +7,21 @@ end.
 
 ## Prepare the toolchain in an action
 
-Create `.cloudflare/ci/actions.ts`. Check out the source, then add a prepare
+Create `.agents/ci/actions.ts`. Check out the source, then add a prepare
 action. It installs Python and pip with `apt-get`, then installs pinned Python build
 tools:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L11 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L11 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=preparePython "source {5-8}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=preparePython "source {5-8}")
 
 The build consumes the prepared workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
-Create `.cloudflare/ci/workflow.ts`. It builds on manual runs:
+Create `.agents/ci.ts`. It builds on manual runs:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Add the runner adapter
 

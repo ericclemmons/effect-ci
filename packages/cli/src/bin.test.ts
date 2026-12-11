@@ -95,7 +95,7 @@ test("discovers workflow.ts and actions.ts from the current project", () => {
 test("accepts an explicit workflow path and plans one sibling action", () => {
   const result = run([
     "plan",
-    "examples/exported-actions/.cloudflare/ci/workflow.ts",
+    "examples/exported-actions/.agents/ci.ts",
     "check",
     "--format=json",
   ])

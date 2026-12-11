@@ -4,7 +4,7 @@ Use `effect-ci`, `effect-ci list`, `effect-ci plan`, and `effect-ci run [target]
 directory. In this workspace checkout, use `pnpm exec effect-ci` if the executable is
 not on PATH. Do not pass `--workflow`. The initial demo has no CI marker:
 help/list/plan infer package scripts without writing files; explicit run creates
-the ignored empty `.cloudflare/ci/ci.ts` marker. No target means the full workflow.
+the ignored empty `.agents/ci.ts` marker. No target means the full workflow.
 
 Agent detection uses `@vercel/detect-agent`, including `AI_AGENT` and tool-specific
 environment signals; no `--agent` flag is needed. Explicit `--format` overrides

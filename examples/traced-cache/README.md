@@ -16,11 +16,11 @@ Two commands show the two ways a trace can go wrong:
 
 ## The workflow
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=build "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
 [`build.mjs`](./build.mjs "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=test "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source")
 
 [`greeting.test.ts`](./greeting.test.ts "source")
 

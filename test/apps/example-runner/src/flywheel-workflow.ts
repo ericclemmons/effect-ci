@@ -7,7 +7,7 @@ import { hostedCheckCache } from "../../../../packages/cloudflare/src/check-cach
 import { verifyEnrolledCheckEvidence } from "../../../../packages/cloudflare/src/check-evidence.ts"
 import { evaluateHealth } from "../../../../packages/cloudflare/src/health-gate.ts"
 import type { ReleaseManager } from "../../release-manager/src/release-manager.ts"
-import workflow from "../../../../examples/release-flywheel/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/release-flywheel/.agents/ci.ts"
 import { identifyFlywheel, fixtureRoot, repository, command, runtimeCommand, policyDigest, verifyBuild, type BuildReceipt } from "./flywheel-identity.ts"
 import trust from "./flywheel-trust.ts"
 import { probeBatch, cohortSample, type ProbeBatch } from "./hmd-cohort.ts"

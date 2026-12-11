@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
-import workflow, { platformApps } from "../.cloudflare/ci/workflow.ts";
+import workflow, { platformApps } from "../.agents/ci.ts";
 
 async function capture(definition: CI.Workflow<unknown>, failure?: string,
   event: CI.WorkflowEventShape = { type: "pull_request", ref: "refs/heads/main" }) {
@@ -119,14 +119,14 @@ test("every product app has main-branch CD and test apps stay separate", () => {
 
 test("native Cloudflare runs the same root graph, without a custom deployment protocol", () => {
   const native = readFileSync("apps/effect-ci/src/monorepo-workflow.ts", "utf8");
-  assert.match(native, /from "\.\.\/\.\.\/\.\.\/\.cloudflare\/ci\/workflow\.ts"/);
+  assert.match(native, /from "\.\.\/\.\.\/\.\.\/\.agents\/ci\.ts"/);
   assert.match(native, /return workflow;/);
   assert.doesNotMatch(native, /publishPlatform|nativeMonorepoProgram|finalize:|versions\//);
 });
 
 test("GitHub runs supporting checks without Cloudflare deployment credentials", () => {
   const yaml = readFileSync(".github/workflows/monorepo.yml", "utf8");
-  assert.match(yaml, /workflow: \.cloudflare\/ci\/checks\.ts/);
+  assert.match(yaml, /workflow: \.agents\/ci\/checks\.ts/);
   assert.doesNotMatch(yaml, /cloudflare-deploy|deployPlatform/);
   const reusable = readFileSync(".github/workflows/effect-ci.yml", "utf8");
   assert.doesNotMatch(reusable, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);

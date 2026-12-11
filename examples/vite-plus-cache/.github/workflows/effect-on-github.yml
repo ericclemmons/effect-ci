@@ -17,5 +17,5 @@ jobs:
       cache-path: |
         node_modules/.vite/task-cache
         app/node_modules/.vite/task-cache
-      workflow: .cloudflare/ci/workflow.ts
+      workflow: .agents/ci.ts
     secrets: inherit

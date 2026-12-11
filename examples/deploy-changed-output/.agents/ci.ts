@@ -1,0 +1,27 @@
+import * as CI from "@effect-ci/ci"
+import { directoryDeployment } from "@effect-ci/ci/directory-deployment"
+import { fileURLToPath } from "node:url"
+
+const destination = directoryDeployment({
+  directory: fileURLToPath(new URL("../.effect-ci/deployments/site", import.meta.url)),
+  paths: ["dist/**"],
+})
+const checkout = CI.action("checkout", function* () {
+  const source = yield* CI.Source
+  return () => source.checkout
+})
+const build = CI.action("build", function* () {
+  const workspace = (yield* checkout()).directory("app")
+  return () => workspace.exec("node build.mjs")
+})
+const deploy = CI.action("deploy", function* () {
+  const workspace = yield* build()
+  return function* () { yield* destination.publish(workspace); return workspace }
+})
+
+export const local: CI.RunConfiguration = { workspaceChanges: destination.changes }
+export default CI.workflow("deploy-changed-output", function* () {
+  const workspace = yield* build()
+  if (yield* workspace.changed("dist/**")) return yield* deploy()
+  return workspace
+})

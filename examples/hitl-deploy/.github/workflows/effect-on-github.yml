@@ -10,7 +10,7 @@ jobs:
   deploy:
     uses: ./.github/workflows/effect-ci.yml
     with:
-      workflow: examples/hitl-deploy/.cloudflare/ci/workflow.ts
+      workflow: examples/hitl-deploy/.agents/ci.ts
       # Required reviewers on this environment approve the deploy action.
       environment: production
     secrets: inherit

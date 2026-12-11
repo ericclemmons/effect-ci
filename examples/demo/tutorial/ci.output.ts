@@ -6,7 +6,7 @@ import {
 import { fileURLToPath, URL } from "node:url";
 
 const site = directoryDeployment({
-  directory: fileURLToPath(new URL("../../.effect-ci/deployed-site", import.meta.url)),
+  directory: fileURLToPath(new URL("../.effect-ci/deployed-site", import.meta.url)),
   paths: [".cloudflare/output/**"],
 });
 export const local: CI.RunConfiguration = { workspaceChanges: site.changes };

@@ -1,6 +1,6 @@
 import * as Cloudflare from "@effect-ci/cloudflare"
 
-import workflow from "../.cloudflare/ci/workflow.ts"
+import workflow from "../.agents/ci.ts"
 
 export { WorkspaceContainer } from "@effect-ci/cloudflare"
 

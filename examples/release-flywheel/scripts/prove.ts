@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect"
 import { hostedCheckBytes } from "../../../packages/cloudflare/src/check-evidence.ts"
 import { identifyFlywheel, command, repository, fixtureRoot, buildBytes, digest } from "../../../test/apps/example-runner/src/flywheel-identity.ts"
 import trust from "../../../test/apps/example-runner/src/flywheel-trust.ts"
-import workflow from "../.cloudflare/ci/workflow.ts"
+import workflow from "../.agents/ci.ts"
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
 const fixture = resolve(root, fixtureRoot)

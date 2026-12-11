@@ -3,7 +3,7 @@ import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/project"
 import * as Effect from "effect/Effect"
 import { NonRetryableError } from "cloudflare:workflows"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
-import workflow from "../../../../examples/dynamic-project-checks/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/dynamic-project-checks/.agents/ci.ts"
 
 class DynamicProjectError extends Error {
   readonly _tag = "DynamicProjectError"

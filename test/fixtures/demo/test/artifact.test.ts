@@ -16,7 +16,7 @@ import {
   manifestPath,
   verifyBuildManifest,
   writeBuildManifest,
-} from "../.cloudflare/ci/artifact.ts";
+} from "../.agents/ci/artifact.ts";
 
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-demo-artifact-"));

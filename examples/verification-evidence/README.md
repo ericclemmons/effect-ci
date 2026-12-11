@@ -7,21 +7,21 @@ end.
 
 ## Mark the check as reusable
 
-Create `.cloudflare/ci/actions.ts`. Define the check with `CI.check` and allow
+Create `.agents/ci/actions.ts`. Define the check with `CI.check` and allow
 its result to be reused for the same commit:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source {14}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {14}")
 
 ## Configure a check cache
 
-Create `.cloudflare/ci/workflow.ts`. Its `local` export configures a
+Create `.agents/ci.ts`. Its `local` export configures a
 `gitNotesCheckCache`. With only `EFFECT_CI_CHECK_PUBLIC_KEY` set, it reads and
 verifies signed results. With `EFFECT_CI_CHECK_PRIVATE_KEY` also set, it writes
 them too. Set the private key only on a trusted runner, such as a GitHub Actions
 job with `id-token: write`; never on a developer's or agent's machine. Without a
 public key, the check always runs.
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {14-20}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {14-20}")
 
 The [check-cache API](../../packages/github/src/check-cache.ts) accepts these
 options. Notes go under `refs/notes/effect-ci` unless you set `ref`:
@@ -53,7 +53,7 @@ Commit evidence stops matching once a PR is rebased or squashed. By default,
 it read are unchanged, on any commit. The check above opts into
 `{ scope: "commit" }` instead.
 
-[Source](./.cloudflare/ci/actions.ts#symbol=inputsLint "source")
+[Source](./.agents/ci/actions.ts#symbol=inputsLint "source")
 
 After the run, the writer asks Vite+ which files the check read and signs a
 SHA-256 digest of each. A reader recomputes every digest in its own checkout. It
@@ -62,7 +62,7 @@ needs no Vite+ cache, only the `refs/notes/effect-ci-inputs` ref:
 ```sh
 git fetch origin refs/notes/effect-ci-inputs:refs/notes/effect-ci-inputs
 EFFECT_CI_CHECK_PUBLIC_KEY="$(cat public.pem)" \
-  effect-ci run --workflow examples/verification-evidence/.cloudflare/ci/inputs.ts
+  effect-ci run --workflow examples/verification-evidence/.agents/ci/inputs.ts
 ```
 
 You don't need the `local` export for this. When `EFFECT_CI_CHECK_PUBLIC_KEY` is
@@ -73,7 +73,7 @@ repository. Each key is a PEM or a path to one. It signs with
 The Effect CI host ignores both keys and reuses only its own receipts. A `checkCache` from your own
 `local` export takes precedence. In code, import it from `effect-ci/input-evidence`.
 
-The [test](./.cloudflare/ci/tests/input-evidence.test.ts) squashes a docs edit
+The [test](./.agents/ci/tests/input-evidence.test.ts) squashes a docs edit
 into a new commit, then reuses the pass in a fresh clone. Changing `app/index.js`
 runs the check again.
 

@@ -52,34 +52,34 @@ Add a script that compares the shard reports with the full candidate list:
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the imports and a checkout action:
+Create `.agents/ci/actions.ts`. Start with the imports and a checkout action:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L2 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L2 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Each shard returns its report as its result:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=ShardReport "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=ShardReport "source")
 
 Create one action per shard. Each needs its own action ID: calling one memoized
 action with different arguments would not create separate shards.
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=shards "source {2}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=shards "source {2}")
 
 The final action waits for every shard, then passes their reports to the check
 script as one shell-quoted argument:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=shellQuote "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=shellQuote "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verifyReports "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyReports "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. The shards are independent, so they run at
+Create `.agents/ci.ts`. The shards are independent, so they run at
 once; the verifier yields every shard, so it runs after them:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5}")
 
 ## Run it
 
@@ -92,7 +92,7 @@ From the repository root after `pnpm install`:
 cd examples/test-splitting
 effect-ci plan
 effect-ci run --format=text
-node --test .cloudflare/ci/tests/test-splitting.test.ts
+node --test .agents/ci/tests/test-splitting.test.ts
 ```
 
 Expected result: `a,c,e` on shard 0 and `b,d,f` on shard 1, six passes in total.

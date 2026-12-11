@@ -175,7 +175,7 @@ test(
         'npm run build',
         demoRunnerInspectCommand(true),
         testCommand,
-        "node .cloudflare/ci/verify-build.ts",
+        "node .agents/ci/verify-build.ts",
       ]);
       assert.equal(output.nodes.length, 10);
       assert.equal(state.publications.length, 1);

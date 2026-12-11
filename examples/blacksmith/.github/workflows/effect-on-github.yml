@@ -13,6 +13,6 @@ jobs:
   ci:
     uses: ./.github/workflows/effect-ci.yml
     with:
-      workflow: examples/blacksmith/.cloudflare/ci/workflow.ts
+      workflow: examples/blacksmith/.agents/ci.ts
       runs-on: '["blacksmith-2vcpu-ubuntu-2404"]'
     secrets: inherit

@@ -154,7 +154,7 @@ test("actual local Workflow/SQLite/private RPC composition publishes once with f
 });
 
 test("standalone host owns config and never imports another app/example implementation", () => {
-  for (const path of ["src/worker.ts", "cloudflare.config.ts", ".cloudflare/ci/workflow.ts", "target/worker.ts"])
+  for (const path of ["src/worker.ts", "cloudflare.config.ts", ".agents/ci.ts", "target/worker.ts"])
     assert.doesNotMatch(readFileSync(new URL("../" + path, import.meta.url), "utf8"), /(?:\.\.\/)+(?:apps|examples)\//);
   const config = readFileSync(new URL("../cloudflare.config.ts", import.meta.url), "utf8");
   assert.match(config, /workersDev: false/); assert.doesNotMatch(config, /defineContainer/);

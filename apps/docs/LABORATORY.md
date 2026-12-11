@@ -4,7 +4,7 @@ Internal wiring for this repository, not setup for a new app.
 
 ## This repository's CI and CD
 
-The root [workflow](../../.cloudflare/ci/workflow.ts) runs monorepo checks, platform
+The root [workflow](../../.agents/ci.ts) runs monorepo checks, platform
 tests, SDK build, and the tutorial's normal test/build. GitHub Actions runs the
 shared validation entrypoint on PRs and `main`. Recipe checks remain enabled
 for demo-only edits.
@@ -68,7 +68,7 @@ cross-merge proof. This is a testbed, not a production-readiness claim.
 
 Actions own prerequisites. Workflows request goals:
 
-[Repository workflow](../../.cloudflare/ci/workflow.ts#symbol=default "source")
+[Repository workflow](../../.agents/ci.ts#symbol=default "source")
 
 - Shared prerequisites run once. Parallelism is explicit.
 - Source and runner adapters change where work runs, not the action definitions.

@@ -18,24 +18,24 @@ hit can restore them, and keep the cache in `.turbo/cache`:
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Check out the source and install the app's
+Create `.agents/ci/actions.ts`. Check out the source and install the app's
 dependencies:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
 Run the build through Turborepo. The action needs no cache settings:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source 'npx turbo run build'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'npx turbo run build'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs the build:
+Create `.agents/ci.ts`. It runs the build:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 The Cloudflare [runner](./src/worker.ts) uses the standard workflow entrypoint.
 It preserves `.turbo/cache` without extra configuration.

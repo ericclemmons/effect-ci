@@ -21,15 +21,15 @@ const invoke = (workflow: string, command = "run") => {
   return { code: result.status, json: JSON.parse(result.stdout), stderr: result.stderr }
 }
 test("normal local CLI executes unchanged portable project workflow in real workerd", { timeout: 30000 }, () => {
-  const result = invoke(join(root, "examples/dynamic-project-checks/.cloudflare/ci/workflow.ts"))
+  const result = invoke(join(root, "examples/dynamic-project-checks/.agents/ci.ts"))
   assert.equal(result.code, 0, JSON.stringify(result))
   assert.deepEqual(result.json.plan.nodes.map((n: { status: string }) => n.status), ["complete", "complete"])
   assert.ok(result.json.plan.nodes.every((n: { commands: unknown[] }) => n.commands.length === 0))
 })
 test("normal CLI planning is module-free; hostile modules stay inside real workerd", { timeout: 90000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "effect-ci-local-project-")), marker = join(dir, "must-not-exist")
-  const workflow = join(dir, ".cloudflare/ci/workflow.ts")
-  await mkdir(join(dir, ".cloudflare/ci"), { recursive: true }); await mkdir(join(dir, "app"))
+  const workflow = join(dir, ".agents/ci.ts")
+  await mkdir(join(dir, ".agents"), { recursive: true }); await mkdir(join(dir, "app"))
   await writeFile(join(dir, "package.json"), '{"name":"owned-local-isolate-probe","type":"module"}')
   const prepare = async (source: string, body: string, twice = false, preflight = false) => {
     await writeFile(join(dir, "app/index.js"), source)

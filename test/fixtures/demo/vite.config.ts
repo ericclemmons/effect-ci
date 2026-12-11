@@ -52,7 +52,10 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: ["dist/**", ".cloudflare/**"],
-    overrides: [{ files: ["src/app.ts"], env: { browser: true } }],
+    overrides: [
+      { files: ["src/app.ts"], env: { browser: true } },
+      { files: [".agents/**"], env: { node: true } },
+    ],
     rules: {
       "no-undef": "error",
     },

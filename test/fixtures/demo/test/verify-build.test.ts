@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { verifyBuild } from "../.cloudflare/ci/verify-build.ts";
+import { verifyBuild } from "../.agents/ci/verify-build.ts";
 
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-build-output-"));

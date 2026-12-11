@@ -16,29 +16,29 @@ Use your project's existing `mise.toml`:
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import and checkout:
+Create `.agents/ci/actions.ts`. Start with the SDK import and checkout:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Install every tool in `mise.toml`:
 
-[Install toolchain](./.cloudflare/ci/actions.ts#symbol=installToolchain "source {3,5}")
+[Install toolchain](./.agents/ci/actions.ts#symbol=installToolchain "source {3,5}")
 
 Run commands through `mise.exec(...)` so they use the installed versions. This
 example checks the exact Node and Python versions:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verifyNode "source 'mise.exec'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyNode "source 'mise.exec'")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verifyPython "source 'mise.exec'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyPython "source 'mise.exec'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Local runs use the official mise image in a
+Create `.agents/ci.ts`. Local runs use the official mise image in a
 [local container](../local-container):
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {12-15}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {12-15}")
 
 ## Run it
 

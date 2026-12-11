@@ -2,7 +2,7 @@ import * as Cloudflare from "@effect-ci/cloudflare"
 import * as CI from "@effect-ci/ci"
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { credentialRequest } from "../../../../packages/cloudflare/src/credential-proxy.ts"
-import workflow from "../../../../examples/secret-outbound/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/secret-outbound/.agents/ci.ts"
 
 // Non-production test credential: generated and retained only in host DO storage.
 // Real services can replace this vault with Worker secrets or Secrets Store.

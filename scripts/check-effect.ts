@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 
 // Match the workspace's package and example checks. Astro's build owns docs;
 // nested overlay/scaffold projects are checked in their destination repositories.
-const projects = [".cloudflare/ci/tsconfig.json"]
+const projects = [".agents/tsconfig.json"]
 for (const directory of ["packages", "apps", "test/apps", "examples", "apps/effect-ci/verification"]) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue

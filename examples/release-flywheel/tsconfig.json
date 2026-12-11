@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "types": ["node"] },
-  "include": [".cloudflare/**/*.ts", "scripts/**/*.ts"]
+  "include": [".agents/**/*.ts", "scripts/**/*.ts"]
 }

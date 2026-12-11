@@ -13,9 +13,9 @@ end.
 The actions are the same ones the [runner selection](../runner-selection)
 example uses. Compute selection does not change them:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Choose Blacksmith in the GitHub caller
 

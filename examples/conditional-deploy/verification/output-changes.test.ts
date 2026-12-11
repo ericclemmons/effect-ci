@@ -14,11 +14,11 @@ test("real CLI builds shared input and deploys only changed output across separa
   const root = mkdtempSync(join(tmpdir(), "effect-ci-output-cli-"))
   try {
     cpSync(fileURLToPath(new URL("../outputs", import.meta.url)), join(root, "outputs"), { recursive: true })
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
-    const body = readFileSync(new URL("../.cloudflare/ci/output-changes.ts", import.meta.url), "utf8")
+    mkdirSync(join(root, ".agents/ci"), { recursive: true })
+    const body = readFileSync(new URL("../.agents/ci/output-changes.ts", import.meta.url), "utf8")
       .replace('"@effect-ci/ci"', JSON.stringify(ci))
       .replace('"@effect-ci/ci/directory-deployment"', JSON.stringify(provider))
-    const workflow = join(root, ".cloudflare/ci/output-changes.ts")
+    const workflow = join(root, ".agents/ci/output-changes.ts")
     writeFileSync(workflow, body)
     const invoke = (command = "run") => {
       const result = spawnSync(process.execPath, [bin, command, "--workflow", workflow, "--format=json"], {

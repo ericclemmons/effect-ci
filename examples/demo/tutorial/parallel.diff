@@ -1,5 +1,5 @@
---- a/.cloudflare/ci/ci.ts
-+++ b/.cloudflare/ci/ci.ts
+--- a/.agents/ci.ts
++++ b/.agents/ci.ts
 @@ -21,6 +21,11 @@
    return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
  });

@@ -42,7 +42,7 @@ test("native demo enrollment selects the same package suite as local discovery, 
       'npm run typecheck',
       testCommand,
       'npm run build',
-      "node .cloudflare/ci/verify-build.ts",
+      "node .agents/ci/verify-build.ts",
     ].sort(),
   );
   assert.ok(result.plan.nodes.every((node) => !node.approval));

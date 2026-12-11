@@ -4,7 +4,7 @@ Use `CI.workflow(id, body)` to select the goals for a run. It returns a workflow
 definition; the CLI or `CI.run` executes it. Actions own their prerequisites;
 the workflow coordinates them.
 
-[Workflow](../../examples/snapshot-fanout/.cloudflare/ci/workflow.ts#symbol=workflow "source")
+[Workflow](../../examples/snapshot-fanout/.agents/ci.ts#symbol=workflow "source")
 
 ## optional
 
@@ -12,7 +12,7 @@ the workflow coordinates them.
 Required prerequisites still matter. It expects a CI action or step, rather than
 an arbitrary Effect. Use it for optional checks without hiding required failures.
 
-[Optional check](../../examples/optional-checks/.cloudflare/ci/workflow.ts#symbol=workflow "source")
+[Optional check](../../examples/optional-checks/.agents/ci.ts#symbol=workflow "source")
 
 ## Concurrency
 
@@ -32,7 +32,7 @@ The plan shows them as siblings, and whatever you yield next runs after all of
 them. `CI.all` is `Effect.all`, so projects that import `effect` can use
 `Effect.all` or `Effect.forEach` the same way:
 
-[Matrix](../../examples/matrix/.cloudflare/ci/workflow.ts "source")
+[Matrix](../../examples/matrix/.agents/ci.ts "source")
 
 Without `concurrency`, `CI.all` runs its actions in order, like sequential
 `yield*`.
@@ -41,7 +41,7 @@ What an action's definition yields is a dependency. Shared prerequisites run
 once, however many actions yield them. Yield independent prerequisites with
 `CI.all` to let them start together:
 
-[Construction](../../test/fixtures/demo/.cloudflare/ci/actions.ts#symbol=test "source")
+[Construction](../../test/fixtures/demo/.agents/ci/actions.ts#symbol=test "source")
 
 When one action in `CI.all` fails, the others are interrupted and the workflow
 fails with that error. To let every branch finish and report every failure,
@@ -75,7 +75,7 @@ plan and skips the action when execution does not match. Ordinary `if` works for
 runtime decisions, including source and output comparisons, but does not put
 both branches in the plan.
 
-[Event condition](../../examples/ordered-deploy/.cloudflare/ci/workflow.ts#symbol=workflow "source")
+[Event condition](../../examples/ordered-deploy/.agents/ci.ts#symbol=workflow "source")
 
 [Conditions](../../examples/conditional-deploy)
 

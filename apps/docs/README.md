@@ -144,7 +144,7 @@ Paths are relative to the README. For example, the actual site configuration is:
 
 [Site configuration](./astro.config.mjs "source")
 
-In a recipe README, write `[Workflow](./.cloudflare/ci/workflow.ts "source")` to
+In a recipe README, write `[Workflow](./.agents/ci.ts "source")` to
 include that recipe's workflow.
 
 Use an inline-code filename as the link label to show only the snippet on the
@@ -166,7 +166,7 @@ also work, such as `ins={3}` and `del={3}`:
 
 ```md
 [`Dockerfile`](./Dockerfile "source {3}")
-[`actions.ts`](./.cloudflare/ci/actions.ts#symbol=buildImage "source 'docker build'")
+[`actions.ts`](./.agents/ci/actions.ts#symbol=buildImage "source 'docker build'")
 ```
 
 Missing files, symbols, keys, line ranges, and highlighted text fail the build.

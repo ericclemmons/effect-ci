@@ -8,7 +8,7 @@ The construction resolves dependencies and returns the function that performs
 the work. Returning a workspace carries its revision to dependent actions.
 Use `CI.action<Result>` when the result is intentionally another type.
 
-[Example](../../examples/exported-actions/.cloudflare/ci/actions.ts#symbol=check "source")
+[Example](../../examples/exported-actions/.agents/ci/actions.ts#symbol=check "source")
 
 A direct `effect-ci run check` still resolves checkout because the action owns
 that dependency. Ordering only in a default workflow cannot provide this guarantee.

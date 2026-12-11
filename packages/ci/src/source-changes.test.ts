@@ -108,7 +108,7 @@ test("provider changes use root-relative Effect globs, not substring matches", a
     ["**/*.{ts,tsx,json}", "docs/README.md", false],
     ["**/*.{ts,tsx,json}", "index.ts.bak", false],
     ["**", "line\nbreak.txt", true],
-    ["**", ".cloudflare/ci/workflow.ts", true],
+    ["**", ".agents/ci.ts", true],
     ["src/[ab]?.ts", "src/a😀.ts", true],
     ["**/*.(ts|tsx)", "src/Button.tsx", false],
     [["apps/site/**", "packages/ui/**"], "packages/ui/button.ts", true],

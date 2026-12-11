@@ -10,28 +10,28 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the commit. This example's application lives in `app/`, so checkout
 returns that directory as the workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source 'workspace.directory(\"app\")'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source 'workspace.directory(\"app\")'")
 
 Install dependencies, then build. Each action calls the one before it, so they
 run in order:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It returns the build, which runs checkout
+Create `.agents/ci.ts`. It returns the build, which runs checkout
 and install first:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it locally
 

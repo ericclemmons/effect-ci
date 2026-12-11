@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "lint": "node --check app/index.js",
-    "test": "node --test .cloudflare/ci/tests/*.test.ts"
+    "test": "node --test .agents/ci/tests/*.test.ts"
   },
   "dependencies": {
     "@effect-ci/ci": "workspace:*",

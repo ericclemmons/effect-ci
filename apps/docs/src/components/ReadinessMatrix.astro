@@ -12,7 +12,7 @@ import { TabItem, Tabs } from "./ui/tabs"
 const readmes = import.meta.glob("../../../../examples/*/README.md", { query: "?raw", import: "default", eager: true })
 // import.meta.glob skips dot-directories, so read implementation sources directly.
 const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
-const sourceDirs = [".github/workflows", ".cloudflare/ci"]
+const sourceDirs = [".github/workflows", ".agents", ".agents/ci"]
 const sources = Object.fromEntries(readdirSync(join(root, "examples"), { withFileTypes: true }).filter(entry => entry.isDirectory())
   .flatMap(entry => sourceDirs.flatMap(dir => {
     const path = join(root, "examples", entry.name, dir)

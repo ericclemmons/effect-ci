@@ -16,27 +16,27 @@ Use your project's existing Dockerfile. This example's image prints one file:
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. These actions are portable: they run the
+Create `.agents/ci/actions.ts`. These actions are portable: they run the
 same way locally and on Cloudflare. Start with the SDK import and a checkout
 action:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Build the project's image from the `app` directory:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=buildImage "source 'docker build --network=host --tag effect-ci-user-image app'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=buildImage "source 'docker build --network=host --tag effect-ci-user-image app'")
 
 Run the built image:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=runImage "source 'docker run --network=host --rm effect-ci-user-image'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=runImage "source 'docker run --network=host --rm effect-ci-user-image'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Running the image builds it first:
+Create `.agents/ci.ts`. Running the image builds it first:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {6,8}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6,8}")
 
 ## Run it locally
 
@@ -50,7 +50,7 @@ Locally, the same actions use the host's Docker daemon; no nested daemon starts.
 ## Run it on an Effect CI host
 
 `CI.image(new URL("./Dockerfile", import.meta.url))` runs the workflow in a
-container built from [`.cloudflare/ci/Dockerfile`](./.cloudflare/ci/Dockerfile),
+container built from [`.agents/ci/Dockerfile`](./.agents/ci/Dockerfile),
 which adds Docker Engine, like `runs-on` or a job `container:`. The host builds
 the image and starts the Docker daemon for every run in it. Locally it only
 checks the Dockerfile exists: the workflow uses your machine's Docker.

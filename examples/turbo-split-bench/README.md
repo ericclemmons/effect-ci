@@ -67,7 +67,7 @@ tags every task `ci`.
 
 ## How each mode runs
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source") defines every
+[`.agents/ci.ts`](./.agents/ci.ts "source") defines every
 mode from one `benchWorkflow({ mode, packages, modules })`. Each mode checks out,
 generates and installs in the same way:
 
