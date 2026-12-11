@@ -90,6 +90,9 @@ there, and each check makes the same decision as above.
   whose reads the change didn't touch is reused. A check still running whose
   prediction the change didn't touch is waited for; when it finishes, its real
   reads are checked against the change. Anything else runs here.
+- A check in flight tells the branch every 15 seconds that it still runs. A run
+  waiting for it stops waiting, and runs the check itself, when the run that
+  owns it ended without its result, or after four heartbeats with none.
 - `main` (the default branch) never cancels.
 - What changed between two commits comes from Artifacts: a walk of both trees,
   `git diff --name-status` without a checkout.

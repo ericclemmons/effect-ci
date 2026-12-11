@@ -140,3 +140,62 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   assert.deepEqual([...changes.files].sort(), ["a/input.txt", "c/old.txt", "d/e/new.txt"])
   assert.deepEqual([...changes.dirs].sort(), ["", "c", "d", "d/e"])
 })
+
+/** A feature branch whose checks main traced on c0: check-b reads only b/. */
+const traced = async (heartbeat: number, runEnded: (run: string) => boolean) => {
+  const main = new BranchState(storage())
+  await main.push("c0")
+  await check(branch(main, "main"), "run0", "c0", "b", 0).result
+  const feature = new BranchState(storage())
+  await feature.push("c1")
+  return { feature, options: { ...branch(feature, "feature", main), heartbeat, runEnded: async (run: string) => runEnded(run) } }
+}
+
+for (const [name, reason, heartbeat, ended] of [
+  // Its Workflow says the run ended: the waiter runs the check at once.
+  ["its run ended", "run dead ended without its result", 60_000, true],
+  // Its Workflow can't tell: the heartbeat stopped.
+  ["its heartbeat stopped", "no heartbeat from run dead", 40, false],
+] as const) test(`a run dies with a check in flight (${name}): the newer run waiting for it stops waiting and runs the check itself`, async () => {
+  const { feature, options } = await traced(heartbeat, run => run === "dead" && ended)
+  // The dying run starts check-b on c1, then dies: its Container, Workflow and heartbeat are gone.
+  // Nothing it does reaches the coordinator after that.
+  let alive = true
+  let kill = () => {}
+  const coordinator = new Proxy(feature, { get: (target, property) => {
+    const value = Reflect.get(target, property) as unknown
+    return typeof value === "function" ? (...args: Array<unknown>) => alive ? value.apply(target, args) : Promise.resolve() : value
+  } })
+  const dying = runSuperseded({ ...options, coordinator }, {
+    stepId: "check-b", command: "node check.mjs b", root, cwd: root, run: "dead", commit: "c1",
+    execute: () => new Promise<CheckResult>((_, reject) => { kill = () => reject(Error("Container gone")) }),
+    readFile: async () => undefined, interrupt: async () => {},
+  })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  alive = false
+  kill()
+  await dying.catch(() => undefined)
+  const attempt = (await feature.latest(JSON.stringify(["check-b", "node check.mjs b", root]), "run2"))!
+  assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
+
+  // c2 leaves b/ alone, so its run waits for c1's check-b, until it sees the run is dead.
+  await feature.push("c2")
+  const waiting = check(options, "run2", "c2", "b", 0.01)
+  assert.deepEqual(await waiting.result, { exitCode: 0, stdout: "checked b/input.txt: two\n", stderr: "" })
+  assert.equal(waiting.executed(), 1, "it ran the check itself")
+  const timeline = (await feature.timeline()).map(line => line.slice(25))
+  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: running on c1, inputs unchanged: waiting for its result"), timeline.join("\n"))
+  assert.ok(timeline.some(line => line.startsWith(`c2 [check-b] node check.mjs b: on c1 stopped waiting: ${reason}`) && line.endsWith(": running on c2")), timeline.join("\n"))
+  // Marked, so no later run waits for it either.
+  assert.equal((await feature.attempt(attempt.id))?.abandoned?.startsWith(reason), true)
+})
+
+test("a check in flight that keeps its heartbeat is waited for, however long it takes", async () => {
+  const { feature, options } = await traced(20, () => false)
+  const b1 = check(options, "run1", "c1", "b", 0.3)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  await feature.push("c2")
+  const b2 = check(options, "run2", "c2", "b", 0.01)
+  assert.deepEqual(await b2.result, await b1.result)
+  assert.equal(b2.executed(), 0, "it took the result of c1's check")
+})

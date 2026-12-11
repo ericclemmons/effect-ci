@@ -217,6 +217,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
         repository: parameters.repository, ref: parameters.ref, defaultBranch: defaultBranch || "main",
         changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
+        // A run waiting for another run's check stops waiting once that run ended without it.
+        workflow: effectCIWorkflow({ exports }),
       });
     },
     remoteGitHubCheckout: true,

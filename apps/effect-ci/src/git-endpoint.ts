@@ -297,9 +297,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         buffer += value ?? "";
         const lines = buffer.split("\n");
         buffer = done ? "" : lines.pop() ?? "";
-        read += lines.length;
         for (const line of lines) {
           if (!line.trim()) continue;
+          read++;
           let event: { eventId?: number; type?: string; output?: unknown; error?: { message?: unknown } };
           try { event = JSON.parse(line); } catch { continue; }
           if (typeof event.eventId === "number") cursor = event.eventId;
