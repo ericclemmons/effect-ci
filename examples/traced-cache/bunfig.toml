@@ -1,0 +1,3 @@
+# bun test finds src/greeting.test.ts, not the Node.js verification test.
+[test]
+root = "src"
