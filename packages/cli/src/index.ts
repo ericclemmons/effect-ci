@@ -846,7 +846,8 @@ const selectedWorkflow = (
     return action
   })
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
-    actions.length === 1 ? actions[0]! : function* () { for (const action of actions) yield* action() })
+    // Selected targets are independent goals.
+    actions.length === 1 ? actions[0]! : () => Effect.forEach(actions, (action) => action(), { concurrency: "unbounded", discard: true }))
 }
 
 const list = (program: Program, format: OutputFormat): void => {

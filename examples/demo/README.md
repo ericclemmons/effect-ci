@@ -104,10 +104,10 @@ No YAML, no runner, no GitHub. The same graph you ran in step 3.
 
 ## 5. Ship with a human in the loop
 
-Create `.cloudflare/ci/ci.ts`. Lint and build run side by side; deploy waits for
-both, then asks you:
+Create `.cloudflare/ci/ci.ts`. `CI.all` runs lint and build side by side; deploy
+waits for both, then asks you. Actions you yield one after another run in order:
 
-[`.cloudflare/ci/ci.ts`](./tutorial/ci.walkthrough.ts "source {24,27-31}")
+[`.cloudflare/ci/ci.ts`](./tutorial/ci.walkthrough.ts "source {24,26-30}")
 
 See the new graph:
 

@@ -12,11 +12,12 @@
  export const build = CI.action("build", function* () {
    const workspace = yield* install();
    return () => workspace.exec("pnpm build");
-@@ -50,6 +55,7 @@
+@@ -50,7 +55,7 @@
      changes.paths.every((path) => path.endsWith(".md"))
    )
      return;
-+  yield* lint();
-   const workspace = yield* build();
+-  const workspace = yield* build();
++  const [, workspace] = yield* CI.all([lint(), build()], { concurrency: "unbounded" });
    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
    return yield* deploy();
+ });

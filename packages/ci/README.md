@@ -3,7 +3,8 @@
 > How do actions keep workflows small?
 
 Actions own prerequisites. Workflows select goals and coordinate events,
-decisions and recovery. Independent actions run concurrently by default.
+decisions and recovery. Sequential `yield*` runs in order;
+`CI.all([...], { concurrency: "unbounded" })` runs actions in parallel.
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
@@ -17,11 +18,8 @@ import * as actions from "./actions.ts"
 
 export { test, build } from "./actions.ts"
 
-export default CI.workflow("project", function* () {
-  // test and build run concurrently: neither yields the other.
-  yield* actions.test()
-  yield* actions.build()
-})
+export default CI.workflow("project", () =>
+  CI.all([actions.test(), actions.build()], { concurrency: "unbounded" }))
 ```
 
 ```sh

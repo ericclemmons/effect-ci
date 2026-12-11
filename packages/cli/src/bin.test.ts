@@ -154,8 +154,8 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
   }
 
   const advisory = CI.action<void>("a-b", () => () => Effect.void)
-  // Sequential yields alone add no order; an ordered action follows its predecessors.
-  const required = CI.action<void>("a_b", () => () => Effect.void, { ordered: true })
+  // A sequential yield follows the one before it.
+  const required = CI.action<void>("a_b", () => () => Effect.void)
   const ordering = await CI.runPromise(CI.workflow("ordering", function* () {
     yield* CI.optional(advisory())
     yield* required()

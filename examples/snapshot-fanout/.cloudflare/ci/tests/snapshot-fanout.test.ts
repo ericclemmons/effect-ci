@@ -52,9 +52,7 @@ test("both branches preserve their own result and leave the prepared snapshot un
   try {
     const proof = CI.workflow("fanout-snapshot-proof", function* () {
       const prepared = yield* actions.prepare()
-      // Independent branches start together; yielding each one reads its result.
-      const left = yield* actions.left()
-      const right = yield* actions.right()
+      const [left, right] = yield* CI.all([actions.left(), actions.right()], { concurrency: "unbounded" })
       return { prepared, left, right }
     })
     const { value, plan } = await CI.runPromise(proof, { ...runner, output: "silent" })

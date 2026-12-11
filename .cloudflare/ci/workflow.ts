@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci";
+import * as Effect from "effect/Effect";
 
 // App runtime deployments. Public docs publish from main through Workers Builds
 // (apps/docs/builds.json). Test hosts in test/apps and
@@ -49,14 +50,10 @@ export const tutorial = CI.check("test and build tutorial", function* () {
   };
 });
 
-// Independent checks: each starts as soon as its own prerequisites are ready.
-function* validate() {
-  yield* check();
-  yield* test();
-  yield* oracles();
-  yield* build();
-  yield* tutorial();
-}
+// Independent checks run together and each reports its failure; what yields
+// validate waits for all of them.
+const validate = () => Effect.validate([check(), test(), oracles(), build(), tutorial()], (action) => action,
+  { concurrency: "unbounded", discard: true });
 
 const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function* () {
   yield* validate();

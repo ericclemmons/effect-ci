@@ -49,9 +49,19 @@ test("agent failed-command output is bounded and explicitly marks retained tails
   })
 })
 
-test("agent JSON distinguishes checkpoint uncertainty from a verified process exit", async () => {
+// The test runner reports on stdout too while a run waits; pass its binary frames through.
+const captureStdout = () => {
   const writes: string[] = [], original = process.stdout.write
-  process.stdout.write = ((value: string | Uint8Array) => { writes.push(String(value)); return true }) as typeof process.stdout.write
+  process.stdout.write = ((value: string | Uint8Array, ...rest: Array<any>) => {
+    if (typeof value !== "string") return original.call(process.stdout, value, ...rest)
+    writes.push(value)
+    return true
+  }) as typeof process.stdout.write
+  return { writes, original }
+}
+
+test("agent JSON distinguishes checkpoint uncertainty from a verified process exit", async () => {
+  const { writes, original } = captureStdout()
   try {
     const workflow = CI.workflow("unknown-command-fixture", () => Effect.fail(new CIInternal.CommandCheckpointError("install", "pnpm install", "/workspace")))
     const code = await main({ workflow }, ["run", "--format=json"])
@@ -67,8 +77,7 @@ test("agent JSON distinguishes checkpoint uncertainty from a verified process ex
 })
 
 test("agent JSON does not invent an exit code for a missing container result", async () => {
-  const writes: string[] = [], original = process.stdout.write
-  process.stdout.write = ((value: string | Uint8Array) => { writes.push(String(value)); return true }) as typeof process.stdout.write
+  const { writes, original } = captureStdout()
   try {
     const workflow = CI.workflow("unknown-container-fixture", () => Effect.fail(new CIInternal.CommandExecutionError("test", "node --test", "/workspace")))
     assert.equal(await main({ workflow }, ["run", "--format=json"]), 1)

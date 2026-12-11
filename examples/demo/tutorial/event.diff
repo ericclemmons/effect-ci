@@ -1,8 +1,8 @@
 --- a/.cloudflare/ci/ci.ts
 +++ b/.cloudflare/ci/ci.ts
-@@ -58,5 +58,8 @@
-   yield* lint();
-   const workspace = yield* build();
+@@ -57,5 +57,8 @@
+     return;
+   const [, workspace] = yield* CI.all([lint(), build()], { concurrency: "unbounded" });
    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
 -  return yield* deploy();
 +  return yield* CI.when(

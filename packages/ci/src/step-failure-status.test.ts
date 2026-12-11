@@ -40,7 +40,7 @@ test("interrupted concurrent siblings are skipped, not falsely left queued or ma
   const broken = CI.action<void>("broken", () => function* () { yield* Effect.sleep(10); throw Error("original failure"); });
   const sibling = CI.action<void>("sibling", () => function* () { yield* Effect.sleep(1000); completed = true; });
   await assert.rejects(CI.runPromise(CI.workflow("parallel-failure", function* () {
-    yield* broken(); yield* sibling();
+    yield* Effect.all([broken(), sibling()], { concurrency: "unbounded" });
   }), { output: "silent", onAttempt: value => { attempt = value; } }), /original failure/);
   assert.ok(attempt);
   assert.equal(attempt.plan.nodes.find(n => n.id === "broken")!.status, "failed");

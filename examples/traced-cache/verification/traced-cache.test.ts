@@ -31,7 +31,7 @@ const checkout = () => {
 
 /** `effect-ci run <action> -v`. */
 const run = (directory: string, action: string) => {
-  const result = spawnSync(process.execPath, [cli, "run", action, "--local", "--format=text", "-v"], {
+  const result = spawnSync(process.execPath, [cli, "run", action, "--format=text", "-v"], {
     cwd: directory, encoding: "utf8", env: { ...process.env, AI_AGENT: "", EFFECT_CI_REMOTE_URL: "" },
   })
   const output = result.stdout + result.stderr

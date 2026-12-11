@@ -21,9 +21,10 @@ order. Cancellation does not promise that an external side effect was undone.
 
 [Rollback option](./src/index.ts#symbol=ActionOptions "source")
 
-Actions start early, concurrently with their siblings. An action waits for
-exactly what it yields, so yield every action it depends on, including gates
-such as tests before a publication. See [Concurrency](./WORKFLOW.md#concurrency).
+An action depends on what its definition yields, in the order it yields them.
+Yield every action it depends on, including gates such as tests before a
+publication, and use `CI.all` for prerequisites that can run together. See
+[Concurrency](./WORKFLOW.md#concurrency).
 
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)

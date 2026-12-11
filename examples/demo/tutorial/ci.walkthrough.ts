@@ -21,8 +21,7 @@ const build = CI.action("build", function* () {
 });
 
 const deploy = CI.action("deploy", function* () {
-  yield* lint();
-  const workspace = yield* build();
+  const [, workspace] = yield* CI.all([lint(), build()], { concurrency: "unbounded" });
   return function* () {
     const approval = yield* CI.Approval;
     yield* approval.request({
