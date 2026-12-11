@@ -412,7 +412,7 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
     const self: Context = {
       target, dir: caseDir,
       ref: (ref, kind = "heads") => `refs/${kind}/compat-${runId}-${slug}-${ref}`,
-      git: (args, { cwd = caseDir, config = [], remote } = {}) => {
+      git: (args, { cwd = caseDir, config = [], remote }: { cwd?: string; config?: ReadonlyArray<string>; remote?: "seed" } = {}) => {
         const auth = remote === "seed" ? target.seedConfig ?? [] : target.config ?? [];
         // Settings for a remote by URL, so `origin` in a clone signs in too.
         const scoped = auth.map(setting => setting.replace(/^http\./, `http.${remote === "seed" ? target.seed : target.remote}.`));
@@ -425,7 +425,7 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
         await self.commit(repo, "first");
         return repo;
       },
-      commit: async (cwd, message, { bytes, orphan } = {}) => {
+      commit: async (cwd, message, { bytes, orphan }: { bytes?: number; orphan?: boolean } = {}) => {
         if (orphan) await local(cwd, "checkout", "--quiet", "--orphan", `orphan-${Date.now()}`);
         writeFileSync(join(cwd, "file.txt"), `${message}\n${randomUUID()}\n`);
         if (bytes) writeFileSync(join(cwd, "large.bin"), randomBytes(bytes));
