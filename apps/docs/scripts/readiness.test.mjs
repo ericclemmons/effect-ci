@@ -27,7 +27,7 @@ test("each feature expands to compare GitHub Actions and Effect CI side by side"
   assert.ok(npm.includes("astro-code"), "implementations are highlighted at build time")
 })
 
-test("a superseded commit or denied GitHub read cannot replace the saved snapshot", async () => {
+test("a commit older than the published docs or a denied GitHub read cannot replace the saved snapshot", async () => {
   const before = await readFile(snapshotPath, "utf8")
   const temporary = await mkdtemp(join(tmpdir(), "docs-publication-"))
   const stub = join(temporary, "github.mjs")
@@ -35,11 +35,11 @@ test("a superseded commit or denied GitHub read cannot replace the saved snapsho
   const env = { ...process.env, DOCS_READINESS_SHA: "a".repeat(40), GITHUB_TOKEN: "test-only", GITHUB_OUTPUT: output }
   const run = () => spawnSync(process.execPath, ["--import", stub, new URL("./snapshot.mjs", import.meta.url).pathname, "--wait"], { env, encoding: "utf8", timeout: 10_000 })
   try {
-    await writeFile(stub, `globalThis.fetch = async () => Response.json({sha: "${"b".repeat(40)}"});`)
+    await writeFile(stub, `globalThis.fetch = async url => Response.json(String(url).includes("/compare/") ? {status: "ahead"} : {sha: "${"b".repeat(40)}"});`)
     assert.equal(run().status, 0)
     assert.equal(await readFile(output, "utf8"), "ready=false\n")
     assert.equal(await readFile(snapshotPath, "utf8"), before)
-    await writeFile(stub, `globalThis.fetch = async url => String(url).endsWith("commits/main") ? Response.json({sha: "${"a".repeat(40)}"}) : Response.json({}, {status: 403});`)
+    await writeFile(stub, `globalThis.fetch = async url => String(url).endsWith("readiness.json") ? Response.json({sha: "${"a".repeat(40)}"}) : Response.json({}, {status: 403});`)
     const denied = run()
     assert.notEqual(denied.status, 0)
     assert.match(denied.stderr, /GitHub readiness read failed \(403\)/)
