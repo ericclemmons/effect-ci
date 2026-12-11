@@ -1,4 +1,5 @@
 import { verifyBuild } from "./verify-build.ts";
+import console from "node:console";
 
 console.log(
   JSON.stringify(

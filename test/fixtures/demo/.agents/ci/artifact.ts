@@ -10,6 +10,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import console from "node:console";
+import process from "node:process";
+import { TextDecoder } from "node:util";
 
 export const artifactPaths = ["dist/index.html", "dist/app.js", "dist/message.js"] as const;
 export const manifestPath = ".effect-ci/artifacts/demo-build.json";

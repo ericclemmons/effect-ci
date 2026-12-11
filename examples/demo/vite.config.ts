@@ -54,7 +54,6 @@ export default defineConfig({
     ignorePatterns: ["dist/**", ".cloudflare/**"],
     overrides: [
       { files: ["src/app.ts"], env: { browser: true } },
-      { files: [".agents/**"], env: { node: true } },
       { files: ["tutorial/worker.index.ts"], env: { worker: true } },
     ],
     rules: {
