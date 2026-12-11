@@ -203,6 +203,18 @@ const pushCases: Case[] = [
     ok(run, "orphan push"); clean(run, "orphan push");
     expect((await c.refs()).get(c.ref("orphan", "effect-ci")) === sha, "ref at the orphan commit");
   } },
+  { name: "push from a shallow clone (--depth 1)", run: async c => {
+    // CI checkouts are shallow: the push opens with `shallow` lines (#567).
+    const dir = await c.repo();
+    await c.commit(dir, "second");
+    ok(await c.git(["push", "REMOTE", `HEAD:${c.ref("shallow-base")}`], { cwd: dir }), "publish");
+    const clone = join(c.dir, "shallow-clone");
+    ok(await c.git(["clone", "--depth", "1", "--branch", c.ref("shallow-base").slice(11), "REMOTE", clone]), "shallow clone");
+    const sha = await c.commit(clone, "from shallow");
+    const run = await c.git(["push", "REMOTE", `HEAD:${c.ref("shallow")}`], { cwd: clone });
+    ok(run, "push from shallow"); clean(run, "push from shallow");
+    expect((await c.refs()).get(c.ref("shallow")) === sha, "branch at the pushed commit");
+  } },
   { name: "push protocol.version=0", run: async c => {
     const dir = await c.repo(); const sha = await c.local(dir, "rev-parse", "HEAD");
     const run = await c.git(["push", "REMOTE", `HEAD:${c.ref("v0")}`], { cwd: dir, config: ["protocol.version=0"] });
