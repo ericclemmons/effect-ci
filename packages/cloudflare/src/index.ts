@@ -26,6 +26,12 @@ import { makeActionExecutor } from "./action-step.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
+import { runSuperseded, type SupersedeOptions } from "./branch-supersede.ts"
+export { BranchCoordinator } from "./branch-coordinator.ts"
+export {
+  BranchState, artifactsChanges, branchCoordinator, branchSupersede, runSuperseded, supersededExitCode,
+  type BranchCoordinatorApi, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
+} from "./branch-supersede.ts"
 
 class RunnerOperationError extends Error {
   readonly _tag = "RunnerOperationError"
@@ -149,6 +155,7 @@ interface WorkspaceContainerStub {
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
   readonly getCachedFingerprint: () => Promise<string | undefined>
   readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
+  readonly interrupt: (reason: string) => Promise<void>
 }
 
 // Match public GitHub Linux runner CPU capacity for fresh and restored workspaces.
@@ -510,6 +517,12 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const process = await this.container().exec(argv, execOptions)
     const output = await process.output()
     return { exitCode: output.exitCode, stderr: redact(decoder.decode(output.stderr)), stdout: redact(decoder.decode(output.stdout)) }
+  }
+
+  /** Stops everything running in this workspace: a superseded check, whose workspace is discarded. */
+  async interrupt(reason: string): Promise<void> {
+    const container = this.container()
+    if (container.running) await container.destroy(reason)
   }
 
   async getCachedSnapshot(key: string): Promise<ContainerSnapshotValue | undefined> {
@@ -977,6 +990,9 @@ export interface RunnerOptions {
    * Never journal its token or expose it to project commands. */
   readonly withCheckoutToken?: (checkout: (token: string | undefined) => Promise<void>) => Promise<void>
   readonly workspaceId: string
+  /** Supersede per check, by inputs, on this run's branch (branch-supersede.ts). Each check runs
+   * traced in its Container; `planWorkspaceFanout` hands the run's commit to the branch. */
+  readonly supersede?: SupersedeOptions
 }
 
 export interface Runner {
@@ -992,6 +1008,10 @@ export interface Runner {
   readonly source: CI.SourceService
   /** Producers to snapshot (see workspaceFanout); null snapshots every action. */
   readonly planned: (fanout: ReadonlyArray<string> | null) => void
+  /** Per-check supersession on this run's branch, when configured. */
+  readonly supersede?: SupersedeOptions
+  /** The actions supersession applies to: the ones nothing else consumes. */
+  readonly plannedChecks: (stepIds: ReadonlyArray<string>) => void
 }
 
 /** Plan the workflow (no commands, no containers) once per run, journaled, and
@@ -999,15 +1019,27 @@ export interface Runner {
 export const planWorkspaceFanout = async <A>(
   runner: Runner, step: WorkflowStep, definition: CI.Workflow<A>, event: CI.RunOptions["event"],
 ): Promise<void> => {
+  const plan = () => Effect.runPromise(CI.run(definition, {
+    mode: "plan", output: "silent", ci: true, env: "cloudflare",
+    ...(event ? { event } : {}),
+    source: { checkout: Effect.succeed(CI.Workspace.local("/plan")) },
+  })).then(({ plan }) => plan)
   runner.planned(await step.do("workspace-lineage:plan", async () => {
     try {
-      const { plan } = await Effect.runPromise(CI.run(definition, {
-        mode: "plan", output: "silent", ci: true, env: "cloudflare",
-        ...(event ? { event } : {}),
-        source: { checkout: Effect.succeed(CI.Workspace.local("/plan")) },
-      }))
-      return [...workspaceFanoutOf(plan)]
+      return [...workspaceFanoutOf(await plan())]
     } catch { return null }
+  }))
+  // Supersession: hand this commit to the branch (a check in flight there sees the head move),
+  // and supersede only checks, the actions nothing else consumes.
+  const supersede = runner.supersede
+  const reference = runner.source.reference
+  if (supersede && reference?.kind === "git") runner.plannedChecks(await step.do("supersede:start", async () => {
+    await supersede.coordinator.push(reference.revision)
+    try {
+      const nodes = (await plan()).nodes
+      const consumed = new Set(nodes.flatMap(node => node.dependencies))
+      return nodes.filter(node => !consumed.has(node.id)).map(node => node.id)
+    } catch { return [] }
   }))
 }
 
@@ -1028,6 +1060,14 @@ export interface WorkflowEnvironment {
 
 export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironment = WorkflowEnvironment, Parameters extends WorkflowParameters = WorkflowParameters> {
   readonly durableCommands?: boolean
+  /** Host-only checkout credential (an Artifacts read token, say), as `RunnerOptions.withCheckoutToken`. */
+  readonly checkout?: (environment: Environment, parameters: Parameters) => RunnerOptions["withCheckoutToken"]
+  /** Supersede per check, by inputs, on the run's branch (`branchSupersede`). A run's branch is its
+   * `event.ref`; a new commit's run hands its commit to the run in flight on that branch. */
+  readonly supersede?: (environment: Environment, context: {
+    readonly exports: unknown
+    readonly parameters: Parameters
+  }) => SupersedeOptions | undefined
   /** Record the actual CI attempt, including successful outputs on failure.
    * Host-only persistence is authoritative; this does not authorize result reuse. */
   readonly onAttempt?: HostAttemptHandler<Environment, Parameters>
@@ -1070,6 +1110,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const primaryName = options.workspaceId
   const primary = options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
   let fanout: ReadonlyArray<string> | null | undefined
+  let checks: ReadonlySet<string> = new Set()
   // One route per action: a serial action continues in the run's live workspace
   // (GitHub's one-workspace job); only a parallel consumer forks from the snapshot.
   const routes = new Map<string, Promise<string>>()
@@ -1146,6 +1187,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     },
     actionExecutor: makeActionExecutor(options.step, activeBodies),
     planned: producers => { if (!snapshotEveryAction) fanout = producers },
+    ...(options.supersede ? { supersede: options.supersede } : {}),
+    plannedChecks: stepIds => { checks = new Set(stepIds) },
     source: {
       changes: comparison => Effect.gen(function* () {
         if (!comparison) return { status: "unknown", reason: "no-baseline" } as const
@@ -1272,7 +1315,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
-          if (options.durableCommands && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
+          const supersede = checks.has(stepId) ? options.supersede : undefined
+          if (options.durableCommands && !supersede && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
             const id = JSON.stringify([stepId, sequence])
@@ -1291,13 +1335,19 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             }
           }
           const environment = await options.commandEnvironment?.(stepId)
+          const run = (text: string) => container.execute(
+            text, workspace.cwd, stepId,
+            input,
+            cachePolicy?.paths, targetDirectory, options.container, environment,
+          )
           const execute = async () => {
             try {
-              return await container.execute(
-                command, workspace.cwd, stepId,
-                input,
-                cachePolicy?.paths, targetDirectory, options.container, environment,
-              )
+              return supersede ? await runSuperseded(supersede, {
+                stepId, command, root: targetDirectory, cwd: workspace.cwd,
+                run: options.workspaceId, commit: options.revision, execute: run,
+                readFile: path => container.readFile(path, workspace.cwd, stepId, input, options.container),
+                interrupt: reason => container.interrupt(reason),
+              }) : await run(command)
             } catch {
               // Redact the host cause before crossing any native checkpoint.
               throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
@@ -1513,9 +1563,13 @@ export const workflowEntrypoint = <
       throw new Error("WorkspaceContainer is not exported or bound")
     }
 
+    const withCheckoutToken = options.checkout?.(this.env, event.payload)
+    const supersede = options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
     const runner = makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       binding,
+      ...(withCheckoutToken ? { withCheckoutToken } : {}),
+      ...(supersede ? { supersede } : {}),
       cache: options.cache ?? { key: "task-cache", keyFiles: [] },
       ...(options.container ? { container: options.container } : {}),
       repository: event.payload.repository,
