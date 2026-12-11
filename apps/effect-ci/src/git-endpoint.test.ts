@@ -100,6 +100,8 @@ const host = () => {
     const commands = readPkts(body);
     unpack(body.subarray(commands.end));
     const lines = commands.lines.map(line => new TextDecoder().decode(line).split("\0")[0]!.trim());
+    // Live Artifacts answers a push that asked for `quiet` with an empty body: no report at all.
+    if (commands.lines[0] && new TextDecoder().decode(commands.lines[0]).split("\0")[1]?.split(" ").includes("quiet")) return new Response("");
     const answers = lines.map(line => {
       const [before, after, ref] = line.split(" ") as [string, string, string];
       if ((refs.get(ref) ?? zero) !== before) return `ng ${ref} stale ref`;
