@@ -1,0 +1,190 @@
+// Test support: the Git endpoint with a real `git` client on one side and real Git
+// storage (`git http-backend`) on the other. Storage behaves like live Artifacts
+// where we know Artifacts differs from plain Git (recorded against Artifacts itself,
+// see scripts/git-compat-live.ts):
+// - a receive-pack that asks for `quiet` is answered with an empty 200 body, and
+//   its refs do not move;
+// - a receive-pack while another one runs on the same repository is refused with
+//   `ERR artifacts_git_receive_pack_busy` (band 3 when the request asked for side-band).
+import { execFileSync, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gitEndpoint } from "./git-endpoint.ts";
+import { gitReader } from "./git-reader.test-support.ts";
+import { memoryQueues } from "./merge-queue.ts";
+
+const httpBackend = spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim() + "/git-http-backend";
+export const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+export const listen = (server: Server) => new Promise<number>(resolve => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
+const pktLine = (text: string) => `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`;
+
+/** Answer one request with git http-backend (CGI) over the bare repositories in `root`. */
+const backend = (root: string, request: IncomingMessage, response: ServerResponse, body?: Buffer) => new Promise<void>(resolve => {
+  const url = new URL(request.url!, "http://storage");
+  const child = spawn(httpBackend, [], { env: { ...process.env, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1",
+    PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), REQUEST_METHOD: request.method!, CONTENT_TYPE: request.headers["content-type"] ?? "",
+    // Git's wire protocol v2 reaches http-backend as GIT_PROTOCOL.
+    ...(request.headers["git-protocol"] ? { GIT_PROTOCOL: String(request.headers["git-protocol"]) } : {}),
+    ...(request.headers["content-encoding"] ? { HTTP_CONTENT_ENCODING: String(request.headers["content-encoding"]) } : {}),
+    REMOTE_USER: "host", REMOTE_ADDR: "127.0.0.1" } });
+  if (body) child.stdin.end(body); else request.pipe(child.stdin);
+  let head = Buffer.alloc(0), sent = false;
+  child.stdout.on("data", (chunk: Buffer) => {
+    if (sent) return void response.write(chunk);
+    head = Buffer.concat([head, chunk]);
+    const end = head.indexOf("\r\n\r\n");
+    if (end < 0) return;
+    const headers: string[] = head.subarray(0, end).toString().split("\r\n");
+    const status = Number(headers.find(line => line.startsWith("Status:"))?.split(" ")[1] ?? 200);
+    response.writeHead(status, Object.fromEntries(headers.filter(line => !line.startsWith("Status:")).map(line => line.split(/:\s*/, 2) as [string, string])));
+    response.write(head.subarray(end + 4));
+    sent = true;
+  });
+  child.on("close", () => { response.end(); resolve(); });
+});
+
+export interface StorageOptions {
+  /** Behave like live Artifacts (quiet, busy); otherwise a plain Git server. */
+  readonly artifacts?: boolean;
+  /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
+  readonly holdMs?: number;
+}
+
+/** Storage: bare repositories served by git http-backend. */
+export const storage = async (root: string, options: StorageOptions = {}) => {
+  const receiving = new Set<string>();
+  const seen = { busy: 0, quiet: 0 };
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url!, "http://storage");
+    if (!options.artifacts || request.method !== "POST" || !url.pathname.endsWith("/git-receive-pack"))
+      return void backend(root, request, response);
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const body = Buffer.concat(chunks);
+    const length = Number.parseInt(body.subarray(0, 4).toString(), 16) || 0;
+    const first = body.subarray(4, length).toString("latin1");
+    const caps = first.includes("\0") ? first.slice(first.indexOf("\0") + 1).trim().split(" ") : [];
+    const repo = url.pathname.replace(/\/git-receive-pack$/, "");
+    const answer = (text: string) => void response.writeHead(200, { "content-type": "application/x-git-receive-pack-result" }).end(text);
+    if (receiving.has(repo)) {
+      seen.busy++;
+      return answer(caps.some(cap => cap.startsWith("side-band")) ? pktLine("\x03artifacts_git_receive_pack_busy\n") : pktLine("ERR artifacts_git_receive_pack_busy\n"));
+    }
+    if (caps.includes("quiet")) { seen.quiet++; return answer(""); }
+    receiving.add(repo);
+    try {
+      if (length) await new Promise(resolve => setTimeout(resolve, options.holdMs ?? 150));
+      await backend(root, request, response, body);
+    } finally { receiving.delete(repo); }
+  });
+  return { server, port: await listen(server), seen };
+};
+
+/** A bare repository in `root` that takes pushes over http-backend. */
+export const bareRepository = (root: string, name: string) => {
+  const path = join(root, `${name}.git`);
+  execFileSync("git", ["init", "--quiet", "--bare", "-b", "main", path]);
+  git(path, "config", "http.receivepack", "true");
+  // What a Git server takes by default over HTTP once enabled: let clients ask by sha and filter.
+  git(path, "config", "uploadpack.allowFilter", "true");
+  return path;
+};
+
+/** The host in front of storage that behaves like Artifacts, plus the same storage as a plain Git server. */
+export const setup = async (options: StorageOptions = {}) => {
+  const dir = mkdtempSync(join(tmpdir(), "effect-ci-git-endpoint-"));
+  const bare = join(dir, "storage");
+  execFileSync("mkdir", ["-p", bare]);
+  const artifactsStorage = await storage(bare, { artifacts: true, ...options });
+  const plainStorage = await storage(bare);
+  const repoPath = (name: string) => join(bare, `${name}.git`);
+  const states = new Map<string, string>();
+  const started: string[] = [];
+  const has = (revision: string, word: string) => spawnSync("git", ["grep", "-q", word, revision], { cwd: repoPath("app") }).status === 0;
+  // A run fails when any file of its commit says "broken"; one that says "ship" waits
+  // for approval of its deploy step, and passes when approved.
+  const workflow = {
+    create: async ({ id, params }: { id: string; params: { revision: string } }) => {
+      if (states.has(id)) throw Error("exists");
+      started.push(id);
+      states.set(id, has(params.revision, "broken") ? "errored" : has(params.revision, "ship") ? "waiting" : "complete");
+    },
+    get: async (id: string) => {
+      if (!states.has(id)) throw Error("not found");
+      return { status: async () => ({ status: states.get(id), ...(states.get(id) === "complete" ? { output: {} } : {}) }) };
+    },
+  } as unknown as Workflow<never>;
+  const ARTIFACTS = {
+    create: async (name: string) => { bareRepository(bare, name); return {}; },
+    get: async (name: string) => {
+      const path = repoPath(name);
+      return {
+        info: async () => { git(path, "rev-parse", "--git-dir"); return { remote: `http://127.0.0.1:${artifactsStorage.port}/${name}.git`, defaultBranch: "main" }; },
+        log: async ({ ref }: { ref: string }) => { try { return [{ hash: git(path, "rev-parse", "--verify", `${ref}^{commit}`) }]; } catch { return []; } },
+        ...gitReader(path),
+        createToken: async () => ({ plaintext: "token" }),
+        revokeToken: async () => true,
+        [Symbol.dispose]() {},
+      };
+    },
+  } as unknown as Artifacts;
+  const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
+  const queue = memoryQueues({ environment, workflow });
+  // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
+  const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
+  // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
+  const events = async (id: string, cursor?: number) => new Response(states.get(id) === "waiting" && cursor === undefined
+    ? `${JSON.stringify({ eventId: 1, type: "step_completed", stepName: "approval:request:deploy-1", output: { approval: {
+      requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
+      path: `runs/${id}/approvals/deploy-request` } } })}\n` : "");
+  const host = createServer(async (request, response) => {
+    // Stream the request through, as workerd does: Git's large pushes arrive chunked.
+    const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
+    if (approval && request.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const decision = JSON.parse(Buffer.concat(chunks).toString()) as { decision: string };
+      decisions.push({ path: request.url!, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}), body: decision });
+      states.set(approval[1]!, decision.decision === "approved" ? "complete" : "errored");
+      return void response.writeHead(200).end("{}");
+    }
+    const body = request.method === "POST" ? new ReadableStream<Uint8Array>({
+      async start(controller) { for await (const chunk of request) controller.enqueue(new Uint8Array(chunk as Buffer)); controller.close(); },
+    }) : undefined;
+    const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
+      headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
+      environment, workflow, queue, pollMs: 20,
+      runUrl: id => `http://127.0.0.1:${port}/runs/${id}`, events,
+    });
+    response.writeHead(answer.status, Object.fromEntries(answer.headers));
+    if (answer.body) for await (const chunk of answer.body) response.write(chunk);
+    response.end();
+  });
+  const port = await listen(host);
+  const remote = `http://127.0.0.1:${port}/git/app.git`;
+  const work = join(dir, "work");
+  execFileSync("git", ["init", "--quiet", "-b", "main", work]);
+  for (const [key, value] of [["user.name", "agent"], ["user.email", "agent@example.invalid"], ["commit.gpgsign", "false"]]) git(work, "config", key!, value!);
+  const commit = (message: string) => { writeFileSync(join(work, "file.txt"), `${message}\n`); git(work, "add", "."); git(work, "commit", "--quiet", "-m", message); return git(work, "rev-parse", "HEAD"); };
+  // Async: the host serves from this same process.
+  // A command other than git: its stdout too. `onOutput` sees everything so far, as it arrives.
+  const run = (cwd: string, args: string[], options: { command?: string; env?: NodeJS.ProcessEnv;
+    onOutput?: (output: string, child: ChildProcessWithoutNullStreams) => void } = {}) =>
+    new Promise<{ status: number | null; output: string }>(resolve => {
+      const child = spawn(options.command ?? "git", args, { cwd, ...(options.env ? { env: options.env } : {}) });
+      let output = "";
+      const take = (chunk: Buffer) => { output += chunk; options.onOutput?.(output, child); };
+      child.stderr.on("data", take);
+      if (options.command) child.stdout.on("data", take);
+      child.on("close", status => resolve({ status, output }));
+    });
+  const push = (...refspecs: string[]) => run(work, ["push", remote, ...refspecs]);
+  const storageHead = (ref: string) => { try { return git(repoPath("app"), "rev-parse", "--verify", ref); } catch { return undefined; } };
+  const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
+  /** A plain Git server over the same storage: what `git` does without the host. */
+  const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
+  return { dir, work, remote, port, commit, push, run, storageHead, storageGit, started, decisions, plainRemote, seen: artifactsStorage.seen,
+    close: () => { host.close(); artifactsStorage.server.close(); plainStorage.server.close(); rmSync(dir, { recursive: true, force: true }); } };
+};
