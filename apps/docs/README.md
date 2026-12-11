@@ -37,6 +37,10 @@ browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
 
+Right after the replay, the home page renders `ABOUT.md`: "How it beats GitHub
+Actions" is a table of the differences behind the replay, each true of the current
+release. The walkthrough links to it instead of keeping its own copy.
+
 After it, "A real week of Effect's CI" replays every push of the effect-replay pilot (20 merged
 Effect-TS/effect PRs and their merges, Dec 3–10) at its real time, compressed to 80 seconds with
 quiet stretches shortened: GitHub's measured runs above, Effect CI's simulated runs below, one lane

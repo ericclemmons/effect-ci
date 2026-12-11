@@ -210,18 +210,7 @@ $ pnpm effect-ci plan
   approval: Ship it?
 ```
 
-## Effect CI vs GitHub Actions
-
-|                | GitHub Actions                | Effect CI                                     |
-| -------------- | ----------------------------- | --------------------------------------------- |
-| Configuration  | YAML per workflow             | Your scripts, or one `ci.ts`                  |
-| See the plan   | Push, then read the log       | `effect-ci plan`                              |
-| Run it locally | No                            | `effect-ci run`                               |
-| Caching        | `actions/cache` keys by hand  | Traced; nothing to configure                  |
-| Approval       | Environment settings, browser | `approval.request(…)`, answer in the terminal |
-| Credentials    | Long-lived repository secrets | A token per run, revoked when it ends         |
-
-The [homepage](../../apps/docs/ABOUT.md) replays one real run of each, step by step, at real speed.
+See [how it beats GitHub Actions](../../apps/docs/ABOUT.md#how-it-beats-github-actions) on the homepage.
 
 ## Next
 
