@@ -4,8 +4,8 @@ Bake the lockfile's packages into the CI image, then give every check its own
 Container: it starts from that image, checks the commit out and installs
 offline, in seconds. No workspace is snapshotted or restored.
 
-The snippets on this page come from this example's files. Its runner Worker ran
-them on Cloudflare; the output below is from those runs.
+The snippets on this page come from this example's files. The output below is
+from running them with Docker on a Mac and on Cloudflare.
 
 ## Key the image on the lockfile
 
@@ -33,7 +33,55 @@ and checks the commit out itself:
 
 [`src/worker.ts`](./src/worker.ts#symbol=ImageFanoutWorkflow "source")
 
-## Run it
+## Run it locally
+
+With Docker, for any commits of this repository:
+
+```sh
+cd examples/image-fanout
+node scripts/local.ts c29a3376 8d689cf0 430badec 4c2ab999 603c56c2
+```
+
+[`scripts/local.ts`](./scripts/local.ts "source") names each commit's image as
+`CI.image` does, builds it only when Docker lacks that name, then runs each check
+in its own container from the image, with its own checkout of the commit:
+
+```text
+c29a3376: project/Dockerfile + the files it copies → image-c8902f3fc0b1
+  image-c8902f3fc0b1: built in 92.7s
+    typecheck  passed in 13.9s
+    test       passed in 13.6s
+    format     passed in 13.3s
+    bundle     passed in 16.4s
+8d689cf0: project/Dockerfile + the files it copies → image-c8902f3fc0b1
+  image-c8902f3fc0b1: reused, Docker has it
+    format     failed (1) in 12.2s
+430badec: project/Dockerfile + the files it copies → image-f4f9f8a1a552
+  image-f4f9f8a1a552: built in 45.9s
+4c2ab999: project/Dockerfile + the files it copies → image-f4f9f8a1a552
+  image-f4f9f8a1a552: reused, Docker has it
+603c56c2: project/Dockerfile + the files it copies → image-c8902f3fc0b1
+  image-c8902f3fc0b1: reused, Docker has it
+```
+
+`8d689cf0` changed the source without formatting it, so its `format` check fails.
+Remove the images with `docker image rm effect-ci-local/image-c8902f3fc0b1
+effect-ci-local/image-f4f9f8a1a552`.
+
+## A lockfile change builds a new image
+
+Five commits of this example, in order. Only the commits that change
+`pnpm-lock.yaml` change the image, locally and on Cloudflare alike:
+
+| Commit | Change | Image | Image step on Cloudflare |
+| --- | --- | --- | --- |
+| `c29a3376` | this example | `image-c8902f3fc0b1` | built in a run: 115s |
+| `8d689cf0` | source only | `image-c8902f3fc0b1` | reused |
+| `430badec` | add `zod` | `image-f4f9f8a1a552` | built in a run: 131s |
+| `4c2ab999` | prettier | `image-f4f9f8a1a552` | reused |
+| `603c56c2` | drop `zod` | `image-c8902f3fc0b1` | reused |
+
+## Run it on Cloudflare
 
 Deploy the runner Worker to your own account, then run the checks for a commit
 that is on GitHub:
@@ -45,20 +93,8 @@ node scripts/run.ts <commit-sha>
 ```
 
 [`scripts/run.ts`](./scripts/run.ts "source") names the image from that commit's
-files, builds it in a run when the registry lacks it, then runs the checks in it.
-
-## A lockfile change builds a new image
-
-Five commits of this example, in order. Only the commits that change
-`pnpm-lock.yaml` change the image:
-
-| Commit | Change | Image | Image step |
-| --- | --- | --- | --- |
-| `c29a3376` | this example | `image-c8902f3fc0b1` | built in a run: 115s |
-| `8d689cf0` | source only | `image-c8902f3fc0b1` | reused |
-| `430badec` | add `zod` | `image-f4f9f8a1a552` | built in a run: 131s |
-| `4c2ab999` | prettier | `image-f4f9f8a1a552` | reused |
-| `603c56c2` | drop `zod` | `image-c8902f3fc0b1` | reused |
+files, builds it in a run when the registry lacks it (the host's own `docker
+build` and push steps), then runs the checks in it:
 
 ```text
 $ node scripts/run.ts 430badec2a2dc2cf803a503f690833900ec86c01
