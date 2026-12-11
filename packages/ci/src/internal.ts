@@ -116,6 +116,10 @@ export const approvalEnvironmentName = (stepId: string): string =>
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"
 
+/** The `git push` progress line a host writes when the pushed run waits for
+ * approval; `effect-ci push` reads it to ask in the terminal. */
+export const pushApprovalMarker = "::effect-ci-push-approval::"
+
 /** The host image name for a Dockerfile: from what the image is built from, so
  * the host's deploy (which finds every `CI.image` in a project's workflows) and
  * the run agree without configuration. With `context` (the Dockerfile's

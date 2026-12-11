@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
+import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 
 /** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
@@ -56,27 +57,51 @@ export interface PushResult {
   readonly status: number
   /** What the host said (`remote: effect-ci: …`), without the prefix. */
   readonly lines: ReadonlyArray<string>
+  /** The approvals the pushed run asked for. */
+  readonly approvals: ReadonlyArray<PushApproval>
 }
 
-/** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines. */
+/** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
+export type OnPushApproval = (approval: PushApproval, signal: AbortSignal) => Promise<unknown>
+
+/** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
+ * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking. */
 export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean): Promise<PushResult> => new Promise((resolve, reject) => {
+  show: boolean, onApproval?: OnPushApproval): Promise<PushResult> => new Promise((resolve, reject) => {
   const child = spawn("git", ["push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
   const lines: string[] = []
+  const approvals: PushApproval[] = []
+  const stop = new AbortController()
+  let answering: Promise<unknown> = Promise.resolve()
   let buffer = ""
-  child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
-  child.stderr.on("data", (chunk: Buffer) => {
-    if (show) process.stderr.write(chunk)
-    buffer += chunk.toString("utf8")
-    const parts = buffer.split(/\r?\n|\r/)
-    buffer = parts.pop() ?? ""
-    for (const part of parts) {
-      const line = part.match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
+  // One line with its ending, so Git's progress (`\r`) shows as Git wrote it.
+  const read = (segment: string) => {
+    const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
+    const approval = line === undefined ? undefined : pushApprovalOf(line)
+    if (!approval) {
+      if (show) process.stderr.write(segment)
       if (line !== undefined) lines.push(line)
+      return
     }
+    if (approvals.some(({ requestId }) => requestId === approval.requestId)) return
+    approvals.push(approval)
+    if (onApproval) answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal)).catch(() => undefined)
+  }
+  child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
+  // Decoded across chunks, so a character split between two reads stays whole.
+  child.stderr.setEncoding("utf8")
+  child.stderr.on("data", (chunk: string) => {
+    buffer += chunk
+    const segments = buffer.split(/(?<=\n|\r(?!\n))/)
+    buffer = /[\r\n]$/.test(segments.at(-1) ?? "") ? "" : segments.pop() ?? ""
+    segments.forEach(read)
   })
   child.on("error", reject)
-  child.on("close", status => resolve({ status: status ?? 1, lines }))
+  child.on("close", status => {
+    if (buffer) read(buffer)
+    stop.abort()
+    void answering.then(() => resolve({ status: status ?? 1, lines, approvals }))
+  })
 })
 
 /** Fetch one ref from the host, so ancestry can be checked locally. */

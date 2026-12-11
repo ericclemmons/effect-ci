@@ -56,11 +56,17 @@ globalThis.fetch = async (url, init) => {
 };
 const environment = env => ({ ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci", ...env });
 
-// A run: four checks, each a step that prints when it ends.
+// A run: four checks, each a step that prints when it ends. A commit starting with
+// "d" then asks to deploy, as github-cloudflare's approval handler does.
 export class Run extends WorkflowEntrypoint {
   async run(event, step) {
     for (let n = 1; n <= 4; n++)
       await step.do("check " + n, async () => { await new Promise(resolve => setTimeout(resolve, 400)); return { stdout: "check " + n + " passed on " + event.payload.revision.slice(0, 7) }; });
+    if (!event.payload.revision.startsWith("d")) return;
+    await step.do("approval:request:deploy", async () => ({ approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?",
+      summary: "Lint and build passed.", path: "runs/" + event.instanceId + "/approvals/deploy-request" } }));
+    const answer = await step.waitForEvent("approval:deploy", { type: "approval-deploy-request", timeout: "1 minute" });
+    await step.do("deploy", async () => ({ stdout: "deploy " + answer.payload.decision }));
   }
 }
 
@@ -76,6 +82,12 @@ export class Queue extends DurableObject {
 
 export default {
   async fetch(request, env) {
+    const approval = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/approvals\\/deploy-request$/);
+    if (approval && request.method === "POST") {
+      const { decision } = await request.json();
+      await (await env.RUN.get(approval[1])).sendEvent({ type: "approval-deploy-request", payload: { decision } });
+      return Response.json({ decision });
+    }
     return gitEndpoint(request, {
       environment: environment(env),
       workflow: env.RUN,
@@ -105,7 +117,7 @@ export default {
 const runtime = async () => {
   const output = await build({
     stdin: { contents: worker, resolveDir: new URL(".", import.meta.url).pathname, sourcefile: "git-endpoint-probe.ts", loader: "ts" },
-    bundle: true, write: false, format: "esm", target: "esnext", external: ["cloudflare:workers", "cloudflare:workflows"],
+    bundle: true, write: false, format: "esm", target: "esnext", external: ["cloudflare:workers", "cloudflare:workflows", "node:*"],
   });
   return new Miniflare({ workers: [{ config: { name: "git-endpoint-probe", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: output.outputFiles[0].text } } },
@@ -115,7 +127,8 @@ const runtime = async () => {
 };
 
 /** `git push` of one ref, side-band on: each progress line with when it arrived, and the report. */
-const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => Promise<Response> }, ref: string, after: string) => {
+const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => Promise<Response> }, ref: string, after: string,
+  onLine?: (text: string) => void) => {
   const zero = "0".repeat(40);
   const command = pkt(`${zero} ${after} ${ref}\0 report-status side-band-64k quiet object-format=sha1 agent=git/2.50\n`);
   const body = new Uint8Array([...command, ...new TextEncoder().encode("0000PACK")]);
@@ -131,7 +144,7 @@ const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => P
     const { lines: packets, end } = readPkts(pending);
     pending = pending.slice(end);
     for (const packet of packets) {
-      if (packet[0] === 2) for (const text of new TextDecoder().decode(packet.subarray(1)).trimEnd().split("\n")) lines.push({ at: Date.now() - started, text });
+      if (packet[0] === 2) for (const text of new TextDecoder().decode(packet.subarray(1)).trimEnd().split("\n")) { lines.push({ at: Date.now() - started, text }); onLine?.(text); }
       if (packet[0] === 1) report = new Uint8Array([...report, ...packet.subarray(1)]);
     }
   }
@@ -150,4 +163,26 @@ test("in workerd, a push to protected main streams each check as it ends, like a
     assert.equal(checks.length, 4, shown);
     assert.ok(checks[0]!.at < took - 600, `the first check's output waited for the end of the run:\n${shown}`);
   }
+});
+
+test("in workerd, a run that waits for approval streams the request; its answer resumes the run and the push sees it end", { timeout: 60_000 }, async t => {
+  const host = await runtime();
+  t.after(() => host.dispose());
+  const answered: Promise<Response>[] = [];
+  const { lines, report } = await push(host, "refs/heads/release", "d".repeat(40), text => {
+    const marker = text.match(/^effect-ci: ::effect-ci-push-approval::(\{.*\})$/)?.[1];
+    if (marker) answered.push(host.dispatchFetch(JSON.parse(marker).url, { method: "POST", body: JSON.stringify({ decision: "approved" }) }));
+  });
+  const shown = lines.map(line => line.text).join("\n");
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/release"], shown);
+  assert.equal(answered.length, 1, shown);
+  assert.equal((await answered[0]!).status, 200);
+  const id = shown.match(/runs\/([\w-]+)/)![1];
+  assert.ok(shown.includes([
+    "effect-ci: ⏸ Approval requested: Ship it?",
+    "effect-ci:   Lint and build passed.",
+    `effect-ci:   Run: https://host.invalid/runs/${id}`,
+    `effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://host.invalid/runs/${id}/approvals/deploy-request`,
+  ].join("\n")), shown);
+  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed$/, shown);
 });
