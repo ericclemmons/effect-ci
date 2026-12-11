@@ -154,6 +154,8 @@ async function receivePack(body: Uint8Array, context: GitHost & {
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
   const { updates, capabilities, pack } = parseReceivePack(body);
+  // Git probes a large push with an empty request first; receive-pack answers that with nothing.
+  if (!updates.length) { await context.revoke(); return new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } }); }
   const protectedRef = `refs/heads/${defaultBranch}`;
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
@@ -167,7 +169,9 @@ async function receivePack(body: Uint8Array, context: GitHost & {
   }
   let unpack = "ok";
   if (forwarded.length) {
-    const caps = ["report-status", ...capabilities.filter(cap => /^(object-format=|agent=|quiet$|ofs-delta$)/.test(cap))];
+    // Never `quiet`: Artifacts answers a quiet push with an empty body, no report at all,
+    // and the pusher then reads that as a broken protocol (`bad band`).
+    const caps = ["report-status", ...capabilities.filter(cap => /^(object-format=|agent=|ofs-delta$)/.test(cap))];
     const commands = forwarded.map((update, index) => pkt(`${update.before} ${update.after} ${update.ref}${index === 0 ? `\0 ${caps.join(" ")}` : ""}\n`));
     // Storage sometimes answers a push that arrives beside others with no report at all: send it again.
     let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
