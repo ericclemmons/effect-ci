@@ -23,7 +23,6 @@ const invoke = (workflow: string, command = "run") => {
 test("normal local CLI executes unchanged portable project workflow in real workerd", { timeout: 30000 }, () => {
   const result = invoke(join(root, "examples/dynamic-project-checks/.cloudflare/ci/workflow.ts"))
   assert.equal(result.code, 0, JSON.stringify(result))
-  assert.equal(result.json.location, "local")
   assert.deepEqual(result.json.plan.nodes.map((n: { status: string }) => n.status), ["complete", "complete"])
   assert.ok(result.json.plan.nodes.every((n: { commands: unknown[] }) => n.commands.length === 0))
 })

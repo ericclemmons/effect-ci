@@ -52,7 +52,7 @@ Credentials and the reviewer list stay with the host.
 
 ```sh
 cd examples/cloudflare-hitl-release
-effect-ci run --local
+effect-ci run
 ```
 
 Local execution asks in the terminal. Release prints a message rather than

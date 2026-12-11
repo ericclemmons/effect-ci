@@ -299,7 +299,7 @@ test("standalone treats a committed empty ci.ts marker as the usual CI scripts",
       },
       executor: { execute: (command) => Effect.sync(() => { commands.push(command.command); return { exitCode: 0, stdout: "", stderr: "" }; }) },
     });
-    assert.ok(commands.some(command => command.includes("$r run lint build --local")), commands.join("\n"));
+    assert.ok(commands.some(command => command.includes("$r run lint build --format=text")), commands.join("\n"));
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
@@ -372,7 +372,7 @@ test("the host plans a project in one Container, then runs each check in its own
     assert.equal(failure, undefined);
     // `project workflow` plans; each check is a host step of its own, so a Container of its own.
     assert.ok(commands.some(({ stepId, command }) => stepId === "project workflow" && command.includes("GOALS=''")));
-    const run = (check: string, target: string) => commands.find(({ stepId, command }) => stepId === check && command.includes(`$r run ${target} --local`));
+    const run = (check: string, target: string) => commands.find(({ stepId, command }) => stepId === check && command.includes(`$r run ${target} `));
     const [a, b] = [run("check-a", "checkA"), run("check-b", "checkB")];
     assert.ok(a && b, commands.map(({ stepId, command }) => `${stepId}: ${command}`).join("\n"));
     assert.ok(a.command.includes(checkRunMarker) && b.command.includes(checkRunMarker));
@@ -389,7 +389,7 @@ test("a check that fails or is cancelled leaves the run's other checks running t
     const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
       stepId => stepId === "check-a" ? 130 : undefined);
     assert.ok(failure, "the run fails");
-    const b = commands.find(({ stepId, command }) => stepId === "check-b" && command.includes("$r run checkB --local"));
+    const b = commands.find(({ stepId, command }) => stepId === "check-b" && command.includes("$r run checkB "));
     assert.ok(b, "check-b finished before the run failed");
   } finally { rmSync(project, { recursive: true, force: true }); }
 });

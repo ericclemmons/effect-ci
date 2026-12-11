@@ -38,6 +38,6 @@ effect-ci run check
 
 `check` runs its checkout prerequisite automatically. Checkout remains private.
 
-Use the same exported goal on your configured hosted service from the repository root:
-`effect-ci run check --remote --workflow examples/exported-actions/.cloudflare/ci/workflow.ts`.
-No recipe-specific deployment is required; remote execution uses the pushed commit.
+From the repository root, run the same exported goal with
+`effect-ci run check --workflow examples/exported-actions/.cloudflare/ci/workflow.ts`.
+`effect-ci push` runs the pushed commit on your host; no recipe-specific deployment is required.

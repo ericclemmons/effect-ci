@@ -30,7 +30,7 @@ Reusable evidence is commit-first, not dirty-tree feedback. In a clean enrolled
 checkout, after the authorized commit has been pushed:
 
 ```sh
-effect-ci run test build --remote --format=json
+effect-ci push --format=json
 ```
 
 The trusted host uses the same check definitions for remote and SCM runs. It

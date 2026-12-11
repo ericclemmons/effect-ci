@@ -78,52 +78,21 @@ export const environmentApprovalHandler = (
   }
 }
 
-/** A pending request the host published on the run's event stream. */
-export interface PendingApproval {
-  readonly requestId: string
-  readonly stepId: string
-  readonly title: string
-  readonly summary: string
-  readonly approveLabel?: string
-  readonly rejectLabel?: string
-  readonly path: string
-  readonly detailsUrl?: string
-}
-
-export const pendingApprovalOf = (event: { readonly type: string; readonly stepName?: string; readonly output?: unknown }): PendingApproval | undefined => {
-  if (event.type !== "step_completed" || !event.stepName?.startsWith("approval:request:")) return undefined
-  let value = event.output
-  if (typeof value === "string") {
-    try { value = JSON.parse(value) } catch { return undefined }
-  }
-  const approval = (value as { approval?: Record<string, unknown> } | undefined)?.approval
-  if (!approval || typeof approval.requestId !== "string" || typeof approval.title !== "string" ||
-      typeof approval.summary !== "string" || typeof approval.path !== "string" ||
-      !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(approval.path)) return undefined
-  return approval as unknown as PendingApproval
-}
-
 export const printApprovalRequest = (approval: PromptableApproval): void => {
   console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
 }
 
-/** Ask in the terminal. With `waiting`, anything but an explicit answer leaves a
- * hosted run waiting; without it (a local run, which cannot wait), it rejects. */
-export function promptApproval(approval: PromptableApproval, options: { readonly waiting: true }): Promise<CI.ApprovalDecision | undefined>
-export function promptApproval(approval: PromptableApproval, options?: { readonly signal?: AbortSignal }): Promise<CI.ApprovalDecision>
+/** Ask in the terminal. A local run cannot wait, so anything but yes rejects. */
 export async function promptApproval(
   approval: PromptableApproval,
-  options: { readonly waiting?: boolean; readonly signal?: AbortSignal } = {},
-): Promise<CI.ApprovalDecision | undefined> {
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<CI.ApprovalDecision> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
     const approve = approval.approveLabel ?? "approve"
     const reject = approval.rejectLabel ?? "reject"
-    const choices = options.waiting ? `${approve}=y / ${reject}=n / leave waiting=Enter` : `${approve}=y / ${reject}=n or Enter`
-    const answer = (await rl.question(`${approval.title} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
-    if (answer === "y" || answer === "yes") return "approved"
-    if (answer === "n" || answer === "no" || !options.waiting) return "rejected"
-    return undefined
+    const answer = (await rl.question(`${approval.title} [${approve}=y / ${reject}=n or Enter] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
+    return answer === "y" || answer === "yes" ? "approved" : "rejected"
   } finally {
     rl.close()
   }

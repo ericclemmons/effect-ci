@@ -208,7 +208,6 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     access,
     env: {
       EFFECT_CI_ACCESS_AUD: access.aud,
-      EFFECT_CI_RECEIPT_IDENTITIES: process.env.EFFECT_CI_RECEIPT_IDENTITIES ?? Output.map(agents.clientId, id => [...emails, `service-token:${id}`].join(",")),
       ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),

@@ -57,10 +57,10 @@ The same pipeline as plain GitHub Actions YAML:
 
 ## Hosted runner
 
-Use the same workflow on your configured hosted runner with
-`effect-ci run --remote --workflow examples/node-npm/.cloudflare/ci/workflow.ts`
-from the repository root. No recipe-specific deployment is required. Remote
-execution uses the clean, pushed commit, not local edits.
+`effect-ci run --workflow examples/node-npm/.cloudflare/ci/workflow.ts` runs this
+workflow where you invoke it, with the same commands your host runs.
+`effect-ci push` runs the pushed commit on your host, not local edits. No
+recipe-specific deployment is required.
 
 ## Task-cache limitation
 

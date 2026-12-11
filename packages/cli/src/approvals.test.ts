@@ -4,7 +4,7 @@ import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import { approvalEnvironmentName, approvalRequestMarker, environmentApprovalHandler, environmentDecision, pendingApprovalOf } from "./approvals.ts"
+import { approvalEnvironmentName, approvalRequestMarker, environmentApprovalHandler, environmentDecision } from "./approvals.ts"
 
 const request = { stepId: "approve PR", title: "Approve?", summary: "Build passed", requestId: "w:approve PR", workflowId: "w" }
 
@@ -64,12 +64,4 @@ test("a local terminal answers one request at a time; environment decisions and 
     assert.ok(Exit.isFailure(await Effect.runPromiseExit(environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1" }, prompt).request(request))))
   } finally { process.stderr.write = write }
   assert.deepEqual(asked, ["Ship?", "Migrate?"])
-})
-
-test("a pending approval is read only from the host's request step", () => {
-  const approval = { requestId: "hosted-ci:project workflow:deploy", stepId: "project workflow", title: "Approve?", summary: "s",
-    path: "runs/abc-1/approvals/hosted-ci%3Aproject%20workflow%3Adeploy" }
-  assert.deepEqual(pendingApprovalOf({ type: "step_completed", stepName: "approval:request:project workflow:deploy", output: JSON.stringify({ approval }) }), approval)
-  assert.equal(pendingApprovalOf({ type: "step_completed", stepName: "command", output: { approval } }), undefined)
-  assert.equal(pendingApprovalOf({ type: "step_completed", stepName: "approval:request:x", output: { approval: { ...approval, path: "https://elsewhere/x" } } }), undefined)
 })

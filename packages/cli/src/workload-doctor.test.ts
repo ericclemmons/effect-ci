@@ -1,18 +1,17 @@
 import assert from "node:assert/strict"
 import { spawn, execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-test("remote dispatch, capabilities, logs and status automatically use refreshed workload identity", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "workload-remote-"))
-  let origin = "", identities = 0, dispatches = 0
-  let rejectRuns = false
+test("an OIDC-enrolled project runs here; doctor checks the host with refreshed workload identity", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "workload-doctor-"))
+  let origin = "", identities = 0
   const paths: string[] = []
-  const server = createServer(async (request, response) => {
+  const server = createServer((request, response) => {
     const url = new URL(request.url!, origin)
     paths.push(url.pathname)
     if (url.pathname === "/github-identity") {
@@ -25,25 +24,9 @@ test("remote dispatch, capabilities, logs and status automatically use refreshed
     assert.equal(request.headers["cf-access-token"], undefined)
     if (url.pathname === "/api/oidc/repositories") {
       response.end(JSON.stringify({ issuer: origin, repository: "owner/project", enabled: true }))
-    } else if (url.pathname === "/api/capabilities") {
-      response.end(JSON.stringify({ protocol: "effect-ci-remote-v1", targets: [], targetDiscovery: "project", authentication: ["github-oidc"] }))
-    } else if (url.pathname === "/api/runs") {
-      dispatches++
-      if (rejectRuns) {
-        response.writeHead(503)
-        response.end("Host unavailable")
-        return
-      }
-      let body = ""
-      for await (const chunk of request) body += chunk
-      assert.equal(JSON.parse(body).repository, "https://github.com/owner/project.git")
-      response.writeHead(202, { "content-type": "application/json" })
-      response.end(JSON.stringify({ instanceId: "job-run", resultAvailable: true, eventsUrl: `${origin}/api/runs/job-run/events`, statusUrl: `${origin}/api/runs/job-run` }))
-    } else if (url.pathname === "/api/runs/job-run/events") {
-      response.end(JSON.stringify({ type: "workflow_completed", eventId: 1 }) + "\n")
     } else {
-      assert.equal(url.pathname, "/api/runs/job-run")
-      response.end(JSON.stringify({ status: "complete", output: { verified: true } }))
+      assert.equal(url.pathname, "/api/capabilities")
+      response.end(JSON.stringify({ protocol: "effect-ci-remote-v1", targets: [], targetDiscovery: "project", authentication: ["github-oidc"] }))
     }
   })
   try {
@@ -52,6 +35,10 @@ test("remote dispatch, capabilities, logs and status automatically use refreshed
     const address = server.address()
     assert.ok(address && typeof address !== "string")
     origin = `http://127.0.0.1:${address.port}`
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ name: "project", version: "0.0.0", scripts: {
+      build: "node -e \"require('node:fs').writeFileSync('built.txt', 'here')\"" } }))
+    writeFileSync(join(directory, "package-lock.json"), JSON.stringify({ name: "project", version: "0.0.0",
+      lockfileVersion: 3, packages: { "": { name: "project", version: "0.0.0" } } }))
     mkdirSync(join(directory, ".cloudflare/ci"), { recursive: true })
     writeFileSync(join(directory, ".cloudflare/ci/oidc.json"), JSON.stringify({ issuer: origin, repository: "owner/project" }))
     execFileSync("git", ["add", "."], { cwd: directory })
@@ -72,24 +59,19 @@ test("remote dispatch, capabilities, logs and status automatically use refreshed
     assert.equal(enabled.code, 0, enabled.output)
     assert.ok(paths.includes("/api/oidc/repositories"))
     assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: directory, encoding: "utf8" }), "")
-    const doctor = await run(["doctor", "--remote"])
+    const doctor = await run(["doctor"])
     assert.equal(doctor.code, 0, doctor.output)
-    assert.equal(dispatches, 0)
+    assert.equal(JSON.parse(doctor.output).host, origin)
+    assert.doesNotMatch(doctor.output, /job-identity|must-not-leak|github-request-token/)
+    const before = paths.length
     const result = await run(["run", "build"])
     assert.equal(result.code, 0, result.output)
-    assert.equal(dispatches, 1)
-    assert.ok(paths.includes("/api/runs/job-run/events"))
-    assert.ok(paths.includes("/api/runs/job-run"))
-    assert.ok(identities >= 5)
-    assert.doesNotMatch(result.output, /job-identity|must-not-leak|github-request-token/)
-    const explicit = await run(["run", "build", "--remote"])
-    assert.equal(explicit.code, 0, explicit.output)
-    assert.equal(dispatches, 2)
-    rejectRuns = true
-    const failed = await run(["run", "build"])
-    assert.equal(failed.code, 3, failed.output)
-    assert.equal(JSON.parse(failed.output).error.code, "CI_REMOTE_FAILED")
-    assert.equal(existsSync(join(directory, ".cloudflare/ci/ci.ts")), false)
+    assert.equal(readFileSync(join(directory, "built.txt"), "utf8"), "here")
+    assert.equal(paths.length, before, "an enrolled project's run never contacts the host")
+    const remote = await run(["run", "build", "--remote"])
+    assert.equal(remote.code, 2, remote.output)
+    assert.match(JSON.parse(remote.output).error.message, /effect-ci push/)
+    assert.equal(paths.length, before)
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()))
     rmSync(directory, { recursive: true, force: true })

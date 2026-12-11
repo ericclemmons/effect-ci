@@ -19,7 +19,7 @@ const fixture = (body: (root: string) => void) => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 }
 
-test("explicit local run creates one empty marker and actually executes the inferred check", () => fixture(root => {
+test("explicit named run creates one empty marker and actually executes the inferred check", () => fixture(root => {
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
   const result = spawnSync(process.execPath, [bin, "run", "lint", "--format=text"], {
     cwd: root, encoding: "utf8", timeout: 30_000,
@@ -33,20 +33,20 @@ test("explicit local run creates one empty marker and actually executes the infe
   assert.deepEqual(JSON.parse(listed.stdout).targets, ["lint"])
 }))
 
-test("plan, list, remote and explicit paths never initialize", () => fixture(root => {
-  for (const args of [["plan"], ["list"], ["run", "--remote"], ["run", "--workflow", "missing.ts"]]) {
+test("plan, list and explicit paths never initialize", () => fixture(root => {
+  for (const args of [["plan"], ["list"], ["run", "--workflow", "missing.ts"]]) {
     assert.equal(initializeJavaScriptProject(args, root), undefined)
     assert.equal(existsSync(join(root, ".cloudflare")), false)
   }
 }))
 
-test("enrollment keeps discovery local and --local executes working-tree edits", () => fixture(root => {
+test("an OIDC-enrolled project lists, plans and runs working-tree edits here", () => fixture(root => {
   mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
   writeFileSync(join(root, ".cloudflare/ci/oidc.json"), JSON.stringify({
     issuer: "https://unavailable.invalid", repository: "owner/project",
   }))
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
-  for (const args of [["list"], ["plan", "lint"], ["run", "lint", "--local"]]) {
+  for (const args of [["list"], ["plan", "lint"], ["run", "lint"]]) {
     const result = spawnSync(process.execPath, [bin, ...args, "--format=json"], {
       cwd: root, encoding: "utf8", timeout: 30_000,
     })

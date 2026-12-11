@@ -71,11 +71,10 @@ The `standalone` profile runs each check of a push in its own Container:
    for the action names). It discovers `.cloudflare/ci/workflow.ts` or conventional
    package scripts at the repository root by default.
 2. Each check (an action nothing else runs on its way) starts its own Container from
-   the run's image, checks the commit out, installs, and runs `effect-ci run <check> --local`.
+   the run's image, checks the commit out, installs, and runs `effect-ci run <check>`.
    Checks the project ordered (`after`) wait for each other.
 
-`effect-ci run build --remote` selects the repository's build action; no target runs
-its whole workflow. The host Worker never imports repository workflow code: the plan
+The host Worker never imports repository workflow code: the plan
 comes back from a Container as JSON. A plan the CLI can't make (a check that isn't
 exported, say) runs the whole workflow in the planning Container, as one action.
 
@@ -147,15 +146,14 @@ A signed `check_suite` event starts ordinary CI at the exact commit and reports
 per-action checks. Explicitly enrolled preview/release branches use the signed Push
 event so moving the same checked SHA between refs still creates the branch-owned
 attempt. Redelivery of the same delivery ID does not create another run.
-For remote CLI execution, use a clean pushed commit and your configured host:
+To run a commit on your host from the CLI, push it:
 
 ```sh
-effect-ci run --remote
+effect-ci push
 ```
 
-Remote execution selects the host's advertised policy, not an uploaded local module.
-`effect-ci doctor --remote` is an optional, non-dispatching preflight; normal commands
-also negotiate authentication and capabilities.
+`effect-ci run` always runs where you invoke it. `effect-ci doctor` is an optional,
+non-dispatching check of host access.
 
 ## Trusted results and PR policy
 
@@ -220,15 +218,15 @@ monorepo, demo, showcase, repair, and repository workflow exports.
 Locally, authenticate with `cloudflared access login --quiet <service-origin>`, then
 run `effect-ci oidc --service <service-origin>` from the project. Commit the generated
 `.cloudflare/ci/oidc.json`; it contains only the service origin and repository name.
-`effect-ci doctor --remote` and `effect-ci run --remote` then reuse the Access identity;
+`effect-ci doctor` and `effect-ci push` then reuse the Access identity;
 a separate Effect CI API token is no longer required for these operator routes.
 Existing private API profiles remain compatible.
 
 In GitHub Actions, grant the job `id-token: write` and set the public
 `EFFECT_CI_REMOTE_URL`. `effect-ci oidc` enrolls only the repository identified by the
 signed job token, after verifying its GitHub App installation and allowed numeric
-owner. CI enrollment does not modify the checkout. `effect-ci run --remote` automatically
-requests fresh identity tokens for dispatch, status, and log requests. It sends no
+owner. CI enrollment does not modify the checkout. `effect-ci doctor` and
+`effect-ci oidc -- <command>` request fresh identity tokens. They send no
 Access credentials or stored Effect CI API token. Other repositories, mismatched
 commits, and cross-repository run reads are rejected. Workloads cannot approve
 releases or use operator routes.

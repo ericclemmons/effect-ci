@@ -220,7 +220,7 @@ const approvalHandler = (
       const name = request.id ? `${request.stepId}:${request.id}` : request.stepId
 
       // The pending request, on the run's event stream: whoever follows the run
-      // (effect-ci push, run --remote) can show it and answer it.
+      // (effect-ci push) can show it and answer it.
       await step.do(`approval:request:${name}`, async () => ({
         approval: {
           requestId: request.requestId,

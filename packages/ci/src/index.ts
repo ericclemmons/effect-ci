@@ -73,9 +73,9 @@ export type CheckReuseScope = "commit" | "inputs"
 export interface CheckReuse {
   readonly scope?: CheckReuseScope
   /**
-   * `false`: never reuse a pass an agent reported (a host receipt for an agent's run).
-   * Use it for checks that gate deploys or security: they always run on the host.
-   * Agents do not submit evidence for them.
+   * `false`: never reuse a pass an agent reported. A host reuses only its own runs'
+   * receipts and no agent submits evidence, so the host already behaves this way;
+   * existing workflows that set it keep working.
    */
   readonly agents?: false
 }

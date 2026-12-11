@@ -74,13 +74,11 @@ script runs with `vp run --cache`, so Vite+ learns its inputs and outputs from t
 files it reads and writes. To opt a script out, define it as a Vite+ task with
 `cache: false` in `vite.config.ts`, or pass `--force`.
 
-## Run remotely
+## Run on your host
 
-For remote script discovery, run
-`effect-ci run lint test build --remote --workflow examples/zero-config` from the repository root.
-Your configured hosted service discovers scripts inside that project; it needs no
-recipe-specific deployment. Remote execution uses the pushed commit and does not
-create a local marker.
+`effect-ci push` runs the pushed commit on your host. The host discovers the same
+scripts inside the project and runs the same commands as `effect-ci run`; it needs
+no recipe-specific deployment.
 
 ## Compare with GitHub Actions
 

@@ -151,7 +151,7 @@ Locally the terminal asks the same question. A local run can't wait, so Enter
 rejects, the same as `n`:
 
 ```console frame="terminal"
-$ pnpm effect-ci run --local
+$ pnpm effect-ci run
 
 ⏸ Approval requested: Ship it?
   Lint and build passed.
