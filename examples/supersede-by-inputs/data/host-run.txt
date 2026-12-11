@@ -1,0 +1,75 @@
+   1s main e79b737: commit 0
+   1s run0 checkout: complete
+   1s run0 project workflow: container effect-ci-run0-project-workflow
+   1s run0 project workflow: running
+   5s run0 project workflow: complete
+   5s run0 check-a: container effect-ci-run0-check-a
+   5s run0 check-b: container effect-ci-run0-check-b
+   6s run0 check-b: running
+   6s run0 check-a: running
+  33s run0 check-b: complete
+  33s run0 check-a: complete
+  33s run0 (main e79b737): passed
+  33s feature 151b59d: commit 1 changes a/ and b/
+  33s run1 checkout: complete
+  33s run1 project workflow: container effect-ci-run1-project-workflow
+  33s run1 project workflow: running
+  37s run1 project workflow: complete
+  37s run1 check-a: container effect-ci-run1-check-a
+  37s run1 check-b: container effect-ci-run1-check-b
+  37s run1 check-b: running
+  37s run1 check-a: running
+  38s feature c1070ad: commit 2 changes only a/
+  38s run2 checkout: complete
+  38s run1 check-a: failed
+  38s run1 (feature 151b59d): failed (check-a exit 130)
+  39s run2 project workflow: container effect-ci-run2-project-workflow
+  39s run2 project workflow: running
+  42s run2 project workflow: complete
+  43s run2 check-a: container effect-ci-run2-check-a
+  43s run2 check-b: container effect-ci-run2-check-b
+  43s run2 check-a: running
+  43s run2 check-b: running
+  65s run2 check-b: complete
+  70s run2 check-a: complete
+  70s run2 (feature c1070ad): passed
+  70s run3 checkout: complete
+  70s run3 project workflow: container effect-ci-run3-project-workflow
+  70s run3 project workflow: running
+  73s run3 project workflow: complete
+  74s run3 check-b: container effect-ci-run3-check-b
+  74s run3 check-a: container effect-ci-run3-check-a
+  74s run3 check-b: running
+  74s run3 check-b: complete
+  74s run3 check-a: running
+  74s main f2f1afb: commit 4 lands while main's checks run
+ 100s run3 check-a: complete
+ 100s run3 (main 6ee68f9): passed
+
+main coordinator timeline:
+   e79b737 pushed
+   e79b737 [check-b] # effect-ci run checkB: running on e79b737, no trace yet
+   e79b737 [check-a] # effect-ci run checkA: running on e79b737, no trace yet
+   e79b737 [check-b] # effect-ci run checkB: passed on e79b737
+   e79b737 [check-a] # effect-ci run checkA: passed on e79b737
+   6ee68f9 pushed after e79b737
+   6ee68f9 [check-b] # effect-ci run checkB: passed on e79b737, counts for 6ee68f9: inputs unchanged, reused
+   6ee68f9 [check-a] # effect-ci run checkA: passed on e79b737; 6ee68f9 changed 'a/input.txt': running on 6ee68f9
+   6ee68f9 [check-a] # effect-ci run checkA: running on 6ee68f9, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/oidc.json'
+   f2f1afb pushed after 6ee68f9
+   6ee68f9 [check-a] # effect-ci run checkA: f2f1afb landed on main, the protected branch: never cancelled, keeps running for 6ee68f9
+   6ee68f9 [check-a] # effect-ci run checkA: passed on 6ee68f9, counts for f2f1afb: inputs unchanged
+
+feature coordinator timeline:
+   151b59d pushed
+   151b59d [check-b] # effect-ci run checkB: running on 151b59d, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/oidc.json'
+   151b59d [check-a] # effect-ci run checkA: running on 151b59d, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/oidc.json'
+   c1070ad pushed after 151b59d
+   151b59d [check-b] # effect-ci run checkB: c1070ad landed on feature, inputs unchanged: keeps running for c1070ad
+   151b59d [check-a] # effect-ci run checkA: superseded by c1070ad: 'a/input.txt' changed, cancelled; the run for c1070ad reruns it
+   c1070ad [check-a] # effect-ci run checkA: cancelled on 151b59d (superseded by c1070ad): running on c1070ad
+   c1070ad [check-a] # effect-ci run checkA: running on c1070ad, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/oidc.json'
+   c1070ad [check-b] # effect-ci run checkB: running on 151b59d, inputs unchanged: waiting for its result
+   151b59d [check-b] # effect-ci run checkB: passed on 151b59d, counts for c1070ad: inputs unchanged
+   c1070ad [check-b] # effect-ci run checkB: passed on 151b59d, counts for c1070ad: inputs unchanged
+   c1070ad [check-a] # effect-ci run checkA: passed on c1070ad

@@ -3,14 +3,14 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { localIsolatePeers, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { checkRunMarker, localIsolatePeers, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -35,7 +35,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    instance: "standard-4", maxRuns: 20, deployRefs: "refs/heads/main",
+    instance: "standard-4", maxRuns: 20, runContainers: 20, deployRefs: "refs/heads/main",
   });
   assert.deepEqual(
     hostProfile({
@@ -44,15 +44,17 @@ test("standalone is the default deployment, with its own configurable identity; 
       EFFECT_CI_PROJECT_ROOT: "apps/web",
       EFFECT_CI_INSTANCE_TYPE: "standard-3",
       EFFECT_CI_MAX_RUNS: "5",
+      EFFECT_CI_RUN_CONTAINERS: "8",
       EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
     { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
-      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, deployRefs: "refs/heads/main" },
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, deployRefs: "refs/heads/main" },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
     { EFFECT_CI_INSTANCE_TYPE: "huge" },
     { EFFECT_CI_MAX_RUNS: "0" },
+    { EFFECT_CI_RUN_CONTAINERS: "101" },
     { EFFECT_CI_DOCKERFILE: "./Dockerfile.workspace", EFFECT_CI_WORKSPACE_IMAGE: "registry.cloudflare.com/a/b@sha256:" + "0".repeat(64) },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "../other" },
     { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "/workspace" },
@@ -299,6 +301,110 @@ test("standalone treats a committed empty ci.ts marker as the usual CI scripts",
     });
     assert.ok(commands.some(command => command.includes("$r run lint build --local")), commands.join("\n"));
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/** The host program on this machine: each host step's commands, with when they ran. Each
+ * step has its own copy of `project`, as each has its own Container and checkout on the host.
+ * The CLI is this checkout's (the image's /opt/effect-ci), run for real. */
+const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>) => {
+  const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number }> = [];
+  const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
+  const copies = new Map<string, string>();
+  const checkout = (stepId: string, cwd: string) => {
+    let copy = copies.get(stepId);
+    if (!copy) {
+      copy = mkdtempSync(join(tmpdir(), "effect-ci-host-step-"));
+      cpSync(project, copy, { recursive: true });
+      copies.set(stepId, copy);
+    }
+    return cwd.replace(project, copy);
+  };
+  try {
+    await CI.runPromise(program.workflow, {
+      output: "silent",
+      ci: true,
+      source: { checkout: Effect.sync(() => CI.Workspace.local(project)) },
+      workspaceFileSystem: {
+        readFile: (workspace, path, stepId) =>
+          Effect.sync(() => { try { return readFileSync(join(checkout(stepId, workspace.cwd), path), "utf8"); } catch { return undefined; } }),
+        exists: (workspace, path, stepId) => Effect.sync(() => existsSync(join(checkout(stepId, workspace.cwd), path))),
+      },
+      executor: {
+        execute: ({ command, stepId, workspace }) => Effect.promise(() => new Promise(resolve => {
+          const started = Date.now();
+          execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
+            cwd: checkout(stepId, workspace.cwd), env: { PATH: process.env.PATH, CHECK_SECONDS: "1" }, encoding: "utf8", timeout: 60_000,
+          }, (error, stdout, stderr) => {
+            commands.push({ stepId, command, started, ended: Date.now() });
+            resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
+          });
+        })),
+      },
+    });
+  } finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
+  return commands;
+};
+
+test("the host plans a project in one Container, then runs each check in its own, at once", async () => {
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-host-checks-"));
+  try {
+    const example = fileURLToPath(new URL("../../../examples/supersede-by-inputs/", import.meta.url));
+    mkdirSync(join(project, ".git"));
+    mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
+    for (const file of ["check.mjs", "a/input.txt", "b/input.txt", ".cloudflare/ci/workflow.ts"]) {
+      mkdirSync(join(project, file, ".."), { recursive: true });
+      writeFileSync(join(project, file), readFileSync(join(example, file)));
+    }
+    const commands = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    // `project workflow` plans; each check is a host step of its own, so a Container of its own.
+    assert.ok(commands.some(({ stepId, command }) => stepId === "project workflow" && command.includes("GOALS=''")));
+    const run = (check: string, target: string) => commands.find(({ stepId, command }) => stepId === check && command.includes(`$r run ${target} --local`));
+    const [a, b] = [run("check-a", "checkA"), run("check-b", "checkB")];
+    assert.ok(a && b, commands.map(({ stepId, command }) => `${stepId}: ${command}`).join("\n"));
+    assert.ok(a.command.includes(checkRunMarker) && b.command.includes(checkRunMarker));
+    assert.ok(a.started < b.ended && b.started < a.ended, "the two checks ran at the same time");
+    assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 2, "nothing ran the whole workflow");
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("a zero-config project's scripts run as checks of their own on the host", async () => {
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-host-zero-config-"));
+  try {
+    const example = fileURLToPath(new URL("../../../examples/zero-config/", import.meta.url));
+    mkdirSync(join(project, ".git"));
+    mkdirSync(join(project, "app"));
+    for (const file of ["package.json", "package-lock.json", "app/index.js"]) writeFileSync(join(project, file), readFileSync(join(example, file)));
+    const commands = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    // The usual scripts it has: lint, test and build (not format), each in its own Container.
+    assert.ok(commands.some(({ stepId, command }) => stepId === "project workflow" && command.includes("GOALS='lint test build'")));
+    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["build", "lint", "test"]);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("a project's checks are the actions nothing else runs on its way; ordering and rollbacks hold", () => {
+  const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
+  const nodes = [
+    node("checkout"), node("install", ["checkout"]), node("lint", ["install"]), node("unit tests", ["install"]),
+    node("build", ["install"]), node("deploy", ["build"], { after: ["unit tests"] }), node("restore", ["checkout"], { rollbackFor: "deploy" }),
+    node("e2e", ["build"], { optional: true }),
+  ];
+  // What `effect-ci run` selects: export names, each the action its own plan runs.
+  const targets = { lint: "lint", test: "unit tests", build: "build", deploy: "deploy", e2e: "e2e" };
+  const planned = (goals: ReadonlyArray<string> = [], exported: object = targets) => plannedChecks({ plan: { plan: { nodes } }, targets: exported }, goals);
+  assert.deepEqual(planned(), [
+    { target: "lint", stepId: "lint", after: [], optional: false },
+    { target: "test", stepId: "unit tests", after: [], optional: false },
+    { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false },
+    { target: "e2e", stepId: "e2e", after: [], optional: true },
+  ]);
+  // Goals: only those, and a goal another goal runs on its way is not run twice.
+  assert.deepEqual(planned(["build", "deploy"])?.map(check => check.target), ["deploy"]);
+  // A check `effect-ci run` can't select (not exported) runs the whole workflow instead.
+  assert.equal(planned([], { lint: "lint", test: "unit tests", deploy: "deploy" }), undefined);
+  // A project action named like a host step keeps its target, under another step name.
+  assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout")] } }, targets: { checkout: "checkout" } }, []),
+    [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false }]);
+  assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } }, targets: {} }, []), undefined);
 });
 
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {

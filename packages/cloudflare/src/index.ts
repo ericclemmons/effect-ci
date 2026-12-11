@@ -1117,7 +1117,7 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   readonly supersede?: (environment: Environment, context: {
     readonly exports: unknown
     readonly parameters: Parameters
-  }) => SupersedeOptions | undefined
+  }) => SupersedeOptions | undefined | Promise<SupersedeOptions | undefined>
   /** Record the actual CI attempt, including successful outputs on failure.
    * Host-only persistence is authoritative; this does not authorize result reuse. */
   readonly onAttempt?: HostAttemptHandler<Environment, Parameters>
@@ -1379,7 +1379,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           changed.add(stepId)
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
-          const supersede = checks.has(stepId) ? options.supersede : undefined
+          const supersede = (options.supersede?.check ? options.supersede.check(stepId, command) : checks.has(stepId))
+            ? options.supersede : undefined
           if (options.durableCommands && !supersede && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
@@ -1632,7 +1633,7 @@ export const workflowEntrypoint = <
     }
 
     const withCheckoutToken = options.checkout?.(this.env, event.payload)
-    const supersede = options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
+    const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
     const runner = makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       binding,

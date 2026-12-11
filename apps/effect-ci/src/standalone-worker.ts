@@ -4,7 +4,8 @@ import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
-import { imageBuildProgram, imageBuilderContainerOptions, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { defaultRunContainers, imageBuildProgram, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
@@ -20,6 +21,8 @@ import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage,
   type ImageHost, type RequiredImage } from "./host-images.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
+// One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
+export { BranchCoordinator } from "@effect-ci/cloudflare";
 export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
@@ -49,6 +52,14 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_VERSION?: string;
   /** Testing only: an npm spec (a tarball URL) the project workflow runs instead. */
   readonly EFFECT_CI_CLI_PACKAGE?: string;
+  /** Containers one run's checks use at once. Default 20. */
+  readonly EFFECT_CI_RUN_CONTAINERS?: string;
+};
+
+/** How many of a run's checks run at once, each in its own Container. */
+const runContainers = (environment: Environment) => {
+  const value = Number(environment.EFFECT_CI_RUN_CONTAINERS);
+  return Number.isInteger(value) && value >= 1 && value <= 100 ? value : defaultRunContainers;
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -171,9 +182,28 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters),
       // The run's own passing checks become receipts: the next run of the same files replays them.
       lines => issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines)
-        .then(signed => console.info("[host-receipts]", { instanceId, signed }))).workflow;
+        .then(signed => console.info("[host-receipts]", { instanceId, signed })),
+      // The host runs each check: it plans the project in a Container, then forks each check.
+      { containers: runContainers(environment as unknown as Environment) }).workflow;
   },
   {
+    // No workspace cache: the run's image is its environment. A check's Container
+    // starts from it and checks the commit out itself.
+    cache: false,
+    // Supersede per check, by inputs, on the pushed branch (BranchCoordinator). The
+    // protected default branch never cancels; its commits go through the merge queue.
+    supersede: async (environment, { exports, parameters }) => {
+      const host = environment as unknown as Environment;
+      const repo = artifactsRepoName(host, parameters.repository);
+      if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
+      using artifacts = await host.ARTIFACTS.get(repo);
+      const { defaultBranch } = await artifacts.info();
+      return Cloudflare.branchSupersede({
+        namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
+        repository: parameters.repository, ref: parameters.ref, defaultBranch: defaultBranch || "main",
+        changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
+      });
+    },
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
@@ -191,14 +221,15 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         instance: instance(host),
       };
     },
-    // Only the project workflow's command sees the push event, the operator's
+    // Only the project's commands (its plan and checks) see the push event, the operator's
     // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
     // EFFECT_CI_IMAGE tells CI.image which host image this run is in.
     // An image build's push step alone gets a 15-minute registry push credential.
     commandEnvironment: async (environment, parameters, run) => GitHubCloudflare.runBuild(parameters) && run.stepId === `push ${GitHubCloudflare.runBuild(parameters)}`
       ? registryPushEnvironment(environment as unknown as Environment, run.instanceId)
-      : run.stepId === "project workflow"
+      // The project's own steps: its plan (`project workflow`) and each check it forks.
+      : run.stepId !== "checkout"
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) }),
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
