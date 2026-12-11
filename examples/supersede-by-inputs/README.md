@@ -146,6 +146,25 @@ node scripts/host-proof.ts   # needs Docker
 
 [`scripts/host-proof.ts`](./scripts/host-proof.ts "source")
 
+The same on a deployed host, with plain `git push` (each check runs 60 seconds,
+so commit 2 lands while both run):
+
+```sh
+node scripts/host-cloudflare-proof.ts <your-host>   # a deployed host and its agent credentials
+```
+
+[`data/host-cloudflare-run.txt`](./data/host-cloudflare-run.txt "source")
+
+- `main` (commit 0): both checks ran at once, each in its own Container, and
+  recorded what they read.
+- `feature` run 1 (commit 1): both checks started at once. Commit 2 changed
+  only `a/`: run 1's `check-a` was cancelled (exit 130), and `check-b` ran on
+  and counts for commit 2. Run 1 fails only after `check-b` finishes.
+- `feature` run 2 (commit 2): `check-b` took run 1's result. `check-a` ran
+  again, on `a2`, and passed.
+
+[`scripts/host-cloudflare-proof.ts`](./scripts/host-cloudflare-proof.ts "source")
+
 ### From a bench Worker
 
 A bench Worker opts in with `supersede` on `workflowEntrypoint` (or
@@ -180,6 +199,9 @@ Container) on a feature branch: the run above.
 Proven locally: the effect-ci host's program (plan in one container, each check
 in its own) with the runner's supersession, in Docker: `data/host-run.txt`.
 
+Proven on a deployed host: the same, with `git push` to a feature branch:
+`data/host-cloudflare-run.txt`.
+
 Not yet:
 
 - A check the host runs must be exported from the workflow (`effect-ci run`
@@ -191,6 +213,10 @@ Not yet:
 - On Cloudflare, supersession covers checks: actions whose result nothing
   else consumes. A rerun happens in the new commit's run, which repeats its
   own checkout and install.
+- A `git push` to the protected branch lands the commit once its checks pass,
+  but on the deployed host the push itself stopped streaming after its run
+  started and failed minutes later (`data/host-cloudflare-run.txt`). Pushes to
+  other branches streamed to the end.
 - The branch head is the last commit whose run started. Two runs started out
   of order can move it back; nothing checks ancestry yet.
 
