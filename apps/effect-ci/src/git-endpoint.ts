@@ -47,11 +47,15 @@ export interface RefUpdate { readonly before: string; readonly after: string; re
 /** The commands of a receive-pack request, its capabilities, and where the pack starts. */
 export const parseReceivePack = (body: Uint8Array) => {
   const commands = readPkts(body);
-  let capabilities: string[] = [];
+  let capabilities: string[] | undefined;
   const updates: RefUpdate[] = [];
-  commands.lines.forEach((line, index) => {
+  // A shallow clone's push opens with `shallow <sha>` lines; storage gets them as they came.
+  const shallow: Uint8Array[] = [];
+  commands.lines.forEach(line => {
     let text = decoder.decode(line).replace(/\n$/, "");
-    if (index === 0 && text.includes("\0")) {
+    if (text.startsWith("shallow ")) return void shallow.push(line);
+    // The first command carries the capabilities.
+    if (!capabilities && text.includes("\0")) {
       const [command, caps] = text.split("\0") as [string, string];
       capabilities = caps.trim().split(" ").filter(Boolean);
       text = command;
@@ -60,8 +64,9 @@ export const parseReceivePack = (body: Uint8Array) => {
     if (before && after && ref && sha.test(before) && sha.test(after)) updates.push({ before, after, ref });
   });
   // Push options (`git push -o`) follow the commands; Artifacts gets none.
+  capabilities ??= [];
   const pack = capabilities.includes("push-options") ? readPkts(body, commands.end).end : commands.end;
-  return { updates, capabilities, pack: body.subarray(pack) };
+  return { updates, capabilities, shallow, pack: body.subarray(pack) };
 };
 
 /** Git's progress channel (2) and result channel (1), when the client asked for side-band. */
@@ -153,7 +158,7 @@ async function receivePack(body: Uint8Array, context: GitHost & {
   readonly upstream: (path: string, init: RequestInit) => Promise<Response>; readonly revoke: () => Promise<unknown>;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
-  const { updates, capabilities, pack } = parseReceivePack(body);
+  const { updates, capabilities, shallow, pack } = parseReceivePack(body);
   // Git probes a large push with an empty request first; receive-pack answers that with nothing.
   if (!updates.length) { await context.revoke(); return new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } }); }
   const protectedRef = `refs/heads/${defaultBranch}`;
@@ -177,7 +182,7 @@ async function receivePack(body: Uint8Array, context: GitHost & {
     let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
     for (let attempt = 0; attempt < 4; attempt++) {
       if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
-      const response = await context.upstream("/git-receive-pack", { method: "POST", body: concat(...commands, flush, pack),
+      const response = await context.upstream("/git-receive-pack", { method: "POST", body: concat(...shallow.map(line => pkt(line)), ...commands, flush, pack),
         headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result" } });
       const bytes = new Uint8Array(await response.arrayBuffer());
       answer = response.ok ? { ...parseReport(bytes), raw: decoder.decode(bytes).slice(0, 200) } : { unpack: `error HTTP ${response.status}`, status: new Map(), raw: decoder.decode(bytes).slice(0, 200) };
