@@ -22,7 +22,18 @@ Two commands show the two ways a trace can go wrong:
 
 [`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=test "source")
 
-[`greeting.test.ts`](./greeting.test.ts "source")
+[`src/greeting.test.ts`](./src/greeting.test.ts "source")
+
+`bunfig.toml` keeps `bun test` to `src/`, so it doesn't also run the Node.js
+[verification test](#test-it):
+
+[`bunfig.toml`](./bunfig.toml "source")
+
+On an Effect CI host, the workflow runs in an image with Bun:
+
+[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=default "source")
+
+[`.cloudflare/ci/Dockerfile`](./.cloudflare/ci/Dockerfile "source")
 
 ## Run it
 
