@@ -25,7 +25,7 @@ push the app to it:
 
 ```sh
 cf auth login
-pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup   # prints the host URL
+pnpm effect-ci setup            # deploys the effect-ci release this app installed
 pnpm effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpm effect-ci push             # lint and build run in a container on your host
 ```
