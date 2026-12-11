@@ -79,8 +79,9 @@ export function cellResult(snapshot, names, app) {
 // A Hosted cell: the recipe's run on the Effect CI host, or "not run" when the build collected none.
 export function hostedResult(hosted, recipe) {
   const run = hosted?.runs.find(run => run.recipe === recipe)
-  if (!run) return { passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)", href: hosted?.host ?? "https://effect-ci.ericclemmons.workers.dev" }
+  if (!run) return { reported: false, passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)", href: hosted?.host ?? "https://effect-ci.ericclemmons.workers.dev" }
   return {
+    reported: true,
     passing: run.conclusion === "success",
     failing: run.conclusion !== "success",
     state: `${run.instanceId || run.recipe}: ${run.conclusion}${run.detail ? ` (${run.detail.split("\n").at(-1).slice(-160)})` : ""}`,
