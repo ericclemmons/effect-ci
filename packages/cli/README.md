@@ -134,6 +134,31 @@ a fast-forward, or with `--squash` one new commit with the branch's files.
 [Merge queue](../../apps/effect-ci/src/merge-queue.ts#symbol=BranchQueue "source")
 [Git endpoint](../../apps/effect-ci/src/git-endpoint.ts#symbol=gitEndpoint "source")
 
+## Approvals
+
+A local `effect-ci run` asks in the terminal, as `effect-ci push` does for a
+hosted run. A local run cannot wait, so Enter rejects:
+
+```console
+$ effect-ci run deploy --local
+
+⏸ Approval requested: Ship it?
+  Lint and build passed.
+Ship it? [approve=y / reject=n or Enter] n
+Error [CI_APPROVAL_REJECTED]: deploy was rejected
+```
+
+Parallel steps ask one at a time. `EFFECT_CI_APPROVAL_<STEP>` and
+`EFFECT_CI_APPROVAL` answer first. Without a terminal (agent or `--format=json`
+output, CI, piped stdin or stdout), the run fails instead:
+
+```console
+$ effect-ci run deploy --local < /dev/null
+Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
+```
+
+[Terminal prompt](src/approvals.ts#symbol=promptApproval "source")
+
 ## Environment
 
 | Variable | Default | Meaning |
