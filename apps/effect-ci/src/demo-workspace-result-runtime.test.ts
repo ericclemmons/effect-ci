@@ -19,6 +19,8 @@ test("native runs reuse a signed build snapshot, publish its bytes, and rebuild 
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const snapshots=new Map(),commands=[],publications=[];let sequence=0,builds=0;
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){const value={id:'live:'+name,name,size:0};snapshots.set(value.id,{...this.files});return value;} async hasForkCheckout(){return false;} async checkoutFork(){}
       files={};
       materialize(revision){if(!revision)return;const saved=snapshots.get(revision.id);if(!saved)throw Error('Snapshot expired');this.files={...saved}}
       checkout(){} restore(revision){this.materialize(revision)} getCachedSnapshot(){} putCachedSnapshot(){}

@@ -1,0 +1,90 @@
+{
+ "revision": "c29a3376af7405df3d25bf4ee545de9edd0f37e7",
+ "image": "image-c8902f3fc0b1",
+ "shape": "snapshot",
+ "instance": "cf_3b60fe22a18874adddf91c6d2a29b7c0b538283c444dc2d3eaed499f958bb520",
+ "totalMs": 26326,
+ "steps": [
+  {
+   "name": "workspace-lineage:plan",
+   "ms": 22
+  },
+  {
+   "name": "checkout",
+   "ms": 2535
+  },
+  {
+   "name": "checkout:commit",
+   "ms": 44
+  },
+  {
+   "name": "command:[\"install\",1]",
+   "ms": 566
+  },
+  {
+   "name": "install:commit",
+   "ms": 8197
+  },
+  {
+   "name": "command:[\"typecheck\",1]",
+   "ms": 1532
+  },
+  {
+   "name": "command:[\"test\",1]",
+   "ms": 7666
+  },
+  {
+   "name": "command:[\"format\",1]",
+   "ms": 7315
+  },
+  {
+   "name": "command:[\"bundle\",1]",
+   "ms": 14555
+  }
+ ],
+ "containers": {
+  "run": [
+   {
+    "operation": "checkout",
+    "start": 1796950465096,
+    "ms": 2276
+   },
+   {
+    "operation": "run pnpm install --offline --frozen-lockfile --store-dir /pnpm-store (input: checkout)",
+    "start": 1796950467497,
+    "ms": 528
+   },
+   {
+    "operation": "snapshot install-workspace",
+    "start": 1796950468073,
+    "ms": 8157
+   },
+   {
+    "operation": "run pnpm typecheck (input: snapshot 2ab9df37)",
+    "start": 1796950476293,
+    "ms": 1497
+   }
+  ],
+  ":step=test": [
+   {
+    "operation": "run pnpm test (input: snapshot 2ab9df37)",
+    "start": 1796950476459,
+    "ms": 7463
+   }
+  ],
+  ":step=format": [
+   {
+    "operation": "run pnpm format (input: snapshot 2ab9df37)",
+    "start": 1796950476539,
+    "ms": 7038
+   }
+  ],
+  ":step=bundle": [
+   {
+    "operation": "run pnpm bundle (input: snapshot 2ab9df37)",
+    "start": 1796950476499,
+    "ms": 14309
+   }
+  ]
+ }
+}

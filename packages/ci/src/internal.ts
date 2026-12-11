@@ -4,11 +4,15 @@
  * and only runtime packages import `@effect-ci/ci/internal`.
  */
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { dirname } from "node:path"
 import * as Context from "effect/Context"
 import type { ActionTarget, Condition, WorkflowEventShape, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
+import { imageInputs } from "./image-inputs.ts"
+export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Action factories `CI.action` created; `isAction` recognizes them. */
 export const actionFactories = new WeakSet<Function>()
@@ -112,11 +116,23 @@ export const approvalEnvironmentName = (stepId: string): string =>
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"
 
-/** The host image name for a Dockerfile: from its content, so the host's deploy
- * (which finds every `CI.image` in a project's workflows) and the run agree
- * without configuration. Edit the Dockerfile and the host deploys a new image. */
-export const imageName = (dockerfile: string | Uint8Array): string =>
-  `image-${createHash("sha256").update(dockerfile).digest("hex").slice(0, 12)}`
+/** The host image name for a Dockerfile: from what the image is built from, so
+ * the host's deploy (which finds every `CI.image` in a project's workflows) and
+ * the run agree without configuration. With `context` (the Dockerfile's
+ * directory, the build context), the files its `COPY`/`ADD` read count too:
+ * change `pnpm-lock.yaml` and a Dockerfile that copies it names a new image.
+ * A Dockerfile that copies nothing keeps its Dockerfile-only name. */
+export const imageName = (dockerfile: string | Uint8Array, context?: string): string => {
+  const hash = createHash("sha256").update(dockerfile)
+  const inputs = context === undefined ? [] :
+    imageInputs(typeof dockerfile === "string" ? dockerfile : new TextDecoder().decode(dockerfile), context)
+  for (const [path, content] of inputs)
+    hash.update(`\0${path}\0${content === undefined ? "missing" : createHash("sha256").update(content).digest("hex")}`)
+  return `image-${hash.digest("hex").slice(0, 12)}`
+}
+
+/** The image name for the Dockerfile at `path`, built with its directory as the context. */
+export const dockerfileImageName = (path: string): string => imageName(readFileSync(path), dirname(path))
 
 export class ImageRequiredError extends Error {
   readonly _tag = "ImageRequiredError"
