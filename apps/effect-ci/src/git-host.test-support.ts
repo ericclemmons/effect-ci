@@ -87,7 +87,8 @@ export const bareRepository = (root: string, name: string) => {
   const path = join(root, `${name}.git`);
   execFileSync("git", ["init", "--quiet", "--bare", "-b", "main", path]);
   git(path, "config", "http.receivepack", "true");
-  // What a Git server takes by default over HTTP once enabled: let clients ask by sha and filter.
+  // What Artifacts (and GitHub) allow: wants by reachable sha, and partial clones.
+  git(path, "config", "uploadpack.allowReachableSHA1InWant", "true");
   git(path, "config", "uploadpack.allowFilter", "true");
   return path;
 };
