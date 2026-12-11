@@ -386,8 +386,8 @@ an image Cloudflare manages: Node.js 24.20.0 on Debian trixie slim. Nothing is
 built or pushed, so setup needs no Docker.
 
 The first command in each fresh container installs, as root, what the image
-lacks: Git, curl and Python 3 (apt), pnpm, Vite+ and the `effect-ci` CLI at
-the host's version (npm). Every project command then runs as `node` (uid
+lacks: Git, curl and Python 3 (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
+and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
 1000). This adds about 30 seconds to each container's cold start; an image
 that already has them skips it.
 
