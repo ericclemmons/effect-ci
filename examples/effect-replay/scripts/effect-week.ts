@@ -8,10 +8,10 @@
 //
 // Effect CI's side is simulated on the same pushes, at the same times, from measured inputs:
 // - each job's duration: the lockfile-image runs measured on Cloudflare (data/replay/runs, or
-//   data/replay/warm when it holds runs), median per job; Bundle isn't replayed, so it uses
+//   data/replay/warm when it holds runs; green runs only), median per job; Bundle isn't replayed, so it uses
 //   GitHub's median green time
 // - each job's pass or fail: GitHub's conclusion for that commit (green when GitHub never finished it)
-// - what each push runs: data/predictions.json, per commit and job, `run`, `reuse` (an earlier
+// - what each push runs: data/predictions.json (level L2), per commit and job, `run`, `reuse` (an earlier
 //   result still holds) or `keep` (the job in flight on the branch still holds; it keeps running)
 // - supersede: a push cancels only the in-flight jobs it doesn't keep; main never cancels
 // - the merge queue: each merge commit is verified at its real merge time, before it lands; there is
@@ -88,6 +88,8 @@ const github: Run[] = ghRuns.map(run => {
 const replayDir = fs.existsSync(data("replay", "warm")) && fs.readdirSync(data("replay", "warm")).some(f => f.endsWith(".json")) ? "warm" : "runs"
 const measured = fs.readdirSync(data("replay", replayDir)).filter(f => f.endsWith(".json")).map(f => readJson(data("replay", replayDir, f)))
   .filter(run => run.setup === "image" && run.status === "complete")
+  // Green runs only: a red job's time (a Deno Postgres hook timeout in warm run 2) isn't its usual time.
+  .filter(run => Object.values(run.checks).every((check: any) => check.pass))
 interface Duration { start: number; total: number; source: "cloudflare" | "github" }
 const durations = new Map<string, Duration>()
 for (const name of jobNames) {
@@ -105,12 +107,15 @@ for (const name of jobNames) {
 type Decision = "run" | "reuse" | "keep"
 const predictionsFile = data("predictions.json")
 const predictions = fs.existsSync(predictionsFile) ? readJson(predictionsFile) : undefined
+// { commits: [{ sha, kind, levels: { L2: { <GitHub job name>: decision }, L3: … } }] }. L2 keeps
+// GitHub's job shape, so both halves show the same jobs; L3 (tests split per vitest project) isn't shown.
+const level = new Map<string, Record<string, string>>(
+  (predictions?.commits ?? []).map((commit: any) => [commit.sha, commit.levels?.L2 ?? {}]))
 const decisionOf = (sha: string, job: string): Decision => {
   if (!predictions) return "run"
-  const entry = (predictions.commits ?? predictions)[sha]?.[job]
-  const decision = typeof entry === "string" ? entry : entry?.decision
+  const decision = level.get(sha)?.[job]
   if (decision === "run" || decision === "reuse" || decision === "keep") return decision
-  throw Error(`predictions.json: no decision for ${sha.slice(0, 8)} ${job}`)
+  throw Error(`predictions.json: no L2 decision for ${sha.slice(0, 8)} ${job}`)
 }
 
 // ── Effect CI, simulated on the same pushes ──────────────────────────────────
@@ -211,8 +216,9 @@ const out = {
     github: `measured on GitHub: ${github.length} Check runs of ${pilot.length} merged PRs (${github.filter(r => r.kind === "push").length} pushes, ${pilot.length} merge commits on main)`,
     durations: Object.fromEntries([...durations].map(([name, d]) => [name, d.source])),
     cloudflareRuns: measured.map(run => `${run.upstream.slice(0, 8)} ${run.instance.slice(0, 11)}`),
+    cloudflareMaxStartSeconds: Math.round(Math.max(...measured.flatMap(run => Object.values(run.checks).map((check: any) => check.containerStartMs))) / 1000),
     cloudflareSet: replayDir,
-    decisions: predictions ? "predicted from traced read sets: data/predictions.json" : "pending: every job runs, every in-flight job is cancelled",
+    decisions: predictions ? "predicted from traced read sets: data/predictions.json, level L2" : "pending: every job runs, every in-flight job is cancelled",
     outcomesAssumedGreen: unknownOutcomes,
   },
   jobs: jobNames,

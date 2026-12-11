@@ -99,7 +99,7 @@ const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - 
   <p class="foot">
     <b>Measured on GitHub</b> (top): {week.github.runs.length} <code>Check</code> runs, each job's queue, start, end and cancellation as GitHub recorded them.{" "}
     <b>Effect CI</b> (bottom) is simulated on the same pushes at the same moments. Each job's duration is <b>measured on Cloudflare</b>{" "}
-    (median of {cloudflareRuns} runs of commit <code>0029d511</code>, from Container start{githubDurations.length ? <>; {githubDurations.join(", ")} isn't replayed and uses GitHub's median</> : null}),
+    (median of the {cloudflareRuns} green {week.provenance.cloudflareSet === "warm" ? "warm-host " : ""}runs of commit <code>0029d511</code>, from Container start{githubDurations.length ? <>; {githubDurations.join(", ")} isn't replayed and uses GitHub's median</> : null}),
     and each job passes or fails as it did on GitHub ({n(week.provenance.outcomesAssumedGreen)} jobs GitHub never finished count as green).
     {pending
       ? <>{" "}<b class="pending">Prediction pending:</b> which jobs each push runs, keeps or reuses isn't predicted yet, so here every job runs and every in-flight job is cancelled, as on GitHub.</>
@@ -210,7 +210,8 @@ const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - 
         const top = run.lane * lane + 1.5, rows = (lane - 3) / jobs
         for (const [job, q, s, e, state] of run.jobs) {
           const y = top + job * rows, h = Math.max(rows, px)
-          if (state === "r" || state === "k") continue
+          // A reuse or keep decision is a mark at the push, not a bar.
+          if ((state === "r" || state === "k") && e === 0) continue
           const queued = run.push + q, begun = run.push + s, ended = run.push + e
           if (real > queued && begun > queued) {
             ctx.fillStyle = colors.queue!
@@ -231,7 +232,7 @@ const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - 
           ctx.fillStyle = colors.merge!
           ctx.beginPath(); ctx.moveTo(left, mid - 4); ctx.lineTo(left + 4, mid); ctx.lineTo(left, mid + 4); ctx.lineTo(left - 4, mid); ctx.closePath(); ctx.fill()
         } else ctx.fillRect(left - px, run.lane * lane, 2 * px, lane)
-        const kept = run.jobs.filter(j => j[4] === "k").length, reused = run.jobs.filter(j => j[4] === "r").length
+        const kept = run.jobs.filter(j => j[4] === "k" && j[3] === 0).length, reused = run.jobs.filter(j => j[4] === "r").length
         if (kept) { ctx.strokeStyle = colors.keep!; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(left + 6, mid, 2.5, 0, Math.PI * 2); ctx.stroke() }
         if (reused) { ctx.fillStyle = colors.reuse!; ctx.beginPath(); ctx.arc(left + (kept ? 12 : 6), mid, 2.5, 0, Math.PI * 2); ctx.fill() }
         // A cancel: an × where the run (GitHub) or a superseded check (Effect CI) stopped.

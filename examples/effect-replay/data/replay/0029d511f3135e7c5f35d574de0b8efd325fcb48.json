@@ -4,48 +4,48 @@
  "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
  "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:319f40f77ca1a16eaa0873e79479129ed7383b48192a79ac3d104ed1e340f931",
  "setup": "image",
- "instance": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177",
+ "instance": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80",
  "status": "complete",
- "totalMs": 556267,
+ "totalMs": 342588,
  "containers": 21,
- "containerMs": 3878341,
+ "containerMs": 3306229,
  "checks": {
   "Static": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 375,
-   "containerStartMs": 681,
-   "initStartMs": 670,
-   "checkoutMs": 7362,
-   "handoffMs": 157,
-   "chownMs": 49,
-   "installMs": 11883,
-   "execMs": 83299,
+   "queueMs": 332,
+   "containerStartMs": 828,
+   "initStartMs": 778,
+   "checkoutMs": 9868,
+   "handoffMs": 182,
+   "chownMs": 43,
+   "installMs": 11555,
+   "execMs": 76521,
    "steps": [
     {
      "index": 0,
-     "ms": 21603
+     "ms": 21621
     },
     {
      "index": 1,
-     "ms": 45411
+     "ms": 40406
     },
     {
      "index": 2,
-     "ms": 14869
+     "ms": 13195
     },
     {
      "index": 3,
-     "ms": 1135
+     "ms": 1011
     },
     {
      "index": 4,
-     "ms": 281
+     "ms": 288
     }
    ],
-   "jobMs": 103587,
-   "endMs": 103962,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Static",
+   "jobMs": 99252,
+   "endMs": 99584,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Static",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -56,23 +56,23 @@
   "Types (Check)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 377,
-   "containerStartMs": 902,
-   "initStartMs": 866,
-   "checkoutMs": 7733,
-   "handoffMs": 301,
-   "chownMs": 51,
-   "installMs": 11703,
-   "execMs": 122199,
+   "queueMs": 332,
+   "containerStartMs": 976,
+   "initStartMs": 937,
+   "checkoutMs": 9830,
+   "handoffMs": 201,
+   "chownMs": 46,
+   "installMs": 11193,
+   "execMs": 123053,
    "steps": [
     {
      "index": 0,
-     "ms": 122199
+     "ms": 123053
     }
    ],
-   "jobMs": 143067,
-   "endMs": 143444,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Types (Check)",
+   "jobMs": 145435,
+   "endMs": 145767,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Check)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -83,23 +83,23 @@
   "Types (Deno)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 380,
-   "containerStartMs": 1090,
-   "initStartMs": 1062,
-   "checkoutMs": 7247,
-   "handoffMs": 145,
-   "chownMs": 49,
-   "installMs": 11534,
-   "execMs": 104776,
+   "queueMs": 332,
+   "containerStartMs": 793,
+   "initStartMs": 767,
+   "checkoutMs": 9865,
+   "handoffMs": 179,
+   "chownMs": 47,
+   "installMs": 11421,
+   "execMs": 104910,
    "steps": [
     {
      "index": 0,
-     "ms": 104776
+     "ms": 104910
     }
    ],
-   "jobMs": 125004,
-   "endMs": 125384,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Types (Deno)",
+   "jobMs": 127354,
+   "endMs": 127686,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Deno)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -110,23 +110,23 @@
   "Types (Tests TS 5.9)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 380,
-   "containerStartMs": 767,
-   "initStartMs": 716,
-   "checkoutMs": 7775,
-   "handoffMs": 224,
-   "chownMs": 51,
-   "installMs": 10725,
-   "execMs": 115984,
+   "queueMs": 332,
+   "containerStartMs": 1419,
+   "initStartMs": 1381,
+   "checkoutMs": 9559,
+   "handoffMs": 253,
+   "chownMs": 57,
+   "installMs": 12259,
+   "execMs": 130025,
    "steps": [
     {
      "index": 0,
-     "ms": 115984
+     "ms": 130025
     }
    ],
-   "jobMs": 135677,
-   "endMs": 136057,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Types (Tests TS 5.9)",
+   "jobMs": 153702,
+   "endMs": 154034,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Tests TS 5.9)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -137,23 +137,23 @@
   "Types (Tests TS 6.0)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 380,
-   "containerStartMs": 819,
-   "initStartMs": 780,
-   "checkoutMs": 7550,
-   "handoffMs": 211,
+   "queueMs": 332,
+   "containerStartMs": 1527,
+   "initStartMs": 1487,
+   "checkoutMs": 9977,
+   "handoffMs": 383,
    "chownMs": 47,
-   "installMs": 11014,
-   "execMs": 121959,
+   "installMs": 12179,
+   "execMs": 129139,
    "steps": [
     {
      "index": 0,
-     "ms": 121959
+     "ms": 129139
     }
    ],
-   "jobMs": 141742,
-   "endMs": 142122,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Types (Tests TS 6.0)",
+   "jobMs": 153401,
+   "endMs": 153733,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Tests TS 6.0)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -164,23 +164,23 @@
   "Types (Alchemy)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 385,
-   "containerStartMs": 742,
-   "initStartMs": 729,
-   "checkoutMs": 7338,
-   "handoffMs": 169,
-   "chownMs": 49,
-   "installMs": 11688,
-   "execMs": 65242,
+   "queueMs": 357,
+   "containerStartMs": 1563,
+   "initStartMs": 1533,
+   "checkoutMs": 9648,
+   "handoffMs": 192,
+   "chownMs": 165,
+   "installMs": 11349,
+   "execMs": 68463,
    "steps": [
     {
      "index": 0,
-     "ms": 65242
+     "ms": 68463
     }
    ],
-   "jobMs": 85345,
-   "endMs": 85730,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Types (Alchemy)",
+   "jobMs": 91628,
+   "endMs": 91985,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Alchemy)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -191,35 +191,35 @@
   "Build": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 385,
-   "containerStartMs": 821,
-   "initStartMs": 766,
-   "checkoutMs": 8016,
-   "handoffMs": 239,
+   "queueMs": 357,
+   "containerStartMs": 1710,
+   "initStartMs": 1692,
+   "checkoutMs": 9147,
+   "handoffMs": 205,
    "chownMs": 44,
-   "installMs": 10650,
-   "execMs": 110484,
+   "installMs": 10974,
+   "execMs": 119051,
    "steps": [
     {
      "index": 0,
-     "ms": 43
+     "ms": 50
     },
     {
      "index": 1,
-     "ms": 2
+     "ms": 9
     },
     {
      "index": 2,
-     "ms": 104979
+     "ms": 113589
     },
     {
      "index": 3,
-     "ms": 5460
+     "ms": 5403
     }
    ],
-   "jobMs": 130423,
-   "endMs": 130808,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Build",
+   "jobMs": 141279,
+   "endMs": 141636,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Build",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -230,39 +230,39 @@
   "dprint plugin": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 385,
-   "containerStartMs": 1044,
-   "initStartMs": 1004,
-   "checkoutMs": 7754,
-   "handoffMs": 256,
-   "chownMs": 162,
-   "installMs": 12331,
-   "execMs": 49345,
+   "queueMs": 357,
+   "containerStartMs": 1615,
+   "initStartMs": 1553,
+   "checkoutMs": 9661,
+   "handoffMs": 237,
+   "chownMs": 47,
+   "installMs": 11589,
+   "execMs": 52044,
    "steps": [
     {
      "index": 0,
-     "ms": 49
+     "ms": 69
     },
     {
      "index": 1,
-     "ms": 264
+     "ms": 562
     },
     {
      "index": 2,
-     "ms": 21881
+     "ms": 23055
     },
     {
      "index": 3,
-     "ms": 25038
+     "ms": 26427
     },
     {
      "index": 4,
-     "ms": 2113
+     "ms": 1931
     }
    ],
-   "jobMs": 71058,
-   "endMs": 71443,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=dprint plugin",
+   "jobMs": 75470,
+   "endMs": 75827,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=dprint plugin",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -273,31 +273,31 @@
   "Test (Node)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 385,
-   "containerStartMs": 51182,
-   "initStartMs": 51158,
-   "checkoutMs": 3856,
-   "handoffMs": 180,
-   "chownMs": 172,
-   "installMs": 23647,
-   "dockerdReadyMs": 1507,
-   "imagesLoadMs": 32401,
-   "imagesReadyAfterStartMs": 33908,
-   "prePullWaitMs": 6032,
-   "execMs": 304464,
+   "queueMs": 357,
+   "containerStartMs": 1565,
+   "initStartMs": 1547,
+   "checkoutMs": 10232,
+   "handoffMs": 320,
+   "chownMs": 59,
+   "installMs": 20026,
+   "dockerdReadyMs": 1620,
+   "imagesLoadMs": 32192,
+   "imagesReadyAfterStartMs": 33812,
+   "prePullWaitMs": 3191,
+   "execMs": 285143,
    "steps": [
     {
      "index": 0,
-     "ms": 6032
+     "ms": 3191
     },
     {
      "index": 1,
-     "ms": 298432
+     "ms": 281952
     }
    ],
-   "jobMs": 383657,
-   "endMs": 384042,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node)",
+   "jobMs": 317502,
+   "endMs": 317859,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -308,31 +308,31 @@
   "Test (Node 24 (platform-node))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 385,
-   "containerStartMs": 883,
-   "initStartMs": 859,
-   "checkoutMs": 7982,
-   "handoffMs": 224,
-   "chownMs": 65,
-   "installMs": 22423,
-   "dockerdReadyMs": 1477,
-   "imagesLoadMs": 32969,
-   "imagesReadyAfterStartMs": 34446,
-   "prePullWaitMs": 3789,
-   "execMs": 72412,
+   "queueMs": 357,
+   "containerStartMs": 1150,
+   "initStartMs": 1107,
+   "checkoutMs": 10756,
+   "handoffMs": 271,
+   "chownMs": 59,
+   "installMs": 20925,
+   "dockerdReadyMs": 1576,
+   "imagesLoadMs": 33157,
+   "imagesReadyAfterStartMs": 34733,
+   "prePullWaitMs": 2486,
+   "execMs": 74896,
    "steps": [
     {
      "index": 0,
-     "ms": 3789
+     "ms": 2486
     },
     {
      "index": 1,
-     "ms": 68623
+     "ms": 72410
     }
    ],
-   "jobMs": 104129,
-   "endMs": 104514,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node 24 (platform-node))",
+   "jobMs": 108494,
+   "endMs": 108851,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node 24 (platform-node))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -343,31 +343,31 @@
   "Test (Node (effect/ui, flush queued))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 387,
-   "containerStartMs": 76341,
-   "initStartMs": 76303,
-   "checkoutMs": 6087,
-   "handoffMs": 105,
-   "chownMs": 155,
-   "installMs": 33649,
-   "dockerdReadyMs": 1686,
-   "imagesLoadMs": 45286,
-   "imagesReadyAfterStartMs": 46972,
-   "prePullWaitMs": 6949,
-   "execMs": 204956,
+   "queueMs": 357,
+   "containerStartMs": 1481,
+   "initStartMs": 1452,
+   "checkoutMs": 10142,
+   "handoffMs": 229,
+   "chownMs": 59,
+   "installMs": 19969,
+   "dockerdReadyMs": 1449,
+   "imagesLoadMs": 31500,
+   "imagesReadyAfterStartMs": 32949,
+   "prePullWaitMs": 2576,
+   "execMs": 153601,
    "steps": [
     {
      "index": 0,
-     "ms": 6949
+     "ms": 2576
     },
     {
      "index": 1,
-     "ms": 198007
+     "ms": 151025
     }
    ],
-   "jobMs": 321642,
-   "endMs": 322029,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node (effect/ui, flush queued))",
+   "jobMs": 185644,
+   "endMs": 186001,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush queued))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -378,31 +378,31 @@
   "Test (Node (effect/ui, flush first))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 1225,
-   "initStartMs": 1190,
-   "checkoutMs": 8045,
-   "handoffMs": 260,
-   "chownMs": 94,
-   "installMs": 21550,
-   "dockerdReadyMs": 1507,
-   "imagesLoadMs": 31941,
-   "imagesReadyAfterStartMs": 33448,
-   "prePullWaitMs": 3403,
-   "execMs": 154612,
+   "queueMs": 357,
+   "containerStartMs": 1144,
+   "initStartMs": 1119,
+   "checkoutMs": 10497,
+   "handoffMs": 208,
+   "chownMs": 101,
+   "installMs": 20005,
+   "dockerdReadyMs": 1495,
+   "imagesLoadMs": 32255,
+   "imagesReadyAfterStartMs": 33750,
+   "prePullWaitMs": 2992,
+   "execMs": 152341,
    "steps": [
     {
      "index": 0,
-     "ms": 3403
+     "ms": 2992
     },
     {
      "index": 1,
-     "ms": 151209
+     "ms": 149349
     }
    ],
-   "jobMs": 186078,
-   "endMs": 186468,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node (effect/ui, flush first))",
+   "jobMs": 184436,
+   "endMs": 184793,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush first))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -413,31 +413,31 @@
   "Test (Node (effect/ui, flush last))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 1065,
-   "initStartMs": 944,
-   "checkoutMs": 8221,
-   "handoffMs": 458,
-   "chownMs": 68,
-   "installMs": 24607,
-   "dockerdReadyMs": 1448,
-   "imagesLoadMs": 36010,
-   "imagesReadyAfterStartMs": 37458,
-   "prePullWaitMs": 4010,
-   "execMs": 147859,
+   "queueMs": 357,
+   "containerStartMs": 1715,
+   "initStartMs": 1675,
+   "checkoutMs": 10344,
+   "handoffMs": 266,
+   "chownMs": 89,
+   "installMs": 21604,
+   "dockerdReadyMs": 1453,
+   "imagesLoadMs": 32806,
+   "imagesReadyAfterStartMs": 34259,
+   "prePullWaitMs": 1945,
+   "execMs": 148206,
    "steps": [
     {
      "index": 0,
-     "ms": 4010
+     "ms": 1945
     },
     {
      "index": 1,
-     "ms": 143849
+     "ms": 146261
     }
    ],
-   "jobMs": 182491,
-   "endMs": 182881,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node (effect/ui, flush last))",
+   "jobMs": 182389,
+   "endMs": 182746,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush last))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -448,31 +448,31 @@
   "Test (Node (effect/ui, flush 1))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 52449,
-   "initStartMs": 52354,
-   "checkoutMs": 4334,
-   "handoffMs": 181,
-   "chownMs": 80,
-   "installMs": 22782,
-   "dockerdReadyMs": 1467,
-   "imagesLoadMs": 32061,
-   "imagesReadyAfterStartMs": 33528,
-   "prePullWaitMs": 5986,
-   "execMs": 155924,
+   "queueMs": 357,
+   "containerStartMs": 1502,
+   "initStartMs": 1471,
+   "checkoutMs": 10565,
+   "handoffMs": 294,
+   "chownMs": 59,
+   "installMs": 20789,
+   "dockerdReadyMs": 1459,
+   "imagesLoadMs": 33020,
+   "imagesReadyAfterStartMs": 34479,
+   "prePullWaitMs": 2825,
+   "execMs": 149655,
    "steps": [
     {
      "index": 0,
-     "ms": 5986
+     "ms": 2825
     },
     {
      "index": 1,
-     "ms": 149938
+     "ms": 146830
     }
    ],
-   "jobMs": 236168,
-   "endMs": 236558,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node (effect/ui, flush 1))",
+   "jobMs": 182983,
+   "endMs": 183340,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush 1))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -483,31 +483,31 @@
   "Test (Deno)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 76472,
-   "initStartMs": 76400,
-   "checkoutMs": 6593,
-   "handoffMs": 175,
-   "chownMs": 174,
-   "installMs": 35964,
-   "dockerdReadyMs": 1681,
-   "imagesLoadMs": 48420,
-   "imagesReadyAfterStartMs": 50101,
-   "prePullWaitMs": 7153,
-   "execMs": 436232,
+   "queueMs": 357,
+   "containerStartMs": 1487,
+   "initStartMs": 1451,
+   "checkoutMs": 10370,
+   "handoffMs": 364,
+   "chownMs": 101,
+   "installMs": 21113,
+   "dockerdReadyMs": 1489,
+   "imagesLoadMs": 32392,
+   "imagesReadyAfterStartMs": 33881,
+   "prePullWaitMs": 1952,
+   "execMs": 308620,
    "steps": [
     {
      "index": 0,
-     "ms": 7153
+     "ms": 1952
     },
     {
      "index": 1,
-     "ms": 429079
+     "ms": 306668
     }
    ],
-   "jobMs": 555859,
-   "endMs": 556249,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Deno)",
+   "jobMs": 342215,
+   "endMs": 342572,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Deno)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -518,31 +518,31 @@
   "Test (Deno (effect/ui))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 902,
-   "initStartMs": 857,
-   "checkoutMs": 8002,
-   "handoffMs": 213,
-   "chownMs": 412,
-   "installMs": 24539,
-   "dockerdReadyMs": 1464,
-   "imagesLoadMs": 35464,
-   "imagesReadyAfterStartMs": 36928,
-   "prePullWaitMs": 3593,
-   "execMs": 119365,
+   "queueMs": 357,
+   "containerStartMs": 1571,
+   "initStartMs": 1538,
+   "checkoutMs": 9887,
+   "handoffMs": 230,
+   "chownMs": 65,
+   "installMs": 20856,
+   "dockerdReadyMs": 1453,
+   "imagesLoadMs": 33094,
+   "imagesReadyAfterStartMs": 34547,
+   "prePullWaitMs": 3511,
+   "execMs": 125441,
    "steps": [
     {
      "index": 0,
-     "ms": 3593
+     "ms": 3511
     },
     {
      "index": 1,
-     "ms": 115772
+     "ms": 121930
     }
    ],
-   "jobMs": 153804,
-   "endMs": 154194,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Deno (effect/ui))",
+   "jobMs": 158225,
+   "endMs": 158582,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Deno (effect/ui))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -553,31 +553,31 @@
   "Test (Bun)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 49949,
-   "initStartMs": 49928,
-   "checkoutMs": 3648,
-   "handoffMs": 301,
-   "chownMs": 502,
-   "installMs": 23423,
-   "dockerdReadyMs": 1588,
-   "imagesLoadMs": 32830,
-   "imagesReadyAfterStartMs": 34418,
-   "prePullWaitMs": 6438,
-   "execMs": 277735,
+   "queueMs": 357,
+   "containerStartMs": 1828,
+   "initStartMs": 1784,
+   "checkoutMs": 10662,
+   "handoffMs": 364,
+   "chownMs": 154,
+   "installMs": 22311,
+   "dockerdReadyMs": 1513,
+   "imagesLoadMs": 34617,
+   "imagesReadyAfterStartMs": 36130,
+   "prePullWaitMs": 2673,
+   "execMs": 259108,
    "steps": [
     {
      "index": 0,
-     "ms": 6438
+     "ms": 2673
     },
     {
      "index": 1,
-     "ms": 271297
+     "ms": 256435
     }
    ],
-   "jobMs": 355824,
-   "endMs": 356214,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Bun)",
+   "jobMs": 294592,
+   "endMs": 294949,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Bun)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -588,31 +588,31 @@
   "Test (Bun (effect/ui))": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 390,
-   "containerStartMs": 52923,
-   "initStartMs": 52898,
-   "checkoutMs": 3335,
-   "handoffMs": 200,
-   "chownMs": 204,
-   "installMs": 23646,
-   "dockerdReadyMs": 1611,
-   "imagesLoadMs": 32962,
-   "imagesReadyAfterStartMs": 34573,
-   "prePullWaitMs": 7179,
-   "execMs": 119139,
+   "queueMs": 357,
+   "containerStartMs": 1460,
+   "initStartMs": 1418,
+   "checkoutMs": 11793,
+   "handoffMs": 215,
+   "chownMs": 86,
+   "installMs": 20879,
+   "dockerdReadyMs": 1481,
+   "imagesLoadMs": 33729,
+   "imagesReadyAfterStartMs": 35210,
+   "prePullWaitMs": 2274,
+   "execMs": 109905,
    "steps": [
     {
      "index": 0,
-     "ms": 7179
+     "ms": 2274
     },
     {
      "index": 1,
-     "ms": 111960
+     "ms": 107631
     }
    ],
-   "jobMs": 199640,
-   "endMs": 200030,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Bun (effect/ui))",
+   "jobMs": 144549,
+   "endMs": 144906,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Bun (effect/ui))",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -623,23 +623,23 @@
   "Test (Node 22.19.0 minimum)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 394,
-   "containerStartMs": 1210,
-   "initStartMs": 1187,
-   "checkoutMs": 7612,
-   "handoffMs": 185,
-   "chownMs": 49,
-   "installMs": 14104,
-   "execMs": 18336,
+   "queueMs": 357,
+   "containerStartMs": 1172,
+   "initStartMs": 1144,
+   "checkoutMs": 10198,
+   "handoffMs": 304,
+   "chownMs": 46,
+   "installMs": 11755,
+   "execMs": 18013,
    "steps": [
     {
      "index": 0,
-     "ms": 18336
+     "ms": 18013
     }
    ],
-   "jobMs": 41642,
-   "endMs": 42036,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Node 22.19.0 minimum)",
+   "jobMs": 41651,
+   "endMs": 42008,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node 22.19.0 minimum)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -650,23 +650,23 @@
   "Test (Documentation)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 394,
-   "containerStartMs": 1102,
-   "initStartMs": 1079,
-   "checkoutMs": 7595,
-   "handoffMs": 192,
-   "chownMs": 46,
-   "installMs": 11914,
-   "execMs": 23458,
+   "queueMs": 357,
+   "containerStartMs": 1531,
+   "initStartMs": 1495,
+   "checkoutMs": 9561,
+   "handoffMs": 233,
+   "chownMs": 51,
+   "installMs": 12594,
+   "execMs": 24607,
    "steps": [
     {
      "index": 0,
-     "ms": 23458
+     "ms": 24607
     }
    ],
-   "jobMs": 44429,
-   "endMs": 44823,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Documentation)",
+   "jobMs": 48705,
+   "endMs": 49062,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Documentation)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,
@@ -677,27 +677,27 @@
   "Test (Browser)": {
    "pass": true,
    "exitCode": 0,
-   "queueMs": 431,
-   "containerStartMs": 48021,
-   "initStartMs": 47991,
-   "checkoutMs": 2451,
-   "handoffMs": 149,
-   "chownMs": 54,
-   "installMs": 12868,
-   "execMs": 113378,
+   "queueMs": 357,
+   "containerStartMs": 1204,
+   "initStartMs": 1177,
+   "checkoutMs": 9452,
+   "handoffMs": 171,
+   "chownMs": 45,
+   "installMs": 10868,
+   "execMs": 105446,
    "steps": [
     {
      "index": 0,
-     "ms": 3300
+     "ms": 2909
     },
     {
      "index": 1,
-     "ms": 110078
+     "ms": 102537
     }
    ],
-   "jobMs": 177075,
-   "endMs": 177506,
-   "container": "cf_5b892981a6e095f40ecc352f66037bb380f3f42998e24ab81a98758ec1b90177:job=Test (Browser)",
+   "jobMs": 127323,
+   "endMs": 127680,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Browser)",
    "machine": {
     "cpus": 4,
     "memoryBytes": 13264994304,

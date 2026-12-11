@@ -303,6 +303,25 @@ The vCPU count is the same, so it doesn't explain the gap. The logs don't name
 Namespace's CPU model. The difference is per-core speed or contention, not cores, so
 the jobs aren't sharded.
 
+### On warm hosts
+
+A Container on a host that doesn't have the 12.3 GB image yet takes 49–76s to start;
+on a host that has it, about 1s. Namespace runners already have Effect's images
+(GitHub's pre-pull step takes 1s), so three runs of `0029d511` back to back
+warm the hosts. All were measured on Cloudflare; records are in
+[`data/replay/warm/`](./data/replay/warm):
+
+| run | wall time | Container start, p50 / max | jobs started cold (>10s) | result | Container cost |
+|---|---|---|---|---|---|
+| 1 | 324s | 1s / 56s | 3 | 21/21 green | $0.38 |
+| 2 | 378s | 1s / 68s | 2 | 20/21: `Test (Deno)` hit a Postgres testcontainer `HookTimeoutError` (30s) | $0.38 |
+| 3 | **343s** | 1s / **2s** | 0 | 21/21 green | $0.37 |
+| GitHub | **352s** | – | – | green | 56 runner minutes |
+
+By run 3 no Container started cold, and the run finished 9s ahead of GitHub. The
+critical path in all three is `Test (Deno)` (291–309s of test). A cold Container on
+the critical path is worth 50–70s, which is why run 2 is slower than run 1.
+
 ### Where this differs from `check.yml`
 
 - **Bundle is skipped.** It needs the pull request's base commit. Build runs, though
@@ -396,9 +415,9 @@ and their merge commits plays at its real time, GitHub above and Effect CI below
 | | source |
 |---|---|
 | GitHub: each run's jobs, queue, start, end, cancellation | measured on GitHub (`data/github-check-runs.jsonl.gz`) |
-| Effect CI: each job's duration | measured on Cloudflare, median per job of the lockfile-image runs (`data/replay/warm`, else `data/replay/runs`); Bundle isn't replayed and uses GitHub's median |
+| Effect CI: each job's duration | measured on Cloudflare, median per job of the green lockfile-image runs (`data/replay/warm`: runs 1 and 3; run 2 had a red Deno job); Bundle isn't replayed and uses GitHub's median |
 | Effect CI: each job's pass or fail | GitHub's conclusion for that commit; green when GitHub never finished the job |
-| Effect CI: `run`, `reuse` or `keep` per commit and job | predicted from traced read sets (`data/predictions.json`) |
+| Effect CI: `run`, `reuse` or `keep` per commit and job | predicted from traced read sets (`data/predictions.json`, level `L2`: GitHub's job shape) |
 | Effect CI: supersede | a push cancels only the in-flight jobs it doesn't keep; `main` never cancels |
 | Effect CI: merges | the merge queue verifies each merge commit at its real merge time, before it lands; no run on `main` afterwards |
 
