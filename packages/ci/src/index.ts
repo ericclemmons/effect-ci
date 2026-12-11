@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { constants as fsConstants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -1357,6 +1358,43 @@ export interface WorkspacePersistence {
   }) => Effect.Effect<Workspace, unknown>
 }
 
+/** Without a runner, workspaces are directories on this machine, as in a GitHub job.
+ * Actions commit nothing; `checkpoint` copies the directory when asked and `restore`
+ * returns a fresh copy of it, so writes after either never change the saved revision. */
+const makeLocalWorkspacePersistence = () => {
+  const provider = "local-directory"
+  const saved = new Set<string>()
+  let root: string | undefined
+  const copy = (from: string) => {
+    root ??= mkdtempSync(join(tmpdir(), "effect-ci-checkpoints-"))
+    const target = join(root, globalThis.crypto.randomUUID())
+    cpSync(from, target, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: fsConstants.COPYFILE_FICLONE })
+    return target
+  }
+  const persistence: WorkspacePersistence = {
+    commit: ({ workspace }) => Effect.succeed(workspace),
+    checkpoint: ({ workspace, name }) => Effect.try({
+      try: () => {
+        if (workspace.kind !== "local") throw new Error(`Cannot checkpoint "${name}": this runner has no workspace persistence for its workspaces`)
+        const value = copy(workspace.cwd)
+        saved.add(value)
+        return { provider, value }
+      },
+      catch: WorkflowOperationError.from,
+    }),
+    restore: ({ checkpoint }) => Effect.try({
+      try: () => {
+        const { handle } = checkpoint
+        if (handle.provider !== provider || typeof handle.value !== "string" || !saved.has(handle.value))
+          throw new Error(`Cannot restore checkpoint "${checkpoint.name}": this run did not save it`)
+        return Workspace.local(copy(handle.value))
+      },
+      catch: WorkflowOperationError.from,
+    }),
+  }
+  return { persistence, dispose: () => { if (root) rmSync(root, { recursive: true, force: true }) } }
+}
+
 export interface Workflow<A> {
   readonly id: string
   readonly effect: Effect.Effect<A, unknown, Runtime | CurrentStep | WorkflowEvent | Approval>
@@ -1794,14 +1832,10 @@ const makeRuntime = (
   output: "inherit" | "silent",
   emitEvent: (event: RuntimeEvent) => Effect.Effect<void>,
   event: WorkflowEventShape,
-  approvalHandler?: ApprovalHandler,
+  approvalHandler: ApprovalHandler | undefined,
   commandExecutor: CommandExecutor = makeLocalCommandExecutor(output),
   workspaceFileSystem: WorkspaceFileSystem = localWorkspaceFileSystem,
-  workspacePersistence: WorkspacePersistence = {
-    commit: ({ workspace }) => Effect.succeed(workspace),
-    checkpoint: () => Effect.succeed({ provider: "local", value: undefined }),
-    restore: ({ checkpoint }) => Effect.succeed(checkpoint.workspace),
-  },
+  workspacePersistence: WorkspacePersistence,
   checkCache?: CheckCache,
   rerun?: {
     readonly previous: WorkflowAttempt
@@ -2527,8 +2561,9 @@ const interpret = <A>(
   workflowDefinition: Workflow<A>,
   mode: WorkflowPlan["mode"],
   options: RunOptions,
-) =>
-  Effect.gen(function* () {
+) => Effect.suspend(() => {
+  const local = options.workspacePersistence ? undefined : makeLocalWorkspacePersistence()
+  return Effect.gen(function* () {
     const environment = options.env ?? "development"
     const event: WorkflowEventShape = options.event ?? { type: "workflow_dispatch" }
     const emitEvent = makeEventEmitter(options.onEvent, options.observers)
@@ -2569,7 +2604,7 @@ const interpret = <A>(
       options.approval,
       options.executor ?? makeLocalCommandExecutor(options.output),
       options.workspaceFileSystem,
-      options.workspacePersistence,
+      options.workspacePersistence ?? local!.persistence,
       options.checkCache,
       previous && selection ? { previous, selection } : undefined,
       options.actionExecutor,
@@ -2658,7 +2693,8 @@ const interpret = <A>(
     yield* publishAttempt(options.onAttempt, attempt)
 
     return { attempt, plan, value: result.value }
-  })
+  }).pipe(Effect.ensuring(Effect.sync(() => local?.dispose())))
+})
 
 export const run = <A>(workflowDefinition: Workflow<A>, options: RunOptions = {}) =>
   interpret(workflowDefinition, options.mode ?? "execute", options).pipe(
