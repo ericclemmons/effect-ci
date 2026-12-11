@@ -1,0 +1,24 @@
+{
+  "name": "effect-ci-supersede-by-inputs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "deploy": "alchemy deploy --stage supersede-by-inputs",
+    "proof": "node scripts/cloudflare-proof.ts"
+  },
+  "dependencies": {
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cloudflare": "workspace:*",
+    "effect": "4.2.1",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@effect-ci/alchemy-cloudflare": "workspace:*",
+    "@effect-ci/app": "workspace:*",
+    "alchemy": "2.0.0-beta.88"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261001.1",
+    "@types/node": "^26.6.3",
+    "typescript": "catalog:"
+  }
+}

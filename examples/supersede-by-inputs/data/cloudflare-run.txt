@@ -1,0 +1,26 @@
+Worker: https://effect-ci-supersede.ericclemmons.workers.dev
+Repository: https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/effect-ci-supersede/supersede-by-inputs.git
+
+supersede-87a1fe8-mxi9a81h (main, commit 0): complete
+  command:["check-a",1]-1 passed: "{\"exitCode\":0,\"stdout\":\"checking a/\\nchecked a/input.txt: one\\n\",\"stderr\":\"\"}"
+  command:["check-b",1]-1 passed: "{\"exitCode\":0,\"stdout\":\"checking b/\\nchecked b/input.txt: one\\n\",\"stderr\":\"\"}"
+supersede-f8d34d5-mxi9a81h (feature-mxi9a81h, commit 1): errored
+  command:["check-a",1]-1 failed: {"message":"Command failed (130): node check.mjs a\neffect-ci: superseded by d25e144: 'a/input.txt' changed, cancelled; the run for d25e144 reruns it\n","name":"Error"}
+  command:["check-b",1]-1 passed: "{\"exitCode\":0,\"stderr\":\"\",\"stdout\":\"checking b/\\nchecked b/input.txt: two\\n\"}"
+supersede-d25e144-mxi9a81h (feature-mxi9a81h, commit 2): complete
+  command:["check-a",1]-1 passed: "{\"exitCode\":0,\"stderr\":\"\",\"stdout\":\"checking a/\\nchecked a/input.txt: three\\n\"}"
+  command:["check-b",1]-1 passed: "{\"exitCode\":0,\"stdout\":\"checking b/\\nchecked b/input.txt: two\\n\",\"stderr\":\"\"}"
+
+Timeline of feature-mxi9a81h:
+  2026-12-11T00:37:59.259Z f8d34d5 pushed
+  2026-12-11T00:38:21.821Z f8d34d5 [check-a] node check.mjs a: running on f8d34d5, predicted reads: 'a/input.txt', 'check.mjs'
+  2026-12-11T00:38:21.821Z f8d34d5 [check-b] node check.mjs b: running on f8d34d5, predicted reads: 'b/input.txt', 'check.mjs'
+  2026-12-11T00:38:50.423Z d25e144 pushed after f8d34d5
+  2026-12-11T00:38:51.569Z f8d34d5 [check-b] node check.mjs b: d25e144 landed on feature-mxi9a81h, inputs unchanged: keeps running for d25e144
+  2026-12-11T00:38:51.800Z f8d34d5 [check-a] node check.mjs a: superseded by d25e144: 'a/input.txt' changed, cancelled; the run for d25e144 reruns it
+  2026-12-11T00:39:11.930Z d25e144 [check-a] node check.mjs a: cancelled on f8d34d5 (superseded by d25e144): running on d25e144
+  2026-12-11T00:39:11.995Z d25e144 [check-a] node check.mjs a: running on d25e144, predicted reads: 'a/input.txt', 'check.mjs'
+  2026-12-11T00:39:12.067Z d25e144 [check-b] node check.mjs b: running on f8d34d5, inputs unchanged: waiting for its result
+  2026-12-11T00:39:52.559Z f8d34d5 [check-b] node check.mjs b: passed on f8d34d5, counts for d25e144: inputs unchanged
+  2026-12-11T00:39:53.105Z d25e144 [check-b] node check.mjs b: passed on f8d34d5, counts for d25e144: inputs unchanged
+  2026-12-11T00:40:42.312Z d25e144 [check-a] node check.mjs a: passed on d25e144

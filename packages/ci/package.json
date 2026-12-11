@@ -16,6 +16,7 @@
     "./source-changes": "./src/source-changes.ts",
     "./task-cache": "./src/task-cache.ts",
     "./trace": "./src/trace.ts",
+    "./supersede": "./src/supersede.ts",
     "./paths": "./src/paths.ts",
     "./vite-plus": "./src/vite-plus.ts",
     "./input-evidence": "./src/input-evidence.ts",
