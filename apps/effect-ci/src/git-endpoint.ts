@@ -93,6 +93,21 @@ const parseReport = (body: Uint8Array) => {
   return { unpack, status };
 };
 
+const gunzip = async (bytes: Uint8Array) =>
+  new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+
+/** A protocol v0 shallow fetch's last round (`deepen …`, then `done`): the shallow list
+ * its answer must start with, from the same round asked without `done`. Live Artifacts
+ * leaves the list out of that answer, and Git then stops (`expected shallow list`). */
+const shallowList = async (request: Uint8Array, post: (body: Uint8Array) => Promise<Response>) => {
+  const done = encoder.encode("0009done\n");
+  const tail = request.subarray(request.length - done.length);
+  if (!done.every((byte, index) => tail[index] === byte) || !readPkts(request).lines.some(line => decoder.decode(line).startsWith("deepen"))) return undefined;
+  const answer = new Uint8Array(await (await post(concat(request.subarray(0, request.length - done.length), flush))).arrayBuffer());
+  const { lines, end } = readPkts(answer);
+  return lines.length && lines.every(line => /^(un)?shallow /.test(decoder.decode(line))) ? answer.subarray(0, end) : undefined;
+};
+
 export interface GitHost {
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
   readonly workflow: Workflow<WorkflowParameters>;
@@ -142,13 +157,28 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     return new Response(body, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
   }
   if (service === "git-upload-pack") {
-    const response = await upstream("/git-upload-pack", { method: "POST", body: request.body,
-      headers: { "content-type": "application/x-git-upload-pack-request", ...(request.headers.get("content-encoding") ? { "content-encoding": request.headers.get("content-encoding")! } : {}) },
-      // @ts-expect-error duplex is required to stream a request body
-      duplex: "half" });
+    const encoding = request.headers.get("content-encoding");
+    const post = (body: Uint8Array, gzip: boolean) => upstream("/git-upload-pack", { method: "POST", body: body as Uint8Array<ArrayBuffer>,
+      headers: { "content-type": "application/x-git-upload-pack-request", ...(gzip && encoding ? { "content-encoding": encoding } : {}) } });
+    const body = new Uint8Array(await request.arrayBuffer());
+    const shallow = request.headers.get("git-protocol")?.includes("version=2") ? undefined
+      : await shallowList(encoding === "gzip" ? await gunzip(body) : body, plain => post(plain, false));
+    const response = await post(body, true);
     // Revoke once the pack has been sent.
-    const body = response.body?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
-    return new Response(body, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
+    let head: Uint8Array | undefined = shallow ? new Uint8Array() : undefined;
+    const answer = response.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        if (!head) return controller.enqueue(chunk);
+        head = concat(head, chunk);
+        if (head.length < 14) return;
+        // Artifacts leaves the shallow list out of a v0 fetch's last round; Git expects it there again.
+        const text = decoder.decode(head.subarray(4, 14));
+        controller.enqueue(text.startsWith("shallow ") || text.startsWith("unshallow ") ? head : concat(shallow!, head));
+        head = undefined;
+      },
+      flush(controller) { if (head?.length) controller.enqueue(head); void revoke(); },
+    }));
+    return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   }
   return forwardPush(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}` });
 }
