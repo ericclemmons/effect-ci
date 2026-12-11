@@ -16,3 +16,7 @@ tokio-util = "0.7"
 
 [profile.release]
 strip = true
+
+# fspy_shared_unix at the same commit, plus one change: see vendor/fspy_shared_unix/README.md.
+[patch."https://github.com/voidzero-dev/vite-task"]
+fspy_shared_unix = { path = "vendor/fspy_shared_unix" }
