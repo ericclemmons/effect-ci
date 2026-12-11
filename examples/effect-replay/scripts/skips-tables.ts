@@ -21,7 +21,7 @@ const traces = tracesDir!.endsWith(".jsonl.gz")
 const jobs = traces.filter(t => !t.job.includes(" [")).sort((a, b) => a.job.localeCompare(b.job))
 out.push(table(["job", "traced run", "files read", "folders listed", "note"], jobs.map(t => [t.job,
   t.exitCode ? `**untraced** (exit ${t.exitCode})` : `${Math.round(t.seconds)}s`, t.exitCode ? "–" : n(t.files.length), t.exitCode ? "–" : n(t.dirs.length),
-  r.bunReadsBorrowedFrom?.[t.job] ? `plus ${r.bunReadsBorrowedFrom[t.job]}'s reads` : t.exitCode === 137 ? "out of memory in the 8 GB Docker VM: always runs" : ""])))
+  t.exitCode === 137 ? "out of memory: always runs" : ""])))
 
 h("L2a: supersede by inputs (predicted from traces)")
 const a = r.L2a_supersede
@@ -53,7 +53,7 @@ const c = r.L2c_prToMain
 out.push(table(["merged PRs with a green PR run", n(c.prs)], [
   ["merge commit has the PR's last green **tree** (tree reuse)", c.sameTree],
   ["every job's inputs match one of the PR's green results", c.allReusable],
-  ["**every traced job's inputs match** (Build and Bundle still run)", `**${c.allTracedReusable}**`],
+  ["**every traced job's inputs match** (Bundle still runs)", `**${c.allTracedReusable}**`],
   ["jobs on those merge commits", n(c.jobs)],
   ["…reusable from the PR", `${n(c.hits)} (${pct(c.hits, c.jobs)})`],
   ["…reusable from the PR or an earlier green `main` run", `${n(c.hitsOrMain)} (${pct(c.hitsOrMain, c.jobs)})`],
@@ -73,7 +73,7 @@ out.push(table(["the pilot's 197 runs, at real push times", "checks", "reused", 
     ["**L3: one check per vitest project, the changed ones run together**", ...row("", l3g).slice(1)]] : []),
 ]))
 out.push(`\nAgainst the model with nothing reusable, L2 skips **${s.skippedVsBaseline}** of the runner minutes${l3 ? `, L3 **${l3g.skippedVsBaseline}** (${l3.skippedVsBaseline} with a Container per project)` : ""}.`)
-if (r.L3) out.push(`L3 splits Test (Node), Test (Deno) and Test (Bun) into ${Object.entries(r.L3.projects).map(([k, v]) => `${v} (${k.replace("Test ", "")})`).join(", ")} checks.`)
+if (r.L3) out.push(`L3 splits Test (Node), Test (Deno) and Test (Bun) into ${Object.entries(r.L3.projects).map(([k, v]) => `${v} (${k.replace(/^Test \((.*)\)$/, "$1")})`).join(", ")} checks.`)
 if (l3) {
   out.push("\nThe three test jobs, as whole jobs and per project:\n")
   const parts = (prefix: string) => Object.entries(l3g.byJob as Record<string, any>).filter(([k]) => k.startsWith(`${prefix} [`))
