@@ -240,6 +240,19 @@ const pushCases: Case[] = [
 const seedMain = async (c: Context) => {
   const dir = await c.repo();
   ok(await c.git(["push", "--force", "SEED", "HEAD:refs/heads/main"], { cwd: dir, remote: "seed" }), "seed main");
+  if (c.target.host === "any") {
+    // A live host takes back a main moved behind its back, a moment later: wait until
+    // main holds still, then build on whatever it is.
+    let main: string | undefined;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      const now = (await c.refs()).get("refs/heads/main");
+      if (now && now === main) break;
+      main = now;
+    }
+    ok(await c.git(["fetch", "REMOTE", "refs/heads/main"], { cwd: dir }), "fetch main");
+    await c.local(dir, "reset", "--quiet", "--hard", "FETCH_HEAD");
+  }
   return { dir, base: await c.local(dir, "rev-parse", "HEAD") };
 };
 
@@ -287,9 +300,7 @@ const mainCases: Case[] = [
     } else expect(run.status === 0 ? main === undefined : main === base, "deleted, or refused and kept", run);
   } },
   { name: "push --atomic main + branch (all or nothing)", main: true, run: async c => {
-    const { dir } = await seedMain(c);
-    // A live host takes back a main moved behind its back: compare with main as it is now.
-    const base = (await c.refs()).get("refs/heads/main");
+    const { dir, base } = await seedMain(c);
     const sha = await c.commit(dir, c.target.host === "green" ? "broken" : "atomic");
     const run = await c.git(["push", "--atomic", "REMOTE", "HEAD:refs/heads/main", `HEAD:${c.ref("atomic-main")}`], { cwd: dir });
     clean(run, "atomic push");
