@@ -3,5 +3,7 @@ import { expect, test } from "vitest";
 import { greet } from "./index.ts";
 
 test("greets by name", async () => {
-  expect(await Effect.runPromise(greet("Effect CI"))).toBe("Hello there, Effect CI!");
+  expect(await Effect.runPromise(greet("Effect CI"))).toBe(
+    "Hello there, Effect CI!",
+  );
 });
