@@ -9,7 +9,7 @@
 // `! [remote rejected] main -> main (<reason>)`.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { candidateRef, descends, dropCandidate, runOutcome, startArtifactsBranchRun,
+import { candidateRef, descends, dropCandidate, receivePack, runOutcome, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 
@@ -150,12 +150,12 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     const body = response.body?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
     return new Response(body, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   }
-  return receivePack(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, upstream, revoke });
+  return forwardPush(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}` });
 }
 
-async function receivePack(body: Uint8Array, context: GitHost & {
+async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
-  readonly upstream: (path: string, init: RequestInit) => Promise<Response>; readonly revoke: () => Promise<unknown>;
+  readonly authorization: string; readonly revoke: () => Promise<unknown>;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
@@ -178,13 +178,11 @@ async function receivePack(body: Uint8Array, context: GitHost & {
     // and the pusher then reads that as a broken protocol (`bad band`).
     const caps = ["report-status", ...capabilities.filter(cap => /^(object-format=|agent=|ofs-delta$)/.test(cap))];
     const commands = forwarded.map((update, index) => pkt(`${update.before} ${update.after} ${update.ref}${index === 0 ? `\0 ${caps.join(" ")}` : ""}\n`));
-    // Storage sometimes answers a push that arrives beside others with no report at all: send it again.
+    // Storage sometimes answers a push with no report at all: send it again.
     let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
     for (let attempt = 0; attempt < 4; attempt++) {
       if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
-      const response = await context.upstream("/git-receive-pack", { method: "POST", body: concat(...shallow.map(line => pkt(line)), ...commands, flush, pack),
-        headers: { "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result" } });
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const { response, bytes } = await receivePack(fetch, `${context.remote}/git-receive-pack`, concat(...shallow.map(line => pkt(line)), ...commands, flush, pack), context.authorization);
       answer = response.ok ? { ...parseReport(bytes), raw: decoder.decode(bytes).slice(0, 200) } : { unpack: `error HTTP ${response.status}`, status: new Map(), raw: decoder.decode(bytes).slice(0, 200) };
       if (forwarded.every(update => answer.status.has(update.ref))) break;
       console.error("[git] storage gave no report", { repo, attempt, status: response.status, raw: answer.raw });

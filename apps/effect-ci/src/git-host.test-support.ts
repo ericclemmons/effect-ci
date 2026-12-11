@@ -65,7 +65,7 @@ export const storage = async (root: string, options: StorageOptions = {}) => {
     const body = Buffer.concat(chunks);
     const length = Number.parseInt(body.subarray(0, 4).toString(), 16) || 0;
     const first = body.subarray(4, length).toString("latin1");
-    const caps = first.includes("\0") ? first.slice(first.indexOf("\0") + 1).trim().split(" ") : [];
+    const caps: string[] = first.includes("\0") ? first.slice(first.indexOf("\0") + 1).trim().split(" ") : [];
     const repo = url.pathname.replace(/\/git-receive-pack$/, "");
     const answer = (text: string) => void response.writeHead(200, { "content-type": "application/x-git-receive-pack-result" }).end(text);
     if (receiving.has(repo)) {
