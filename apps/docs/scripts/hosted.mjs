@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { compatibility, environments } from "../src/compatibility.mjs"
+import { compatibility, environments, exampleFiles } from "../src/compatibility.mjs"
 import { hostedPath, validateHosted } from "../src/readiness.mjs"
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
@@ -50,7 +50,7 @@ async function reusePublished() {
 // Recipes with an Effect CI workflow whose Hosted cell applies (examples/COVERAGE.md).
 function recipes() {
   const hosted = environments.indexOf("Effect CI on Cloudflare")
-  const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), {})
+  const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), {}, exampleFiles(root))
     .flatMap(group => group.rows).filter(row => !row.cells[hosted]).map(row => row.recipe))
   return readdirSync(join(root, "examples"), { withFileTypes: true })
   .filter(entry => entry.isDirectory() && !notApplicable.has(entry.name) && existsSync(join(root, "examples", entry.name, ".cloudflare/ci")))

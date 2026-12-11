@@ -59,6 +59,10 @@ output. It shows no estimated Effect CI numbers.
 `/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
 matrix compares execution environments. Rows and applicability
 come from `examples/COVERAGE.md`; new example directories are included automatically.
+A row exists only for an example with a GitHub Actions or Effect CI workflow
+(`.github/workflows/*.yml`, `.cloudflare/ci/*.ts` or `src/workflow.ts`): the build
+fails on a `COVERAGE.md` row without one or without an applicable environment,
+and skips new example directories without one.
 Colors come from a completed GitHub check snapshot for one `main` commit. The
 commit link and UTC capture time identify the evidence. The browser makes no
 GitHub or readiness API requests, and the matrix works without JavaScript.
