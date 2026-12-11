@@ -314,3 +314,19 @@ test("effect-ci push --format=json: says where to answer on stderr, keeps follow
   assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
   assert.doesNotMatch(result.output, /::effect-ci-push-approval::/);
 });
+
+test("real git: a shallow clone pushes a parentless commit to an internal ref, --force --quiet (the docs push)", async t => {
+  const { work, remote, commit, push, run, storageHead, close } = await setup();
+  t.after(close);
+  commit("first");
+  assert.equal((await push("main")).status, 0);
+  commit("second");
+  // A shallow clone sends `shallow <sha>` before its commands; the first command carries the capabilities.
+  const shallow = join(work, "..", "shallow");
+  assert.equal((await run(work, ["clone", "--quiet", "--depth", "1", `file://${work}`, shallow])).status, 0);
+  const tree = execFileSync("git", ["commit-tree", "HEAD^{tree}", "-m", "docs"], { cwd: shallow, encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "d", GIT_AUTHOR_EMAIL: "d@x", GIT_COMMITTER_NAME: "d", GIT_COMMITTER_EMAIL: "d@x" } }).trim();
+  const result = await run(shallow, ["push", "--force", "--quiet", remote, `${tree}:refs/effect-ci/docs/main`]);
+  assert.equal(result.status, 0, result.output);
+  assert.equal(storageHead("refs/effect-ci/docs/main"), tree);
+});
