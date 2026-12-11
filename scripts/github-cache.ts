@@ -21,7 +21,8 @@ export const githubCache = (options: {
   if (local === ".." || local.startsWith("../") || isAbsolute(local)) {
     throw new Error("Workflow must be inside the checkout");
   }
-  const marker = local.indexOf(".cloudflare/ci/");
+  // .agents/ci.ts and its helpers, or the older .cloudflare/ci/ layout.
+  const marker = local.search(/(?:^|\/)(?:\.agents|\.cloudflare\/ci)\//);
   const root =
     marker >= 0
       ? resolve(workspace, local.slice(0, marker))

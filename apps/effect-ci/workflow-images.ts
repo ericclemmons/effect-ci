@@ -14,7 +14,8 @@ const skipped = new Set(["node_modules", ".git", ".alchemy", "dist", ".turbo", "
 const call = /\bCI\.image\(\s*new URL\(\s*(["'`])([^"'`\n]{1,300})\1\s*,\s*import\.meta\.url\s*\)\s*\)/g
 
 /** Every Dockerfile a project's workflows ask for with
- * `CI.image(new URL("<path>", import.meta.url))`, found in each
+ * `CI.image(new URL("<path>", import.meta.url))`, found in each source file
+ * under `.agents/` (the entry `.agents/ci.ts` and its helpers) or in the older
  * `.cloudflare/ci/*.ts` below `directory`. Each path resolves from the file
  * that names it, as `import.meta.url` does in the run, and stays in its project. */
 export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> => {
@@ -23,19 +24,25 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || skipped.has(entry.name)) continue
       const path = join(dir, entry.name)
-      if (entry.name === ".cloudflare") {
+      if (entry.name === ".agents") scan(dir, path, true)
+      else if (entry.name === ".cloudflare") {
         const ci = join(path, "ci")
-        if (existsSync(ci) && statSync(ci).isDirectory()) scan(dir, ci)
+        if (existsSync(ci) && statSync(ci).isDirectory()) scan(dir, ci, false)
       } else visit(path)
     }
   }
-  const scan = (project: string, ci: string) => {
-    for (const file of readdirSync(ci)) {
-      if (!/\.[cm]?[jt]sx?$/.test(file)) continue
-      for (const [, , path] of readFileSync(join(ci, file), "utf8").matchAll(call)) {
-        const dockerfile = resolve(ci, path!)
+  const scan = (project: string, dir: string, recursive: boolean) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (recursive && !skipped.has(entry.name)) scan(project, file, true)
+        continue
+      }
+      if (!/\.[cm]?[jt]sx?$/.test(entry.name)) continue
+      for (const [, , path] of readFileSync(file, "utf8").matchAll(call)) {
+        const dockerfile = resolve(dir, path!)
         if (relative(project, dockerfile).startsWith(`..${sep}`) || !existsSync(dockerfile))
-          throw Error(`${relative(directory, join(ci, file))}: CI.image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
+          throw Error(`${relative(directory, file)}: CI.image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
         const name = dockerfileImageName(dockerfile)
         if (!images.has(name)) images.set(name, { name, dockerfile })
       }
