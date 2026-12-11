@@ -24,6 +24,18 @@ pub fn is_dynamically_linked_to_libc(executable: impl AsRef<[u8]>) -> nix::Resul
     Ok(interp_filename.starts_with(b"ld-") || interp_filename.starts_with(b"ld."))
 }
 
+/// Checks whether the given ELF executable makes its own file system syscalls instead of calling
+/// libc, so `LD_PRELOAD` can't see them even when it links libc: Bun (a `.bun` section) and Go
+/// (a `.go.buildinfo` section). Seccomp sees them.
+pub fn bypasses_libc(executable: impl AsRef<[u8]>) -> bool {
+    let Ok(elf) = ElfBytes::<'_, AnyEndian>::minimal_parse(executable.as_ref()) else {
+        return false;
+    };
+    [".bun", ".go.buildinfo"]
+        .into_iter()
+        .any(|name| matches!(elf.section_header_by_name(name), Ok(Some(_))))
+}
+
 fn get_interp(executable: &[u8]) -> nix::Result<Option<&BStr>> {
     let elf =
         ElfBytes::<'_, AnyEndian>::minimal_parse(executable).map_err(|_| nix::Error::ENOEXEC)?;

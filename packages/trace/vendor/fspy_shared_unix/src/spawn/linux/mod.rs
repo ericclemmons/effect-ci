@@ -44,7 +44,10 @@ pub fn handle_exec<A: Allocator + Clone>(
         let executable_mmap = unsafe { Mmap::map(&executable_fd) }.map_err(|io_error| {
             nix::Error::try_from(io_error).unwrap_or(nix::Error::UnknownErrno)
         })?;
-        if elf::is_dynamically_linked_to_libc(executable_mmap)? {
+        // effect-ci: a program that bypasses libc (Bun, Go) gets seccomp, as a static one does.
+        if elf::is_dynamically_linked_to_libc(&executable_mmap)?
+            && !elf::bypasses_libc(&executable_mmap)
+        {
             // Append (don't overwrite) so a user-provided LD_PRELOAD keeps
             // working. fspy's shim goes last so user preloads that
             // short-circuit a libc call stay invisible to fspy — what the
