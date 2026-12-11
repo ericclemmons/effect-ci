@@ -70,9 +70,8 @@ export const ZeroConfigWorkflow = Cloudflare.workflowEntrypoint(async (parameter
   const manifest = await step.do("source:package-json", () =>
     readSourceManifest(parameters, "examples/zero-config"))
   const inferred = CI.fromPackageJson(manifest)
-  return CI.workflow(manifest.name ?? "zero-config", function* () {
-    for (const name of ["format", "lint", "test", "build"]) yield* inferred.actions[name]!()
-  })
+  return CI.workflow(manifest.name ?? "zero-config", () => CI.all(["format", "lint", "test", "build"]
+    .map((name) => inferred.actions[name]!()), { concurrency: "unbounded", discard: true }))
 }, {
   root: "examples/zero-config",
   reuseWorkspace: false,

@@ -23,8 +23,7 @@ export const format = CI.action("format", () => function* () {
 
 export const test = CI.action("test", function* () {
   const workspace = yield* install()
-  yield* lint()
-  yield* CI.optional(format())
+  yield* CI.all([lint(), CI.optional(format())], { concurrency: "unbounded" })
   return () => workspace.exec("pnpm test")
 })
 

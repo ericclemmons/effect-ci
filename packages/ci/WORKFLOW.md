@@ -16,49 +16,52 @@ an arbitrary Effect. Use it for optional checks without hiding required failures
 
 ## Concurrency
 
-Independent actions run concurrently without extra code. Yield them one after
-another; each starts as soon as its own prerequisites are ready:
+Actions you yield one after another run in that order. The second starts only
+after the first succeeds, and never starts if the first fails. The plan shows
+the order as `after`:
+
+```ts
+export default CI.workflow("ci", function* () {
+  yield* lint()
+  return yield* deploy() // ○ deploy depends on build after lint
+})
+```
+
+To run actions in parallel, use `CI.all([...], { concurrency: "unbounded" })`.
+The plan shows them as siblings, and whatever you yield next runs after all of
+them. `CI.all` is `Effect.all`, so projects that import `effect` can use
+`Effect.all` or `Effect.forEach` the same way:
 
 [Matrix](../../examples/matrix/.cloudflare/ci/workflow.ts "source")
 
-Before executing, the runtime discovers which actions the workflow body and each
-action's construction yield. Once a body starts, the actions it will yield start
-too. `yield*` still waits for a result, and memoized actions run once.
+Without `concurrency`, `CI.all` runs its actions in order, like sequential
+`yield*`.
 
-Discovery runs the workflow body and action constructions in plan mode. It never
-runs the handler an action returns, so prerequisites an action yields inside its
-handler start when the handler reaches them. Yield prerequisites in the
-construction to let them start together:
+What an action's definition yields is a dependency. Shared prerequisites run
+once, however many actions yield them. Yield independent prerequisites with
+`CI.all` to let them start together:
 
 [Construction](../../test/fixtures/demo/.cloudflare/ci/actions.ts#symbol=test "source")
 
-Discovery stops a body at its first command or approval, or its first read that
-plan mode can only approximate (`workspace.changed`, `readFile`, `exists`,
-`CI.executionMode`). Actions the body yields after that point start when its
-code reaches them, so a branch the body does not take never runs. `CI.Source`
-comparisons are real during discovery, so a branch on changed source paths goes
-the same way in discovery as in the run. Plain code in the workflow body runs
-once during discovery and again during the run.
+When one action in `CI.all` fails, the others are interrupted and the workflow
+fails with that error. To let every branch finish and report every failure,
+use `Effect.validate` from `effect`:
 
-When one action fails, independent actions that already started finish, and
-every distinct failure is reported. A thrown defect interrupts them instead.
+```ts
+yield* Effect.validate([lint(), test()], (action) => action, {
+  concurrency: "unbounded",
+  discard: true,
+})
+```
 
-Order comes from dependencies. When an action must wait for another, such as a
-publication gated on the test suite, yield that action in its construction. The
-plan then shows the edge:
+When an action must wait for another, such as a publication gated on the test
+suite, yield that action in its definition. The plan then shows the edge:
 
 [Publication gated on the suite](../../apps/effect-ci/src/demo-program.ts#symbol=demoSuite "source")
 
-`ordered: true` is the escape hatch for an order with no dependency behind it:
-the action starts only when the code that yields it reaches it, and the plan
-shows `after` its earlier siblings. Actions with a `rollback`, and actions in
-`CI.when`, are always ordered.
-
-[Ordered option](./src/index.ts#symbol=ActionOptions "source")
-
 Graphs that only exist at execution time (such as the native Turbo task graph)
-are not in the plan. Start those with plain Effect concurrency, for example
-`Effect.forEach(actions, (action) => action(), { concurrency: "unbounded" })`.
+are not in the plan. Start those the same way, for example
+`CI.all(actions.map((action) => action()), { concurrency: "unbounded" })`.
 
 Filesystem isolation depends on the runner. Concurrent execution alone does not
 create independent workspaces or a security boundary.

@@ -22,7 +22,7 @@ test("an explicit compute rerun preserves the previous attempt and restores prer
     const workspace = yield* install(); assert.equal(workspace.id, owner); if ((yield* CI.executionMode) === "execute") counts.test++;
   });
   const build = CI.action("build", function* () {
-    yield* lint(); yield* check(); const workspace = yield* install();
+    yield* CI.all([lint(), check()], { concurrency: "unbounded" }); const workspace = yield* install();
     return function* () { if ((yield* CI.executionMode) === "execute") counts.build++; assert.equal(workspace.id, owner); return workspace; };
   });
   const workflow = CI.workflow("demo", () => build());

@@ -4,10 +4,8 @@ import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import * as actions from "../../../test/fixtures/demo/.cloudflare/ci/actions.ts";
 
-const workflow = CI.workflow("test-and-build", function* () {
-  yield* actions.test();
-  yield* actions.build();
-});
+const workflow = CI.workflow("test-and-build", () =>
+  CI.all([actions.test(), actions.build()], { concurrency: "unbounded" }));
 
 test("deployment preview owns both goals and does not run after a failed test", async () => {
   const calls: string[] = [];

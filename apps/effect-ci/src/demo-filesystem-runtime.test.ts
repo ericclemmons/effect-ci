@@ -169,9 +169,10 @@ test(
         'npm run lint',
         'npm run check',
         'npm run typecheck',
+        // The suite runs together: build starts while test inspects its inputs.
+        'npm run build',
         demoRunnerInspectCommand(true),
         testCommand,
-        'npm run build',
         "node .cloudflare/ci/verify-build.ts",
       ]);
       assert.equal(output.nodes.length, 10);

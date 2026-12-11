@@ -48,13 +48,11 @@ const verifyBuild = CI.action(
     },
 );
 /** The package suite a publication is gated on. */
-function* demoSuite() {
-  yield* syntax();
-  for (const name of ["lint", "check", "typecheck", "test", "build"]) {
-    if (name === "test") yield* testSuite();
-    else yield* inferred.actions[name]!();
-  }
-}
+const demoSuite = () => CI.all(
+  ["syntax", "lint", "check", "typecheck", "test", "build"]
+    .map((name) => name === "syntax" ? syntax() : name === "test" ? testSuite() : inferred.actions[name]!()),
+  { concurrency: "unbounded", discard: true },
+);
 export function makeDemoProgram(
   publisher?: {
     revision: string;
@@ -135,9 +133,8 @@ export function makeDemoProgram(
       if (selection) {
         // Explicit goals are computation-only. Do not reach the default suite,
         // syntax policy, publisher, candidate creation or release finalizer.
-        for (const target of selection) {
-          yield* target === "test" ? testSuite() : inferred.actions[target]!();
-        }
+        yield* CI.all(selection.map((target) => target === "test" ? testSuite() : inferred.actions[target]!()),
+          { concurrency: "unbounded", discard: true });
         return;
       }
       yield* demoSuite();

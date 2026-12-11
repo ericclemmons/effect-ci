@@ -20,7 +20,5 @@ export const checkB = CI.action("check-b", () => function* () {
   return yield* workspace.exec("node check.mjs b")
 })
 
-export default CI.workflow("supersede-by-inputs", function* () {
-  yield* checkA()
-  yield* checkB()
-})
+export default CI.workflow("supersede-by-inputs", () =>
+  CI.all([checkA(), checkB()], { concurrency: "unbounded" }))

@@ -4,9 +4,7 @@ import * as actions from "./actions.ts"
 
 export { local } from "./local.ts"
 
-const workflow = CI.workflow("snapshot-fanout", function* () {
-  yield* actions.left()
-  yield* actions.right()
-})
+const workflow = CI.workflow("snapshot-fanout", () =>
+  CI.all([actions.left(), actions.right()], { concurrency: "unbounded" }))
 
 export default workflow
