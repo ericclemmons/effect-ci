@@ -57,6 +57,9 @@ function ensureContainer() {
       "-v", "effect-trace-pnpm-store:/opt/pnpm-store", "-v", `effect-trace-docker-${values.slot}:/var/lib/docker`,
       "-v", `effect-trace-workspace-${values.slot}:/workspace`, "-v", `${path.dirname(rawDirectory)}:/traces`, image])
   }
+  // localhost is 127.0.0.1 only, as on GitHub's Ubuntu runners. Docker also maps it to ::1, where
+  // Vite's dev server listens while the UI tests fetch 127.0.0.1.
+  sh(String.raw`sed 's/^\(::1\s\+\)localhost\s\+/\1/' /etc/hosts > /tmp/hosts && cat /tmp/hosts > /etc/hosts`)
   sh("chown runner:runner /workspace /opt/pnpm-store;  pgrep -x dockerd > /dev/null || { rm -f /var/run/docker.pid; setsid dockerd > /var/log/dockerd.log 2>&1 < /dev/null & }")
 }
 

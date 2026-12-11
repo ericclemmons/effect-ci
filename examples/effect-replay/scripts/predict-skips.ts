@@ -34,20 +34,7 @@ const loadReadSets = (directory: string) => {
     if (t.exitCode !== 0 || t.incomplete) { untraced[t.job] = t.incomplete ? `incomplete: ${t.incomplete}` : `exit ${t.exitCode}`; continue }
     sets.set(t.job, { job: t.job, files: new Set(t.files), dirs: new Set(t.dirs), lockfile: t.lockfile, seconds: t.seconds })
   }
-  // fspy misses most of what Bun reads: its folder listings, and the sources its module loader
-  // loads (Test (Bun) [effect] reads test/Config.test.ts but not src/Config.ts). A Bun job's
-  // inputs are taken as its own traced reads plus those of the Node job (or vitest project) that
-  // runs the same tests. A Bun project with no Node twin is untraced: it always runs.
-  const borrowed: Record<string, string> = {}
-  const twinOf = (job: string) => job === "Test (Bun (effect/ui))" ? "Test (Node (effect/ui, flush 1))" : job.replace("Test (Bun)", "Test (Node)")
-  for (const [job, read] of sets) {
-    if (!job.startsWith("Test (Bun")) continue
-    const twin = sets.get(twinOf(job))
-    if (!twin) { sets.delete(job); untraced[job] = "Bun: fspy misses its reads, and no Node twin"; continue }
-    sets.set(job, { ...read, files: new Set([...read.files, ...twin.files]), dirs: new Set([...read.dirs, ...twin.dirs]) })
-    borrowed[job] = twin.job
-  }
-  return { sets, untraced, borrowed }
+  return { sets, untraced }
 }
 const collections: Array<Map<string, ReadSet>> = []
 const traced = loadReadSets(tracesDir)
@@ -296,7 +283,6 @@ const report: any = {
   traceCommit: path.basename(tracesDir).replace(".jsonl.gz", ""),
   traced: [...traced.sets.keys()].filter(k => !k.includes(" [")).sort(),
   untraced: traced.untraced,
-  bunReadsBorrowedFrom: traced.borrowed,
   L2a_supersede: { pilot: fmt(supersede(traced.sets, pilotRuns)), week: fmt(supersede(traced.sets, runs.filter(r => r.event === "pull_request"))) },
   L2b_reuse: { pilot: fmt(reuse(traced.sets, pilotRuns)), week: fmt(reuse(traced.sets, runs)) },
   L2c_prToMain: fmt(prToMain(traced.sets)),
@@ -361,7 +347,7 @@ if (values.predictions) {
     method: `Read sets traced with effect-ci-trace (fspy) in Docker on a Mac (linux/arm64, the replay's toolchain), one run of each job at ${report.traceCommit}; predicted, not run`,
     traceCommit: allTraces[0]?.sha,
     jobs: Object.fromEntries(jobNames.map(name => {
-      return [name, { traced: traced.sets.has(name), reads: traced.sets.get(name)?.files.size ?? 0, ...(traced.borrowed[name] ? { plusReadsOf: traced.borrowed[name] } : {}) }]
+      return [name, { traced: traced.sets.has(name), reads: traced.sets.get(name)?.files.size ?? 0 }]
     })),
     ...(l3 ? { projects: Object.fromEntries(allTraces.filter(t => t.job.includes(" [")).map(t => [label(t.job), { traced: traced.sets.has(t.job), reads: traced.sets.get(t.job)?.files.size ?? 0, seconds: Math.round(t.seconds) }])) } : {}),
     commits,

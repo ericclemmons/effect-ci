@@ -104,8 +104,8 @@ const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - 
     {pending
       ? <>{" "}<b class="pending">Prediction pending:</b> which jobs each push runs, keeps or reuses isn't predicted yet, so here every job runs and every in-flight job is cancelled, as on GitHub.</>
       : <>{" "}Which jobs each push runs, keeps or reuses is <b>predicted from traces</b>: each job's reads were traced once, locally (in Docker on a Mac, at <code>{week.provenance.traceCommit}</code>),
-        and checked against every push's diff. Build and Bundle aren't traced, so they always run; Bun's reads are approximated by its Node twin.
-        A local spot-check on three real pushes matched 11 of 12 decisions. The miss is a tracer bug that keeps dprint plugin from ever reusing until it's fixed, so its reuse here is an upper bound.
+        and checked against every push's diff. Bundle isn't traced, so it always runs.
+        A local spot-check ran seven jobs through effect-ci's trace cache on three real pushes, and all 14 reuse decisions matched the prediction.
         {week.provenance.unpredicted.length ? <>{" "}GitHub cancelled {week.provenance.unpredicted.length} commits before any job started; nothing predicts them, so all their jobs run.</> : null}</>}
     {" "}Runner minutes count from a job's start (GitHub) or checkout (Effect CI) to its end. Quiet stretches longer than 4 minutes are shortened; the clock shows real time (UTC).{" "}
     <a href="/examples/effect-replay/">The case study</a>

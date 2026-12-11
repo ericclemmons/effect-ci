@@ -1,5 +1,5 @@
 {
- "method": "PR 11756 pushes 19-21 run in order in Docker on a Mac (linux/arm64) through effect-ci trace.ts (origin/main 41519de2): a fresh installed checkout per job, one cache store shared across pushes",
+ "method": "PR 11756 pushes 19-21 run in order in Docker on a Mac (linux/arm64) through effect-ci trace.ts (origin/main c80b2076, with #561's tracer): a fresh installed checkout per job, one cache store shared across pushes",
  "shas": [
   "2e1cda0156ee211a2e1c19297d00611280c88bcb",
   "500f15b3b842d832693457ed74abdb6908d0b1be",
@@ -16,33 +16,7 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 2110,
-   "seconds": 86.7,
-   "predicted": "run"
-  },
-  {
-   "pr": 11756,
-   "push": 19,
-   "sha": "2e1cda0156ee211a2e1c19297d00611280c88bcb",
-   "job": "dprint plugin",
-   "decision": "miss",
-   "changed": "no previous run",
-   "exitCode": 0,
-   "stored": true,
-   "inputs": 1330,
-   "seconds": 35.1,
-   "predicted": "run"
-  },
-  {
-   "pr": 11756,
-   "push": 19,
-   "sha": "2e1cda0156ee211a2e1c19297d00611280c88bcb",
-   "job": "Test (Node (effect/ui, flush 1))",
-   "decision": "miss",
-   "changed": "no previous run",
-   "exitCode": 0,
-   "stored": true,
-   "inputs": 2371,
-   "seconds": 125.2,
+   "seconds": 77.902,
    "predicted": "run"
   },
   {
@@ -55,7 +29,7 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 1065,
-   "seconds": 15.5,
+   "seconds": 16.003,
    "predicted": "run"
   },
   {
@@ -68,7 +42,20 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 2245,
-   "seconds": 22.2,
+   "seconds": 20.492,
+   "predicted": "run"
+  },
+  {
+   "pr": 11756,
+   "push": 19,
+   "sha": "2e1cda0156ee211a2e1c19297d00611280c88bcb",
+   "job": "Test (Node (effect/ui, flush 1))",
+   "decision": "miss",
+   "changed": "no previous run",
+   "exitCode": 0,
+   "stored": true,
+   "inputs": 2371,
+   "seconds": 128.007,
    "predicted": "run"
   },
   {
@@ -81,7 +68,33 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 1492,
-   "seconds": 85.9,
+   "seconds": 88.045,
+   "predicted": "run"
+  },
+  {
+   "pr": 11756,
+   "push": 19,
+   "sha": "2e1cda0156ee211a2e1c19297d00611280c88bcb",
+   "job": "dprint plugin",
+   "decision": "miss",
+   "changed": "no previous run",
+   "exitCode": 0,
+   "stored": true,
+   "inputs": 1267,
+   "seconds": 36.053,
+   "predicted": "run"
+  },
+  {
+   "pr": 11756,
+   "push": 19,
+   "sha": "2e1cda0156ee211a2e1c19297d00611280c88bcb",
+   "job": "Test (Bun (effect/ui))",
+   "decision": "miss",
+   "changed": "no previous run",
+   "exitCode": 0,
+   "stored": true,
+   "inputs": 4185,
+   "seconds": 105.606,
    "predicted": "run"
   },
   {
@@ -94,20 +107,33 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 2113,
-   "seconds": 79.7,
+   "seconds": 78.676,
    "predicted": "miss"
   },
   {
    "pr": 11756,
    "push": 20,
    "sha": "500f15b3b842d832693457ed74abdb6908d0b1be",
-   "job": "dprint plugin",
+   "job": "Test (Node 22.19.0 minimum)",
    "decision": "miss",
-   "changed": "packages/tools/dprint/target/debug/build/icu_locale_fallback_data-1721b167e8c51a2e/out",
+   "changed": "packages/effect/src/Context.ts",
    "exitCode": 0,
    "stored": true,
-   "inputs": 1333,
-   "seconds": 32.7,
+   "inputs": 1069,
+   "seconds": 16.134,
+   "predicted": "miss"
+  },
+  {
+   "pr": 11756,
+   "push": 20,
+   "sha": "500f15b3b842d832693457ed74abdb6908d0b1be",
+   "job": "Test (Documentation)",
+   "decision": "miss",
+   "changed": "packages/effect/src/Context.ts",
+   "exitCode": 0,
+   "stored": true,
+   "inputs": 2248,
+   "seconds": 22.842,
    "predicted": "miss"
   },
   {
@@ -120,33 +146,7 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 2343,
-   "seconds": 121.4,
-   "predicted": "miss"
-  },
-  {
-   "pr": 11756,
-   "push": 20,
-   "sha": "500f15b3b842d832693457ed74abdb6908d0b1be",
-   "job": "Test (Node 22.19.0 minimum)",
-   "decision": "miss",
-   "changed": "packages/effect/src/Context.ts",
-   "exitCode": 0,
-   "stored": true,
-   "inputs": 1069,
-   "seconds": 15.8,
-   "predicted": "miss"
-  },
-  {
-   "pr": 11756,
-   "push": 20,
-   "sha": "500f15b3b842d832693457ed74abdb6908d0b1be",
-   "job": "Test (Documentation)",
-   "decision": "miss",
-   "changed": "packages/effect/src/Context.ts",
-   "exitCode": 0,
-   "stored": true,
-   "inputs": 2248,
-   "seconds": 19.8,
+   "seconds": 127.063,
    "predicted": "miss"
   },
   {
@@ -159,7 +159,33 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 1495,
-   "seconds": 83.9,
+   "seconds": 86.805,
+   "predicted": "miss"
+  },
+  {
+   "pr": 11756,
+   "push": 20,
+   "sha": "500f15b3b842d832693457ed74abdb6908d0b1be",
+   "job": "dprint plugin",
+   "decision": "miss",
+   "changed": "pnpm-lock.yaml",
+   "exitCode": 0,
+   "stored": true,
+   "inputs": 1270,
+   "seconds": 33.729,
+   "predicted": "miss"
+  },
+  {
+   "pr": 11756,
+   "push": 20,
+   "sha": "500f15b3b842d832693457ed74abdb6908d0b1be",
+   "job": "Test (Bun (effect/ui))",
+   "decision": "miss",
+   "changed": "packages/effect/src/Context.ts",
+   "exitCode": 0,
+   "stored": true,
+   "inputs": 4116,
+   "seconds": 103.046,
    "predicted": "miss"
   },
   {
@@ -172,30 +198,8 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 2113,
-   "seconds": 79.2,
+   "seconds": 77.46,
    "predicted": "miss"
-  },
-  {
-   "pr": 11756,
-   "push": 21,
-   "sha": "12654d79a7627e0f7f83d2b52ed370a909dca3c5",
-   "job": "dprint plugin",
-   "decision": "miss",
-   "changed": "packages/tools/dprint/target/debug/build/icu_locale_fallback_data-1721b167e8c51a2e/out",
-   "exitCode": 0,
-   "stored": true,
-   "inputs": 1315,
-   "seconds": 30.2,
-   "predicted": "hit"
-  },
-  {
-   "pr": 11756,
-   "push": 21,
-   "sha": "12654d79a7627e0f7f83d2b52ed370a909dca3c5",
-   "job": "Test (Node (effect/ui, flush 1))",
-   "decision": "hit",
-   "seconds": 0.4,
-   "predicted": "hit"
   },
   {
    "pr": 11756,
@@ -207,7 +211,7 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 1069,
-   "seconds": 15.1,
+   "seconds": 15.741,
    "predicted": "miss"
   },
   {
@@ -220,8 +224,17 @@
    "exitCode": 0,
    "stored": true,
    "inputs": 2248,
-   "seconds": 19,
+   "seconds": 19.748,
    "predicted": "miss"
+  },
+  {
+   "pr": 11756,
+   "push": 21,
+   "sha": "12654d79a7627e0f7f83d2b52ed370a909dca3c5",
+   "job": "Test (Node (effect/ui, flush 1))",
+   "decision": "hit",
+   "seconds": 0.487,
+   "predicted": "hit"
   },
   {
    "pr": 11756,
@@ -229,7 +242,25 @@
    "sha": "12654d79a7627e0f7f83d2b52ed370a909dca3c5",
    "job": "Test (Browser)",
    "decision": "hit",
-   "seconds": 0,
+   "seconds": 0.002,
+   "predicted": "hit"
+  },
+  {
+   "pr": 11756,
+   "push": 21,
+   "sha": "12654d79a7627e0f7f83d2b52ed370a909dca3c5",
+   "job": "dprint plugin",
+   "decision": "hit",
+   "seconds": 2.334,
+   "predicted": "hit"
+  },
+  {
+   "pr": 11756,
+   "push": 21,
+   "sha": "12654d79a7627e0f7f83d2b52ed370a909dca3c5",
+   "job": "Test (Bun (effect/ui))",
+   "decision": "hit",
+   "seconds": 0.641,
    "predicted": "hit"
   }
  ]
