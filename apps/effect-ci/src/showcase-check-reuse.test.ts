@@ -29,6 +29,8 @@ test("a remote showcase test signs once and the same pushed commit reuses its ex
     const commands=[],descriptor=${JSON.stringify(descriptor)};let changed=false,published;
     const assets={'index.html':'<h1>Checked</h1>','app.js':'export const app=1','message.js':'export const message="hello"'};
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){return{id:'live:'+name,name,size:0};} async hasForkCheckout(){return false;} async checkoutFork(){}
       checkout(){} restore(){} stop(){} getCachedSnapshot(){} putCachedSnapshot(){}
       checkpoint(name){return{id:'fixture-'+name,name,size:1}}
       commitLive(name){return{id:'fixture-'+name,name,size:1}}

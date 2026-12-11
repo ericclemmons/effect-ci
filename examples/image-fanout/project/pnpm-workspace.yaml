@@ -1,0 +1,7 @@
+# Its own workspace root: pnpm stops here instead of finding the repository's workspace.
+packages:
+  - "."
+
+allowBuilds:
+  esbuild: true
+  workerd: true

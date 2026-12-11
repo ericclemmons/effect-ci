@@ -25,6 +25,8 @@ test("transport caches follow the resolved runtime image, not its mutable alias"
           readFile:async()=> 'unchanged-lockfile',
           restore:async(snapshot)=>{events.push('restore:'+snapshot.id);},
           checkpoint:async()=>({id:'snapshot-'+(++serial),size:1}),
+          // Without a workspace cache, the unchanged checkout is committed live (no snapshot).
+          commitLive:async()=>{events.push('commit-live');return{id:'live:'+(++serial),size:0};},
         };
         const binding={getByName(name){
           if(name==='current')return primary;

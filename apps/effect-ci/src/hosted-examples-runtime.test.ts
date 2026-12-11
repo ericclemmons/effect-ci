@@ -74,6 +74,8 @@ test(
         throw Error('Unexpected GitHub operation '+init.method+' '+url.pathname);
       };
       export class WorkspaceContainer extends DurableObject{
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){return{id:'live:'+name,name,size:0};} async hasForkCheckout(){return false;} async checkoutFork(){}
         async checkout(repository,revision,directory,options,token){checkouts.push({repository,revision,directory,image:options?.image,instance:options?.instance,token:token==='fixture-installation-token'});}
         async execute(command,cwd,stepId,revision,cachePaths,cacheRoot,options){
           commands.push({command,cwd:relative(cwd),stepId,container:this.ctx.id.name,image:options?.image,instance:options?.instance,loginShell:options?.loginShell,cachePaths:cachePaths??[]});
