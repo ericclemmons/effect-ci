@@ -2,7 +2,7 @@
 // (`git http-backend`, standing in for Artifacts) on the other: what users and
 // agents see from `git push`, clone and fetch.
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -50,13 +50,14 @@ const setup = async () => {
   const repoPath = (name: string) => join(bare, `${name}.git`);
   const states = new Map<string, string>();
   const started: string[] = [];
-  // A run fails when any file of its commit says "broken".
+  const has = (revision: string, word: string) => spawnSync("git", ["grep", "-q", word, revision], { cwd: repoPath("app") }).status === 0;
+  // A run fails when any file of its commit says "broken"; one that says "ship" waits
+  // for approval of its deploy step, and passes when approved.
   const workflow = {
     create: async ({ id, params }: { id: string; params: { revision: string } }) => {
       if (states.has(id)) throw Error("exists");
       started.push(id);
-      const broken = spawnSync("git", ["grep", "-q", "broken", params.revision], { cwd: repoPath("app") }).status === 0;
-      states.set(id, broken ? "errored" : "complete");
+      states.set(id, has(params.revision, "broken") ? "errored" : has(params.revision, "ship") ? "waiting" : "complete");
     },
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
@@ -83,14 +84,28 @@ const setup = async () => {
   } as unknown as Artifacts;
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
   const queue = memoryQueues({ environment, workflow });
+  // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
+  const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
+  // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
+  const events = async (id: string, cursor?: number) => new Response(states.get(id) === "waiting" && cursor === undefined
+    ? `${JSON.stringify({ eventId: 1, type: "step_completed", stepName: "approval:request:deploy-1", output: { approval: {
+      requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
+      path: `runs/${id}/approvals/deploy-request` } } })}\n` : "");
   const host = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
     const body = request.method === "POST" ? Buffer.concat(chunks) : undefined;
+    const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
+    if (approval && request.method === "POST") {
+      const decision = JSON.parse(body!.toString()) as { decision: string };
+      decisions.push({ path: request.url!, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}), body: decision });
+      states.set(approval[1]!, decision.decision === "approved" ? "complete" : "errored");
+      return void response.writeHead(200).end("{}");
+    }
     const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
       environment, workflow, queue, pollMs: 20,
-      runUrl: id => `http://host/runs/${id}`, events: async () => new Response(""),
+      runUrl: id => `http://127.0.0.1:${port}/runs/${id}`, events,
     });
     response.writeHead(answer.status, Object.fromEntries(answer.headers));
     if (answer.body) for await (const chunk of answer.body) response.write(chunk);
@@ -103,16 +118,22 @@ const setup = async () => {
   for (const [key, value] of [["user.name", "agent"], ["user.email", "agent@example.invalid"], ["commit.gpgsign", "false"]]) git(work, "config", key!, value!);
   const commit = (message: string) => { writeFileSync(join(work, "file.txt"), `${message}\n`); git(work, "add", "."); git(work, "commit", "--quiet", "-m", message); return git(work, "rev-parse", "HEAD"); };
   // Async: the host serves from this same process.
-  const run = (cwd: string, args: string[]) => new Promise<{ status: number | null; output: string }>(resolve => {
-    const child = spawn("git", args, { cwd });
-    let output = "";
-    child.stderr.on("data", chunk => { output += chunk; });
-    child.on("close", status => resolve({ status, output }));
-  });
+  // A command other than git: its stdout too. `onOutput` sees everything so far, as it arrives.
+  const run = (cwd: string, args: string[], options: { command?: string; env?: NodeJS.ProcessEnv;
+    onOutput?: (output: string, child: ChildProcessWithoutNullStreams) => void } = {}) =>
+    new Promise<{ status: number | null; output: string }>(resolve => {
+      const child = spawn(options.command ?? "git", args, { cwd, ...(options.env ? { env: options.env } : {}) });
+      let output = "";
+      const take = (chunk: Buffer) => { output += chunk; options.onOutput?.(output, child); };
+      child.stderr.on("data", take);
+      if (options.command) child.stdout.on("data", take);
+      child.on("close", status => resolve({ status, output }));
+    });
   const push = (...refspecs: string[]) => run(work, ["push", remote, ...refspecs]);
   const storageHead = (ref: string) => { try { return git(repoPath("app"), "rev-parse", "--verify", ref); } catch { return undefined; } };
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
-  return { work, remote, commit, push, run, storageHead, storageGit, started, close: () => { host.close(); backend.server.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, work, remote, port, commit, push, run, storageHead, storageGit, started, decisions,
+    close: () => { host.close(); backend.server.close(); rmSync(dir, { recursive: true, force: true }); } };
 };
 
 test("real git: push to main through the host lands only green commits, with the reason on red", async t => {
@@ -185,4 +206,111 @@ test("real git: agents push to main at once; each waits its turn and lands, reba
   assert.equal((await run(rebased.dir, ["fetch", "--quiet", "origin"])).status, 0);
   assert.equal(git(rebased.dir, "merge-base", "--is-ancestor", landed, "origin/main"), "");
   assert.ok(started.includes(artifactsRunId("app", landed)), "the landed commit had its own run");
+});
+
+test("real git: a run that waits for approval says where to answer it, and the push follows it to the end", async t => {
+  const { work, port, commit, run, decisions, close } = await setup();
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  commit("ship it");
+  const answer = /remote: effect-ci:   Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/;
+  let asked = false;
+  const result = await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "HEAD:refs/heads/release"], {
+    onOutput: output => {
+      const url = output.match(answer)?.[1];
+      if (!url || asked) return;
+      asked = true;
+      void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
+    },
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci:   Answer: /, result.output);
+  assert.match(result.output, /remote: effect-ci: ✓ release \w{7}: checks passed/, result.output);
+  assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }]);
+});
+
+/** `effect-ci push` from this checkout's CLI, signed in to the host with an API token. */
+const cli = (setup: { dir: string; port: number }) => ({
+  bin: join(import.meta.dirname, "../../../packages/cli/src/effect-ci.ts"),
+  env: { PATH: process.env.PATH!, HOME: setup.dir, GIT_CONFIG_GLOBAL: join(setup.dir, "gitconfig"), EFFECT_CI_NO_LOCAL: "1",
+    EFFECT_CI_REMOTE_URL: `http://127.0.0.1:${setup.port}`, EFFECT_CI_REMOTE_TOKEN: "push-token" },
+});
+const python = spawnSync("python3", ["--version"]).status === 0;
+
+test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and follows the run to the end", { skip: !python && "needs python3 for a terminal" }, async t => {
+  const context = await setup();
+  const { work, port, commit, run, decisions, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "release");
+  commit("ship it");
+  const { bin, env } = cli(context);
+  let answered = false;
+  // A pseudo-terminal: the prompt shows only to a person at one.
+  const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
+    process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: (output, child) => {
+    if (answered || !output.includes("[approve=y / reject=n / leave waiting=Enter]")) return;
+    answered = true;
+    child.stdin.write("y\n");
+  } });
+  // What the person saw, without the terminal's cursor moves.
+  const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
+  assert.equal(result.status, 0, shown);
+  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nremote: effect-ci: {3}Answer: [^\n]+\nShip it\? \[approve=y \/ reject=n \/ leave waiting=Enter\] y\n {2}Approved\.\n/, shown);
+  assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
+  assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
+  assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-\w+\/approvals\/deploy-request$/);
+});
+
+test("effect-ci push in a terminal, answered elsewhere: the question goes away when the run ends", { skip: !python && "needs python3 for a terminal" }, async t => {
+  const context = await setup();
+  const { work, port, commit, run, decisions, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "release");
+  commit("ship it");
+  const { bin, env } = cli(context);
+  let asked = false;
+  const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
+    process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: output => {
+    const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
+    if (asked || !url || !output.includes("leave waiting=Enter]")) return;
+    asked = true;
+    void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
+  } });
+  const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
+  assert.equal(result.status, 0, shown);
+  assert.match(shown, /leave waiting=Enter\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
+});
+
+test("effect-ci push --format=json: says where to answer on stderr, keeps following, and fails when the run is rejected", async t => {
+  const context = await setup();
+  const { work, port, commit, run, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "release");
+  commit("ship it");
+  const { bin, env } = cli(context);
+  let asked = false;
+  const result = await run(work, [bin, "push", "--format=json"], { command: process.execPath, env, onOutput: output => {
+    const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
+    if (!url || asked) return;
+    asked = true;
+    void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
+  } });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}Answer: /m);
+  const failure = JSON.parse(result.output.slice(result.output.indexOf("\n{\n") + 1));
+  assert.match(failure.error.message, /^✗ release \w{7}: checks failed$/);
+  assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
+  assert.doesNotMatch(result.output, /::effect-ci-push-approval::/);
 });

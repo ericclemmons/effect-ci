@@ -2,10 +2,12 @@
 // the same thing. The host serves Git's smart HTTP at /git/<repo>.git, forwards it
 // to its own Artifacts repository with tokens it mints (pushers never hold an
 // Artifacts token), and streams each pushed commit's CI run back on Git's progress
-// channel. The default branch is protected: its push is parked on a candidate ref
-// and joins the branch's merge queue (merge-queue.ts), which stacks it on the
-// commits ahead of it and lands it once it passed; otherwise Git reports
+// channel, with any approval it waits for and where to answer it. The default
+// branch is protected: its push is parked on a candidate ref and joins the
+// branch's merge queue (merge-queue.ts), which stacks it on the commits ahead of
+// it and lands it once it passed; otherwise Git reports
 // `! [remote rejected] main -> main (<reason>)`.
+import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { candidateRef, descends, dropCandidate, runOutcome, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -277,6 +279,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
 async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal) {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
+  const asked = new Set<string>();
   for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
     const outcome = await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
@@ -300,10 +303,15 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         for (const line of lines) {
           if (!line.trim()) continue;
           read++;
-          let event: { eventId?: number; type?: string; output?: unknown; error?: { message?: unknown } };
+          let event: RunEvent & { eventId?: number };
           try { event = JSON.parse(line); } catch { continue; }
           if (typeof event.eventId === "number") cursor = event.eventId;
           for (const text of eventLines(event)) progress(text);
+          const approval = pushApprovalOf(event, context.runUrl(instanceId));
+          if (approval && !asked.has(approval.requestId)) {
+            asked.add(approval.requestId);
+            for (const text of approvalLines(approval)) progress(text);
+          }
         }
         if (done) break;
       }
@@ -315,8 +323,46 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   return "running" as const;
 }
 
+interface RunEvent { readonly type?: string; readonly stepName?: unknown; readonly output?: unknown; readonly error?: { readonly message?: unknown } }
+
+/** A request the run published (github-cloudflare's approval handler), with where to answer it. */
+export interface PushApproval {
+  readonly requestId: string;
+  readonly stepId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly approveLabel?: string;
+  readonly rejectLabel?: string;
+  /** The host's approval route: POST {"decision":"approved"|"rejected"}. */
+  readonly url: string;
+  readonly runUrl: string;
+}
+
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
+
+export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | undefined => {
+  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !event.stepName.includes("approval:request:")) return undefined;
+  let value = event.output;
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
+  const approval = (value as { approval?: Record<string, unknown> } | undefined)?.approval;
+  const [requestId, stepId, title, summary, path] = [approval?.requestId, approval?.stepId, approval?.title, approval?.summary, approval?.path].map(text);
+  if (!approval || !requestId || !stepId || !title || !summary || !path || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) return undefined;
+  const [approveLabel, rejectLabel] = [text(approval.approveLabel), text(approval.rejectLabel)];
+  return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
+    ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl };
+};
+
+/** What the pusher reads: the request and how to answer it, then the line `effect-ci push` answers it from. */
+export const approvalLines = (approval: PushApproval): string[] => [
+  `⏸ Approval requested: ${approval.title}`,
+  ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
+  `  Run: ${approval.runUrl}`,
+  `  Answer: POST {"decision":"approved"} or {"decision":"rejected"} to ${approval.url}`,
+  `${CIInternal.pushApprovalMarker}${JSON.stringify(approval)}`,
+];
+
 /** What `effect-ci push` prints for a step: its command output. */
-export const eventLines = (event: { type?: string; output?: unknown; error?: { message?: unknown } }): string[] => {
+export const eventLines = (event: RunEvent): string[] => {
   // A failed step or run: its error is what the pusher needs to read.
   if (typeof event.error?.message === "string" && event.error.message.trim()) {
     // A failed command's error is a JSON line (stepId, command, output): show its output, not the JSON.

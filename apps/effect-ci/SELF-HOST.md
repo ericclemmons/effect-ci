@@ -170,7 +170,10 @@ The host is the Git remote. The first push creates the repository `my-app` in
 the host's Artifacts namespace and adds `cloudflare` → `https://<host>/git/my-app.git`.
 Each push streams the commit's run back as `remote:` lines until it finishes, and
 the default branch moves only to a commit that passed (see
-[Push to your host](../../packages/cli/README.md#push-to-your-host)).
+[Push to your host](../../packages/cli/README.md#push-to-your-host)). A run that
+reaches `approval.request(…)` prints the request and its approval URL on the
+push; `effect-ci push` asks in the terminal (see
+[Approvals](../../packages/cli/README.md#approvals)).
 
 Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
@@ -203,6 +206,9 @@ Use the service token instead of a browser login:
 ```sh
 pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
+
+With `--format=json`, a run waiting for approval writes the request and its
+approval URL to stderr and keeps waiting; answer it from a signed-in session.
 
 `--env-file` loads host settings for `push`, `merge`, `doctor` and `oidc`. `effect-ci run`
 always runs where you invoke it and needs none. The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and

@@ -82,20 +82,86 @@ export const printApprovalRequest = (approval: PromptableApproval): void => {
   console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
 }
 
-/** Ask in the terminal. A local run cannot wait, so anything but yes rejects. */
+/** Ask in the terminal. With `waiting`, anything but an explicit answer leaves a
+ * hosted run waiting; without it (a local run, which cannot wait), it rejects. */
+export function promptApproval(approval: PromptableApproval, options: { readonly waiting: true; readonly signal?: AbortSignal }): Promise<CI.ApprovalDecision | undefined>
+export function promptApproval(approval: PromptableApproval, options?: { readonly signal?: AbortSignal }): Promise<CI.ApprovalDecision>
 export async function promptApproval(
   approval: PromptableApproval,
-  options: { readonly signal?: AbortSignal } = {},
-): Promise<CI.ApprovalDecision> {
+  options: { readonly waiting?: boolean; readonly signal?: AbortSignal } = {},
+): Promise<CI.ApprovalDecision | undefined> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
     const approve = approval.approveLabel ?? "approve"
     const reject = approval.rejectLabel ?? "reject"
-    const answer = (await rl.question(`${approval.title} [${approve}=y / ${reject}=n or Enter] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
-    return answer === "y" || answer === "yes" ? "approved" : "rejected"
+    const choices = options.waiting ? `${approve}=y / ${reject}=n / leave waiting=Enter` : `${approve}=y / ${reject}=n or Enter`
+    const answer = (await rl.question(`${approval.title} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
+    if (answer === "y" || answer === "yes") return "approved"
+    if (answer === "n" || answer === "no" || !options.waiting) return "rejected"
+    return undefined
   } finally {
     rl.close()
   }
+}
+
+/** A request the pushed run waits for, as the host's Git endpoint reports it. */
+export interface PushApproval extends PromptableApproval {
+  readonly requestId: string
+  readonly stepId: string
+  /** The host's approval route: POST {"decision":"approved"|"rejected"}. */
+  readonly url: string
+  readonly runUrl: string
+}
+
+const optional = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined
+
+/** The host's machine-readable approval line (`remote: effect-ci: ::effect-ci-push-approval::{…}`, prefix removed). */
+export const pushApprovalOf = (line: string): PushApproval | undefined => {
+  if (!line.startsWith(CIInternal.pushApprovalMarker)) return undefined
+  let value: Record<string, unknown>
+  try { value = JSON.parse(line.slice(CIInternal.pushApprovalMarker.length)) } catch { return undefined }
+  const [requestId, stepId, title, summary, url, runUrl] = [value.requestId, value.stepId, value.title, value.summary, value.url, value.runUrl].map(optional)
+  if (!requestId || !stepId || !title || !summary || !url || !runUrl) return undefined
+  try { new URL(url); new URL(runUrl) } catch { return undefined }
+  const [approveLabel, rejectLabel] = [optional(value.approveLabel), optional(value.rejectLabel)]
+  return { requestId, stepId, title, summary, url, runUrl, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}) }
+}
+
+/** Where to answer a pushed run's request: for output that shows no Git lines (JSON). */
+export const pushApprovalText = (approval: PushApproval): string =>
+  `⏸ Approval requested: ${approval.title}\n  ${approval.summary.replace(/\n/g, "\n  ")}\n  Run: ${approval.runUrl}\n` +
+  `  Answer: POST {"decision":"approved"} or {"decision":"rejected"} to ${approval.url}\n`
+
+/** The pushed run waits on the host, not on this process. An interactive terminal
+ * may answer it with the push's own host sign-in; Enter, no terminal or JSON output
+ * leave it waiting (Git's output, or stderr for JSON, says where to answer). */
+export const answerPushApproval = async (approval: PushApproval, options: {
+  readonly format: "text" | "json"
+  readonly interactive: boolean
+  /** The host connection's origin; a route elsewhere never gets its sign-in. */
+  readonly origin: string
+  readonly headers: () => Promise<HeadersInit>
+  readonly signal: AbortSignal
+  readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
+  readonly fetch?: typeof fetch
+}): Promise<CI.ApprovalDecision | undefined> => {
+  if (options.format !== "text") { process.stderr.write(pushApprovalText(approval)); return undefined }
+  if (!options.interactive) return undefined
+  const route = new URL(approval.url)
+  if (route.origin !== options.origin) return undefined
+  const ask = options.prompt ?? ((request, signal) => promptApproval(request, { waiting: true, signal }))
+  const decision = await ask(approval, options.signal).catch(() => undefined)
+  if (options.signal.aborted) return undefined
+  if (!decision) { console.log("  Left waiting; answer it from the Run link."); return undefined }
+  const headers = new Headers(await options.headers())
+  headers.set("content-type", "application/json")
+  headers.set("origin", route.origin)
+  const response = await (options.fetch ?? fetch)(route, { method: "POST", headers, body: JSON.stringify({ decision }),
+    redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
+  await response?.body?.cancel().catch(() => {})
+  console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
+    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting. Answer it from the Run link.`)
+  return response?.ok ? decision : undefined
 }
 
 /** A local run's prompt: shown like `effect-ci push` shows a hosted request. */

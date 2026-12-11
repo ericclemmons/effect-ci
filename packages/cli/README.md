@@ -134,11 +134,44 @@ a fast-forward, or with `--squash` one new commit with the branch's files.
 
 ## Approvals
 
-A local `effect-ci run` asks in the terminal, as `effect-ci push` does for a
-hosted run. A local run cannot wait, so Enter rejects:
+When a pushed run reaches `approval.request(…)`, the host waits for the answer
+and the push keeps following the run. The host prints the request on the push
+(plain `git push` too). `effect-ci push` and `effect-ci merge` then ask in the
+terminal, while Git keeps running:
 
 ```console
-$ effect-ci run deploy --local
+$ effect-ci push
+remote: effect-ci: release 99e6ae4: run https://<host>/runs/artifacts-my-app-99e6ae4…
+remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Run: https://<host>/runs/artifacts-my-app-99e6ae4…
+remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://<host>/runs/artifacts-my-app-99e6ae4…/approvals/deploy-request
+Ship it? [approve=y / reject=n / leave waiting=Enter] y
+  Approved.
+remote: effect-ci: ✓ release 99e6ae4: checks passed
+```
+
+`y` and `n` POST the decision to the host with the push's own sign-in. Enter
+leaves the run waiting. If someone answers elsewhere, the question goes away
+when the run ends. Without a terminal, the push prints the request and keeps following.
+With `--format=json`, it writes the request to stderr and adds `approvals` to
+the result. The exit code is the run's: a rejected run fails the push.
+
+Answer from anywhere signed in to the host, for example with your Access session:
+
+```console
+$ curl -X POST https://<host>/runs/artifacts-my-app-99e6ae4…/approvals/deploy-request \
+    -H "cf-access-token: $(cf access token https://<host>)" \
+    -H 'content-type: application/json' -d '{"decision":"approved"}'
+```
+
+[Push approvals](src/approvals.ts#symbol=answerPushApproval "source")
+
+A local `effect-ci run` asks the same question. A local run cannot wait, so
+Enter rejects:
+
+```console
+$ effect-ci run deploy
 
 ⏸ Approval requested: Ship it?
   Lint and build passed.
@@ -151,7 +184,7 @@ Parallel steps ask one at a time. `EFFECT_CI_APPROVAL_<STEP>` and
 output, CI, piped stdin or stdout), the run fails instead:
 
 ```console
-$ effect-ci run deploy --local < /dev/null
+$ effect-ci run deploy < /dev/null
 Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
 ```
 

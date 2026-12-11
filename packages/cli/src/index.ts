@@ -18,7 +18,7 @@ import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
-import { environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
+import { answerPushApproval, environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -231,23 +231,29 @@ const pushThroughHost = async (options: {
   readonly target: HostRemote
   readonly env: NodeJS.ProcessEnv
   readonly format: OutputFormat
+  readonly connection: ReturnType<typeof hostConnection>
   readonly command: "push" | "merge"
   readonly refspec: string
   readonly revision: string
   readonly branch: string
 }) => {
-  const { root, target, env, format, command, refspec, revision, branch } = options
+  const { root, target, env, format, connection, command, refspec, revision, branch } = options
   const began = Date.now()
-  const result = await gitPush(root, target, [refspec], env, format === "text")
+  // The run's approvals: asked here while Git keeps following the run.
+  const result = await gitPush(root, target, [refspec], env, format === "text", (approval, signal) => answerPushApproval(approval, {
+    format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal,
+  }))
   const failed = result.lines.find(line => line.startsWith("✗"))
   const timings = { totalMs: Date.now() - began }
+  const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   if (result.status !== 0 || failed) {
     const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
-      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, timings })
+      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, ...approvals, timings })
   }
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision,
-    timings, lines: result.lines }))
+    timings, lines: result.lines, ...approvals }))
 }
 
 /** `effect-ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
@@ -272,7 +278,7 @@ cloudflare, added on first use). --env-file loads host settings from a file.`)
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? "cloudflare", connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, command: "push", refspec: `HEAD:refs/heads/${branch}`,
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspec: `HEAD:refs/heads/${branch}`,
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
@@ -314,7 +320,7 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
     // Same files as HEAD, one commit on top of the branch.
     revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", base, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
   }
-  await pushThroughHost({ root, target, env, format, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
+  await pushThroughHost({ root, target, env, format, connection, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
 }
 
 interface ParsedInvocation {

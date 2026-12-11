@@ -130,22 +130,28 @@ Commit and push. The run pauses and asks; answer `y`:
 ```console frame="terminal"
 $ git add . && git commit -m "ci: Ship with approval"
 $ pnpm effect-ci push
-✓ build depends on install
-✓ lint depends on install
-
-⏸ Approval requested: Ship it?
-  Lint and build passed.
-  Run: <dashboard-url>
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: checking 404de01 on main (9464444)
+remote: effect-ci: main 404de01: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
+remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
+remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…/approvals/…
 Ship it? [approve=y / reject=n / leave waiting=Enter] y
   Approved.
-✓ deploy depends on build, lint
-https://walkthrough.<subdomain>.workers.dev
+remote: effect-ci: https://walkthrough.<subdomain>.workers.dev
+remote: effect-ci: ✓ main 404de01: checks passed
+remote: effect-ci: ✓ main → 404de01
+   9464444..404de01  main -> main
 ```
 
 Open the URL and click **Name from API**.
 
-While it waits, the host snapshots the workspace and frees the container.
-Press Enter to answer later from the **Run** link. Answer `n` and nothing deploys.
+While it waits, the host snapshots the workspace and frees the container. The
+push keeps following the run. Press Enter to leave it waiting and answer later
+from the **Answer** URL ([how](../../packages/cli/README.md#approvals)). Answer
+`n` and nothing deploys; the push fails with the run. A plain `git push` prints
+the same lines, without the question.
 
 Locally the terminal asks the same question. A local run can't wait, so Enter
 rejects, the same as `n`:
