@@ -2,7 +2,7 @@
 // (`git http-backend` that answers like live Artifacts: git-host.test-support.ts) on the other: what users and
 // agents see from `git push`, clone and fetch.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
