@@ -289,6 +289,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       const cancel = () => void reader.cancel().catch(() => undefined);
       signal?.addEventListener("abort", cancel);
+      // Stopped while the request was on its way: the listener came too late to hear it.
+      if (signal?.aborted) cancel();
       let buffer = "", read = 0;
       for (;;) {
         const { done, value } = await reader.read();

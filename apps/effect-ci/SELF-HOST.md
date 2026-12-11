@@ -136,18 +136,17 @@ that lint without JS plugins also fit `standard-1`.
 
 ### Environment and snapshots
 
-A run works like a GitHub job: checkout, install and your workflow share one
-live container. The host does not snapshot after each step. It saves the
-prepared environment (tools, dependency stores, task caches) only when a
-lockfile or toolchain file changes (`pnpm-lock.yaml`, `mise.toml`, `.nvmrc`, …),
-like a cache keyed on the lockfile, and each run starts from that saved
-environment. If a container is lost mid-run, the run fails and you rerun it.
+The host plans a run in one Container: it checks the commit out, installs, and
+asks the project's workflow which checks it has (`effect-ci plan`). It then
+starts each check in a Container of its own, from the run's image. Each check
+checks the commit out itself and installs from the image, so the host never
+snapshots the workspace or saves an environment between runs. Put what every
+check needs (tools, a prefetched dependency store) in the image: a `CI.image`
+Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
+changes. If a container is lost mid-run, the run fails and you rerun it.
 
-Before a run starts, the host plans the workflow (like `effect-ci plan`: action
-bodies run, commands do not) and snapshots only the steps that more than one
-action consumes, so parallel actions can each start from them. Keep action
-bodies free of side effects outside `exec`: they also run during the plan.
-Set `workspaceSnapshots: "every-action"` to snapshot after every step instead.
+Keep action bodies free of side effects outside `exec`: they also run during
+the plan.
 
 ## Push a project
 
@@ -406,9 +405,8 @@ built or pushed, so setup needs no Docker.
 The first command in each fresh container installs, as root, what the image
 lacks: Git, curl and Python 3 (apt), pnpm, Vite+ and the `effect-ci` CLI at
 the host's version (npm). Every project command then runs as `node` (uid
-1000). This adds about 30 seconds to a cold start. Later runs of the same
-project restore the workspace snapshot, which already holds the tools and the
-Vite+ cache.
+1000). This adds about 30 seconds to each container's cold start; an image
+that already has them skips it.
 
 ### Bring your own image
 

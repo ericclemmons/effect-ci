@@ -380,7 +380,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const project = CI.action<{ readonly checks?: ReadonlyArray<PlannedCheck> }>("project workflow", () => function* () {
     const repository = yield* checkout();
     if (fanOut && (yield* CI.executionMode) === "plan")
-      // The Worker's own plan can't see the project's checks: they fork from the checkout.
+      // The Worker's own plan can't see the project's checks: a stand-in marks the
+      // checkout as forked. Each check checks the commit out in its own Container.
       return { checks: [{ target: "planned checks", stepId: "planned checks", after: [], optional: false }] };
     const workspace = yield* install(repository);
     const goals = yield* goalsOf(workspace);
@@ -424,8 +425,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planned = yield* project();
       if (!planned.checks) return;
       const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
-      yield* Effect.forEach(planned.checks, check => checkAction(check, all)(),
+      // Every check runs to its end, as GitHub runs every job: a failed or cancelled
+      // check doesn't stop the others (a newer commit's run may be waiting for one).
+      // Then the run fails with the first check that failed.
+      yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)()),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
+      yield* Effect.forEach(planned.checks, check => checkAction(check, all)(), { discard: true });
     }),
   };
 }

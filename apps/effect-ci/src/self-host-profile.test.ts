@@ -306,7 +306,8 @@ test("standalone treats a committed empty ci.ts marker as the usual CI scripts",
 /** The host program on this machine: each host step's commands, with when they ran. Each
  * step has its own copy of `project`, as each has its own Container and checkout on the host.
  * The CLI is this checkout's (the image's /opt/effect-ci), run for real. */
-const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>) => {
+const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
+  exitCode: (stepId: string) => number | undefined = () => undefined) => {
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
   const copies = new Map<string, string>();
@@ -319,6 +320,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     }
     return cwd.replace(project, copy);
   };
+  let failure: unknown;
   try {
     await CI.runPromise(program.workflow, {
       output: "silent",
@@ -332,6 +334,11 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
       executor: {
         execute: ({ command, stepId, workspace }) => Effect.promise(() => new Promise(resolve => {
           const started = Date.now();
+          const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
+          if (code !== undefined) {
+            commands.push({ stepId, command, started, ended: started });
+            return resolve({ exitCode: code, stdout: "", stderr: "effect-ci: superseded\n" });
+          }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), env: { PATH: process.env.PATH, CHECK_SECONDS: "1" }, encoding: "utf8", timeout: 60_000,
           }, (error, stdout, stderr) => {
@@ -341,21 +348,28 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
         })),
       },
     });
-  } finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
-  return commands;
+  } catch (error) { failure = error; }
+  finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
+  return { commands, failure };
+};
+
+/** A temporary copy of examples/supersede-by-inputs: check-a reads a/, check-b reads b/. */
+const twoChecks = () => {
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-host-checks-"));
+  const example = fileURLToPath(new URL("../../../examples/supersede-by-inputs/", import.meta.url));
+  mkdirSync(join(project, ".git"));
+  for (const file of ["check.mjs", "a/input.txt", "b/input.txt", ".cloudflare/ci/workflow.ts"]) {
+    mkdirSync(join(project, file, ".."), { recursive: true });
+    writeFileSync(join(project, file), readFileSync(join(example, file)));
+  }
+  return project;
 };
 
 test("the host plans a project in one Container, then runs each check in its own, at once", async () => {
-  const project = mkdtempSync(join(tmpdir(), "effect-ci-host-checks-"));
+  const project = twoChecks();
   try {
-    const example = fileURLToPath(new URL("../../../examples/supersede-by-inputs/", import.meta.url));
-    mkdirSync(join(project, ".git"));
-    mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
-    for (const file of ["check.mjs", "a/input.txt", "b/input.txt", ".cloudflare/ci/workflow.ts"]) {
-      mkdirSync(join(project, file, ".."), { recursive: true });
-      writeFileSync(join(project, file), readFileSync(join(example, file)));
-    }
-    const commands = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined);
     // `project workflow` plans; each check is a host step of its own, so a Container of its own.
     assert.ok(commands.some(({ stepId, command }) => stepId === "project workflow" && command.includes("GOALS=''")));
     const run = (check: string, target: string) => commands.find(({ stepId, command }) => stepId === check && command.includes(`$r run ${target} --local`));
@@ -367,6 +381,19 @@ test("the host plans a project in one Container, then runs each check in its own
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+// A check a newer commit cancelled (exit 130) fails its run, but the other check runs to the
+// end: its result counts for the newer commit, whose run waits for it.
+test("a check that fails or is cancelled leaves the run's other checks running to the end", async () => {
+  const project = twoChecks();
+  try {
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
+      stepId => stepId === "check-a" ? 130 : undefined);
+    assert.ok(failure, "the run fails");
+    const b = commands.find(({ stepId, command }) => stepId === "check-b" && command.includes("$r run checkB --local"));
+    assert.ok(b, "check-b finished before the run failed");
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("a zero-config project's scripts run as checks of their own on the host", async () => {
   const project = mkdtempSync(join(tmpdir(), "effect-ci-host-zero-config-"));
   try {
@@ -374,7 +401,8 @@ test("a zero-config project's scripts run as checks of their own on the host", a
     mkdirSync(join(project, ".git"));
     mkdirSync(join(project, "app"));
     for (const file of ["package.json", "package-lock.json", "app/index.js"]) writeFileSync(join(project, file), readFileSync(join(example, file)));
-    const commands = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined);
     // The usual scripts it has: lint, test and build (not format), each in its own Container.
     assert.ok(commands.some(({ stepId, command }) => stepId === "project workflow" && command.includes("GOALS='lint test build'")));
     assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["build", "lint", "test"]);
