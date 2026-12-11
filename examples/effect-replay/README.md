@@ -183,6 +183,8 @@ snapshot. Each job:
 
 [`src/worker.ts`](./src/worker.ts "source") runs the jobs side by side in one Workflow
 instance, each with its own runner. Each runner's step names are prefixed `<job>/`.
+Its default export, every job as a check of one workflow, is what `effect-ci plan` shows; the
+Worker doesn't run it.
 
 ### The lockfile's image
 
@@ -406,6 +408,296 @@ whether or not earlier runs have finished, as on GitHub. It writes
 It waits on supersede-on-Cloudflare. Without it, every superseded push runs in full.
 The bench Workflow's concurrency limit (2, in `alchemy.run.ts`) would also need raising.
 
+## What effect-ci would skip
+
+On this week's real pushes, how much of GitHub's work could effect-ci skip? It reuses a check's
+result while the files the check read are unchanged
+([`trace.ts`](../../packages/ci/src/trace.ts "source"), #555), and on a new push it cancels only
+the checks whose inputs changed ([`supersede.ts`](../../packages/ci/src/supersede.ts "source"), #555 and #556, on `main`).
+To answer without paying Cloudflare to run every push, each job's reads are traced once, locally,
+and the week's diffs are checked against them.
+
+Every number below is labelled with how it was obtained:
+- **measured locally:** run in Docker Desktop on a Mac (linux/arm64, an 8 GB VM), each job pinned to 4 cores like `standard-4`
+- **measured on GitHub:** from `data/github-check-runs.jsonl.gz`
+- **predicted from traces:** read sets traced locally, applied to the git history, nothing run
+
+GitHub ran every job on every push, so each comparison counts the same jobs on the same pushes.
+
+**Headline (predicted from traces).** effect-ci would skip about **a quarter** of the runner time
+GitHub spent on this traffic:
+- **Reuse:** 24% of the week's runner minutes (25,934 of 107,757) went to jobs whose inputs matched
+  a green result GitHub already had. It is 22% until effect-ci stops counting the folders a job
+  creates as its inputs (the spot-check found this bug, which affects dprint plugin).
+- **Supersede:** 31% of the minutes GitHub killed in flight (11,091 of 36,234) went to jobs the next
+  push didn't change. Those jobs would have kept running.
+- **Pilot replay:** replaying the pilot at real push times with both, effect-ci runs 22% fewer runner
+  minutes than the same model with nothing reusable. Splitting the test jobs per vitest project
+  takes that to 24%.
+
+The ceiling is Effect's shape, not the cache. Most pushes touch `packages/effect`, and most jobs
+read it. Static reads 17,179 files, and Types (Check) reads 1,495 of the 1,497 `src` files. Those jobs rerun on
+nearly every push.
+
+### How
+
+1. **Trace each job once (measured locally).**
+   [`scripts/trace-jobs.ts`](./scripts/trace-jobs.ts "source") runs each of the 21 jobs of
+   [`workflow.ts`](./.cloudflare/ci/workflow.ts "source") once, at
+   [`e9c5f235`](https://github.com/Effect-TS/effect/commit/e9c5f23545b6f5e583fd238e789525a6d5659ed3).
+   That `main` commit is the base of 26 pilot pushes (PRs 11756 and 11748).
+   - The jobs run in a linux/arm64 Container built from [`trace/Dockerfile`](./trace/Dockerfile "source").
+     It is the replay's toolchain with arm64 downloads. `effect-ci-trace` was built for linux-arm64
+     from `packages/trace`, since only darwin-arm64 and linux-x64 binaries ship.
+   - Each job starts from a fresh copy of the installed checkout. Its pre-pull step and the install
+     run untraced.
+   - testcontainers talks to a dockerd inside the Container, as on Cloudflare.
+   - [`trace/inputs.mjs`](./trace/inputs.mjs "source") keeps what `tracedInputs` keeps:
+     repo-relative files read and folders listed, minus what the job wrote, `.git` and
+     `node_modules`. The lockfile stands in for `node_modules`.
+2. **Predict (predicted from traces).** [`scripts/predict-skips.ts`](./scripts/predict-skips.ts "source")
+   fingerprints each job's inputs at every commit of the week, from a blob-less clone:
+   - the blob id of every file the job read, or "missing" for a file it probed that wasn't there
+   - the entries of every folder it listed
+   - for a job that read installed dependencies, `pnpm-lock.yaml`, `pnpm-workspace.yaml` and
+     `patches/`
+   - for every job, `check.yml` and `.github/actions`
+
+   Two commits with the same fingerprint are exactly the pair `supersede.ts` `changedInput` calls
+   unchanged. The read sets from `e9c5f235` stand in for every commit's.
+   Durations are GitHub's, from the job's own run of that commit.
+
+```sh
+docker build --platform linux/arm64 -t effect-replay-trace:arm64 <dir with trace/Dockerfile and a linux-arm64 effect-ci-trace>
+node scripts/trace-jobs.ts e9c5f23545b6f5e583fd238e789525a6d5659ed3                     # every job → data/traces/e9c5f23545b6/
+node scripts/trace-jobs.ts e9c5f23545b6f5e583fd238e789525a6d5659ed3 --projects node     # L3: one run per vitest project (deno, bun too)
+node scripts/trace-jobs.ts pack data/traces/e9c5f23545b6                                # → data/traces/e9c5f23545b6.jsonl.gz
+node scripts/predict-skips.ts data/traces/e9c5f23545b6.jsonl.gz <blob-less clone> --split \
+  --compare data/traces/7b24e0ef53c2.jsonl.gz --predictions data/predictions.json > data/skips.json
+node scripts/skips-tables.ts data/skips.json data/traces/e9c5f23545b6.jsonl.gz          # the tables below
+```
+
+The blob-less clone needs every commit of the week, including force-pushed PR heads: fetch them by
+SHA (`git fetch --filter=blob:none origin <sha>...`).
+
+[`data/skips.json`](./data/skips.json) holds every number below. [`data/predictions.json`](./data/predictions.json)
+lists each pilot commit with its GitHub run and each job's decision at L2 and L3:
+`reuse` (an earlier result holds), `keep` (in flight on the previous push, inputs unchanged) or
+`run`.
+
+### Read sets (measured locally)
+
+| job | traced run | files read | folders listed |
+|---|---:|---:|---:|
+| Static | 86s | 17,179 | 667 |
+| Types (Check) | 246s | 4,931 | 557 |
+| Types (Deno) | 83s | 5,514 | 528 |
+| Types (Tests TS 5.9) / 6.0 | 124s / 89s | 2,110 | 139 |
+| Types (Alchemy) | 70s | 2,453 | 235 |
+| Build | **untraced** | – | – |
+| dprint plugin | 123s | 1,330 | 131 |
+| Test (Node) | 249s | 4,182 | 637 |
+| Test (Node 24 (platform-node)) | 128s | 1,132 | 90 |
+| Test (Node (effect/ui, flush …)), each of 4 | ~122s | 2,371 | 640 |
+| Test (Deno) | 203s | 6,141 | 640 |
+| Test (Deno (effect/ui)) | 105s | 4,837 | 495 |
+| Test (Bun) | 189s | 3,446 + Test (Node)'s | 54 + Test (Node)'s |
+| Test (Bun (effect/ui)) | 92s | 1,189 + flush 1's | 0 + flush 1's |
+| Test (Node 22.19.0 minimum) | 15s | 1,065 | 90 |
+| Test (Documentation) | 26s | 2,245 | 241 |
+| Test (Browser) | 92s | 1,492 | 121 |
+
+Every job passed under the tracer except Build. The 132 per-project runs for L3 passed too.
+Four gaps, and how the predictions treat them:
+- **Build is untraced.** It was killed for memory in the 8 GB Docker VM, at 7.0 GB. GitHub runs it
+  on a 16 GB runner. It is counted as always changed, as is Bundle, which the replay skips because
+  it needs the PR's base.
+- **fspy misses most of what Bun reads.** It sees Bun's test files, but not the folders Bun lists
+  or the sources its module loader reads. `Test (Bun) [effect]` reads `test/Config.test.ts`, but not
+  `src/Config.ts`, which that test imports. effect-ci's trace cache would give false hits on Bun
+  commands today. The predictions treat each Bun job's inputs as its own traced reads plus those of
+  the Node job that runs the same tests. `@effect/platform-bun`, which has no Node twin, counts as
+  untraced.
+- **Folders a job creates count as its inputs.** The spot-check found this one (below). It affects
+  dprint plugin only, and the predictions assume it is fixed.
+- **Reads through pnpm's `node_modules` links.** A workspace package reached as `node_modules/effect/…`
+  looks like an installed dependency to `tracedInputs`. Every such file was also read at its real
+  path, so no input was lost here. `inputs.mjs` follows the links anyway.
+
+### Are the read sets stable? (measured locally)
+
+Eight jobs were traced again at [`7b24e0ef`](https://github.com/Effect-TS/effect/commit/7b24e0ef53c214c15981e371325b8d10961a5e71),
+PR 11528's last push. That is four days earlier, 496 files away, off a different base.
+(dprint plugin didn't exist there yet.)
+
+| job | files read (`e9c5f235` / `7b24e0ef`) | only at one | Jaccard | consecutive-push decisions that agree |
+|---|---:|---:|---:|---:|
+| Static | 17,179 / 17,132 | 112 / 65 | 0.990 | 157/157 |
+| Types (Check) | 4,931 / 4,899 | 33 / 1 | 0.993 | 157/157 |
+| Types (Tests TS 5.9) | 2,110 / 2,096 | 15 / 1 | 0.992 | 157/157 |
+| Test (Node) | 4,182 / 4,194 | 513 / 525 | 0.779 | 157/157 |
+| Test (Node 24 (platform-node)) | 1,132 / 1,126 | 6 / 0 | 0.995 | 157/157 |
+| Test (Deno (effect/ui)) | 4,837 / 4,772 | 73 / 8 | 0.983 | 157/157 |
+| Test (Documentation) | 2,245 / 2,233 | 13 / 1 | 0.994 | 157/157 |
+| Test (Browser) | 1,492 / 1,458 | 109 / 75 | 0.883 | 154/157 |
+
+Either commit's read sets give the same reuse decision for 1,253 of the pilot's 1,256 job ×
+consecutive-push pairs. Test (Node)'s two read sets differ by about 500 files, yet decide every pair
+the same way: the files that differ aren't the ones the pilot changed. The prediction isn't
+sensitive to which commit was traced.
+
+### L2a: supersede by inputs (predicted from traces)
+
+When a newer push arrived, GitHub cancelled the whole run. effect-ci cancels a job only if the push
+changed what the job read.
+
+| GitHub cancelled a PR run because a newer push arrived | pilot | whole week |
+|---|---:|---:|
+| cancelled runs | 74 | 691 |
+| jobs killed in flight | 760 | 8,845 |
+| **…the new push didn't change their inputs: they keep running** | **167 (22%)** | **2,336 (26%)** |
+| runner minutes those killed jobs had used (measured on GitHub) | 4,093 | 36,234 |
+| **…not thrown away** | **1,017 (25%)** | **11,091 (31%)** |
+| jobs in those runs that had already finished green | 773 | 6,052 |
+| …still valid for the new push | 162 (21%) | 1,816 (30%) |
+| …their runner minutes | 358 of 1,982 | 4,015 of 15,333 |
+
+### L2b: reuse by inputs (predicted from traces)
+
+Each job GitHub ran is checked for an earlier green result on any branch with the same inputs.
+That includes jobs that finished inside runs GitHub later cancelled. Only GitHub's own green
+results count, so this is what GitHub could have skipped with effect-ci's cache.
+
+| every job GitHub ran | pilot (197 runs) | whole week (1,681 runs) |
+|---|---:|---:|
+| jobs | 4,259 | 35,729 |
+| **an earlier green result still holds** | **969 (23%)** | **8,368 (23%)** |
+| GitHub runner minutes | 14,113 | 107,757 |
+| **…on jobs that didn't need to run** | **3,182 (23%)** | **25,934 (24%)** |
+
+| job (whole week) | hit rate | runner minutes skipped |
+|---|---:|---:|
+| dprint plugin | 98% | 1,885 of 1,929 |
+| Test (Node 22.19.0 minimum) | 69% | 2,228 of 2,855 |
+| Test (Node 24 (platform-node)) | 63% | 3,668 of 5,147 |
+| Test (Node) | 44% | 3,785 of 7,954 |
+| Test (Bun) | 44% | 3,670 of 7,479 |
+| Test (Browser) | 28% | 1,307 of 4,352 |
+| Test (Node (effect/ui, flush …)), each of 4 | 20% | ~1,150 of ~5,500 |
+| Test (Bun (effect/ui)) | 21% | 949 of 5,005 |
+| Types (Tests TS 5.9) / 6.0 | 17% | ~780 of ~4,400 |
+| Test (Documentation) | 16% | 371 of 2,462 |
+| Types (Alchemy) | 15% | 527 of 3,449 |
+| Test (Deno (effect/ui)) | 7% | 284 of 5,026 |
+| Types (Check) | 6% | 326 of 5,023 |
+| Test (Deno) | 6% | 417 of 7,673 |
+| Types (Deno) | 5% | 224 of 4,270 |
+| Static | 4% | 144 of 3,201 |
+| Build, Bundle | untraced | 0 of 10,869 |
+
+Why a job reruns between two consecutive pushes of a pilot PR (157 pairs):
+
+| job | inputs unchanged | a file it read changed | a folder it listed gained or lost a file | lockfile |
+|---|---:|---:|---:|---:|
+| dprint plugin | 150 | 1 | 4 | 2 |
+| Test (Node 24 (platform-node)) | 95 | 58 | 2 | 2 |
+| Test (Node) | 84 | 69 | 2 | 2 |
+| Test (Node (effect/ui, flush 1)) | 33 | 122 | 0 | 2 |
+| Types (Tests TS 5.9) | 20 | 135 | 0 | 2 |
+| Types (Check) | 2 | 153 | 0 | 2 |
+| Static | 1 | 154 | 0 | 2 |
+
+No pair changed `check.yml`. Deno reads the whole workspace (6,141 files for Test (Deno), even with
+the UI suites off), so its jobs rerun almost always.
+
+### L2c: a merge commit on `main` reuses the PR's results (predicted from traces)
+
+| 183 merged PRs with a green PR run | |
+|---|---:|
+| merge commit has the same **tree** as the PR's last green head | 22 |
+| **every traced job's inputs match one of the PR's green results** (Build and Bundle still run) | **45** |
+| jobs on those merge commits | 3,500 |
+| …reusable from the PR | 635 (18%) |
+| …reusable from the PR or an earlier green run on `main` | 873 (25%) |
+| GitHub runner minutes on those `main` jobs that reuse would skip | 1,553 of 5,662 (27%) |
+
+Reuse by inputs doubles tree reuse, from 22 to 45 merges. Most merges still differ from the PR in
+`packages/effect`, because `main` moves about 25 merges a day. A merge queue, which checks the
+rebased commit before it lands, is still what makes the run on `main` unnecessary.
+
+### L2 and L3: the pilot replayed at real push times (predicted from traces)
+
+The pilot's 197 runs are replayed in push order, at their real times:
+- A job reuses a green result whose inputs match, or keeps running from the previous push if that
+  push didn't change its inputs. Otherwise it runs, for GitHub's duration of that job on that
+  commit.
+- An in-flight job is cancelled only when a newer push changes its inputs. `main` never cancels.
+- The store holds GitHub's green results for commits outside the pilot, and the replay's own
+  results for the pilot's commits.
+
+L3 splits Test (Node), Test (Deno) and Test (Bun) into one check per vitest project, using the
+projects `vitest list` reports: 47 on Node, 42 on Deno, 42 on Bun. Each project was traced on its
+own (`--project`). Its share of the job's time comes from its traced run. Each split check pays a
+30s setup, which is what GitHub's checkout, install and pre-pull took for these jobs on
+`0029d511` (22–29s).
+
+| the pilot's 197 runs | checks | reused | kept running | ran | runner minutes |
+|---|---:|---:|---:|---:|---:|
+| GitHub (measured on GitHub) | 4,259 | – | – | 4,259 | 14,113 |
+| the same model, nothing reusable | 4,259 | 0 | 0 | 4,259 | 12,325 |
+| **L2: whole jobs** | 4,259 | 997 | 12 | 3,250 | **9,640 (−22%)** |
+| L3: a check per vitest project, each in its own Container | 29,091 | 14,711 | 10 | 14,370 | 14,915 (+21%) |
+| **L3: a check per vitest project, the changed ones run together** | 29,091 | 14,711 | 10 | 14,370 | **9,350 (−24%)** |
+
+The model with nothing reusable comes in under GitHub because it starts every job at push time.
+GitHub queued jobs (33 min at p90), so more of them were still running when the next push
+cancelled them. The reductions are measured against the model, so its own error cancels out.
+
+| test job | L2: whole job reused or kept | L3: project checks reused or kept | runner minutes, L2 → L3 |
+|---|---:|---:|---:|
+| Test (Node) | 95/194 (49%) | 7,239/9,118 (79%) | 482 → 314 |
+| Test (Bun) | 95/194 (49%) | 6,499/8,148 (80%) | 452 → 292 |
+| Test (Deno) | 4/194 (2%) | 168/8,148 (2%) | 854 → 892 |
+
+Splitting finer works where a job reads only what its tests import, which is how Node and Bun
+behave. It cuts their minutes by a third. The `effect` project still reruns on most pushes, and
+every project lists the same 83 workspace folders from the vitest config, so a new file anywhere
+reruns them all. Deno gains nothing. A Container per project costs more than it saves: 131 setups
+instead of 3.
+
+### Spot-check: the trace cache on real pushes (measured locally)
+
+[PR 11756](https://github.com/Effect-TS/effect/pull/11756)'s pushes 19, 20 and 21 ran in order
+through effect-ci's own trace cache:
+- [`trace/spotcheck.mjs`](./trace/spotcheck.mjs "source") runs `trace.ts` from `main`, as
+  `traceExec` does. A stored record whose inputs all match is a hit, and the job doesn't run.
+  Otherwise the job runs under `effect-ci-trace` and its record is stored.
+- Each job gets a fresh installed checkout of its commit, as a Cloudflare Container would. The
+  cache folder carries over from push to push, like a host's shared store.
+- Six jobs were chosen for a mix of predicted hits and misses.
+- Push 20 merges `main` into the branch (125 files). Push 21 changes 4 files under `packages/effect/src/cluster`.
+
+Results are in [`data/spotcheck.json`](./data/spotcheck.json).
+
+| job | push 20: predicted → actual | push 21: predicted → actual | why it reran (from the cache) |
+|---|---|---|---|
+| Types (Tests TS 6.0) | miss → **miss** (80s) | miss → **miss** (79s) | `src/Context.ts`, then `src/cluster/RunnerStorage.ts` |
+| Test (Node 22.19.0 minimum) | miss → **miss** (16s) | miss → **miss** (15s) | same |
+| Test (Documentation) | miss → **miss** (20s) | miss → **miss** (19s) | same |
+| Test (Node (effect/ui, flush 1)) | miss → **miss** (121s) | hit → **hit** (0.4s) | `src/Context.ts` |
+| Test (Browser) | miss → **miss** (84s) | hit → **hit** (0s) | `src/Context.ts` |
+| dprint plugin | miss → **miss** (33s) | hit → **miss** (30s) | `packages/tools/dprint/target/debug/build/…/out` |
+
+11 of 12 decisions match. The predicted hits really skipped, and the predicted misses really ran,
+for the reason the cache gave.
+
+The one mismatch is an effect-ci bug, not a prediction error. Cargo creates its build scripts'
+`target/…/out` folders, then opens them. `effect-ci-trace` drops `Mkdir` events, so `recordRun`
+keeps those folders as inputs, and a fresh checkout never has them. On a Cloudflare Container,
+dprint plugin would never hit, where the prediction says 98%. It accounts for 1,885 of the week's
+25,934 predicted skipped minutes. The fix is to count a folder the command created as a write. No other
+spot-checked job's record held a path the run had created.
+
 ## The week on the docs homepage
 
 [`scripts/effect-week.ts`](./scripts/effect-week.ts "source") writes `apps/docs/src/effect-week.json`,
@@ -421,7 +713,8 @@ and their merge commits plays at its real time, GitHub above and Effect CI below
 | Effect CI: supersede | a push cancels only the in-flight jobs it doesn't keep; `main` never cancels |
 | Effect CI: merges | the merge queue verifies each merge commit at its real merge time, before it lands; no run on `main` afterwards |
 
-Without `data/predictions.json`, every job runs and every in-flight job is cancelled, and the page
+GitHub cancelled three pilot commits (two merges, one push) before any job started, so nothing
+predicts them: Effect CI runs that event's usual checks for them. Without `data/predictions.json`, every job runs and every in-flight job is cancelled, and the page
 says "prediction pending". Quiet stretches longer than 4 minutes are shortened in playback.
 
 ```sh
@@ -436,4 +729,5 @@ node scripts/effect-week.ts > ../../apps/docs/src/effect-week.json
 - [x] One commit green on Effect CI, compared job by job with GitHub
 - [x] Lockfile-keyed image: offline install and test images baked in, one Container per job, no snapshots
 - [x] Pilot schedule (dry run)
+- [x] What effect-ci would skip: every job's reads traced locally, reuse and supersede predicted over the week, spot-checked through the trace cache
 - [ ] Pilot replay and comparison

@@ -103,7 +103,10 @@ const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - 
     and each job passes or fails as it did on GitHub ({n(week.provenance.outcomesAssumedGreen)} jobs GitHub never finished count as green).
     {pending
       ? <>{" "}<b class="pending">Prediction pending:</b> which jobs each push runs, keeps or reuses isn't predicted yet, so here every job runs and every in-flight job is cancelled, as on GitHub.</>
-      : <>{" "}Which jobs each push runs, keeps or reuses is <b>predicted from traced read sets</b>: the files each job read on one traced commit, against each push's diff.</>}
+      : <>{" "}Which jobs each push runs, keeps or reuses is <b>predicted from traces</b>: each job's reads were traced once, locally (in Docker on a Mac, at <code>{week.provenance.traceCommit}</code>),
+        and checked against every push's diff. Build and Bundle aren't traced, so they always run; Bun's reads are approximated by its Node twin.
+        A local spot-check on three real pushes matched 11 of 12 decisions. The miss is a tracer bug that keeps dprint plugin from ever reusing until it's fixed, so its reuse here is an upper bound.
+        {week.provenance.unpredicted.length ? <>{" "}GitHub cancelled {week.provenance.unpredicted.length} commits before any job started; nothing predicts them, so all their jobs run.</> : null}</>}
     {" "}Runner minutes count from a job's start (GitHub) or checkout (Effect CI) to its end. Quiet stretches longer than 4 minutes are shortened; the clock shows real time (UTC).{" "}
     <a href="/examples/effect-replay/">The case study</a>
   </p>
@@ -373,7 +376,7 @@ const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - 
   .half + .half { margin-top: .75rem; }
   .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; padding: .45rem .7rem; background: var(--nb-muted); font-size: .8rem; }
   .head b { color: var(--nb-foreground); }
-  .head small { font-size: .72rem; color: var(--nb-muted-foreground); }
+  .head small { font-size: .72rem; line-height: 1.35; color: var(--nb-muted-foreground); }
   .head small[data-pending] { padding: .05rem .4rem; border-radius: 999px; font-weight: 600; color: var(--nb-warning-foreground, #7a4d00); background: var(--nb-warning-muted, #fff3cd); }
   .board { display: grid; grid-template-columns: 3.6rem minmax(0, 1fr); padding: .4rem .7rem .4rem 0; }
   .labels { margin: 0 !important; padding: 0 !important; list-style: none; }

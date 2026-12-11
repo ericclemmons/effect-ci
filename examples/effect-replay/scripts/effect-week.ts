@@ -111,8 +111,11 @@ const predictions = fs.existsSync(predictionsFile) ? readJson(predictionsFile) :
 // GitHub's job shape, so both halves show the same jobs; L3 (tests split per vitest project) isn't shown.
 const level = new Map<string, Record<string, string>>(
   (predictions?.commits ?? []).map((commit: any) => [commit.sha, commit.levels?.L2 ?? {}]))
+// GitHub cancelled three pilot commits before any job started, so nothing predicts them: every job runs.
+const unpredicted = new Set<string>()
 const decisionOf = (sha: string, job: string): Decision => {
   if (!predictions) return "run"
+  if (!Object.keys(level.get(sha) ?? {}).length) { unpredicted.add(sha); return "run" }
   const decision = level.get(sha)?.[job]
   if (decision === "run" || decision === "reuse" || decision === "keep") return decision
   throw Error(`predictions.json: no L2 decision for ${sha.slice(0, 8)} ${job}`)
@@ -125,6 +128,15 @@ const effect: Run[] = []
 const inflight = new Map<string, Exec>() // branch + job → the execution whose result is pending
 const owners = new Map<Run, Exec[]>()
 let unknownOutcomes = 0
+// A run GitHub cancelled before any job started has no jobs; Effect CI runs that event's usual checks.
+const usual = (event: string) => {
+  const sets = new Map<string, number>()
+  for (const run of ghRuns) if (run.event === event) {
+    const key = run.jobs.filter(isCheck).map(job => job.name).sort().join("\0")
+    if (key) sets.set(key, (sets.get(key) ?? 0) + 1)
+  }
+  return [...sets].sort((a, b) => b[1] - a[1])[0]![0].split("\0").map(name => ({ name, conclusion: null }) as GhJob)
+}
 for (const run of ghRuns) {
   const { pr, merge } = shaOf.get(run.sha)!
   const push = ms(run.created)
@@ -132,7 +144,8 @@ for (const run of ghRuns) {
   const branch = merge ? `queue:${run.sha}` : pr.branch
   const sim: Run = { lane: laneOf(run.sha), sha: run.sha, kind: merge ? "merge" : "push", push: sec(at), end: sec(at), verdict: null, result: "success", jobs: [] }
   owners.set(sim, [])
-  for (const job of run.jobs.filter(isCheck)) {
+  const checks = run.jobs.filter(isCheck)
+  for (const job of checks.length ? checks : usual(run.event)) {
     const key = `${branch}\0${job.name}`
     const live = inflight.get(key)
     const running = live && live.bar[3] > sec(at) && live.bar[4] !== "c" ? live : undefined
@@ -220,6 +233,8 @@ const out = {
     cloudflareSet: replayDir,
     decisions: predictions ? "predicted from traced read sets: data/predictions.json, level L2" : "pending: every job runs, every in-flight job is cancelled",
     outcomesAssumedGreen: unknownOutcomes,
+    unpredicted: [...unpredicted].map(sha => sha.slice(0, 8)),
+    traceCommit: predictions?.traceCommit?.slice(0, 8) ?? null,
   },
   jobs: jobNames,
   durations: Object.fromEntries([...durations].map(([name, d]) => [name, [Math.round(d.start), Math.round(d.total)]])),
