@@ -65,7 +65,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 
 [API](../packages/ci/IMAGE.md)
 
-- [Container image](./custom-container-image)
+- [Customize a container](./customize-container)
 
 ## CI.secret
 
