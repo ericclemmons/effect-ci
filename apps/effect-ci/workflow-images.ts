@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
-import { imageName } from "@effect-ci/ci/internal"
+import { dockerfileImageName } from "@effect-ci/ci/internal"
 
 export interface WorkflowImage {
-  /** `image-<content hash>`, the name CI.image computes in the run. */
+  /** `image-<hash>` of the Dockerfile and the context files it copies: the name CI.image computes in the run. */
   readonly name: string
   /** Absolute Dockerfile path; its directory is the build context. */
   readonly dockerfile: string
@@ -36,7 +36,7 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
         const dockerfile = resolve(ci, path!)
         if (relative(project, dockerfile).startsWith(`..${sep}`) || !existsSync(dockerfile))
           throw Error(`${relative(directory, join(ci, file))}: CI.image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
-        const name = imageName(readFileSync(dockerfile))
+        const name = dockerfileImageName(dockerfile)
         if (!images.has(name)) images.set(name, { name, dockerfile })
       }
     }

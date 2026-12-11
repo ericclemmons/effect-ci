@@ -151,6 +151,41 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("an image is named after its Dockerfile and the context files it copies, like a lockfile", async () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-image-inputs-"));
+  try {
+    // The Dockerfile sits at the project root, so the lockfile is in its build context.
+    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
+    writeFileSync(join(root, "Dockerfile.ci"), "FROM node:24\nCOPY --from=docker.io/cloudflare/sandbox:1.0.0 /usr/local/bin/sandbox-shim /usr/local/bin/\n" +
+      "COPY pnpm-lock.yaml pnpm-workspace.yaml ./\nRUN pnpm fetch\n");
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages: []\n");
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    writeFileSync(join(root, "README.md"), "not copied\n");
+    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), 'yield* CI.image(new URL("../../Dockerfile.ci", import.meta.url))');
+    const named = () => workflowImages(root)[0]!.name;
+    const first = named();
+    // What the run computes is what the host deploy built: CI.image passes in it.
+    const previous = { cwd: process.cwd(), image: process.env.EFFECT_CI_IMAGE };
+    process.chdir(root);
+    try {
+      process.env.EFFECT_CI_IMAGE = first;
+      await Effect.runPromise(CI.image(new URL("Dockerfile.ci", `file://${root}/`)));
+    } finally {
+      process.chdir(previous.cwd);
+      if (previous.image === undefined) delete process.env.EFFECT_CI_IMAGE; else process.env.EFFECT_CI_IMAGE = previous.image;
+    }
+    writeFileSync(join(root, "README.md"), "edited, still not copied\n");
+    assert.equal(named(), first);
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\nimporters: {}\n");
+    const second = named();
+    assert.notEqual(second, first);
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    assert.equal(named(), first);
+    // A Dockerfile that copies nothing from its context keeps its Dockerfile-only name.
+    assert.equal(CIInternal.imageName("FROM node:24\n", root), CIInternal.imageName("FROM node:24\n"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("this repository's container recipes name two CI.image Dockerfiles", () => {
   const images = workflowImages(fileURLToPath(new URL("../../../examples", import.meta.url)));
   assert.deepEqual(images.map(image => image.dockerfile.split("/examples/")[1]).sort(),
