@@ -215,6 +215,10 @@ export interface SupersedeOptions {
   readonly tracer?: string
   /** How often a running check looks at the branch head, in milliseconds. Default 1000. */
   readonly poll?: number
+  /** Which commands are checks. Default: every command of an action nothing consumes, from the
+   * run's own plan. A host that plans the project in a Container (its Worker never imports the
+   * project's workflow) names them itself. */
+  readonly check?: (stepId: string, command: string) => boolean
 }
 
 /** `SupersedeOptions` for a run of `repository` at `ref` (`refs/heads/<branch>`), or undefined for a tag or detached run. */
@@ -226,6 +230,7 @@ export const branchSupersede = (options: {
   readonly changes: SupersedeOptions["changes"]
   readonly tracer?: string
   readonly poll?: number
+  readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
   const branch = options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
@@ -236,6 +241,7 @@ export const branchSupersede = (options: {
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
     ...(options.tracer ? { tracer: options.tracer } : {}),
     ...(options.poll ? { poll: options.poll } : {}),
+    ...(options.check ? { check: options.check } : {}),
   }
 }
 

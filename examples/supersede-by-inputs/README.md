@@ -114,6 +114,57 @@ node scripts/cloudflare-proof.ts
 
 [`scripts/cloudflare-proof.ts`](./scripts/cloudflare-proof.ts "source")
 
+## On the effect-ci host
+
+The host (`git push` or `effect-ci push`) runs each check of a push in its own
+Container. Its Worker never imports the project's workflow: `project workflow`
+plans the project with the CLI in a Container (`effect-ci plan --format=json`),
+and each check (`check-a`, `check-b`) then starts a Container of its own from
+the run's image, checks the commit out, and runs `effect-ci run <check>`. That
+command runs traced, so the branch's `BranchCoordinator` supersedes it by
+inputs, as above. The default branch never cancels. A passed check whose reads
+a new commit left alone is reused.
+
+[Host program](../../apps/effect-ci/src/standalone-program.ts#symbol=standaloneProgram "source")
+
+The host's own program and supersession, on this machine. Each host step runs in
+its own Docker container (linux/amd64, the published CLI and its tracer), and the
+coordinator is in memory. Same commits as above, and then `main` once more:
+
+```sh
+cd examples/supersede-by-inputs
+node scripts/host-proof.ts   # needs Docker
+```
+
+[`data/host-run.txt`](./data/host-run.txt "source")
+
+- `run1`: commit 2 changed `a/`, so `check-a` was cancelled (exit 130). `check-b`
+  kept running and counts for commit 2.
+- `run2`: `check-b` waited for `run1`'s and took its result. `check-a` ran.
+- `run3` on `main`: `check-b`'s inputs were unchanged since commit 0, so it was
+  reused. A commit that landed while `check-a` ran cancelled nothing.
+
+[`scripts/host-proof.ts`](./scripts/host-proof.ts "source")
+
+The same on a deployed host, with plain `git push` (each check runs 60 seconds,
+so commit 2 lands while both run):
+
+```sh
+node scripts/host-cloudflare-proof.ts <your-host>   # a deployed host and its agent credentials
+```
+
+[`data/host-cloudflare-run.txt`](./data/host-cloudflare-run.txt "source")
+
+- `main` (commit 0): both checks ran at once, each in its own Container, and
+  recorded what they read.
+- `feature` run 1 (commit 1): both checks started at once. Commit 2 changed
+  only `a/`: run 1's `check-a` was cancelled (exit 130), and `check-b` ran on
+  and counts for commit 2. Run 1 fails only after `check-b` finishes.
+- `feature` run 2 (commit 2): `check-b` took run 1's result. `check-a` ran
+  again, on `a2`, and passed.
+
+[`scripts/host-cloudflare-proof.ts`](./scripts/host-cloudflare-proof.ts "source")
+
 ### From a bench Worker
 
 A bench Worker opts in with `supersede` on `workflowEntrypoint` (or
@@ -145,15 +196,27 @@ runs in. It works on macOS and Linux, wherever effect-ci's fspy tracer ships.
 Proven on Cloudflare: the runner (`workflowEntrypoint`, each check in its own
 Container) on a feature branch: the run above.
 
+Proven locally: the effect-ci host's program (plan in one container, each check
+in its own) with the runner's supersession, in Docker: `data/host-run.txt`.
+
+Proven on a deployed host: the same, with `git push` to a feature branch:
+`data/host-cloudflare-run.txt`.
+
 Not yet:
 
-- The effect-ci host. It runs a project's whole workflow as one action, with
-  the CLI inside one Container, so its checks aren't separate actions the
-  coordinator can see. Superseding there needs that CLI to ask the branch's
-  coordinator, or the host to run each check as its own action.
+- A check the host runs must be exported from the workflow (`effect-ci run`
+  selects actions by export name). If one isn't, the host runs the whole
+  workflow in one Container, as before.
+- On the host, a check runs traced, so the CLI inside it runs its commands
+  untraced. Such a check reports no input evidence for the host's signed
+  receipts. The branch coordinator's reuse covers it on that branch.
 - On Cloudflare, supersession covers checks: actions whose result nothing
   else consumes. A rerun happens in the new commit's run, which repeats its
   own checkout and install.
+- A `git push` to the protected branch lands the commit once its checks pass,
+  but on the deployed host the push itself stopped streaming after its run
+  started and failed minutes later (`data/host-cloudflare-run.txt`). Pushes to
+  other branches streamed to the end.
 - The branch head is the last commit whose run started. Two runs started out
   of order can move it back; nothing checks ancestry yet.
 
