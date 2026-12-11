@@ -55,9 +55,11 @@ export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alph
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
-  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
+  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null || ! command -v sudo >/dev/null; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 sudo >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+  // Like the ubuntu-latest runner user, `node` may run `sudo` without a password.
+  "[ -f /etc/sudoers.d/node ] || { echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node; }",
   `command -v effect-ci >/dev/null || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
@@ -66,6 +68,11 @@ export const standaloneSetup = (cliVersion: string) => [
   "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1",
   // The CLI's Linux tracer: the host traces each check's reads to supersede it by inputs.
   "t=\"$(npm root --global)/effect-ci/trace/linux-x64/effect-ci-trace\"; [ -x /usr/local/bin/effect-ci-trace ] || [ ! -x \"$t\" ] || ln -sf \"$t\" /usr/local/bin/effect-ci-trace",
+  // CI.Toolchain.node and CI.Toolchain.mise run Mise: the release Dockerfile.standalone
+  // and local recipes pin, checked against its published SHA-256. Containers are linux/amd64.
+  "command -v mise >/dev/null || { curl -fsSL -o /tmp/mise https://github.com/jdx/mise/releases/download/v2026.9.11/mise-v2026.9.11-linux-x64 && " +
+    "echo '6e39ee1ffa926a1f64814efbf1d26c3f617255e2a6ba6152e3c8a5135fa5a35f  /tmp/mise' | sha256sum -c --quiet - && " +
+    "install -m 755 /tmp/mise /usr/local/bin/mise && rm /tmp/mise; }",
   "mkdir -p /workspace && chown node:node /workspace",
   // The installed vp hands `vp run` to each project's own vite-plus.
   "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +

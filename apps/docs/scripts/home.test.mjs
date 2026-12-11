@@ -78,6 +78,16 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
   }
 })
 
+test("How it beats GitHub Actions follows the replay, and the walkthrough links to it", () => {
+  const replayEnd = homepage.indexOf('id="effect-week"')
+  const table = homepage.indexOf('id="how-it-beats-github-actions"')
+  assert.ok(homepage.indexOf('id="run-replay"') < table && table < replayEnd, "the table sits between the replay and Effect's week")
+  assert.match(homepage.slice(table, replayEnd), /<table>[^]*?Merge commits[^]*?Credentials/)
+  const walkthrough = readFileSync(resolve(output, "walkthrough/index.html"), "utf8")
+  assert.doesNotMatch(walkthrough, /id="effect-ci-vs-github-actions"/)
+  assert.match(walkthrough, /href="\/#how-it-beats-github-actions"/)
+})
+
 test("How it works and Why Effect CI show files and terminal output in tabs", () => {
   const text = html => html.replace(/<[^>]*>/g, "")
   const how = homepage.slice(homepage.indexOf('id="how-it-works"'), homepage.indexOf('id="why-effect-ci"'))

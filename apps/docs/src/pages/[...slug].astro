@@ -48,9 +48,11 @@ const lastUpdated = entry.data.lastUpdated ??
 // ever sees its options object (or undefined), never `false`.
 const tocConfig = entry.data.tableOfContents;
 const pageHeadings = entry.id === "index"
-  ? [{ depth: 2, slug: "run-replay", text: "Effect CI vs GitHub" }, { depth: 2, slug: "how-it-works", text: "How it works" }, { depth: 2, slug: "why-effect-ci", text: "Why Effect CI?" }, ...headings]
+  ? [{ depth: 2, slug: "run-replay", text: "Effect CI vs GitHub" }, ...headings, { depth: 2, slug: "how-it-works", text: "How it works" }, { depth: 2, slug: "why-effect-ci", text: "Why Effect CI?" }]
   : entry.id === "examples/features"
   ? [{ depth: 2, slug: "readiness-title", text: "Is Effect CI ready yet?" }, ...headings]
+  : entry.id === "examples/supersede-by-inputs"
+  ? [...headings, { depth: 2, slug: "supersede-vs-github", text: "GitHub Actions on Effect's week" }]
   : headings;
 // The features comparison needs the full width for side-by-side code.
 const toc = tocOn && tocConfig !== false && entry.id !== "examples/features" ? getTOC(pageHeadings, tocConfig) : false;
@@ -79,10 +81,12 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   entryId={entry.id}
 >
   {entry.id === "index" && <HomeIntro />}
-  {entry.id === "index" && <SupersedeVsGitHub />}
   {entry.id === "index" && <RunReplay />}
+  {/* On the home page, ABOUT.md explains the replay above it. */}
+  {entry.id === "index" && <Content components={components} />}
   {entry.id === "index" && <EffectWeek />}
   {entry.id === "index" && <HomeAbout />}
-  <Content components={components} />
+  {entry.id !== "index" && <Content components={components} />}
   {entry.id === "examples/features" && <ReadinessMatrix />}
+  {entry.id === "examples/supersede-by-inputs" && <SupersedeVsGitHub />}
 </DocsLayout>
