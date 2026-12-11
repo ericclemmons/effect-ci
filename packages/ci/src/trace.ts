@@ -169,17 +169,15 @@ const covers = (path: string, written: ReadonlySet<string>) =>
   written.has(path) || [...written].some(output => output.startsWith(`${path}/`))
 
 /**
- * The record for a finished run, or undefined when it can't be cached: it failed, the trace is
- * incomplete, or it read nothing in the checkout (so there is nothing to invalidate it).
+ * The checkout paths a traced run read (files) and listed (folders), relative to `root`. What it
+ * wrote is an output, not an input, even when it read it back or checked its folder. Installed
+ * dependencies stand in as their lockfiles, from `cwd` up to `root`: the same lockfile installs
+ * the same files. Paths only: a runner that can't read the checkout (a Cloudflare Container)
+ * uses these as they are.
  */
-export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
-  if (trace.exitCode !== 0 || trace.incomplete) return undefined
+export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
   const writes = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
-  const files: Record<string, string | null> = {}
-  const dirs: Record<string, string | null> = {}
   let installed = false
-  // What the command wrote is an output, not an input, even when it read it back or checked its folder.
-  // Installed dependencies stand in as their lockfile: the same lockfile installs the same files.
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
     if (relativePath === undefined || covers(relativePath, writes)) return undefined
@@ -187,21 +185,32 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     installed = true
     return undefined
   }
-  for (const path of trace.reads) {
-    const relativePath = input(path)
-    if (relativePath !== undefined) files[relativePath] = fileDigest(join(root, relativePath))
-  }
-  for (const path of trace.readDirs) {
-    const relativePath = input(path)
-    if (relativePath !== undefined) dirs[relativePath] = dirDigest(join(root, relativePath))
-  }
+  const files = new Set(trace.reads.map(input).filter(path => path !== undefined))
+  const dirs = new Set(trace.readDirs.map(input).filter(path => path !== undefined))
+  const lockfilePaths: Array<string> = []
   if (installed) for (let directory = cwd; ; directory = dirname(directory)) {
     for (const lockfile of Object.keys(lockfiles)) {
       const relativePath = inside(root, join(directory, lockfile))
-      if (relativePath !== undefined && existsSync(join(root, relativePath))) files[relativePath] = fileDigest(join(root, relativePath))
+      if (relativePath !== undefined) lockfilePaths.push(relativePath)
     }
     if (relative(root, directory) === "" || dirname(directory) === directory) break
   }
+  return { files: [...files], dirs: [...dirs], lockfiles: lockfilePaths, writes }
+}
+
+/**
+ * The record for a finished run, or undefined when it can't be cached: it failed, the trace is
+ * incomplete, or it read nothing in the checkout (so there is nothing to invalidate it).
+ */
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
+  if (trace.exitCode !== 0 || trace.incomplete) return undefined
+  const inputs = tracedInputs(root, cwd, trace)
+  const writes = inputs.writes
+  const files: Record<string, string | null> = {}
+  const dirs: Record<string, string | null> = {}
+  for (const path of inputs.files) files[path] = fileDigest(join(root, path))
+  for (const path of inputs.dirs) dirs[path] = dirDigest(join(root, path))
+  for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(join(root, path))
   if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
   const outputs: Record<string, string> = {}
   const blobs = join(ensureCacheDirectory(root), "blobs")

@@ -13,7 +13,6 @@
  */
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
-import type { TraceRecord } from "./trace.ts"
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try {
@@ -45,12 +44,14 @@ export interface CommitChanges {
   readonly dirs: ReadonlySet<string>
 }
 
-export const commitChanges = (root: string, from: string, to: string): CommitChanges => {
+/** One changed path between two commits: added, deleted, or modified (Git's name-status letters). */
+export type ChangedPath = readonly [status: string, path: string]
+
+/** What changed, from each changed path: a Git diff here, a tree walk on a Cloudflare host. */
+export const changesOf = (from: string, to: string, paths: Iterable<ChangedPath>): CommitChanges => {
   const files = new Set<string>()
   const dirs = new Set<string>()
-  const fields = (git(root, "diff", "--name-status", "--no-renames", "-z", from, to) ?? "").split("\0").filter(Boolean)
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const [status, path] = [fields[index]!, fields[index + 1]!]
+  for (const [status, path] of paths) {
     files.add(path)
     // An added or deleted path changes its folder's listing, and every new or emptied parent's.
     if (status === "A" || status === "D") for (let parent = dirname(path); ; parent = dirname(parent)) {
@@ -61,11 +62,24 @@ export const commitChanges = (root: string, from: string, to: string): CommitCha
   return { from, to, files, dirs }
 }
 
+export const commitChanges = (root: string, from: string, to: string): CommitChanges => {
+  const fields = (git(root, "diff", "--name-status", "--no-renames", "-z", from, to) ?? "").split("\0").filter(Boolean)
+  const paths: Array<ChangedPath> = []
+  for (let index = 0; index + 1 < fields.length; index += 2) paths.push([fields[index]!, fields[index + 1]!])
+  return changesOf(from, to, paths)
+}
+
+/** What a check read: files and listed folders, by path. A `TraceRecord`, or just its paths. */
+export interface TracedPaths {
+  readonly files: Readonly<Record<string, unknown>>
+  readonly dirs: Readonly<Record<string, unknown>>
+}
+
 /**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
  * No record means no trace yet: changed.
  */
-export const changedInput = (record: TraceRecord | undefined, changes: CommitChanges): string | undefined => {
+export const changedInput = (record: TracedPaths | undefined, changes: CommitChanges): string | undefined => {
   if (!record) return "no trace yet"
   for (const path of Object.keys(record.files)) if (changes.files.has(path)) return path
   for (const path of Object.keys(record.dirs)) if (changes.dirs.has(path)) return `${path}/`

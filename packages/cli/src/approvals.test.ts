@@ -35,3 +35,33 @@ test("without a decision the request fails unavailable, and a hosted run reports
   assert.deepEqual(approved, { decision: "approved" })
   assert.ok(CIInternal.approvalRequestMarker === approvalRequestMarker)
 })
+
+test("a local terminal answers one request at a time; environment decisions and hosted runs never ask", async () => {
+  const asked: string[] = []
+  const answers = new Map<string, () => void>()
+  const prompt = (approval: { readonly title: string }) => {
+    asked.push(approval.title)
+    return new Promise<CI.ApprovalDecision>(resolve => answers.set(approval.title, () => resolve(approval.title === "Ship?" ? "approved" : "rejected")))
+  }
+  const handler = environmentApprovalHandler({}, prompt)
+  const both = Promise.all([
+    Effect.runPromiseExit(handler.request({ ...request, stepId: "deploy", title: "Ship?" })),
+    Effect.runPromiseExit(handler.request({ ...request, stepId: "migrate", title: "Migrate?" })),
+  ])
+  while (asked.length === 0) await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(asked, ["Ship?"])
+  answers.get("Ship?")!()
+  while (asked.length === 1) await new Promise(resolve => setImmediate(resolve))
+  answers.get("Migrate?")!()
+  const [deploy, migrate] = await both
+  assert.deepEqual(deploy, Exit.succeed({ decision: "approved" }))
+  assert.deepEqual(migrate, Exit.succeed({ decision: "rejected" }))
+
+  assert.deepEqual(await Effect.runPromise(environmentApprovalHandler({ EFFECT_CI_APPROVAL: "true" }, prompt).request(request)), { decision: "approved" })
+  const write = process.stderr.write
+  process.stderr.write = (() => true) as typeof process.stderr.write
+  try {
+    assert.ok(Exit.isFailure(await Effect.runPromiseExit(environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1" }, prompt).request(request))))
+  } finally { process.stderr.write = write }
+  assert.deepEqual(asked, ["Ship?", "Migrate?"])
+})

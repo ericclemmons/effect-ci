@@ -75,14 +75,88 @@ node --test examples/supersede-by-inputs/verification/supersede.test.ts
 The test copies this example into a new Git repository and runs both scenarios
 with the real CLI.
 
+## On Cloudflare
+
+Cloudflare runs one Workflow per pushed commit, and each check in its own
+Container. A `BranchCoordinator` Durable Object per repository and branch
+connects the runs: a new commit on a branch is handed to the run in flight
+there, and each check makes the same decision as above.
+
+- A run hands its commit to its branch when it starts. A check in flight sees
+  the branch head move within a second. If the new commit changed what the
+  check read last time, the check is cancelled (its Container is stopped).
+  Otherwise it keeps running, and its result counts for the new commit.
+- The new commit's run asks the branch about each check first. A passed check
+  whose reads the change didn't touch is reused. A check still running whose
+  prediction the change didn't touch is waited for; when it finishes, its real
+  reads are checked against the change. Anything else runs here.
+- `main` (the default branch) never cancels.
+- What changed between two commits comes from Artifacts: a walk of both trees,
+  `git diff --name-status` without a checkout.
+
+The Worker, with the example's own workflow:
+
+[`src/worker.ts`](./src/worker.ts#symbol=SupersedeWorkflow "source")
+
+A run on the personal account
+([`effect-ci-supersede.ericclemmons.workers.dev`](https://effect-ci-supersede.ericclemmons.workers.dev)),
+with the same three commits as above (main first, so each check has a trace):
+
+[`data/cloudflare-run.txt`](./data/cloudflare-run.txt "source")
+
+Run it again:
+
+```sh
+cd examples/supersede-by-inputs
+pnpm exec alchemy deploy --stage supersede-by-inputs --yes   # personal account only
+node scripts/cloudflare-proof.ts
+```
+
+[`scripts/cloudflare-proof.ts`](./scripts/cloudflare-proof.ts "source")
+
+### From a bench Worker
+
+A bench Worker opts in with `supersede` on `workflowEntrypoint` (or
+`RunnerOptions.supersede` on `makeRunner`), exports `BranchCoordinator`, and binds it
+as a Durable Object. Its image needs `effect-ci-trace` at
+`/usr/local/bin/effect-ci-trace` (in the `effect-ci` npm package, under
+`trace/linux-x64/`); without it every check counts as changed.
+
+To send "new commit on branch X" to the run in flight on X, push the commit and
+start its run with the branch as the event's ref:
+
+```ts
+await workflow.create({
+  id: `run-${sha}`,
+  params: { repository, revision: sha, event: { type: "push", ref: "refs/heads/X", payload: {} } },
+})
+```
+
+The new run's first step moves the branch head in X's coordinator
+(`supersede:start`); the run in flight sees it there. A run started with
+`makeRunner` hands its commit over in `planWorkspaceFanout`, so call it before
+`CI.run`, as `workflowEntrypoint` does.
+
 ## What this proves, and what it doesn't
 
 Proven: `effect-ci run` on your machine, with commits landing in the checkout it
 runs in. It works on macOS and Linux, wherever effect-ci's fspy tracer ships.
 
-Not yet: the host. It starts one Workflow per pushed commit and never cancels
-one. Superseding there needs a per-branch coordinator that hands the new commit
-to the run in flight, perhaps like the merge queue's Durable Object. The data
-behind the docs homepage's comparison is in
+Proven on Cloudflare: the runner (`workflowEntrypoint`, each check in its own
+Container) on a feature branch: the run above.
+
+Not yet:
+
+- The effect-ci host. It runs a project's whole workflow as one action, with
+  the CLI inside one Container, so its checks aren't separate actions the
+  coordinator can see. Superseding there needs that CLI to ask the branch's
+  coordinator, or the host to run each check as its own action.
+- On Cloudflare, supersession covers checks: actions whose result nothing
+  else consumes. A rerun happens in the new commit's run, which repeats its
+  own checkout and install.
+- The branch head is the last commit whose run started. Two runs started out
+  of order can move it back; nothing checks ancestry yet.
+
+The data behind the docs homepage's comparison is in
 [`data/github-week.json`](./data/github-week.json): Effect-TS/effect's measured
 GitHub week, copied from the effect-replay data.

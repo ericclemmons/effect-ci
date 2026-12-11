@@ -1,0 +1,142 @@
+// examples/supersede-by-inputs on Cloudflare, without Cloudflare: one run per commit, each check
+// in its own (fake) Container, one BranchState per branch. check-a reads a/, check-b reads b/.
+import assert from "node:assert/strict"
+import test from "node:test"
+import * as Supersede from "@effect-ci/ci/supersede"
+import { artifactsChanges, BranchState, runSuperseded, supersededExitCode, type CheckResult, type SupersedeOptions } from "./branch-supersede.ts"
+
+const root = "/workspace/repository"
+type Tree = Readonly<Record<string, string>>
+const commits: Record<string, Tree> = {
+  c0: { "a/input.txt": "one", "b/input.txt": "one", "check.mjs": "" },
+  c1: { "a/input.txt": "two", "b/input.txt": "two", "check.mjs": "" },
+  c2: { "a/input.txt": "three", "b/input.txt": "two", "check.mjs": "" },
+}
+const changes = async (from: string, to: string) => Supersede.changesOf(from, to,
+  [...new Set([...Object.keys(commits[from]!), ...Object.keys(commits[to]!)])]
+    .filter(path => commits[from]![path] !== commits[to]![path])
+    .map(path => [path in commits[from]! ? path in commits[to]! ? "M" : "D" : "A", path] as const))
+
+const storage = () => {
+  const values = new Map<string, unknown>()
+  return {
+    get: async (key: string) => values.get(key),
+    put: async (key: string | Record<string, unknown>, value?: unknown) => {
+      for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry))
+    },
+    delete: async (keys: string | ReadonlyArray<string>) => { for (const name of typeof keys === "string" ? [keys] : keys) values.delete(name) },
+    list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix)).sort(([a], [b]) => a < b ? -1 : 1)),
+  } as unknown as ConstructorParameters<typeof BranchState>[0]
+}
+
+/** A check's Container: `node check.mjs <folder>` reads its folder, takes `seconds`, and can be stopped. */
+const check = (options: SupersedeOptions, run: string, commit: string, folder: "a" | "b", seconds: number) => {
+  const command = `node check.mjs ${folder}`
+  let stop: (() => void) | undefined
+  let executed = 0
+  let trace: string | undefined
+  const result = runSuperseded(options, {
+    stepId: `check-${folder}`, command, root, cwd: root, run, commit,
+    execute: () => new Promise<CheckResult>((resolve, reject) => {
+      executed++
+      const path = `${folder}/input.txt`
+      const timer = setTimeout(() => {
+        trace = JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${path}`], readDirs: [`${root}/${folder}`], writes: [] })
+        resolve({ exitCode: 0, stdout: `checked ${path}: ${commits[commit]![path]}\n`, stderr: "" })
+      }, seconds * 1000)
+      stop = () => { clearTimeout(timer); reject(Error("Container stopped")) }
+    }),
+    readFile: async () => trace,
+    interrupt: async () => stop?.(),
+  })
+  return { result, executed: () => executed }
+}
+
+const branch = (state: BranchState, name: string, fallback?: BranchState): SupersedeOptions => ({
+  coordinator: state, branch: name, protected: name === "main", changes, poll: 10, ...(fallback ? { fallback } : {}),
+})
+
+test("on a branch, a new commit cancels only the check whose traced inputs changed; the other one counts for it", async () => {
+  const main = new BranchState(storage())
+  const feature = new BranchState(storage())
+  // Commit 0 on main records what each check reads.
+  await main.push("c0")
+  const run0 = [check(branch(main, "main"), "run0", "c0", "a", 0), check(branch(main, "main"), "run0", "c0", "b", 0)]
+  for (const { result } of run0) assert.equal((await result).exitCode, 0)
+
+  // Commit 1 changes a/ and b/: both checks run, predicted from main's traces.
+  const options = branch(feature, "feature", main)
+  await feature.push("c1")
+  const [a1, b1] = [check(options, "run1", "c1", "a", 0.3), check(options, "run1", "c1", "b", 0.3)]
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  // Commit 2 changes only a/ while both run. Its run starts by handing the commit to the branch.
+  await feature.push("c2")
+  const [a2, b2] = [check(options, "run2", "c2", "a", 0.05), check(options, "run2", "c2", "b", 0.05)]
+
+  const cancelled = await a1.result
+  assert.equal(cancelled.exitCode, supersededExitCode)
+  assert.match(cancelled.stderr, /superseded by c2: 'a\/input.txt' changed, cancelled; the run for c2 reruns it/)
+  assert.deepEqual(await a2.result, { exitCode: 0, stdout: "checked a/input.txt: three\n", stderr: "" })
+  assert.equal(a2.executed(), 1)
+
+  // check-b ran once, on commit 1, and its result counts for commit 2.
+  assert.deepEqual(await b1.result, { exitCode: 0, stdout: "checked b/input.txt: two\n", stderr: "" })
+  assert.deepEqual(await b2.result, await b1.result)
+  assert.equal(b2.executed(), 0)
+
+  const timeline = (await feature.timeline()).map(line => line.slice(25))
+  assert.ok(timeline.includes("c1 [check-b] node check.mjs b: c2 landed on feature, inputs unchanged: keeps running for c2"), timeline.join("\n"))
+  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: running on c1, inputs unchanged: waiting for its result"), timeline.join("\n"))
+  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: passed on c1, counts for c2: inputs unchanged"), timeline.join("\n"))
+
+  // A finished, passed check whose inputs are unchanged is reused, not rerun.
+  const again = check(options, "run3", "c2", "b", 0.05)
+  assert.deepEqual(await again.result, await b1.result)
+  assert.equal(again.executed(), 0)
+})
+
+test("on the protected default branch, a new commit never cancels a running check", async () => {
+  const main = new BranchState(storage())
+  const options = branch(main, "main")
+  await main.push("c0")
+  for (const { result } of [check(options, "run0", "c0", "a", 0), check(options, "run0", "c0", "b", 0)]) await result
+  await main.push("c1")
+  const a1 = check(options, "run1", "c1", "a", 0.2)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await main.push("c2")
+  assert.deepEqual(await a1.result, { exitCode: 0, stdout: "checked a/input.txt: two\n", stderr: "" })
+  const timeline = (await main.timeline()).map(line => line.slice(25))
+  assert.ok(timeline.includes("c1 [check-a] node check.mjs a: c2 landed on main, the protected branch: never cancelled, keeps running for c1"), timeline.join("\n"))
+  assert.ok(!timeline.some(line => line.includes("superseded")))
+})
+
+test("Artifacts changes match git diff --name-status: added, deleted and modified paths, and the folders they change", async () => {
+  // A content-addressed fake of the Artifacts binding: trees by hash.
+  const objects = new Map<string, unknown>()
+  const put = (value: unknown) => { const hash = JSON.stringify(value).length.toString(16).padStart(40, "0") + objects.size; objects.set(hash, value); return hash }
+  const tree = (files: Tree): string => {
+    const children = new Map<string, Tree>()
+    const entries: Array<{ name: string; mode: string; hash: string; type: string }> = []
+    for (const [path, text] of Object.entries(files)) {
+      const [head, ...rest] = path.split("/")
+      if (rest.length) children.set(head!, { ...children.get(head!), [rest.join("/")]: text })
+      else entries.push({ name: head!, mode: "100644", hash: `blob:${text}`, type: "blob" })
+    }
+    for (const [name, child] of children) entries.push({ name, mode: "40000", hash: tree(child), type: "tree" })
+    return put(entries)
+  }
+  const commit = (files: Tree) => put({ treeHash: tree(files) })
+  const from = commit({ "a/input.txt": "one", "b/input.txt": "one", "c/old.txt": "x" })
+  const to = commit({ "a/input.txt": "two", "b/input.txt": "one", "d/e/new.txt": "y" })
+  const artifacts = {
+    get: async () => ({
+      readCommit: async (hash: string) => objects.get(hash),
+      readTree: async (hash: string) => objects.get(hash),
+      [Symbol.dispose]: () => {},
+    }),
+  } as unknown as Artifacts
+  const changes = await artifactsChanges(artifacts, "repo")(from, to)
+  assert.deepEqual([...changes.files].sort(), ["a/input.txt", "c/old.txt", "d/e/new.txt"])
+  assert.deepEqual([...changes.dirs].sort(), ["", "c", "d", "d/e"])
+})

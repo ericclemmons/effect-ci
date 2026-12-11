@@ -1,6 +1,6 @@
-// Bundle the CLI and SDK for npm: workspace packages are inlined, npm
-// dependencies stay external, and the SDK lives in one shared chunk so a
-// project's `import * as CI from "effect-ci"` is the instance the CLI runs.
+// Bundle the CLI and SDK for npm: workspace packages and `@cloudflare/*` are
+// inlined, other npm dependencies stay external, and the SDK lives in one
+// shared chunk so a project's `import * as CI from "effect-ci"` is the instance the CLI runs.
 import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -16,8 +16,13 @@ const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deplo
 const external: Plugin = {
   name: "external-npm-dependencies",
   setup(build) {
-    build.onResolve({ filter: /^[^./]/ }, args =>
-      args.path.startsWith("@effect-ci/") ? undefined : { path: args.path, external: true })
+    // `@cloudflare/*` is inlined with its own dependencies, except undici: Cloudflare
+    // employees' npm config sends that scope to a registry that doesn't mirror it.
+    build.onResolve({ filter: /^[^./]/ }, args => {
+      if (args.path === "undici" || args.path.startsWith("undici/")) return { path: args.path, external: true }
+      if (args.path.startsWith("@effect-ci/") || args.path.startsWith("@cloudflare/") || /[\\/]node_modules[\\/]/.test(args.importer)) return undefined
+      return { path: args.path, external: true }
+    })
     // The local isolate bridge is rebundled at runtime from a file next to the chunk.
     build.onLoad({ filter: /cloudflare-dynamic-worker[\\/]src[\\/]local\.ts$/ }, args => ({
       loader: "ts", contents: readFileSync(args.path, "utf8").replace('"./local-bridge.ts"', '"./local-bridge.js"'),
@@ -26,14 +31,26 @@ const external: Plugin = {
 }
 
 rmSync(dist, { recursive: true, force: true })
-await build({
+const { metafile } = await build({
   entryPoints: [
     { in: join(packages, "cli", "src", "effect-ci.ts"), out: "effect-ci" },
     ...sdkEntries.map(name => ({ in: join(sdk, `${name}.ts`), out: name })),
   ],
-  outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node24",
-  chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning",
+  absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node24",
+  chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning", metafile: true,
 })
+// Inlined npm packages keep their license terms beside the code.
+const inlined = new Set(Object.keys(metafile.inputs).flatMap(input => {
+  const match = /node_modules\/(?:@[^/]+\/)?[^/]+\/(?!.*node_modules\/)/.exec(input)
+  return match ? [join(here, input.slice(0, match.index + match[0].length))] : []
+}))
+writeFileSync(join(dist, "THIRD-PARTY-LICENSES.md"), [...inlined].sort().map(root => {
+  const { name, version, license, repository } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const source = typeof repository === "string" ? repository : repository?.url
+  const text = readdirSync(root).filter(file => /^(licen[cs]e|copying|notice)/i.test(file))
+    .map(file => readFileSync(join(root, file), "utf8").trim()).join("\n\n")
+  return `## ${name}@${version}\n\nLicense: ${license}\n${source ? `Source: ${source}\n` : ""}${text ? `\n\`\`\`\n${text}\n\`\`\`\n` : ""}`
+}).join("\n"))
 // The chunk that imports local.ts lives in dist/chunks; keep the bridge beside it.
 await build({
   entryPoints: [join(packages, "cloudflare-dynamic-worker", "src", "local-bridge.ts")],

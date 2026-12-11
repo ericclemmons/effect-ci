@@ -18,7 +18,7 @@ import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
-import { environmentApprovalHandler } from "./approvals.ts"
+import { environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -715,7 +715,7 @@ const projectRoot = (workflowPath: string): string =>
     ? resolve(dirname(workflowPath), "../..")
     : dirname(workflowPath)
 
-const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
+const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
@@ -728,7 +728,9 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
   const comparison = process.env.EFFECT_CI_BASE_REVISION
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
-  const approval = environmentApprovalHandler()
+  // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
+  const approval = environmentApprovalHandler(process.env,
+    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined)
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -911,7 +913,7 @@ export const main = async (
     if (invocation.command === "run" && program.requiresTarget) requireAction(invocation.targets)
     const workflow = selectedWorkflow(program, invocation.targets)
 
-    const defaults = defaultLocalOptions(workflowPath)
+    const defaults = defaultLocalOptions(workflowPath, format)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
     // project's `local` export, a runner for developer machines, does not apply there.
     const overrides = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? {}

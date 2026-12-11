@@ -147,15 +147,20 @@ Open the URL and click **Name from API**.
 While it waits, the host snapshots the workspace and frees the container.
 Press Enter to answer later from the **Run** link. Answer `n` and nothing deploys.
 
-Locally there is no prompt: the run stops and tells you how to answer.
+Locally the terminal asks the same question. A local run can't wait, so Enter
+rejects, the same as `n`:
 
 ```console frame="terminal"
 $ pnpm effect-ci run
-Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
 
-$ EFFECT_CI_APPROVAL=rejected pnpm effect-ci run
+⏸ Approval requested: Ship it?
+  Lint and build passed.
+Ship it? [approve=y / reject=n or Enter] n
 Error [CI_APPROVAL_REJECTED]: deploy was rejected
 ```
+
+Without a terminal (an agent or CI), approve ahead of time with
+`EFFECT_CI_APPROVAL_DEPLOY=true`, or `EFFECT_CI_APPROVAL=approved` for every step.
 
 > GitHub Actions: approvals need an Environment with required reviewers, set up
 > in repository settings, and you answer in the browser.
