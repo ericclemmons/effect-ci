@@ -168,6 +168,7 @@ Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (se
 | `EFFECT_CI_REMOTE_PROFILE` | `~/.config/effect-ci/remotes.json` | Private remote profiles. |
 | `EFFECT_CI_NO_LOCAL` | | `1` keeps a global `effect-ci` instead of the project's installed one (same as `--no-local`). |
 | `EFFECT_CI_REVISION` | `GITHUB_SHA` | Commit a local run reports as its source revision. |
+| `EFFECT_CI_BASE_REVISION` | the event's base | Commit a local run compares against for `source.changes()`, for example `HEAD~1`. |
 
 ## Plan visualizations
 

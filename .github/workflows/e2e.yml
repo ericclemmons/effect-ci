@@ -313,6 +313,19 @@ jobs:
       - name: Verify the isolated native fixture's public Git inputs
         run: node --test apps/effect-ci/verification/native-rerun/source.test.ts apps/effect-ci/verification/native-rerun/control.test.ts
 
+  supersede-by-inputs:
+    name: supersede-by-inputs / cancel only changed checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install
+      - run: node --test examples/supersede-by-inputs/verification/supersede.test.ts
+
   d1-migration-contract:
     name: d1-migration / plan and Worker build
     runs-on: ubuntu-latest

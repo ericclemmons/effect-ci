@@ -3,16 +3,10 @@
 Typed CI workflows you run locally, from coding agents, or on your own
 Cloudflare-hosted Effect CI.
 
-pnpm waits a day before it installs a new release. `effect-ci` publishes
-often, so exempt it first, in your project or per command:
-
 ```sh
-pnpm config set --location=project --json minimumReleaseAgeExclude '["effect-ci"]'
-pnpm add -D effect-ci@latest
-pnpm exec effect-ci list        # package.json scripts / Vite+ tasks become actions
-pnpm exec effect-ci run build
-# or, without installing:
-pnpx --config.minimumReleaseAgeExclude=effect-ci effect-ci@latest list
+pnpx effect-ci list             # package.json scripts / Vite+ tasks become actions
+pnpx effect-ci run build
+pnpm add -D effect-ci           # for the SDK, when you write a workflow
 ```
 
 Authored workflows import the SDK from this package:

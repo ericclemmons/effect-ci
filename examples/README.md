@@ -143,6 +143,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Self-merge safe changes](./small-change)
 - [Split tests](./test-splitting)
 - [Start a Vite+ React Worker](./vite-react-cloudflare)
+- [Supersede checks by inputs](./supersede-by-inputs)
 - [Test in an isolate](./dynamic-project-checks)
 - [Trigger a deployment hook](./deploy-hook)
 - [Use existing package scripts](./zero-config)

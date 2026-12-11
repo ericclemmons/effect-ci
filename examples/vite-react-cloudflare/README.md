@@ -1,6 +1,6 @@
 # Start from a Vite+ React Worker
 
-The finished app from [step 2 of the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#2-create-the-app):
+The app [the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md) starts from:
 a Vite+ React starter, a Worker API under `/api/`, `cloudflare.config.ts` instead
 of a Wrangler configuration, TypeScript 7.1, and `effect-ci` as a dev dependency
 for the workflow you write later. It lints, type-checks and builds clean.
@@ -16,7 +16,7 @@ git add .
 git commit -m "feat: Create the app"
 ```
 
-Then continue the walkthrough at [step 3](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#3-inspect-before-running).
+Then continue the walkthrough at [step 2](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#2-see-your-ci-before-it-runs).
 
 ## Run its CI on your own host
 
@@ -25,12 +25,12 @@ push the app to it:
 
 ```sh
 cf auth login
-pnpx effect-ci@latest setup     # prints the host URL; rerun it to update the host
-pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
-pnpx effect-ci push             # lint and build run in a container on your host
+pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup   # prints the host URL
+pnpm effect-ci login https://effect-ci.<subdomain>.workers.dev
+pnpm effect-ci push             # lint and build run in a container on your host
 ```
 
-To deploy from `main`, see [step 11](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#on-your-own-host).
+To deploy after you approve it, see [step 5](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#5-ship-with-a-human-in-the-loop).
 To delete the host, see [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
 ## What is in it

@@ -12,7 +12,7 @@ const links = [...features.matchAll(/<span class="feature-title"[^>]*>\s*<a href
 
 test("feature links reach the relevant guides and sections", () => {
   for (const [title, href] of [
-    ["Run CI remotely from the CLI", "/walkthrough/#7-run-on-your-own-host"],
+    ["Run CI remotely from the CLI", "/walkthrough/#4-run-it-on-your-cloudflare"],
     ["Request release approval in Discord", "/apps/effect-ci/#discord--slack-notifications-and-hitl"],
     ["Recover from a deploy failure after migration", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
   ]) assert.equal(links.find(link => link.title === title)?.href, href)

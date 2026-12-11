@@ -75,7 +75,7 @@ const advantages = [
     blocks: [{ code: terminal.push, lang: "text", meta: 'title="Terminal: a merge commit whose files already passed"' }] },
   { label: "Parallel", title: "Share prerequisites, parallelize work", href: "/examples/exported-actions/",
     blocks: [{ code: action("node-pnpm/.cloudflare/ci/actions.ts", "test"), lang: "ts", meta: 'title=".cloudflare/ci/actions.ts"' }] },
-  { label: "Inspect", title: "Inspect before you execute", href: "/walkthrough/#3-inspect-before-running",
+  { label: "Inspect", title: "Inspect before you execute", href: "/walkthrough/#2-see-your-ci-before-it-runs",
     blocks: [{ code: terminal.mermaid, lang: "text", meta: 'title="Terminal"' }] },
   { label: "Credentials", title: "Keep credentials outside workloads", href: "/examples/secret-outbound/",
     blocks: [{ code: example("secret-outbound/.cloudflare/ci/actions.ts").split("\n\n").at(-1)!, lang: "ts", meta: 'title=".cloudflare/ci/actions.ts: the command sends a placeholder; the host adds the credential"' }] },
