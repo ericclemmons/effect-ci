@@ -159,8 +159,13 @@ successfully committed Containers. Complete failure/read cleanup is not establis
 
 [Cloudflare configuration](./wrangler.jsonc "source")
 
-An enrolled host can run this workflow through `effect-ci push`. Deployment, host
-enrollment, credentials, account selection, and paid execution remain separate.
+An enrolled host can run this workflow through `effect-ci push`. The self-host runs
+a project's workflow with the CLI inside one Container, a runner with one
+workspace, so there the five tasks run in that Container with Turbo's own
+scheduler, as one action, without splitting or snapshots. Splitting needs the
+workflow on the Cloudflare runner itself, as this example's Worker does.
+Deployment, host enrollment, credentials, account selection, and paid execution
+remain separate.
 This example has not established hosted execution, distributed speedup, or
 host-signed receipts.
 

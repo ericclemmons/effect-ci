@@ -15,8 +15,10 @@ Check out the source:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
 
-Install the package with `apt-get`. Both runners use root, so no `sudo` is
-needed. `{ cache: false }` keeps the install from being cached:
+Install the package with `apt-get`. The local container runs as root and has no
+`sudo`; the Effect CI host runs as `node`, which may use `sudo` without a password
+like the `ubuntu-latest` runner user. The command adds `sudo` only when it is not
+root. `{ cache: false }` keeps the install from being cached:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installImageMagick "source {4-7}")
 

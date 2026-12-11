@@ -10,7 +10,7 @@ export const installImageMagick = CI.action("install imagemagick", () => functio
   const workspace = yield* checkout()
 
   return yield* workspace.exec(
-    "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends imagemagick",
+    's=; [ "$(id -u)" = 0 ] || s=sudo; $s apt-get update && $s env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends imagemagick',
     { cache: false },
   )
 })

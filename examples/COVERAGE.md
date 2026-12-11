@@ -143,7 +143,7 @@ Start with ordering and migrations, then add a recovery path.
 | --- | :---: | :---: | :---: | :---: |
 | [Deploy an app to Cloudflare Workers](./workers-deploy) | ✅ | ✅ | ✅ | 🔜 |
 | [Build or publish static files without a container](./static-assets-source) | — | — | — | ✅ · containerless |
-| [Build and serve a static site without a container](./containerless-site) | — | ✅ | — | ✅ · containerless |
+| [Build and serve a static site without a container](./containerless-site) | — | ✅ | — | — |
 | [Deploy apps in dependency order](./ordered-deploy) | ✅ | ✅ | ✅ | ✅ |
 | [Migrate D1 before deploying a Worker](./d1-migration) | ✅ | ✅ | ✅ | 🔜 |
 | [Recover from a deploy failure after migration](./d1-migration#rollback-is-not-filesystem-rewind) | 🔜 | ✅ | 🔜 | 🔜 |
@@ -168,6 +168,10 @@ Start with ordering and migrations, then add a recovery path.
   [HTTP error → verified unmerged PR](../apps/effect-ci/PUBLIC-REPAIR.md) are
   verifier scripts, not workflows, so they have no row. No repair is
   automatically merged or deployed.
+- [Static assets](./static-assets-source) and the [containerless site](./containerless-site)
+  run on their own Worker host (`cf workflows instances create`), which provides the
+  `StaticAssets` or `SiteHost` service; both ran there without a Container. An Effect
+  CI host has neither service, so their Effect CI on Cloudflare cells read —.
 - Slack's reviewed release proof is not strict healthy automatic progression.
   Uncertain health needs a decision; rejection or timeout restores the prior allocation.
 - Setup guides are not verified one-click installers. Use each app's documented

@@ -15,7 +15,7 @@ const noTracer = !traceBinary() && "no effect-ci-trace for this platform"
 
 const checkout = () => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-traced-cache-"))
-  for (const path of [".cloudflare", "src", "build.mjs", "greeting.test.ts"]) cpSync(join(example, path), join(directory, path), { recursive: true })
+  for (const path of [".cloudflare", "src", "build.mjs", "bunfig.toml"]) cpSync(join(example, path), join(directory, path), { recursive: true })
   const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")
   git("config", "user.email", "ci@example.com")

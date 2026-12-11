@@ -26,9 +26,11 @@ export interface TurboPlan {
 }
 
 export interface TurboBridgeRequest {
-  readonly operation: "plan" | "run" | "restore"
+  readonly operation: "plan" | "run" | "all" | "restore"
   readonly file: string
   readonly tags?: ReadonlyArray<string>
+  /** "all": the planned task IDs, run together in this workspace. */
+  readonly tasks?: ReadonlyArray<string>
   readonly task?: TurboTask
   readonly hashes?: Readonly<Record<string, string>>
   readonly files?: ReadonlyArray<TurboFile>
@@ -98,6 +100,16 @@ async function turboBridge(request) {
         return JSON.parse(result.stdout);
     };
     const flags = ["--cache=local:rw", ("--cache-dir=" + cache)];
+    if (request.operation === "all") {
+        const run = spawnSync(process.execPath, [turbo, "run", ...request.tasks, ...flags], {
+            cwd: root, stdio: "inherit", env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+        });
+        if (run.error)
+            throw run.error;
+        if (run.status !== 0)
+            throw Error(("Native Turbo failed (" + run.status + ")"));
+        return;
+    }
     if (request.operation === "plan") {
         const tags = request.tags ?? [];
         const include = tags.map(tag => ("{has: {field: TAG, value: " + JSON.stringify(tag) + "}}"));
