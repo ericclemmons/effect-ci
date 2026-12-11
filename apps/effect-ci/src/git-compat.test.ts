@@ -11,7 +11,7 @@ const git = process.env.GIT_COMPAT_GIT;
 const report = (results: ReadonlyArray<Result>) =>
   results.filter(result => !result.ok).map(result => `✗ ${result.target}: ${result.case}\n${result.detail}`).join("\n\n");
 
-test("git compatibility: a plain Git server and the host answer every git command alike", { timeout: 600_000 }, async t => {
+test("git compatibility: a plain Git server and the host answer every git command alike", { timeout: 180_000 }, async t => {
   const context = await setup();
   t.after(context.close);
   const plain = context.plainRemote("plain");
