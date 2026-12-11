@@ -5,7 +5,7 @@ packages:
   - test/fixtures/*
   - packages/*
   - examples/*
-  # A standalone starter scaffolded with tiged; it keeps its own lockfile.
+  # A standalone starter scaffolded with tiged; no lockfile, so it installs the latest effect-ci.
   - "!examples/vite-react-cloudflare"
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
