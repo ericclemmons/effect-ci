@@ -1,0 +1,3127 @@
+{
+ "traceCommit": "e9c5f23545b6",
+ "traced": [
+  "Static",
+  "Test (Browser)",
+  "Test (Bun (effect/ui))",
+  "Test (Bun)",
+  "Test (Deno (effect/ui))",
+  "Test (Deno)",
+  "Test (Documentation)",
+  "Test (Node (effect/ui, flush 1))",
+  "Test (Node (effect/ui, flush first))",
+  "Test (Node (effect/ui, flush last))",
+  "Test (Node (effect/ui, flush queued))",
+  "Test (Node 22.19.0 minimum)",
+  "Test (Node 24 (platform-node))",
+  "Test (Node)",
+  "Types (Alchemy)",
+  "Types (Check)",
+  "Types (Deno)",
+  "Types (Tests TS 5.9)",
+  "Types (Tests TS 6.0)",
+  "dprint plugin"
+ ],
+ "untraced": {
+  "Build": "exit 137",
+  "Test (Bun) [@effect/platform-bun]": "Bun: fspy misses its reads, and no Node twin"
+ },
+ "bunReadsBorrowedFrom": {
+  "Test (Bun)": "Test (Node)",
+  "Test (Bun) [@effect/ai-amazon-bedrock]": "Test (Node) [@effect/ai-amazon-bedrock]",
+  "Test (Bun) [@effect/ai-anthropic]": "Test (Node) [@effect/ai-anthropic]",
+  "Test (Bun) [@effect/ai-cloudflare]": "Test (Node) [@effect/ai-cloudflare]",
+  "Test (Bun) [@effect/ai-openai-compat]": "Test (Node) [@effect/ai-openai-compat]",
+  "Test (Bun) [@effect/ai-openai]": "Test (Node) [@effect/ai-openai]",
+  "Test (Bun) [@effect/ai-openrouter]": "Test (Node) [@effect/ai-openrouter]",
+  "Test (Bun) [@effect/ai-typesafe]": "Test (Node) [@effect/ai-typesafe]",
+  "Test (Bun) [@effect/api-diff]": "Test (Node) [@effect/api-diff]",
+  "Test (Bun) [@effect/atom-react]": "Test (Node) [@effect/atom-react]",
+  "Test (Bun) [@effect/atom-solid]": "Test (Node) [@effect/atom-solid]",
+  "Test (Bun) [@effect/atom-vue]": "Test (Node) [@effect/atom-vue]",
+  "Test (Bun) [@effect/bundle]": "Test (Node) [@effect/bundle]",
+  "Test (Bun) [@effect/chat-discord]": "Test (Node) [@effect/chat-discord]",
+  "Test (Bun) [@effect/chat-slack]": "Test (Node) [@effect/chat-slack]",
+  "Test (Bun) [@effect/chat-teams]": "Test (Node) [@effect/chat-teams]",
+  "Test (Bun) [@effect/chat-telegram]": "Test (Node) [@effect/chat-telegram]",
+  "Test (Bun) [@effect/chat-whatsapp]": "Test (Node) [@effect/chat-whatsapp]",
+  "Test (Bun) [@effect/docgen]": "Test (Node) [@effect/docgen]",
+  "Test (Bun) [@effect/doctest]": "Test (Node) [@effect/doctest]",
+  "Test (Bun) [@effect/graphql-generator]": "Test (Node) [@effect/graphql-generator]",
+  "Test (Bun) [@effect/jsdocs]": "Test (Node) [@effect/jsdocs]",
+  "Test (Bun) [@effect/npm-promote]": "Test (Node) [@effect/npm-promote]",
+  "Test (Bun) [@effect/openapi-generator]": "Test (Node) [@effect/openapi-generator]",
+  "Test (Bun) [@effect/opentelemetry]": "Test (Node) [@effect/opentelemetry]",
+  "Test (Bun) [@effect/oxc]": "Test (Node) [@effect/oxc]",
+  "Test (Bun) [@effect/platform-browser]": "Test (Node) [@effect/platform-browser]",
+  "Test (Bun) [@effect/platform-cloudflare]": "Test (Node) [@effect/platform-cloudflare]",
+  "Test (Bun) [@effect/sql-clickhouse]": "Test (Node) [@effect/sql-clickhouse]",
+  "Test (Bun) [@effect/sql-d1]": "Test (Node) [@effect/sql-d1]",
+  "Test (Bun) [@effect/sql-libsql]": "Test (Node) [@effect/sql-libsql]",
+  "Test (Bun) [@effect/sql-mssql]": "Test (Node) [@effect/sql-mssql]",
+  "Test (Bun) [@effect/sql-mysql2]": "Test (Node) [@effect/sql-mysql2]",
+  "Test (Bun) [@effect/sql-pg]": "Test (Node) [@effect/sql-pg]",
+  "Test (Bun) [@effect/sql-pglite]": "Test (Node) [@effect/sql-pglite]",
+  "Test (Bun) [@effect/sql-sqlite-bun]": "Test (Node) [@effect/sql-sqlite-bun]",
+  "Test (Bun) [@effect/sql-sqlite-do]": "Test (Node) [@effect/sql-sqlite-do]",
+  "Test (Bun) [@effect/sql-sqlite-react-native]": "Test (Node) [@effect/sql-sqlite-react-native]",
+  "Test (Bun) [@effect/sql-sqlite-wasm]": "Test (Node) [@effect/sql-sqlite-wasm]",
+  "Test (Bun) [@effect/vitest]": "Test (Node) [@effect/vitest]",
+  "Test (Bun) [effect-isolated]": "Test (Node) [effect-isolated]",
+  "Test (Bun) [effect]": "Test (Node) [effect]",
+  "Test (Bun (effect/ui))": "Test (Node (effect/ui, flush 1))",
+  "Test (Bun) [scripts]": "Test (Node) [scripts]"
+ },
+ "L2a_supersede": {
+  "pilot": {
+   "cancelledRuns": 74,
+   "inFlight": 760,
+   "kept": 167,
+   "inFlightMinutes": 4092.8,
+   "keptMinutes": 1017.33,
+   "finishedGreen": 773,
+   "finishedGreenStillValid": 162,
+   "finishedGreenMinutes": 1982.35,
+   "finishedGreenValidMinutes": 358.23,
+   "byJob": {
+    "Test (Node)": [
+     35,
+     63
+    ],
+    "Test (Deno)": [
+     1,
+     57
+    ],
+    "Bundle": [
+     0,
+     42
+    ],
+    "Test (Bun)": [
+     30,
+     57
+    ],
+    "Test (Node (effect/ui, flush last))": [
+     5,
+     39
+    ],
+    "Types (Deno)": [
+     0,
+     34
+    ],
+    "Types (Check)": [
+     0,
+     40
+    ],
+    "Test (Browser)": [
+     5,
+     24
+    ],
+    "Types (Alchemy)": [
+     4,
+     26
+    ],
+    "Test (Documentation)": [
+     4,
+     18
+    ],
+    "Test (Node 22.19.0 minimum)": [
+     16,
+     22
+    ],
+    "Types (Tests TS 6.0)": [
+     4,
+     29
+    ],
+    "Build": [
+     0,
+     17
+    ],
+    "Types (Tests TS 5.9)": [
+     4,
+     29
+    ],
+    "Test (Node 24 (platform-node))": [
+     28,
+     38
+    ],
+    "Static": [
+     0,
+     16
+    ],
+    "Test (Bun (effect/ui))": [
+     4,
+     36
+    ],
+    "Test (Node (effect/ui, flush 1))": [
+     4,
+     41
+    ],
+    "Test (Node (effect/ui, flush queued))": [
+     4,
+     38
+    ],
+    "Test (Deno (effect/ui))": [
+     0,
+     39
+    ],
+    "dprint plugin": [
+     15,
+     15
+    ],
+    "Test (Node (effect/ui, flush first))": [
+     4,
+     40
+    ]
+   }
+  },
+  "week": {
+   "cancelledRuns": 691,
+   "inFlight": 8845,
+   "kept": 2336,
+   "inFlightMinutes": 36233.85,
+   "keptMinutes": 11091.03,
+   "finishedGreen": 6052,
+   "finishedGreenStillValid": 1816,
+   "finishedGreenMinutes": 15332.6,
+   "finishedGreenValidMinutes": 4015.35,
+   "byJob": {
+    "Types (Deno)": [
+     18,
+     379
+    ],
+    "Types (Tests TS 6.0)": [
+     83,
+     383
+    ],
+    "Types (Alchemy)": [
+     56,
+     318
+    ],
+    "Test (Node (effect/ui, flush first))": [
+     95,
+     465
+    ],
+    "Types (Tests TS 5.9)": [
+     90,
+     391
+    ],
+    "Test (Node)": [
+     358,
+     611
+    ],
+    "Test (Deno)": [
+     35,
+     583
+    ],
+    "Types (Check)": [
+     26,
+     429
+    ],
+    "Test (Deno (effect/ui))": [
+     21,
+     439
+    ],
+    "Bundle": [
+     0,
+     537
+    ],
+    "Test (Node 22.19.0 minimum)": [
+     221,
+     276
+    ],
+    "Test (Bun)": [
+     340,
+     583
+    ],
+    "Test (Node (effect/ui, flush queued))": [
+     92,
+     456
+    ],
+    "Build": [
+     0,
+     303
+    ],
+    "Test (Documentation)": [
+     50,
+     242
+    ],
+    "Static": [
+     9,
+     222
+    ],
+    "Test (Browser)": [
+     106,
+     301
+    ],
+    "Test (Node (effect/ui, flush 1))": [
+     96,
+     456
+    ],
+    "Test (Bun (effect/ui))": [
+     81,
+     423
+    ],
+    "Test (Node (effect/ui, flush last))": [
+     93,
+     454
+    ],
+    "Test (Node 24 (platform-node))": [
+     337,
+     443
+    ],
+    "Scaffold (npm)": [
+     0,
+     5
+    ],
+    "Scaffold (pnpm)": [
+     0,
+     5
+    ],
+    "Scaffold (bun)": [
+     0,
+     5
+    ],
+    "Scaffold (yarn)": [
+     0,
+     5
+    ],
+    "dprint plugin": [
+     129,
+     131
+    ]
+   }
+  }
+ },
+ "L2b_reuse": {
+  "pilot": {
+   "runs": 197,
+   "jobs": 4259,
+   "hits": 969,
+   "minutes": 14112.72,
+   "hitMinutes": 3182.45,
+   "byJob": {
+    "Build": [
+     0,
+     194,
+     0,
+     31395000
+    ],
+    "Bundle": [
+     0,
+     194,
+     0,
+     59077000
+    ],
+    "Types (Alchemy)": [
+     20,
+     194,
+     2110000,
+     24838000
+    ],
+    "Types (Check)": [
+     4,
+     194,
+     749000,
+     37260000
+    ],
+    "Test (Documentation)": [
+     20,
+     194,
+     1415000,
+     16247000
+    ],
+    "Static": [
+     3,
+     194,
+     371000,
+     22904000
+    ],
+    "Types (Deno)": [
+     3,
+     194,
+     494000,
+     32271000
+    ],
+    "Test (Node 22.19.0 minimum)": [
+     123,
+     194,
+     15425000,
+     20804000
+    ],
+    "Test (Bun (effect/ui))": [
+     41,
+     194,
+     5998000,
+     40707000
+    ],
+    "Types (Tests TS 6.0)": [
+     26,
+     194,
+     4082000,
+     33271000
+    ],
+    "Test (Node (effect/ui, flush queued))": [
+     41,
+     194,
+     6868000,
+     42898000
+    ],
+    "Test (Node (effect/ui, flush last))": [
+     41,
+     194,
+     7113000,
+     43503000
+    ],
+    "Test (Node)": [
+     90,
+     194,
+     38268000,
+     67064000
+    ],
+    "Test (Browser)": [
+     52,
+     194,
+     9869000,
+     32725000
+    ],
+    "Test (Node 24 (platform-node))": [
+     115,
+     194,
+     27344000,
+     40124000
+    ],
+    "Types (Tests TS 5.9)": [
+     26,
+     194,
+     4145000,
+     34379000
+    ],
+    "Test (Deno (effect/ui))": [
+     4,
+     194,
+     586000,
+     37893000
+    ],
+    "Test (Node (effect/ui, flush first))": [
+     41,
+     194,
+     7089000,
+     45774000
+    ],
+    "Test (Node (effect/ui, flush 1))": [
+     41,
+     194,
+     7553000,
+     43205000
+    ],
+    "Test (Deno)": [
+     3,
+     194,
+     801000,
+     62758000
+    ],
+    "Test (Bun)": [
+     91,
+     194,
+     32102000,
+     59003000
+    ],
+    "dprint plugin": [
+     184,
+     185,
+     18565000,
+     18663000
+    ]
+   },
+   "byEvent": {
+    "pull_request": [
+     865,
+     3864
+    ],
+    "push": [
+     104,
+     395
+    ]
+   }
+  },
+  "week": {
+   "runs": 1681,
+   "jobs": 35729,
+   "hits": 8368,
+   "minutes": 107757.4,
+   "hitMinutes": 25933.5,
+   "byJob": {
+    "Build": [
+     0,
+     1645,
+     0,
+     233750000
+    ],
+    "Test (Documentation)": [
+     259,
+     1645,
+     22242000,
+     147711000
+    ],
+    "Bundle": [
+     0,
+     1645,
+     0,
+     418369000
+    ],
+    "Test (Browser)": [
+     458,
+     1645,
+     78415000,
+     261094000
+    ],
+    "Static": [
+     69,
+     1645,
+     8644000,
+     192073000
+    ],
+    "Types (Alchemy)": [
+     242,
+     1645,
+     31593000,
+     206937000
+    ],
+    "Test (Node 22.19.0 minimum)": [
+     1129,
+     1645,
+     133672000,
+     171304000
+    ],
+    "Test (Node (effect/ui, flush 1))": [
+     331,
+     1645,
+     69584000,
+     345611000
+    ],
+    "Types (Deno)": [
+     84,
+     1645,
+     13451000,
+     256170000
+    ],
+    "Test (Node)": [
+     724,
+     1645,
+     227074000,
+     477234000
+    ],
+    "Types (Check)": [
+     104,
+     1645,
+     19559000,
+     301352000
+    ],
+    "Types (Tests TS 5.9)": [
+     273,
+     1645,
+     47779000,
+     266175000
+    ],
+    "Types (Tests TS 6.0)": [
+     277,
+     1645,
+     45622000,
+     264086000
+    ],
+    "Test (Node (effect/ui, flush first))": [
+     331,
+     1645,
+     66419000,
+     331662000
+    ],
+    "Test (Node 24 (platform-node))": [
+     1029,
+     1645,
+     220058000,
+     308831000
+    ],
+    "Test (Deno (effect/ui))": [
+     120,
+     1645,
+     17015000,
+     301559000
+    ],
+    "Test (Bun (effect/ui))": [
+     340,
+     1645,
+     56963000,
+     300299000
+    ],
+    "Test (Deno)": [
+     92,
+     1645,
+     24992000,
+     460396000
+    ],
+    "Test (Node (effect/ui, flush queued))": [
+     330,
+     1645,
+     66752000,
+     325756000
+    ],
+    "Test (Node (effect/ui, flush last))": [
+     334,
+     1645,
+     72878000,
+     322826000
+    ],
+    "Test (Bun)": [
+     730,
+     1645,
+     220215000,
+     448769000
+    ],
+    "dprint plugin": [
+     1112,
+     1138,
+     113083000,
+     115716000
+    ],
+    "Scaffold": [
+     0,
+     1,
+     0,
+     263000
+    ],
+    "Scaffold (npm)": [
+     0,
+     10,
+     0,
+     1689000
+    ],
+    "Scaffold (pnpm)": [
+     0,
+     10,
+     0,
+     1870000
+    ],
+    "Scaffold (bun)": [
+     0,
+     10,
+     0,
+     1445000
+    ],
+    "Scaffold (yarn)": [
+     0,
+     10,
+     0,
+     1657000
+    ],
+    "Test (Node 2/4)": [
+     0,
+     1,
+     0,
+     147000
+    ],
+    "Test (Node 4/4)": [
+     0,
+     1,
+     0,
+     189000
+    ],
+    "Test (Node 1/4)": [
+     0,
+     1,
+     0,
+     171000
+    ],
+    "Lint": [
+     0,
+     1,
+     0,
+     83000
+    ],
+    "Test (Node 3/4)": [
+     0,
+     1,
+     0,
+     250000
+    ]
+   },
+   "byEvent": {
+    "pull_request": [
+     7295,
+     30922
+    ],
+    "push": [
+     1073,
+     4807
+    ]
+   }
+  }
+ },
+ "L2c_prToMain": {
+  "prs": 183,
+  "sameTree": 22,
+  "allReusable": 22,
+  "allTracedReusable": 45,
+  "allReusableOrMain": 22,
+  "jobs": 3500,
+  "hits": 633,
+  "hitsOrMain": 865,
+  "minutes": 5662.07,
+  "hitMinutes": 1549.08,
+  "byJob": {
+   "Static": [
+    23,
+    161
+   ],
+   "Test (Browser)": [
+    27,
+    161
+   ],
+   "Test (Node (effect/ui, flush 1))": [
+    27,
+    161
+   ],
+   "Test (Node 24 (platform-node))": [
+    48,
+    161
+   ],
+   "Test (Node (effect/ui, flush queued))": [
+    27,
+    161
+   ],
+   "Test (Node (effect/ui, flush last))": [
+    27,
+    161
+   ],
+   "Test (Node 22.19.0 minimum)": [
+    50,
+    161
+   ],
+   "Test (Documentation)": [
+    24,
+    161
+   ],
+   "dprint plugin": [
+    91,
+    119
+   ],
+   "Test (Deno)": [
+    23,
+    161
+   ],
+   "Test (Deno (effect/ui))": [
+    24,
+    161
+   ],
+   "Test (Bun (effect/ui))": [
+    27,
+    161
+   ],
+   "Types (Tests TS 6.0)": [
+    24,
+    161
+   ],
+   "Types (Deno)": [
+    23,
+    161
+   ],
+   "Test (Bun)": [
+    35,
+    161
+   ],
+   "Types (Check)": [
+    23,
+    161
+   ],
+   "Types (Tests TS 5.9)": [
+    24,
+    161
+   ],
+   "Types (Alchemy)": [
+    24,
+    161
+   ],
+   "Test (Node (effect/ui, flush first))": [
+    27,
+    161
+   ],
+   "Test (Node)": [
+    35,
+    161
+   ],
+   "Build": [
+    0,
+    161
+   ],
+   "Bundle": [
+    0,
+    161
+   ]
+  }
+ },
+ "L2_combined": {
+  "baseline": {
+   "pushes": 197,
+   "checks": 4259,
+   "reused": 0,
+   "kept": 0,
+   "ran": 4259,
+   "cancelled": 240,
+   "githubMinutes": 14112.72,
+   "effectCiMinutes": 12325.4,
+   "wastedMinutes": 690.67,
+   "minutesByJob": {
+    "Build": 585.73,
+    "Bundle": 1105.25,
+    "Types (Alchemy)": 404.07,
+    "Types (Check)": 632.47,
+    "Test (Documentation)": 250.9,
+    "Static": 394.07,
+    "Types (Deno)": 531.75,
+    "Test (Node 22.19.0 minimum)": 157.68,
+    "Test (Bun (effect/ui))": 440.42,
+    "Types (Tests TS 6.0)": 545.67,
+    "Test (Node (effect/ui, flush queued))": 536.75,
+    "Test (Node (effect/ui, flush last))": 536.62,
+    "Test (Node)": 961.13,
+    "Test (Browser)": 567.13,
+    "Test (Node 24 (platform-node))": 479.83,
+    "Types (Tests TS 5.9)": 571.87,
+    "Test (Deno (effect/ui))": 469.4,
+    "Test (Node (effect/ui, flush first))": 537.65,
+    "Test (Node (effect/ui, flush 1))": 541.07,
+    "Test (Deno)": 870.7,
+    "Test (Bun)": 880.98,
+    "dprint plugin": 324.27
+   },
+   "skipped": "12.7%"
+  },
+  "pushes": 197,
+  "checks": 4259,
+  "reused": 997,
+  "kept": 12,
+  "ran": 3250,
+  "cancelled": 185,
+  "githubMinutes": 14112.72,
+  "effectCiMinutes": 9640,
+  "wastedMinutes": 536.37,
+  "byJob": {
+   "Build": {
+    "checks": 194,
+    "reused": 0,
+    "kept": 0,
+    "ran": 194
+   },
+   "Bundle": {
+    "checks": 194,
+    "reused": 0,
+    "kept": 0,
+    "ran": 194
+   },
+   "Types (Alchemy)": {
+    "checks": 194,
+    "reused": 21,
+    "kept": 1,
+    "ran": 172
+   },
+   "Types (Check)": {
+    "checks": 194,
+    "reused": 4,
+    "kept": 0,
+    "ran": 190
+   },
+   "Test (Documentation)": {
+    "checks": 194,
+    "reused": 22,
+    "kept": 0,
+    "ran": 172
+   },
+   "Static": {
+    "checks": 194,
+    "reused": 3,
+    "kept": 0,
+    "ran": 191
+   },
+   "Types (Deno)": {
+    "checks": 194,
+    "reused": 3,
+    "kept": 0,
+    "ran": 191
+   },
+   "Test (Node 22.19.0 minimum)": {
+    "checks": 194,
+    "reused": 126,
+    "kept": 0,
+    "ran": 68
+   },
+   "Test (Bun (effect/ui))": {
+    "checks": 194,
+    "reused": 42,
+    "kept": 1,
+    "ran": 151
+   },
+   "Types (Tests TS 6.0)": {
+    "checks": 194,
+    "reused": 27,
+    "kept": 1,
+    "ran": 166
+   },
+   "Test (Node (effect/ui, flush queued))": {
+    "checks": 194,
+    "reused": 42,
+    "kept": 1,
+    "ran": 151
+   },
+   "Test (Node (effect/ui, flush last))": {
+    "checks": 194,
+    "reused": 42,
+    "kept": 1,
+    "ran": 151
+   },
+   "Test (Node)": {
+    "checks": 194,
+    "reused": 94,
+    "kept": 1,
+    "ran": 99
+   },
+   "Test (Browser)": {
+    "checks": 194,
+    "reused": 53,
+    "kept": 1,
+    "ran": 140
+   },
+   "Test (Node 24 (platform-node))": {
+    "checks": 194,
+    "reused": 121,
+    "kept": 1,
+    "ran": 72
+   },
+   "Types (Tests TS 5.9)": {
+    "checks": 194,
+    "reused": 27,
+    "kept": 1,
+    "ran": 166
+   },
+   "Test (Deno (effect/ui))": {
+    "checks": 194,
+    "reused": 4,
+    "kept": 0,
+    "ran": 190
+   },
+   "Test (Node (effect/ui, flush first))": {
+    "checks": 194,
+    "reused": 42,
+    "kept": 1,
+    "ran": 151
+   },
+   "Test (Node (effect/ui, flush 1))": {
+    "checks": 194,
+    "reused": 42,
+    "kept": 1,
+    "ran": 151
+   },
+   "Test (Deno)": {
+    "checks": 194,
+    "reused": 4,
+    "kept": 0,
+    "ran": 190
+   },
+   "Test (Bun)": {
+    "checks": 194,
+    "reused": 94,
+    "kept": 1,
+    "ran": 99
+   },
+   "dprint plugin": {
+    "checks": 185,
+    "reused": 184,
+    "kept": 0,
+    "ran": 1
+   }
+  },
+  "minutesByJob": {
+   "Build": 585.73,
+   "Bundle": 1105.25,
+   "Types (Alchemy)": 361.13,
+   "Types (Check)": 620.1,
+   "Test (Documentation)": 224.85,
+   "Static": 387.88,
+   "Types (Deno)": 523.52,
+   "Test (Node)": 482.25,
+   "Test (Deno (effect/ui))": 459.63,
+   "Test (Deno)": 853.83,
+   "Test (Bun)": 451.8,
+   "Types (Tests TS 5.9)": 491.85,
+   "Test (Browser)": 394.72,
+   "Types (Tests TS 6.0)": 470.25,
+   "Test (Node (effect/ui, flush first))": 411.97,
+   "Test (Node (effect/ui, flush queued))": 416.03,
+   "Test (Bun (effect/ui))": 336.28,
+   "Test (Node (effect/ui, flush last))": 413.27,
+   "Test (Node (effect/ui, flush 1))": 410,
+   "Test (Node 22.19.0 minimum)": 56.18,
+   "Test (Node 24 (platform-node))": 181.83,
+   "dprint plugin": 1.63
+  },
+  "skipped": "31.7%",
+  "skippedVsBaseline": "21.8%"
+ },
+ "L3": {
+  "grouped": {
+   "pushes": 197,
+   "checks": 29091,
+   "reused": 14711,
+   "kept": 10,
+   "ran": 14370,
+   "cancelled": 122,
+   "githubMinutes": 14112.72,
+   "effectCiMinutes": 9350.04,
+   "wastedMinutes": 331.52,
+   "byJob": {
+    "Build": {
+     "checks": 194,
+     "reused": 0,
+     "kept": 0,
+     "ran": 194
+    },
+    "Bundle": {
+     "checks": 194,
+     "reused": 0,
+     "kept": 0,
+     "ran": 194
+    },
+    "Types (Alchemy)": {
+     "checks": 194,
+     "reused": 21,
+     "kept": 1,
+     "ran": 172
+    },
+    "Types (Check)": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Documentation)": {
+     "checks": 194,
+     "reused": 22,
+     "kept": 0,
+     "ran": 172
+    },
+    "Static": {
+     "checks": 194,
+     "reused": 3,
+     "kept": 0,
+     "ran": 191
+    },
+    "Types (Deno)": {
+     "checks": 194,
+     "reused": 3,
+     "kept": 0,
+     "ran": 191
+    },
+    "Test (Node 22.19.0 minimum)": {
+     "checks": 194,
+     "reused": 126,
+     "kept": 0,
+     "ran": 68
+    },
+    "Test (Bun (effect/ui))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Types (Tests TS 6.0)": {
+     "checks": 194,
+     "reused": 27,
+     "kept": 1,
+     "ran": 166
+    },
+    "Test (Node (effect/ui, flush queued))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Node (effect/ui, flush last))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Node) [@effect/ai-amazon-bedrock]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-anthropic]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-cloudflare]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-codegen]": {
+     "checks": 194,
+     "reused": 169,
+     "kept": 0,
+     "ran": 25
+    },
+    "Test (Node) [@effect/ai-openai-compat]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-openai]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-openrouter]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-typesafe]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/api-diff]": {
+     "checks": 194,
+     "reused": 170,
+     "kept": 0,
+     "ran": 24
+    },
+    "Test (Node) [@effect/atom-react]": {
+     "checks": 194,
+     "reused": 172,
+     "kept": 0,
+     "ran": 22
+    },
+    "Test (Node) [@effect/atom-solid]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/atom-vue]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/bundle]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/chat-discord]": {
+     "checks": 194,
+     "reused": 163,
+     "kept": 0,
+     "ran": 31
+    },
+    "Test (Node) [@effect/chat-slack]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Node) [@effect/chat-teams]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/chat-telegram]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/chat-whatsapp]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/docgen]": {
+     "checks": 194,
+     "reused": 164,
+     "kept": 0,
+     "ran": 30
+    },
+    "Test (Node) [@effect/doctest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/graphql-generator]": {
+     "checks": 194,
+     "reused": 162,
+     "kept": 0,
+     "ran": 32
+    },
+    "Test (Node) [@effect/jsdocs]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/npm-promote]": {
+     "checks": 194,
+     "reused": 169,
+     "kept": 0,
+     "ran": 25
+    },
+    "Test (Node) [@effect/openapi-generator]": {
+     "checks": 194,
+     "reused": 146,
+     "kept": 0,
+     "ran": 48
+    },
+    "Test (Node) [@effect/opentelemetry]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/oxc]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/platform-browser]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Node) [@effect/platform-cloudflare]": {
+     "checks": 194,
+     "reused": 117,
+     "kept": 0,
+     "ran": 77
+    },
+    "Test (Node) [@effect/platform-node-shared]": {
+     "checks": 194,
+     "reused": 172,
+     "kept": 0,
+     "ran": 22
+    },
+    "Test (Node) [@effect/platform-node]": {
+     "checks": 194,
+     "reused": 121,
+     "kept": 0,
+     "ran": 73
+    },
+    "Test (Node) [@effect/sql-clickhouse]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-d1]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-libsql]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-mssql]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Node) [@effect/sql-mysql2]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/sql-pg]": {
+     "checks": 194,
+     "reused": 125,
+     "kept": 0,
+     "ran": 69
+    },
+    "Test (Node) [@effect/sql-pglite]": {
+     "checks": 194,
+     "reused": 126,
+     "kept": 0,
+     "ran": 68
+    },
+    "Test (Node) [@effect/sql-sqlite-bun]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/sql-sqlite-do]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-sqlite-node]": {
+     "checks": 194,
+     "reused": 125,
+     "kept": 0,
+     "ran": 69
+    },
+    "Test (Node) [@effect/sql-sqlite-react-native]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/sql-sqlite-wasm]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/utils]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/vitest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [effect-isolated]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [effect]": {
+     "checks": 194,
+     "reused": 110,
+     "kept": 0,
+     "ran": 84
+    },
+    "Test (Node) [scripts]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Browser)": {
+     "checks": 194,
+     "reused": 53,
+     "kept": 1,
+     "ran": 140
+    },
+    "Test (Node 24 (platform-node))": {
+     "checks": 194,
+     "reused": 121,
+     "kept": 1,
+     "ran": 72
+    },
+    "Types (Tests TS 5.9)": {
+     "checks": 194,
+     "reused": 27,
+     "kept": 1,
+     "ran": 166
+    },
+    "Test (Deno (effect/ui))": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Node (effect/ui, flush first))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Node (effect/ui, flush 1))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Deno) [@effect/ai-amazon-bedrock]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-anthropic]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-cloudflare]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-openai-compat]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-openai]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-openrouter]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-typesafe]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/api-diff]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/atom-react]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/atom-solid]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/atom-vue]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/bundle]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-discord]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-slack]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-teams]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-telegram]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-whatsapp]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/docgen]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/doctest]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/graphql-generator]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/jsdocs]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/npm-promote]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/openapi-generator]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/opentelemetry]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/oxc]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/platform-browser]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/platform-deno]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-clickhouse]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-libsql]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-mssql]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-mysql2]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-pg]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-pglite]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-bun]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-do]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-node]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-react-native]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-wasm]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/vitest]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [effect-isolated]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [effect]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [scripts]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Bun) [@effect/ai-amazon-bedrock]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-anthropic]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-cloudflare]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-openai-compat]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-openai]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-openrouter]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-typesafe]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/api-diff]": {
+     "checks": 194,
+     "reused": 170,
+     "kept": 0,
+     "ran": 24
+    },
+    "Test (Bun) [@effect/atom-react]": {
+     "checks": 194,
+     "reused": 172,
+     "kept": 0,
+     "ran": 22
+    },
+    "Test (Bun) [@effect/atom-solid]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/atom-vue]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/bundle]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/chat-discord]": {
+     "checks": 194,
+     "reused": 163,
+     "kept": 0,
+     "ran": 31
+    },
+    "Test (Bun) [@effect/chat-slack]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Bun) [@effect/chat-teams]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/chat-telegram]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/chat-whatsapp]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/docgen]": {
+     "checks": 194,
+     "reused": 165,
+     "kept": 0,
+     "ran": 29
+    },
+    "Test (Bun) [@effect/doctest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/graphql-generator]": {
+     "checks": 194,
+     "reused": 162,
+     "kept": 0,
+     "ran": 32
+    },
+    "Test (Bun) [@effect/jsdocs]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/npm-promote]": {
+     "checks": 194,
+     "reused": 169,
+     "kept": 0,
+     "ran": 25
+    },
+    "Test (Bun) [@effect/openapi-generator]": {
+     "checks": 194,
+     "reused": 147,
+     "kept": 0,
+     "ran": 47
+    },
+    "Test (Bun) [@effect/opentelemetry]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/oxc]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/platform-browser]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/platform-cloudflare]": {
+     "checks": 194,
+     "reused": 118,
+     "kept": 0,
+     "ran": 76
+    },
+    "Test (Bun) [@effect/sql-clickhouse]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-d1]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-libsql]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-mssql]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/sql-mysql2]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/sql-pg]": {
+     "checks": 194,
+     "reused": 126,
+     "kept": 0,
+     "ran": 68
+    },
+    "Test (Bun) [@effect/sql-pglite]": {
+     "checks": 194,
+     "reused": 127,
+     "kept": 0,
+     "ran": 67
+    },
+    "Test (Bun) [@effect/sql-sqlite-bun]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/sql-sqlite-do]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-sqlite-react-native]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/sql-sqlite-wasm]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/vitest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [effect-isolated]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [effect]": {
+     "checks": 194,
+     "reused": 110,
+     "kept": 0,
+     "ran": 84
+    },
+    "Test (Bun) [scripts]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "dprint plugin": {
+     "checks": 185,
+     "reused": 184,
+     "kept": 0,
+     "ran": 1
+    }
+   },
+   "minutesByJob": {
+    "Build": 585.73,
+    "Bundle": 1105.25,
+    "Types (Alchemy)": 361.13,
+    "Types (Check)": 620.1,
+    "Test (Documentation)": 224.85,
+    "Static": 387.88,
+    "Types (Deno)": 523.52,
+    "Test (Node)": 314.22,
+    "Test (Deno (effect/ui))": 459.63,
+    "Test (Deno)": 891.77,
+    "Test (Bun)": 291.93,
+    "Types (Tests TS 5.9)": 491.85,
+    "Test (Browser)": 394.72,
+    "Types (Tests TS 6.0)": 470.25,
+    "Test (Node (effect/ui, flush first))": 411.97,
+    "Test (Node (effect/ui, flush queued))": 416.03,
+    "Test (Bun (effect/ui))": 336.28,
+    "Test (Node (effect/ui, flush last))": 413.27,
+    "Test (Node (effect/ui, flush 1))": 410,
+    "Test (Node 22.19.0 minimum)": 56.18,
+    "Test (Node 24 (platform-node))": 181.83,
+    "dprint plugin": 1.63
+   },
+   "skipped": "33.7%",
+   "skippedVsBaseline": "24.1%"
+  },
+  "projects": {
+   "Test (Node)": 47,
+   "Test (Deno)": 42,
+   "Test (Bun)": 42
+  },
+  "untracedProjects": {
+   "Test (Bun) [@effect/platform-bun]": "Bun: fspy misses its reads, and no Node twin"
+  },
+  "combined": {
+   "pushes": 197,
+   "checks": 29091,
+   "reused": 14711,
+   "kept": 10,
+   "ran": 14370,
+   "cancelled": 122,
+   "githubMinutes": 14112.72,
+   "effectCiMinutes": 14914.54,
+   "wastedMinutes": 331.52,
+   "byJob": {
+    "Build": {
+     "checks": 194,
+     "reused": 0,
+     "kept": 0,
+     "ran": 194
+    },
+    "Bundle": {
+     "checks": 194,
+     "reused": 0,
+     "kept": 0,
+     "ran": 194
+    },
+    "Types (Alchemy)": {
+     "checks": 194,
+     "reused": 21,
+     "kept": 1,
+     "ran": 172
+    },
+    "Types (Check)": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Documentation)": {
+     "checks": 194,
+     "reused": 22,
+     "kept": 0,
+     "ran": 172
+    },
+    "Static": {
+     "checks": 194,
+     "reused": 3,
+     "kept": 0,
+     "ran": 191
+    },
+    "Types (Deno)": {
+     "checks": 194,
+     "reused": 3,
+     "kept": 0,
+     "ran": 191
+    },
+    "Test (Node 22.19.0 minimum)": {
+     "checks": 194,
+     "reused": 126,
+     "kept": 0,
+     "ran": 68
+    },
+    "Test (Bun (effect/ui))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Types (Tests TS 6.0)": {
+     "checks": 194,
+     "reused": 27,
+     "kept": 1,
+     "ran": 166
+    },
+    "Test (Node (effect/ui, flush queued))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Node (effect/ui, flush last))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Node) [@effect/ai-amazon-bedrock]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-anthropic]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-cloudflare]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-codegen]": {
+     "checks": 194,
+     "reused": 169,
+     "kept": 0,
+     "ran": 25
+    },
+    "Test (Node) [@effect/ai-openai-compat]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-openai]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-openrouter]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/ai-typesafe]": {
+     "checks": 194,
+     "reused": 144,
+     "kept": 0,
+     "ran": 50
+    },
+    "Test (Node) [@effect/api-diff]": {
+     "checks": 194,
+     "reused": 170,
+     "kept": 0,
+     "ran": 24
+    },
+    "Test (Node) [@effect/atom-react]": {
+     "checks": 194,
+     "reused": 172,
+     "kept": 0,
+     "ran": 22
+    },
+    "Test (Node) [@effect/atom-solid]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/atom-vue]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/bundle]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/chat-discord]": {
+     "checks": 194,
+     "reused": 163,
+     "kept": 0,
+     "ran": 31
+    },
+    "Test (Node) [@effect/chat-slack]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Node) [@effect/chat-teams]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/chat-telegram]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/chat-whatsapp]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/docgen]": {
+     "checks": 194,
+     "reused": 164,
+     "kept": 0,
+     "ran": 30
+    },
+    "Test (Node) [@effect/doctest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/graphql-generator]": {
+     "checks": 194,
+     "reused": 162,
+     "kept": 0,
+     "ran": 32
+    },
+    "Test (Node) [@effect/jsdocs]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/npm-promote]": {
+     "checks": 194,
+     "reused": 169,
+     "kept": 0,
+     "ran": 25
+    },
+    "Test (Node) [@effect/openapi-generator]": {
+     "checks": 194,
+     "reused": 146,
+     "kept": 0,
+     "ran": 48
+    },
+    "Test (Node) [@effect/opentelemetry]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Node) [@effect/oxc]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/platform-browser]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Node) [@effect/platform-cloudflare]": {
+     "checks": 194,
+     "reused": 117,
+     "kept": 0,
+     "ran": 77
+    },
+    "Test (Node) [@effect/platform-node-shared]": {
+     "checks": 194,
+     "reused": 172,
+     "kept": 0,
+     "ran": 22
+    },
+    "Test (Node) [@effect/platform-node]": {
+     "checks": 194,
+     "reused": 121,
+     "kept": 0,
+     "ran": 73
+    },
+    "Test (Node) [@effect/sql-clickhouse]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-d1]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-libsql]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-mssql]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Node) [@effect/sql-mysql2]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/sql-pg]": {
+     "checks": 194,
+     "reused": 125,
+     "kept": 0,
+     "ran": 69
+    },
+    "Test (Node) [@effect/sql-pglite]": {
+     "checks": 194,
+     "reused": 126,
+     "kept": 0,
+     "ran": 68
+    },
+    "Test (Node) [@effect/sql-sqlite-bun]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/sql-sqlite-do]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/sql-sqlite-node]": {
+     "checks": 194,
+     "reused": 125,
+     "kept": 0,
+     "ran": 69
+    },
+    "Test (Node) [@effect/sql-sqlite-react-native]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/sql-sqlite-wasm]": {
+     "checks": 194,
+     "reused": 148,
+     "kept": 0,
+     "ran": 46
+    },
+    "Test (Node) [@effect/utils]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [@effect/vitest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [effect-isolated]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Node) [effect]": {
+     "checks": 194,
+     "reused": 110,
+     "kept": 0,
+     "ran": 84
+    },
+    "Test (Node) [scripts]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Browser)": {
+     "checks": 194,
+     "reused": 53,
+     "kept": 1,
+     "ran": 140
+    },
+    "Test (Node 24 (platform-node))": {
+     "checks": 194,
+     "reused": 121,
+     "kept": 1,
+     "ran": 72
+    },
+    "Types (Tests TS 5.9)": {
+     "checks": 194,
+     "reused": 27,
+     "kept": 1,
+     "ran": 166
+    },
+    "Test (Deno (effect/ui))": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Node (effect/ui, flush first))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Node (effect/ui, flush 1))": {
+     "checks": 194,
+     "reused": 42,
+     "kept": 1,
+     "ran": 151
+    },
+    "Test (Deno) [@effect/ai-amazon-bedrock]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-anthropic]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-cloudflare]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-openai-compat]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-openai]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-openrouter]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/ai-typesafe]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/api-diff]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/atom-react]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/atom-solid]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/atom-vue]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/bundle]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-discord]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-slack]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-teams]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-telegram]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/chat-whatsapp]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/docgen]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/doctest]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/graphql-generator]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/jsdocs]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/npm-promote]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/openapi-generator]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/opentelemetry]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/oxc]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/platform-browser]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/platform-deno]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-clickhouse]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-libsql]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-mssql]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-mysql2]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-pg]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-pglite]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-bun]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-do]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-node]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-react-native]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/sql-sqlite-wasm]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [@effect/vitest]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [effect-isolated]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [effect]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Deno) [scripts]": {
+     "checks": 194,
+     "reused": 4,
+     "kept": 0,
+     "ran": 190
+    },
+    "Test (Bun) [@effect/ai-amazon-bedrock]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-anthropic]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-cloudflare]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-openai-compat]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-openai]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-openrouter]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/ai-typesafe]": {
+     "checks": 194,
+     "reused": 145,
+     "kept": 0,
+     "ran": 49
+    },
+    "Test (Bun) [@effect/api-diff]": {
+     "checks": 194,
+     "reused": 170,
+     "kept": 0,
+     "ran": 24
+    },
+    "Test (Bun) [@effect/atom-react]": {
+     "checks": 194,
+     "reused": 172,
+     "kept": 0,
+     "ran": 22
+    },
+    "Test (Bun) [@effect/atom-solid]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/atom-vue]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/bundle]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/chat-discord]": {
+     "checks": 194,
+     "reused": 163,
+     "kept": 0,
+     "ran": 31
+    },
+    "Test (Bun) [@effect/chat-slack]": {
+     "checks": 194,
+     "reused": 153,
+     "kept": 0,
+     "ran": 41
+    },
+    "Test (Bun) [@effect/chat-teams]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/chat-telegram]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/chat-whatsapp]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/docgen]": {
+     "checks": 194,
+     "reused": 165,
+     "kept": 0,
+     "ran": 29
+    },
+    "Test (Bun) [@effect/doctest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/graphql-generator]": {
+     "checks": 194,
+     "reused": 162,
+     "kept": 0,
+     "ran": 32
+    },
+    "Test (Bun) [@effect/jsdocs]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/npm-promote]": {
+     "checks": 194,
+     "reused": 169,
+     "kept": 0,
+     "ran": 25
+    },
+    "Test (Bun) [@effect/openapi-generator]": {
+     "checks": 194,
+     "reused": 147,
+     "kept": 0,
+     "ran": 47
+    },
+    "Test (Bun) [@effect/opentelemetry]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/oxc]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/platform-browser]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/platform-cloudflare]": {
+     "checks": 194,
+     "reused": 118,
+     "kept": 0,
+     "ran": 76
+    },
+    "Test (Bun) [@effect/sql-clickhouse]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-d1]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-libsql]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-mssql]": {
+     "checks": 194,
+     "reused": 154,
+     "kept": 0,
+     "ran": 40
+    },
+    "Test (Bun) [@effect/sql-mysql2]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/sql-pg]": {
+     "checks": 194,
+     "reused": 126,
+     "kept": 0,
+     "ran": 68
+    },
+    "Test (Bun) [@effect/sql-pglite]": {
+     "checks": 194,
+     "reused": 127,
+     "kept": 0,
+     "ran": 67
+    },
+    "Test (Bun) [@effect/sql-sqlite-bun]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/sql-sqlite-do]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [@effect/sql-sqlite-react-native]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/sql-sqlite-wasm]": {
+     "checks": 194,
+     "reused": 149,
+     "kept": 0,
+     "ran": 45
+    },
+    "Test (Bun) [@effect/vitest]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [effect-isolated]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "Test (Bun) [effect]": {
+     "checks": 194,
+     "reused": 110,
+     "kept": 0,
+     "ran": 84
+    },
+    "Test (Bun) [scripts]": {
+     "checks": 194,
+     "reused": 173,
+     "kept": 0,
+     "ran": 21
+    },
+    "dprint plugin": {
+     "checks": 185,
+     "reused": 184,
+     "kept": 0,
+     "ran": 1
+    }
+   },
+   "minutesByJob": {
+    "Build": 585.73,
+    "Bundle": 1105.25,
+    "Types (Alchemy)": 361.13,
+    "Types (Check)": 620.1,
+    "Test (Documentation)": 224.85,
+    "Static": 387.88,
+    "Types (Deno)": 523.52,
+    "Test (Node)": 1205.72,
+    "Test (Deno (effect/ui))": 459.63,
+    "Test (Deno)": 4786.77,
+    "Test (Bun)": 1069.93,
+    "Types (Tests TS 5.9)": 491.85,
+    "Test (Browser)": 394.72,
+    "Types (Tests TS 6.0)": 470.25,
+    "Test (Node (effect/ui, flush first))": 411.97,
+    "Test (Node (effect/ui, flush queued))": 416.03,
+    "Test (Bun (effect/ui))": 336.28,
+    "Test (Node (effect/ui, flush last))": 413.27,
+    "Test (Node (effect/ui, flush 1))": 410,
+    "Test (Node 22.19.0 minimum)": 56.18,
+    "Test (Node 24 (platform-node))": 181.83,
+    "dprint plugin": 1.63
+   },
+   "skipped": "-5.7%",
+   "skippedVsBaseline": "-21.0%"
+  }
+ },
+ "whyMissedOnConsecutivePushes": {
+  "Static": {
+   "pairs": 157,
+   "unchanged": 1,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 154,
+   "a folder it listed": 0
+  },
+  "Test (Browser)": {
+   "pairs": 157,
+   "unchanged": 43,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 111,
+   "a folder it listed": 1
+  },
+  "Test (Bun)": {
+   "pairs": 157,
+   "unchanged": 84,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 69,
+   "a folder it listed": 2
+  },
+  "Test (Bun (effect/ui))": {
+   "pairs": 157,
+   "unchanged": 33,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 122,
+   "a folder it listed": 0
+  },
+  "Test (Deno)": {
+   "pairs": 157,
+   "unchanged": 2,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 153,
+   "a folder it listed": 0
+  },
+  "Test (Deno (effect/ui))": {
+   "pairs": 157,
+   "unchanged": 2,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 153,
+   "a folder it listed": 0
+  },
+  "Test (Documentation)": {
+   "pairs": 157,
+   "unchanged": 16,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 139,
+   "a folder it listed": 0
+  },
+  "Test (Node)": {
+   "pairs": 157,
+   "unchanged": 84,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 69,
+   "a folder it listed": 2
+  },
+  "Test (Node 22.19.0 minimum)": {
+   "pairs": 157,
+   "unchanged": 97,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 56,
+   "a folder it listed": 2
+  },
+  "Test (Node 24 (platform-node))": {
+   "pairs": 157,
+   "unchanged": 95,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 58,
+   "a folder it listed": 2
+  },
+  "Test (Node (effect/ui, flush 1))": {
+   "pairs": 157,
+   "unchanged": 33,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 122,
+   "a folder it listed": 0
+  },
+  "Test (Node (effect/ui, flush first))": {
+   "pairs": 157,
+   "unchanged": 33,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 122,
+   "a folder it listed": 0
+  },
+  "Test (Node (effect/ui, flush last))": {
+   "pairs": 157,
+   "unchanged": 33,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 122,
+   "a folder it listed": 0
+  },
+  "Test (Node (effect/ui, flush queued))": {
+   "pairs": 157,
+   "unchanged": 33,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 122,
+   "a folder it listed": 0
+  },
+  "Types (Alchemy)": {
+   "pairs": 157,
+   "unchanged": 16,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 139,
+   "a folder it listed": 0
+  },
+  "Types (Check)": {
+   "pairs": 157,
+   "unchanged": 2,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 153,
+   "a folder it listed": 0
+  },
+  "Types (Deno)": {
+   "pairs": 157,
+   "unchanged": 1,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 154,
+   "a folder it listed": 0
+  },
+  "Types (Tests TS 5.9)": {
+   "pairs": 157,
+   "unchanged": 20,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 135,
+   "a folder it listed": 0
+  },
+  "Types (Tests TS 6.0)": {
+   "pairs": 157,
+   "unchanged": 20,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 135,
+   "a folder it listed": 0
+  },
+  "dprint plugin": {
+   "pairs": 157,
+   "unchanged": 150,
+   "check.yml": 0,
+   "install": 2,
+   "a file it read": 1,
+   "a folder it listed": 4
+  }
+ },
+ "stability": {
+  "against": "7b24e0ef53c2",
+  "jobs": {
+   "Static": {
+    "filesA": 17179,
+    "filesB": 17132,
+    "onlyA": 112,
+    "onlyB": 65,
+    "jaccard": 0.99,
+    "dirsA": 667,
+    "dirsB": 663,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   },
+   "Test (Browser)": {
+    "filesA": 1492,
+    "filesB": 1458,
+    "onlyA": 109,
+    "onlyB": 75,
+    "jaccard": 0.883,
+    "dirsA": 121,
+    "dirsB": 115,
+    "pushPairDecisions": {
+     "agree": 154,
+     "disagree": 3
+    }
+   },
+   "Test (Deno (effect/ui))": {
+    "filesA": 4837,
+    "filesB": 4772,
+    "onlyA": 73,
+    "onlyB": 8,
+    "jaccard": 0.983,
+    "dirsA": 495,
+    "dirsB": 491,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   },
+   "Test (Documentation)": {
+    "filesA": 2245,
+    "filesB": 2233,
+    "onlyA": 13,
+    "onlyB": 1,
+    "jaccard": 0.994,
+    "dirsA": 241,
+    "dirsB": 239,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   },
+   "Test (Node)": {
+    "filesA": 4182,
+    "filesB": 4194,
+    "onlyA": 513,
+    "onlyB": 525,
+    "jaccard": 0.779,
+    "dirsA": 637,
+    "dirsB": 633,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   },
+   "Test (Node 24 (platform-node))": {
+    "filesA": 1132,
+    "filesB": 1126,
+    "onlyA": 6,
+    "onlyB": 0,
+    "jaccard": 0.995,
+    "dirsA": 90,
+    "dirsB": 89,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   },
+   "Types (Check)": {
+    "filesA": 4931,
+    "filesB": 4899,
+    "onlyA": 33,
+    "onlyB": 1,
+    "jaccard": 0.993,
+    "dirsA": 557,
+    "dirsB": 553,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   },
+   "Types (Tests TS 5.9)": {
+    "filesA": 2110,
+    "filesB": 2096,
+    "onlyA": 15,
+    "onlyB": 1,
+    "jaccard": 0.992,
+    "dirsA": 139,
+    "dirsB": 138,
+    "pushPairDecisions": {
+     "agree": 157,
+     "disagree": 0
+    }
+   }
+  }
+ }
+}

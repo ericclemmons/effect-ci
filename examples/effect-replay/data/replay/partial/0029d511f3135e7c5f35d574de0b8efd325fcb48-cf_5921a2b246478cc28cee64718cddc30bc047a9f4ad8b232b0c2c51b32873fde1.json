@@ -1,0 +1,78 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "d1d36fb37df06d8f93dfce21903e20ef732aeb7e",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:319f40f77ca1a16eaa0873e79479129ed7383b48192a79ac3d104ed1e340f931",
+ "jobs": [
+  "Diagnostics",
+  "Diagnostics (Docker)"
+ ],
+ "setup": "image",
+ "instance": "cf_5921a2b246478cc28cee64718cddc30bc047a9f4ad8b232b0c2c51b32873fde1",
+ "status": "complete",
+ "totalMs": 111207,
+ "containers": 2,
+ "containerMs": 208451,
+ "checks": {
+  "Diagnostics": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 238,
+   "containerStartMs": -1618854,
+   "checkoutMs": 1716031,
+   "handoffMs": 109,
+   "chownMs": 47,
+   "installMs": 12086,
+   "execMs": 1411,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 1411
+    }
+   ],
+   "jobMs": 110956,
+   "endMs": 111194,
+   "container": "cf_5921a2b246478cc28cee64718cddc30bc047a9f4ad8b232b0c2c51b32873fde1:job=Diagnostics",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Diagnostics (Docker)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 239,
+   "containerStartMs": -91711203,
+   "checkoutMs": 91778089,
+   "handoffMs": 111,
+   "chownMs": 484,
+   "installMs": 22673,
+   "dockerdReadyMs": 91774723,
+   "imagesLoadMs": 32179,
+   "imagesReadyAfterBootMs": 91806902,
+   "prePullWaitMs": 5555,
+   "execMs": 7202,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 5555
+    },
+    {
+     "index": 1,
+     "ms": 1647
+    }
+   ],
+   "jobMs": 97495,
+   "endMs": 97734,
+   "container": "cf_5921a2b246478cc28cee64718cddc30bc047a9f4ad8b232b0c2c51b32873fde1:job=Diagnostics (Docker)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

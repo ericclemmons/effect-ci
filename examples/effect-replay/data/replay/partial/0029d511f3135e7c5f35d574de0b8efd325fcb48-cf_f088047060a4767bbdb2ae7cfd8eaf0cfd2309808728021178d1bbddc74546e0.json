@@ -1,0 +1,85 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "8ca20758636b534b751a44f39589db61925b3996",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:3ea80d97e1bc06e971f2b54f0aecb574358409726cd27ee8f8f01177af8af991",
+ "jobs": [
+  "Test (Node)",
+  "Static"
+ ],
+ "instance": "cf_f088047060a4767bbdb2ae7cfd8eaf0cfd2309808728021178d1bbddc74546e0",
+ "status": "complete",
+ "totalMs": 435533,
+ "prepare": {
+  "totalMs": 85493,
+  "checkoutMs": 20659,
+  "installExecMs": 22646,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 2,
+ "containerMs": 460611,
+ "checks": {
+  "Static": {
+   "pass": false,
+   "exitCode": 134,
+   "queue": {
+    "readyAt": "2026-12-10T23:44:07.944Z",
+    "startAt": "2026-12-10T23:44:07.956Z",
+    "endAt": "2026-12-10T23:45:14.578Z",
+    "queueMs": 12
+   },
+   "stepMs": 66622,
+   "execMs": 66458,
+   "restoreMs": 64,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 21414
+    },
+    {
+     "index": 1,
+     "ms": 45038
+    }
+   ],
+   "failureTail": "$ oxlint -f unix && dprint check\nCompiling https://plugins.dprint.dev/markdown-0.20.0.wasm\nCompiling https://plugins.dprint.dev/json-0.21.1.wasm\nCompiling https://plugins.dprint.dev/typescript-0.93.4.wasm\n$ effect-jsdocs --check\n\n<--- Last few GCs --->\n\n[2357:0xf6f6000]    43453 ms: Scavenge (during sweeping) 2038.8 (2049.0) -> 2037.7 (2049.5) MB, pooled: 0.0 MB, 3.76 / 0.00 ms (average mu = 0.122, current mu = 0.183) allocation failure; \n[2357:0xf6f6000]    44226 ms: Mark-Compact 2041.5 (2052.0) -> 2036.9 (2052.0) MB, pooled: 0.0 MB, 762.20 / 0.00 ms (average mu = 0.117, current mu = 0.108) allocation failure; scavenge might not succeed\n\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x841e50  [node]\n 2: 0x8420bd node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]\n 3: 0xcd4e4b  [node]\n 4: 0xf44785  [node]\n 5: 0xf4298c  [node]\n 6: 0xf35a24  [node]\n 7: 0xf3584c  [node]\n 8: 0xf351df  [node]\n 9: 0xf1136d  [node]\n10: 0x13ce531  [node]\n11: 0x7f5bebe7ea76 \nAborted\n[ELIFECYCLE] Command failed with exit code 134.\n",
+   "container": "cf_f088047060a4767bbdb2ae7cfd8eaf0cfd2309808728021178d1bbddc74546e0",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:44:07.944Z",
+    "startAt": "2026-12-10T23:44:07.956Z",
+    "endAt": "2026-12-10T23:49:57.971Z",
+    "queueMs": 12
+   },
+   "stepMs": 350015,
+   "execMs": 306045,
+   "restoreMs": 43875,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 24849
+    },
+    {
+     "index": 1,
+     "ms": 281136
+    }
+   ],
+   "container": "cf_f088047060a4767bbdb2ae7cfd8eaf0cfd2309808728021178d1bbddc74546e0:step=Test (Node)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

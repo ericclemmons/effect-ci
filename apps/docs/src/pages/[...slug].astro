@@ -3,6 +3,7 @@ import HomeAbout from "../components/HomeAbout.astro";
 import HomeIntro from "../components/HomeIntro.astro";
 import RunReplay from "../components/RunReplay.astro";
 import SupersedeVsGitHub from "../components/SupersedeVsGitHub.astro";
+import EffectWeek from "../components/EffectWeek.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
 import {
@@ -80,6 +81,7 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   {entry.id === "index" && <HomeIntro />}
   {entry.id === "index" && <SupersedeVsGitHub />}
   {entry.id === "index" && <RunReplay />}
+  {entry.id === "index" && <EffectWeek />}
   {entry.id === "index" && <HomeAbout />}
   <Content components={components} />
   {entry.id === "examples/features" && <ReadinessMatrix />}

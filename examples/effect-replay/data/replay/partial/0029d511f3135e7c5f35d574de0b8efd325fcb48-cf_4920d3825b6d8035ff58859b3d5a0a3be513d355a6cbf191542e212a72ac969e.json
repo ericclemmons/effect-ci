@@ -1,0 +1,47 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "4c1b2500055466606ef5e472d85d9d5b2426a998",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:1af13eb740bd759b75a5418250dd19463f9d14036f6c451de08b939cae9b8361",
+ "jobs": [
+  "Test (Node)"
+ ],
+ "instance": "cf_4920d3825b6d8035ff58859b3d5a0a3be513d355a6cbf191542e212a72ac969e",
+ "status": "complete",
+ "totalMs": 345882,
+ "prepare": {
+  "totalMs": 27051,
+  "checkoutMs": 3244,
+  "installExecMs": 23089,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 1,
+ "containerMs": 345778,
+ "checks": {
+  "Test (Node)": {
+   "pass": false,
+   "exitCode": 1,
+   "queue": {
+    "readyAt": "2026-12-10T23:22:55.548Z",
+    "startAt": "2026-12-10T23:22:55.564Z",
+    "endAt": "2026-12-10T23:28:14.364Z",
+    "queueMs": 16
+   },
+   "stepMs": 318800,
+   "execMs": 318700,
+   "restoreMs": 47,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 24623
+    },
+    {
+     "index": 1,
+     "ms": 294071
+    }
+   ],
+   "failureTail": "2m\u001b[39m\n \u001b[32m✓\u001b[39m \u001b[30m\u001b[45m @effect/sql-pglite \u001b[49m\u001b[39m packages/sql/pglite/test/SqlRunnerStorage.test.ts \u001b[2m(\u001b[22m\u001b[2m2 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 2629\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[32m✓\u001b[39m SqlRunnerStorage \u001b[2m(2)\u001b[22m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m does not starve the shared PGlite connection (shardLockDisableAdvisory: false)\u001b[33m 1705\u001b[2mms\u001b[22m\u001b[39m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m does not starve the shared PGlite connection (shardLockDisableAdvisory: true)\u001b[33m 2627\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m \u001b[30m\u001b[45m @effect/sql-pglite \u001b[49m\u001b[39m packages/sql/pglite/test/Json.test.ts \u001b[2m(\u001b[22m\u001b[2m10 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 1453\u001b[2mms\u001b[22m\u001b[39m\n   \u001b[32m✓\u001b[39m PgliteClient JSON values \u001b[2m(10)\u001b[22m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m json preserves the string \"null\"\u001b[33m 1441\u001b[2mms\u001b[22m\u001b[39m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m json preserves the string \"123\"\u001b[33m 1442\u001b[2mms\u001b[22m\u001b[39m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m json preserves the string \"hello\"\u001b[33m 1443\u001b[2mms\u001b[22m\u001b[39m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m json preserves the string \"\"\u001b[33m 1444\u001b[2mms\u001b[22m\u001b[39m\n     \u001b[33m\u001b[2m✓\u001b[22m\u001b[39m json preserves the string \"\\\"quoted\\\"\\\\\\n\"\u001b[33m 1445\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 6 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\n\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Tests 2 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m \u001b[30m\u001b[42m @effect/platform-node-shared \u001b[49m\u001b[39m packages/platform/node-shared/test/NodeChildProcessSpawner.test.ts\u001b[2m > \u001b[22mshared suite\u001b[2m > \u001b[22mNodeChildProcessSpawner\u001b[2m > \u001b[22mspawn\u001b[2m > \u001b[22mprocess control\u001b[2m > \u001b[22mshould force kill a process when its scope closes\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m \u001b[30m\u001b[42m @effect/platform-node-shared \u001b[49m\u001b[39m packages/platform/node-shared/test/NodeChildProcessSpawner.test.ts\u001b[2m > \u001b[22mshared suite\u001b[2m > \u001b[22mNodeChildProcessSpawner.layerProxyProcess\u001b[2m > \u001b[22mspawn\u001b[2m > \u001b[22mprocess control\u001b[2m > \u001b[22mshould force kill a process when its scope closes\n\u001b[31m\u001b[1mAssertionError\u001b[22m: expected false to be true\u001b[39m\n\n\u001b[32m- Expected\u001b[39m\n\u001b[31m+ Received\u001b[39m\n\n\u001b[32m- true\u001b[39m\n\u001b[31m+ false\u001b[39m\n\n\u001b[36m \u001b[2m❯\u001b[22m packages/effect/test/process/ChildProcessSpawnerTest.ts:\u001b[2m663:22\u001b[22m\u001b[39m\n    \u001b[90m661|\u001b[39m               )\n    \u001b[90m662|\u001b[39m\n    \u001b[90m663|\u001b[39m               assert\u001b[33m.\u001b[39m\u001b[34misTrue\u001b[39m(completed)\n    \u001b[90m   |\u001b[39m                      \u001b[31m^\u001b[39m\n    \u001b[90m664|\u001b[39m             }))\n    \u001b[90m665|\u001b[39m         })\n\u001b[90m \u001b[2m❯\u001b[22m ~effect/Effect/successCont packages/effect/src/internal/effect.ts:\u001b[2m1587:28\u001b[22m\u001b[39m\n\u001b[90m \u001b[2m❯\u001b[22m ~effect/Effect/evaluate packages/effect/src/internal/core.ts:\u001b[2m609:30\u001b[22m\u001b[39m\n\u001b[90m \u001b[2m❯\u001b[22m FiberImpl.runLoop packages/effect/src/internal/effect.ts:\u001b[2m741:43\u001b[22m\u001b[39m\n\u001b[90m \u001b[2m❯\u001b[22m FiberImpl.evaluate packages/effect/src/internal/effect.ts:\u001b[2m665:23\u001b[22m\u001b[39m\n\u001b[90m \u001b[2m❯\u001b[22m packages/effect/src/internal/effect.ts:\u001b[2m648:23\u001b[22m\u001b[39m\n\u001b[90m \u001b[2m❯\u001b[22m FiberImpl.evaluate packages/effect/src/internal/effect.ts:\u001b[2m646:29\u001b[22m\u001b[39m\n\u001b[90m \u001b[2m❯\u001b[22m packages/effect/src/internal/effect.ts:\u001b[2m1287:17\u001b[22m\u001b[39m\n\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m\n\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[2m | \u001b[22m\u001b[1m\u001b[32m714 passed\u001b[39m\u001b[22m\u001b[2m | \u001b[22m\u001b[33m4 skipped\u001b[39m\u001b[90m (719)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[31m2 failed\u001b[39m\u001b[22m\u001b[2m | \u001b[22m\u001b[1m\u001b[32m20128 passed\u001b[39m\u001b[22m\u001b[2m | \u001b[22m\u001b[36m15 expected fail\u001b[39m\u001b[2m | \u001b[22m\u001b[33m251 skipped\u001b[39m\u001b[90m (20396)\u001b[39m\n\u001b[2m   Start at \u001b[22m 23:23:21\n\u001b[2m   Duration \u001b[22m 292.46s\u001b[2m (tests 78%, import 8%, setup 8%, transform 6%, environment 1%)\u001b[22m\n\n\u001b[2m    Isolate \u001b[22m \u001b[33m292 workers spawned\u001b[39m\u001b[2m · ~128ms startup each (spawn + environment, per file)\u001b[22m\n\u001b[2m            \u001b[22m \u001b[2mat least ~12.32s faster with \u001b[22m\u001b[33misolate: false\u001b[39m\u001b[2m — reuses workers across files instead of one per file\u001b[22m\n\n[ELIFECYCLE] Test failed. See above for more details.\n"
+  }
+ }
+}

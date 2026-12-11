@@ -1,0 +1,5 @@
+.cache/
+data/replay/raw/
+data/github-check-runs.jsonl
+data/collect.log
+data/traces/*/
