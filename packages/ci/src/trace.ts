@@ -4,8 +4,8 @@
  * A miss runs `effect-ci-trace <record.json> sh -c <command>`, which writes every path the
  * command read and wrote. A successful, completely traced run is stored: the digest of each
  * file it read (or that it was missing), the entries of each folder it listed, the files it
- * wrote (as blobs) and its output. A later run hits when every read still matches; it then
- * restores the written files and replays the output instead of running.
+ * wrote (as blobs), the folders it made and its output. A later run hits when every read still
+ * matches; it then restores the written files and folders and replays the output instead of running.
  */
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -24,6 +24,7 @@ export interface RawTrace {
   readonly incomplete: string | null
   readonly reads: ReadonlyArray<string>
   readonly readDirs: ReadonlyArray<string>
+  /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
 }
 
@@ -37,6 +38,8 @@ export interface TraceRecord {
   readonly dirs: Readonly<Record<string, string | null>>
   /** Written file → blob digest. */
   readonly outputs: Readonly<Record<string, string>>
+  /** Folders the command made. A hit makes them again, empty ones too. */
+  readonly folders?: ReadonlyArray<string>
 }
 
 /** Variables that change what a build produces. Every other variable still reaches the command. */
@@ -170,7 +173,8 @@ const covers = (path: string, written: ReadonlySet<string>) =>
 
 /**
  * The checkout paths a traced run read (files) and listed (folders), relative to `root`. What it
- * wrote is an output, not an input, even when it read it back or checked its folder. Installed
+ * wrote or made is an output, not an input, even when it read it back or checked its folder: a
+ * fresh checkout doesn't have it. Installed
  * dependencies stand in as their lockfiles, from `cwd` up to `root`: the same lockfile installs
  * the same files. Paths only: a runner that can't read the checkout (a Cloudflare Container)
  * uses these as they are.
@@ -213,16 +217,19 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(join(root, path))
   if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
   const outputs: Record<string, string> = {}
+  const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
   for (const path of writes) {
     const absolute = join(root, path)
-    if (!existsSync(absolute) || !lstatSync(absolute).isFile()) continue
+    if (!existsSync(absolute)) continue
+    if (lstatSync(absolute).isDirectory()) folders.push(path)
+    if (!lstatSync(absolute).isFile()) continue
     const digest = sha256(readFileSync(absolute))
     mkdirSync(blobs, { recursive: true })
     if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
     outputs[path] = digest
   }
-  return { version: 1, command, files, dirs, outputs }
+  return { version: 1, command, files, dirs, outputs, folders }
 }
 
 /** The first input that changed since `record` ran, or undefined when every input matches. */
@@ -236,6 +243,7 @@ export const changedInput = (root: string, record: TraceRecord): string | undefi
 
 /** Writes the stored outputs back into the checkout. */
 export const restoreOutputs = (root: string, record: TraceRecord): void => {
+  for (const path of record.folders ?? []) mkdirSync(join(root, path), { recursive: true })
   const blobs = join(cacheDirectory(root), "blobs")
   for (const [path, digest] of Object.entries(record.outputs)) {
     const target = join(root, path)

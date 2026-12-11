@@ -99,6 +99,7 @@ Keep download caches, task caches, workspace checkpoints, and signed commit evid
 
 | Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | :---: | :---: | :---: | :---: |
+| [Cache commands by the files they read](./traced-cache) | — | ✅ | 🔜 | 🔜 |
 | [Cache tasks with Vite+](./vite-plus-cache) | ✅ | ✅ | ✅ | ✅ |
 | [Cache tasks with Turborepo](./turborepo-cache) | ✅ | ✅ | ✅ | ✅ |
 | [Customize or disable caching](./cache-policy) | ✅ | ✅ | ✅ | ✅ |

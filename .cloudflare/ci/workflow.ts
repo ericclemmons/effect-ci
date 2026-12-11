@@ -27,7 +27,7 @@ export const test = CI.check("test", function* () {
   const workspace = yield* install();
   // These tests prove effect-ci's own caching, and an effect-ci started inside a trace runs
   // uncached, so they can't run traced.
-  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts", { cache: false });
+  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts", { cache: false });
 }, { timeout: "30 minutes", checkpoint: "command" });
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.

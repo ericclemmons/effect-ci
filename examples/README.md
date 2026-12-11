@@ -114,6 +114,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 
 - [Balance test shards](./timing-aware-splitting)
 - [Build a static site](./containerless-site)
+- [Cache commands by the files they read](./traced-cache)
 - [Cache package downloads](./package-manager-cache)
 - [Cache Turborepo tasks](./turborepo-cache)
 - [Cache Vite+ tasks](./vite-plus-cache)
