@@ -82,9 +82,12 @@ own host, behind Cloudflare Access ([self-hosting](../../apps/effect-ci/SELF-HOS
 
 ```sh
 pnpm exec cf auth login
-pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup --deploy-credentials
+pnpm effect-ci setup --deploy-credentials
 pnpm effect-ci login https://effect-ci.<subdomain>.workers.dev
 ```
+
+Setup deploys the host from the `effect-ci` that step 1 installed, so the host
+and your CLI run the same release.
 
 `--deploy-credentials` lets the host hand each run a short-lived Cloudflare token
 (step 5 deploys with it). It needs a one-time token profile:

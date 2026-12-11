@@ -23,7 +23,8 @@ For the newest one, put the exemption before the package:
 `pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup`.
 pnpm 12 ignores the camelCase `--config.minimumReleaseAgeExclude`. `pnpx` also
 reuses the copy it downloaded for `effect-ci@latest` for up to a day; name the
-version (`effect-ci@0.1.35`) to skip that copy.
+version (`effect-ci@0.1.35`) to skip that copy. In a project that already
+installs `effect-ci`, run `pnpm effect-ci setup` to deploy that release instead.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
