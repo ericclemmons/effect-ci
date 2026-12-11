@@ -56,15 +56,29 @@ This matches standard public GitHub Linux runner CPU capacity, with less RAM
 (GitHub provides 16 GB) and more disk (GitHub provides 14 GB).
 Hardware sizing does not imply the same preinstalled tools or performance.
 
+On the `standalone` host each check gets its own Container, like a GitHub job:
+up to 20 of a run's checks at once (`EFFECT_CI_RUN_CONTAINERS`, GitHub Free's
+concurrent-job limit), plus the one that plans the run.
+
 ## Host configuration
 
 [SELF-HOST.md](./SELF-HOST.md) deploys the `standalone` profile (the default).
 [DEMO-HOST.md](./DEMO-HOST.md) covers the `demo` profile: App, secrets, Access and CLI setup.
-The `standalone` profile checks out the caller's Git origin at the requested HEAD,
-installs dependencies, and runs the same CLI inside the container at the repository
-root by default. It discovers `.cloudflare/ci/workflow.ts` or conventional package
-scripts there. `effect-ci run build --remote` selects the repository's build action;
-no target runs its whole workflow. The host never imports repository workflow code.
+The `standalone` profile runs each check of a push in its own Container:
+
+1. `project workflow` checks out the commit, installs dependencies and plans the
+   project with the same CLI (`effect-ci plan --format=json`, and `effect-ci list`
+   for the action names). It discovers `.cloudflare/ci/workflow.ts` or conventional
+   package scripts at the repository root by default.
+2. Each check (an action nothing else runs on its way) starts its own Container from
+   the run's image, checks the commit out, installs, and runs `effect-ci run <check>`.
+   Checks the project ordered (`after`) wait for each other.
+
+The host Worker never imports repository workflow code: the plan
+comes back from a Container as JSON. A plan the CLI can't make (a check that isn't
+exported, say) runs the whole workflow in the planning Container, as one action.
+
+[Host program](./src/standalone-program.ts#symbol=standaloneProgram "source")
 
 ### Push without GitHub
 
@@ -95,7 +109,14 @@ was within about five seconds, and the commit's run lands it when it passes.
 The host mints a 10-minute read token for each run's checkout and revokes it afterwards.
 
 Without an authored workflow, the run uses the package's `check`,
-`lint`, `test` and `build` scripts. See the [push dispatcher](./src/artifacts-push.ts "source")
+`lint`, `test` and `build` scripts, each in its own Container.
+
+A push to a feature branch supersedes per check, by inputs: a `BranchCoordinator`
+Durable Object per repository and branch hands the new commit to the run in flight.
+Each check runs traced (`effect-ci-trace`), so a new commit cancels only the checks
+whose reads it changed; the others keep running and count for it, and a passed check
+whose reads are unchanged is reused. The default branch never cancels; its commits go
+through the merge queue. See [supersede by inputs](../../examples/supersede-by-inputs/README.md#on-the-effect-ci-host). See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 
 For Vite+ task caching, prefer pnpm. The default transport restores
@@ -125,15 +146,14 @@ A signed `check_suite` event starts ordinary CI at the exact commit and reports
 per-action checks. Explicitly enrolled preview/release branches use the signed Push
 event so moving the same checked SHA between refs still creates the branch-owned
 attempt. Redelivery of the same delivery ID does not create another run.
-For remote CLI execution, use a clean pushed commit and your configured host:
+To run a commit on your host from the CLI, push it:
 
 ```sh
-effect-ci run --remote
+effect-ci push
 ```
 
-Remote execution selects the host's advertised policy, not an uploaded local module.
-`effect-ci doctor --remote` is an optional, non-dispatching preflight; normal commands
-also negotiate authentication and capabilities.
+`effect-ci run` always runs where you invoke it. `effect-ci doctor` is an optional,
+non-dispatching check of host access.
 
 ## Trusted results and PR policy
 
@@ -198,15 +218,15 @@ monorepo, demo, showcase, repair, and repository workflow exports.
 Locally, authenticate with `cloudflared access login --quiet <service-origin>`, then
 run `effect-ci oidc --service <service-origin>` from the project. Commit the generated
 `.cloudflare/ci/oidc.json`; it contains only the service origin and repository name.
-`effect-ci doctor --remote` and `effect-ci run --remote` then reuse the Access identity;
+`effect-ci doctor` and `effect-ci push` then reuse the Access identity;
 a separate Effect CI API token is no longer required for these operator routes.
 Existing private API profiles remain compatible.
 
 In GitHub Actions, grant the job `id-token: write` and set the public
 `EFFECT_CI_REMOTE_URL`. `effect-ci oidc` enrolls only the repository identified by the
 signed job token, after verifying its GitHub App installation and allowed numeric
-owner. CI enrollment does not modify the checkout. `effect-ci run --remote` automatically
-requests fresh identity tokens for dispatch, status, and log requests. It sends no
+owner. CI enrollment does not modify the checkout. `effect-ci doctor` and
+`effect-ci oidc -- <command>` request fresh identity tokens. They send no
 Access credentials or stored Effect CI API token. Other repositories, mismatched
 commits, and cross-repository run reads are rejected. Workloads cannot approve
 releases or use operator routes.

@@ -208,14 +208,16 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     access,
     env: {
       EFFECT_CI_ACCESS_AUD: access.aud,
-      EFFECT_CI_RECEIPT_IDENTITIES: process.env.EFFECT_CI_RECEIPT_IDENTITIES ?? Output.map(agents.clientId, id => [...emails, `service-token:${id}`].join(",")),
       ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
       // One merge queue per repository and protected branch (merge-queue.ts).
       MergeQueueObject: Cloudflare.DurableObject("MergeQueueObject", { storage: "sqlite" }),
+      // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
+      BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
+      EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
       EFFECT_CI_IMAGES: found.map(image => image.name).join(","),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.

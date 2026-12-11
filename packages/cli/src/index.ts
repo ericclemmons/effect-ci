@@ -3,10 +3,10 @@ import { runOidc } from "./oidc.ts"
 import { directArtifactsRepo, gitFetch, gitPush, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
-import { environmentCheckCache, hostTrustedCheckCache, receiptCheckCache } from "./check-evidence.ts"
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseArgs, parseEnv } from "node:util"
 import { projectEnvironment } from "./project-env.ts"
@@ -16,43 +16,24 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
-import * as Schema from "effect/Schema"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
-import { remoteEventUrl, remoteOrigin, remoteRecords } from "./remote-protocol.ts"
-import { environmentApprovalHandler, pendingApprovalOf, promptApproval, type PendingApproval } from "./approvals.ts"
+import { environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
-import { readProjectOidc, readProjectRemote, resolveRemote } from "./remote-config.ts"
-import { remoteCommandDiagnostics, remoteErrorMessage } from "./remote-diagnostics.ts"
+import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
 import { cliVersion } from "./version.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
-export type ExecutionLocation = "local" | "remote"
 
 export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
-
-export interface Invocation {
-  readonly command: "plan" | "run"
-  readonly format: OutputFormat
-  readonly location: ExecutionLocation
-  readonly target?: string
-  readonly targets?: ReadonlyArray<string>
-  readonly rerunFrom?: string
-  /** `-v` (1) or `-vv` (2); remote hosts pass it to the project's CLI. */
-  readonly verbose?: 1 | 2
-  /** `--force`: skip cache reuse; remote hosts pass it to the project's CLI. */
-  readonly force?: true
-  readonly workflow: CI.Workflow<unknown>
-}
 
 export interface Program {
   readonly requiresTarget?: boolean
   readonly actions?: Readonly<Record<string, unknown>>
   readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
-  readonly remote?: (invocation: Invocation) => Promise<unknown>
   readonly workflow: CI.Workflow<unknown>
 }
 
@@ -112,22 +93,6 @@ const detectedFormat = (): OutputFormat => {
   }
 }
 
-interface RemoteRunResponse {
-  readonly instanceId: string
-  readonly eventsUrl: string
-  readonly statusUrl: string
-  readonly resultAvailable?: boolean
-}
-
-interface WorkflowInstanceEvent {
-  readonly type: string
-  readonly eventId?: number
-  readonly stepName?: string
-  readonly attempt?: number
-  readonly error?: { readonly message?: string }
-  readonly output?: unknown
-}
-
 const remoteHeaders = (url: string, token?: string): Headers => {
   const headers = new Headers({ "content-type": "application/json" })
 
@@ -165,70 +130,6 @@ const cloneUrl = (value: string): string => {
   return githubSsh ? `https://github.com/${githubSsh[1]}` : value
 }
 
-const describeEvent = (event: WorkflowInstanceEvent): string => {
-  const errorMessage = remoteErrorMessage(event.error?.message)
-  switch (event.type) {
-    case "step_completed": {
-      let value = event.output
-      if (typeof value === "string") {
-        try { value = JSON.parse(value) } catch { /* A non-command step may return plain text. */ }
-      }
-      const output = value && typeof value === "object"
-        ? value as Record<string, unknown>
-        : undefined
-      let stdout = typeof output?.stdout === "string" ? output.stdout.trimEnd() : ""
-      // Older hosts ran the project CLI in JSON mode. Use its existing summary
-      // formatter while keeping ordinary command output unchanged.
-      if (stdout) {
-        try {
-          const result = JSON.parse(stdout)
-          if (result?.schemaVersion === 1 && result.ok === true && result.plan)
-            stdout = CIInternal.formatPlan(result.plan)
-        } catch { /* Ordinary command output is text, not a CLI result. */ }
-      }
-      const stderr = typeof output?.stderr === "string" ? output.stderr.trimEnd() : ""
-      const logs = [stdout, stderr].filter(Boolean).join("\n")
-
-      return logs
-    }
-    case "workflow_completed": return "✓ Workflow completed"
-    case "workflow_errored": return `✗ Workflow failed${errorMessage ? `: ${errorMessage}` : ""}`
-    case "workflow_terminated": return "✗ Workflow terminated"
-    default: return ""
-  }
-}
-
-const streamRemoteEvents = async (
-  response: Response,
-  format: OutputFormat,
-  events: WorkflowInstanceEvent[],
-  cursor: { value?: number },
-): Promise<ReadonlyArray<WorkflowInstanceEvent>> => {
-  if (!response.ok || !response.body) {
-    throw new CliFailure(
-      "CI_REMOTE_FAILED",
-      ExitCode.providerUnavailable,
-      `Could not follow the remote run (${response.status}): ${await response.text()}`,
-    )
-  }
-
-  for await (const record of remoteRecords(response.body)) {
-    const event = record as WorkflowInstanceEvent
-    if (typeof event.eventId === "number" && Number.isSafeInteger(event.eventId) && event.eventId >= 0) {
-      if (cursor.value !== undefined && event.eventId <= cursor.value) continue
-      cursor.value = event.eventId
-    }
-    events.push(event)
-    if (format === "text") {
-      const text = describeEvent(event)
-      if (text) console.log(text)
-    }
-    if (["workflow_completed", "workflow_errored", "workflow_terminated"].includes(event.type)) break
-  }
-
-  return events
-}
-
 const remoteConnection = (root: string) => {
   const configuredRepository = gitOptional(root, "config", "--get", "remote.origin.url")
   const profile = configuredRepository ? readRemoteProfile(cloneUrl(configuredRepository)) : undefined
@@ -239,7 +140,7 @@ const remoteConnection = (root: string) => {
     throw new CliFailure(
       "CI_REMOTE_UNAVAILABLE",
       ExitCode.providerUnavailable,
-      "No remote endpoint configured. Run effect-ci login https://your-effect-ci-host, set EFFECT_CI_REMOTE_URL in .env.local (or your shell), configure a private remote profile, or export a custom remote runner.",
+      "No remote endpoint configured. Run effect-ci login https://your-effect-ci-host, set EFFECT_CI_REMOTE_URL in .env.local (or your shell), or configure a private remote profile.",
     )
   }
 
@@ -260,14 +161,14 @@ const remoteConnection = (root: string) => {
     throw new CliFailure(
       "CI_REMOTE_AUTH_REQUIRED",
       ExitCode.providerUnavailable,
-      `Remote endpoint found, but authentication is missing. For an enrolled Access identity, run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor --remote. Other hosts require your private Effect CI API profile. Keep credentials out of project env files; never use a deployment token.`,
+      `Remote endpoint found, but authentication is missing. For an enrolled Access identity, run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor. Other hosts require your private Effect CI API profile. Keep credentials out of project env files; never use a deployment token.`,
     )
   }
 
   return { remoteUrl, headers, accessOnly, workload: false, requestHeaders: async () => headers }
 }
 
-const remoteCapabilities = async ({ remoteUrl, accessOnly, workload, requestHeaders }: ReturnType<typeof remoteConnection>) => {
+const checkHostAccess = async ({ remoteUrl, accessOnly, workload, requestHeaders }: ReturnType<typeof remoteConnection>) => {
   let available: unknown
   try {
     const response = await fetch(`${remoteUrl}/capabilities`, { headers: await requestHeaders(), redirect: "manual", signal: AbortSignal.timeout(15_000) })
@@ -283,245 +184,23 @@ const remoteCapabilities = async ({ remoteUrl, accessOnly, workload, requestHead
     if (response.status === 401 || response.status === 403 || accessLogin) {
       await response.body?.cancel().catch(() => {})
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-        workload ? `Workload authentication was rejected. Grant id-token: write and enable this repository with effect-ci oidc. No run was dispatched.`
-          : `Remote authentication needs refreshing. Run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor --remote. Other hosts may require their private API profile. No run was dispatched.`)
+        workload ? `Workload authentication was rejected. Grant id-token: write and enable this repository with effect-ci oidc.`
+          : `Remote authentication needs refreshing. Run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor. Other hosts may require their private API profile.`)
     }
     if (response.ok) available = await response.json()
   } catch (error) {
     if (error instanceof CliFailure) throw error
   }
-  const descriptor = available as { protocol?: unknown; targets?: unknown; authentication?: unknown; targetDiscovery?: unknown; projectSelection?: unknown; rerun?: unknown } | undefined
-  const targets = descriptor?.targets
-  if (descriptor?.protocol !== "effect-ci-remote-v1" || !Array.isArray(targets) || targets.length > 16 ||
-      targets.some(name => typeof name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name)) ||
-      new Set(targets).size !== targets.length ||
-      (descriptor.targetDiscovery !== undefined && descriptor.targetDiscovery !== "project"))
+  const descriptor = available as { protocol?: unknown; authentication?: unknown } | undefined
+  if (descriptor?.protocol !== "effect-ci-remote-v1")
     throw new CliFailure("CI_REMOTE_TARGET_UNAVAILABLE", ExitCode.providerUnavailable,
-      "The remote host did not return compatible capabilities. No run was dispatched; check the endpoint and Access login, or update the host.")
+      "The remote host did not return compatible capabilities. Check the endpoint and Access login, or update the host.")
   if (accessOnly && (!Array.isArray(descriptor.authentication) ||
     !descriptor.authentication.includes("cloudflare-access-identity")))
     throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-      "This host has not enrolled Access-only remote authentication. Configure its private API profile; no run was dispatched.")
+      "This host has not enrolled Access-only remote authentication. Configure its private API profile.")
   if (workload && (!Array.isArray(descriptor.authentication) || !descriptor.authentication.includes("github-oidc")))
     throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "This host has not enabled workload identity authentication")
-  return { targets: targets as string[],
-    ...(descriptor.projectSelection === true ? { projectSelection: true as const } : {}),
-    ...(descriptor.rerun === true ? { rerun: true as const } : {}),
-    ...(descriptor.targetDiscovery === "project" ? { targetDiscovery: "project" as const } : {}) }
-}
-
-const builtInRemote = async (
-  invocation: Invocation,
-  root: string,
-  workflowPath: string,
-): Promise<unknown> => {
-  const connection = remoteConnection(root)
-  const { remoteUrl } = connection
-
-  if (invocation.command !== "run") {
-    throw new CliFailure(
-      "CI_REMOTE_COMMAND_UNAVAILABLE",
-      ExitCode.providerUnavailable,
-      "The built-in hosted runner supports `run --remote`; plan locally before dispatching",
-    )
-  }
-
-  const repository = cloneUrl(git(root, "config", "--get", "remote.origin.url"))
-  if (git(root, "status", "--porcelain", "--untracked-files=normal")) {
-    throw new CliFailure(
-      "CI_REMOTE_DIRTY_WORKTREE",
-      ExitCode.usage,
-      "Remote execution checks the pushed commit, not local edits. Run locally or commit and push the changes first.",
-    )
-  }
-  const revision = git(root, "rev-parse", "HEAD")
-  const repositoryRoot = git(root, "rev-parse", "--show-toplevel")
-  const selectedRoot = relative(realpathSync(repositoryRoot), realpathSync(root)).split("\\").join("/") || "."
-  const selectedWorkflow = relative(root, workflowPath).split("\\").join("/")
-  const workflow = selectedWorkflow === ".cloudflare/ci/workflow.ts" ? undefined
-    : selectedWorkflow === ".cloudflare/ci/ci.ts" && !existsSync(workflowPath) ? "." : selectedWorkflow
-  const needsSelection = selectedRoot !== "." || Boolean(workflow)
-  const capabilities = await remoteCapabilities(connection).catch(error => {
-    // Legacy default-only hosts may have no capabilities endpoint.
-    if (!needsSelection && error instanceof CliFailure && error.code === "CI_REMOTE_TARGET_UNAVAILABLE") return undefined
-    throw error
-  })
-  const project = capabilities?.projectSelection
-    ? { root: selectedRoot, ...(workflow ? { workflow } : {}) } : undefined
-  if (needsSelection && !project && (selectedRoot !== "." || capabilities?.targetDiscovery === "project")) {
-    throw new CliFailure("CI_REMOTE_TARGET_UNAVAILABLE", ExitCode.providerUnavailable,
-      "This host cannot select a project directory or workflow. No run was dispatched; update the host or run locally.")
-  }
-  const ref = gitOptional(root, "symbolic-ref", "--quiet", "HEAD")
-  // A URL override must never inherit another service's machine-profile token.
-  const targets = invocation.targets?.length ? invocation.targets : invocation.target ? [invocation.target] : undefined
-  if (!targets && !capabilities && (connection.accessOnly || connection.workload)) await remoteCapabilities(connection)
-  if (targets) {
-    if (targets.length > 16 || targets.some(name => !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name)))
-      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Select at most 16 bounded remote goal names")
-    // Older hosts ignore unknown JSON fields: negotiate BEFORE any POST so a
-    // selected-goal invocation can never silently execute the default suite.
-    const enrolled = capabilities ?? await remoteCapabilities(connection)
-    if (invocation.rerunFrom && !enrolled.rerun)
-      throw new CliFailure("CI_REMOTE_TARGET_UNAVAILABLE", ExitCode.providerUnavailable,
-        "This host has not enrolled explicit compute reruns. No run was dispatched.")
-    if (enrolled.targetDiscovery !== "project" && targets.some(target => !enrolled.targets.includes(target))) {
-      throw new CliFailure("CI_REMOTE_TARGET_UNAVAILABLE", ExitCode.providerUnavailable,
-        "This host has not enrolled every requested goal. No run was dispatched; update/select a compatible host or run these goals locally.")
-    }
-  }
-  const response = await fetch(`${remoteUrl}/runs`, {
-    method: "POST",
-    redirect: "error",
-    headers: await connection.requestHeaders(),
-    body: JSON.stringify({ repository, revision, ...(ref ? { ref } : {}), ...(targets ? { targets } : {}),
-      ...(project ? { project } : {}),
-      ...(invocation.rerunFrom ? { rerunFrom: invocation.rerunFrom } : {}),
-      ...(invocation.verbose ? { verbose: invocation.verbose } : {}),
-      ...(invocation.force ? { force: true } : {}) }),
-  })
-
-  if (!response.ok) {
-    throw new CliFailure(
-      "CI_REMOTE_FAILED",
-      ExitCode.providerUnavailable,
-      `Could not start the remote run (${response.status}): ${await response.text()}`,
-    )
-  }
-
-  const run = await response.json() as RemoteRunResponse
-
-  if (invocation.format === "text") console.log(`Remote Workflow ${run.instanceId}`)
-
-  return followRemoteRun(connection, invocation.format, run)
-}
-
-/** The run waits on the host, not on this process: an interactive terminal may
- * answer; otherwise (or with no answer) it shows where to approve and keeps following. */
-const answerApproval = async (
-  connection: ReturnType<typeof remoteConnection>,
-  format: OutputFormat,
-  approval: PendingApproval,
-): Promise<void> => {
-  const route = new URL(approval.path, connection.remoteUrl)
-  if (route.origin !== new URL(connection.remoteUrl).origin) return
-  if (format === "text") {
-    console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
-    console.log(`  Approve: POST ${route.href} {"decision":"approved"}${approval.detailsUrl ? `\n  Run: ${approval.detailsUrl}` : ""}`)
-  }
-  if (format !== "text" || !process.stdin.isTTY || !process.stdout.isTTY) return
-  const decision = await promptApproval(approval)
-  if (!decision) return console.log("  Left waiting; the run times out as usual.")
-  const headers = new Headers(await connection.requestHeaders())
-  headers.set("content-type", "application/json")
-  headers.set("origin", route.origin)
-  const response = await fetch(route, { method: "POST", headers, body: JSON.stringify({ decision }),
-    redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
-  await response?.body?.cancel().catch(() => {})
-  console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
-    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting.`)
-}
-
-const followRemoteRun = async (
-  connection: ReturnType<typeof remoteConnection>,
-  format: OutputFormat,
-  run: RemoteRunResponse,
-): Promise<unknown> => {
-  const { remoteUrl } = connection
-  const events: WorkflowInstanceEvent[] = []
-  const cursor: { value?: number } = {}
-  let interruptions = 0
-  let completedByStatus = false
-  const answered = new Set<string>()
-  while (true) {
-    const eventUrl = new URL(remoteEventUrl(remoteUrl, run.eventsUrl))
-    if (cursor.value !== undefined) eventUrl.searchParams.set("cursor", String(cursor.value))
-    const before = events.length
-    try {
-      await streamRemoteEvents(await fetch(eventUrl, {
-        headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(30_000),
-      }), format, events, cursor)
-      if (["workflow_completed", "workflow_errored", "workflow_terminated"].includes(events.at(-1)?.type ?? "")) break
-    } catch (error) {
-      // Authentication/protocol failures are actionable, not transient disconnects.
-      if (error instanceof CliFailure) throw error
-      if (error instanceof SyntaxError) {
-        throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable,
-          "The remote service returned an invalid event record", { instanceId: run.instanceId })
-      }
-    }
-    for (const event of events.slice(before)) {
-      const approval = pendingApprovalOf(event)
-      if (!approval || answered.has(approval.requestId)) continue
-      answered.add(approval.requestId)
-      await answerApproval(connection, format, approval)
-    }
-    // Native subscriptions can omit the workflow terminal event after a step
-    // fails. Reconcile the same run; a disconnected stream is not a failure.
-    const status = await fetch(remoteEventUrl(remoteUrl, run.statusUrl), {
-      headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000),
-    }).then(async response => response.ok
-      ? await response.json() as { status?: string; error?: { message?: string } }
-      : undefined).catch(() => undefined)
-    if (status) {
-      if (status.status === "errored" || status.status === "terminated") {
-        throw new CliFailure("CI_WORKFLOW_FAILED", ExitCode.workflowFailure,
-          remoteErrorMessage(status.error?.message) ?? `Remote Workflow ${status.status}`,
-          { instanceId: run.instanceId, events, diagnostics: remoteCommandDiagnostics(events) })
-      }
-      if (status.status === "complete") {
-        completedByStatus = true
-        if (format === "text") console.log("✓ Workflow completed")
-        break
-      }
-      // A confirmed live run may be quiet for longer than the reconnect budget.
-      if (["queued", "running", "waiting", "paused"].includes(status.status ?? "")) interruptions = 0
-    }
-    if (events.length > before) interruptions = 0
-    if (++interruptions > 5) {
-      throw new CliFailure("CI_REMOTE_STREAM_ENDED", ExitCode.providerUnavailable,
-        "Could not resume remote logs. The Workflow may still be running; inspect its details before dispatching again.",
-        { instanceId: run.instanceId, events })
-    }
-    if (format === "text") console.log("Remote logs disconnected; reconnecting to the same Workflow…")
-    await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * interruptions, 5000)))
-  }
-  const terminal = events.at(-1)
-
-  if (terminal?.type === "workflow_errored" || terminal?.type === "workflow_terminated") {
-    throw new CliFailure(
-      "CI_WORKFLOW_FAILED",
-      ExitCode.workflowFailure,
-      describeEvent(terminal),
-      { instanceId: run.instanceId, events, diagnostics: remoteCommandDiagnostics(events) },
-    )
-  }
-
-  if (terminal?.type !== "workflow_completed" && !completedByStatus) {
-    throw new CliFailure(
-      "CI_REMOTE_STREAM_ENDED",
-      ExitCode.providerUnavailable,
-      "The remote event stream ended before the Workflow reported a terminal result",
-      { instanceId: run.instanceId, events },
-    )
-  }
-
-  if (run.resultAvailable === true) {
-    // Same-origin validation precedes forwarding any execution/Access credential.
-    const statusUrl = remoteEventUrl(remoteUrl, run.statusUrl)
-    try {
-      const response = await fetch(statusUrl, { headers: await connection.requestHeaders(), redirect: "error", signal: AbortSignal.timeout(15_000) })
-      if (!response.ok) throw Error("Status unavailable")
-      const status = await response.json() as { status?: unknown; output?: unknown }
-      if (status.status !== "complete" || !status.output) throw Error("Result unavailable")
-      return { ...run, events, output: status.output }
-    } catch {
-      throw new CliFailure("CI_REMOTE_RESULT_UNAVAILABLE", ExitCode.providerUnavailable,
-        "Remote execution completed, but its evidence could not be retrieved. Inspect the same Workflow status; do not dispatch again.",
-        { instanceId: run.instanceId, events })
-    }
-  }
-  return { ...run, events }
 }
 
 /** The host's Git remote for this project, set up on first use: `cloudflare` by default.
@@ -578,6 +257,12 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push supports --format=text or --format=json")
   const format: OutputFormat = requested ?? detected
   const args = input.filter(arg => !arg.startsWith("--format="))
+  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: effect-ci [--env-file <path>] push [--to <git remote>] [--format=text|json]
+
+Push HEAD to your host and follow its CI run, which runs the commit in the host's
+container with the same commands as effect-ci run. On the default branch, the
+branch moves only once the commit passed. --to names the Git remote (default:
+cloudflare, added on first use). --env-file loads host settings from a file.`)
   const to = args[0] === "--to" ? args[1] : undefined
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci push [--to <git remote>]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
@@ -636,10 +321,8 @@ interface ParsedInvocation {
   readonly command: "list" | "plan" | "run" | "doctor"
   readonly format: OutputFormat
   readonly help: boolean
-  readonly location: ExecutionLocation
   readonly target?: string
   readonly targets: ReadonlyArray<string>
-  readonly rerunFrom?: string
   /** Number of `-v` flags: 1 logs step details, 2 or more also logs debug details. */
   readonly verbose: number
   readonly force: boolean
@@ -666,13 +349,32 @@ const printStepLog = (log: StepLog) => {
   process.stderr.write(`${log.step === undefined ? "" : `[${log.step}] `}${log.message}\n`)
 }
 
+/** `run` always runs where it is invoked; only `effect-ci push` runs a commit on the host. */
+const removedFlags = new Map([
+  ["remote", "`effect-ci push` runs the commit on your host"],
+  ["local", "`effect-ci run` always runs where you invoke it"],
+  ["rerun-from", "`effect-ci push` runs the commit on your host"],
+  ["env-file", "`effect-ci run` uses this shell's environment; pass host settings to `effect-ci push --env-file <path>`"],
+])
+
+const rejectRemovedFlags = (args: ReadonlyArray<string>, command?: string): void => {
+  for (const argument of args) {
+    if (argument === "--") return
+    const name = /^--([a-z-]+)(?:=|$)/.exec(argument)?.[1]
+    const hint = name === "remote" && command === "doctor" ? "`effect-ci doctor` checks host access" : name && removedFlags.get(name)
+    if (hint) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `--${name} was removed: ${hint}`)
+  }
+}
+
 const parseInvocation = (
   args: ReadonlyArray<string>,
   onFormat?: (format: OutputFormat) => void,
-  root?: string,
 ): ParsedInvocation => {
   let parsed: ReturnType<typeof parseArgs>
 
+  const early = args.find(argument => argument.startsWith("--format="))?.slice("--format=".length)
+  if (early === "text" || early === "json") onFormat?.(early)
+  rejectRemovedFlags(args, args.find(argument => !argument.startsWith("-")))
   try {
     parsed = parseArgs({
       args: [...args],
@@ -681,9 +383,6 @@ const parseInvocation = (
         format: { short: "f", type: "string" },
         agent: { type: "boolean" },
         help: { short: "h", type: "boolean" },
-        local: { type: "boolean" },
-        remote: { type: "boolean" },
-        "rerun-from": { type: "string" },
         verbose: { short: "v", type: "boolean", multiple: true },
         force: { type: "boolean" },
       },
@@ -710,14 +409,6 @@ const parseInvocation = (
   // Retain an explicit output contract even if later semantic validation fails.
   onFormat?.(format)
 
-  if (parsed.values.local && parsed.values.remote) {
-    throw new CliFailure(
-      "CI_USAGE_ERROR",
-      ExitCode.usage,
-      "--local and --remote are mutually exclusive",
-    )
-  }
-
   const [first] = parsed.positionals
   const command = first === "list" || first === "plan" || first === "run" || first === "doctor"
     ? first
@@ -730,17 +421,11 @@ const parseInvocation = (
   )
   const targets = [...new Set(requested)]
   const target = targets.length === 1 ? targets[0] : undefined
-  const rerunFrom = parsed.values["rerun-from"]
-  if (rerunFrom !== undefined && (command !== "run" || !parsed.values.remote || targets.length === 0 ||
-    !Schema.is(Schema.String.check(Schema.isUUID(undefined)))(rerunFrom)))
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage,
-      `Use effect-ci run <compute goals...> --remote --rerun-from <run UUID>`)
-  if (parsed.values.force && (command !== "run" || rerunFrom !== undefined))
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage,
-      "--force only applies to effect-ci run, and cannot be combined with --rerun-from")
+  if (parsed.values.force && command !== "run")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to effect-ci run")
 
-  if (command === "doctor" && (!parsed.values.remote || targets.length || format === "mermaid" || format === "dot"))
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Use effect-ci doctor --remote [--format=text|json]; it checks access without running work`)
+  if (command === "doctor" && (targets.length || format === "mermaid" || format === "dot"))
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Use effect-ci doctor [--format=text|json]; it checks host access without running work`)
 
   if (command === "list" && targets.length) {
     throw new CliFailure(
@@ -750,20 +435,13 @@ const parseInvocation = (
     )
   }
 
-  const enrollment = command === "run" && !parsed.values.help && !parsed.values.local && !parsed.values.remote && root
-    ? readProjectOidc(root) : undefined
-  const location = parsed.values.remote || (typeof enrollment?.issuer === "string" && typeof enrollment.repository === "string")
-    ? "remote" : "local"
-
   return {
     command,
     format,
     help: parsed.values.help === true,
-    location,
     targets,
     verbose: (parsed.values.verbose as boolean[] | undefined)?.length ?? 0,
     force: parsed.values.force === true,
-    ...(rerunFrom ? { rerunFrom } : {}),
     ...(target ? { target } : {}),
   }
 }
@@ -783,19 +461,19 @@ Usage:
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets
   effect-ci --version [-v]          Print the running effect-ci version (-v: which install runs)
-  effect-ci run [targets...] [--local|--remote] [--force] [--format=text|json]
-  effect-ci run <compute goals...> --remote --rerun-from <run UUID>
-  effect-ci plan [targets...] [--local|--remote] [--format=text|json|mermaid|dot]
+  effect-ci run [targets...] [--force] [--format=text|json]
+  effect-ci plan [targets...] [--format=text|json|mermaid|dot]
   effect-ci list [--format=text|json]
-  effect-ci doctor --remote [--format=text|json]
+  effect-ci doctor [--format=text|json]  Check host access without starting a run
   effect-ci run path/to/workflow.ts [target]
   effect-ci --workflow path/to/workflow.ts [run|plan|list] [target]
   effect-ci --workflow path/to/package [run|plan|list] [target]
-  effect-ci run --remote --env-file path/to/.env.production
+  effect-ci --env-file path/to/.env push  Load host settings (push, merge, doctor, oidc)
 
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
-  run     Execute the default workflow, or fan out to the selected exported actions
+  push    Run the commit on your host: the remote check before you merge
+  run     Execute the default workflow here, or fan out to the selected exported actions
   plan    Resolve the graph without executing commands
   list    List runnable commands for this project
 
@@ -813,9 +491,9 @@ Examples:
 Without an explicit path, effect-ci discovers .cloudflare/ci/workflow.ts or an empty
 ci.ts marker from the current directory or one of its parents. Help never initializes
 a project. Auto-discovered scripts and Vite+ tasks require an explicit action name.
-A named local run can initialize the CI marker.
-Run defaults to remote after OIDC enrollment; --local runs working-tree edits.
-List and plan stay local. Remote failures never fall back to local execution.
+A named run can initialize the CI marker.
+Run always runs here (a laptop, an agent sandbox, or the host's container) with
+the same commands and caches; only effect-ci push runs a commit on the host.
 A global effect-ci runs the project's own installed effect-ci when there is one
 (except setup); --no-local or EFFECT_CI_NO_LOCAL=1 keeps the global CLI.
 Output defaults to JSON for a directly detected coding agent and text otherwise.
@@ -928,7 +606,6 @@ export const loadProgram = async (
   const module = await import(pathToFileURL(selected.path).href) as Readonly<Record<string, unknown>> & {
     readonly default?: CI.Workflow<unknown>
     readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
-    readonly remote?: Program["remote"]
   }
 
   if (!module.default && basename(selected.path).startsWith("ci.")) {
@@ -953,7 +630,6 @@ export const loadProgram = async (
     program: {
       actions: module,
       ...(module.local ? { local: module.local } : {}),
-      ...(module.remote ? { remote: module.remote } : {}),
       workflow: module.default,
     },
   }
@@ -1000,7 +676,7 @@ const inferJavaScriptProgram = (root: string): Program => {
   })
 }
 
-/** Explicit local execution opts this package into script discovery, never remote or plan. */
+/** An explicit named run opts this package into script discovery, never plan or list. */
 export const initializeJavaScriptProject = (
   args: ReadonlyArray<string>,
   cwd: string,
@@ -1008,8 +684,8 @@ export const initializeJavaScriptProject = (
   if (findWorkflow(cwd) || args.some((arg) =>
     arg === "--workflow" || arg.startsWith("--workflow=") || looksLikeWorkflowPath(arg)
   )) return undefined
-  const invocation = parseInvocation(args, undefined, cwd)
-  if (invocation.help || invocation.command !== "run" || invocation.location !== "local") return undefined
+  const invocation = parseInvocation(args)
+  if (invocation.help || invocation.command !== "run") return undefined
   // Validate the explicit selection before loading config or writing a marker.
   requireAction(invocation.targets)
   const program = inferJavaScriptProgram(resolve(cwd))
@@ -1039,22 +715,7 @@ const projectRoot = (workflowPath: string): string =>
     ? resolve(dirname(workflowPath), "../..")
     : dirname(workflowPath)
 
-/** With a `cloudflare` Artifacts remote and a signed-in host (login or Access service
- * token), passing `reuse: true` checks are submitted to the host for receipts. */
-const hostReceipts = (root: string): CI.CheckCache | undefined => {
-  if (process.env.EFFECT_CI_RECEIPTS === "0") return undefined
-  try {
-    const connection = remoteConnection(root)
-    const target = hostRemote(root, "cloudflare", new URL(connection.remoteUrl).origin)
-    if (!target) return undefined
-    if (connection.workload || !connection.accessOnly) return undefined
-    return receiptCheckCache({ url: new URL(connection.remoteUrl).origin, repo: target.repo, headers: connection.requestHeaders })
-  } catch {
-    return undefined
-  }
-}
-
-const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
+const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
@@ -1067,10 +728,14 @@ const defaultLocalOptions = (workflowPath: string): CI.RunConfiguration => {
   const comparison = process.env.EFFECT_CI_BASE_REVISION
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
-  const approval = environmentApprovalHandler()
+  // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
+  const approval = environmentApprovalHandler(process.env,
+    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined)
 
-  const checkCache = environmentCheckCache(projectRoot(workflowPath)) ?? hostTrustedCheckCache() ??
-    hostReceipts(projectRoot(workflowPath))
+  // Only a trusted runner's evidence lets a check skip: in the host's container, the
+  // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
+  const checkCache = process.env.EFFECT_CI_HOST_WORKSPACE === "1"
+    ? hostTrustedCheckCache() : environmentCheckCache(projectRoot(workflowPath))
 
   return {
     approval,
@@ -1215,7 +880,7 @@ export const main = async (
   const logs: StepLog[] = []
 
   try {
-    const invocation = parseInvocation(args, value => { format = value }, projectRoot(workflowPath))
+    const invocation = parseInvocation(args, value => { format = value })
     format = invocation.format
 
     if (invocation.help) {
@@ -1238,59 +903,18 @@ export const main = async (
     }
 
     if (invocation.command === "doctor") {
-      const capabilities = await remoteCapabilities(remoteConnection(projectRoot(workflowPath)))
-      const result = { schemaVersion: 1, ok: true, command: "doctor", location: "remote", targets: capabilities.targets,
-        ...(capabilities.rerun ? { rerun: true } : {}),
-        ...(capabilities.targetDiscovery ? { targetDiscovery: capabilities.targetDiscovery } : {}), dispatched: false }
-      if (format === "json") printJson(result)
-      else console.log(capabilities.targetDiscovery === "project"
-        ? "Remote access ready. Selected goals are discovered inside the project workspace. No workflow started."
-        : `Remote access ready. Enrolled goals: ${capabilities.targets.join(", ") || "default workflow only"}. No workflow started.`)
+      const connection = remoteConnection(projectRoot(workflowPath))
+      await checkHostAccess(connection)
+      const host = new URL(connection.remoteUrl).origin
+      if (format === "json") printJson({ schemaVersion: 1, ok: true, command: "doctor", host, dispatched: false })
+      else console.log(`Host access ready: ${host}. No workflow started.`)
       return ExitCode.success
     }
 
-    // A built-in hosted invocation selects from the host's enrolled goals, not
-    // an absent/stale local module. Custom remote handlers retain local validation.
     if (invocation.command === "run" && program.requiresTarget) requireAction(invocation.targets)
-    const workflow = invocation.location === "remote" && !program.remote
-      ? program.workflow : selectedWorkflow(program, invocation.targets)
-    const request: Invocation = {
-      command: invocation.command,
-      format,
-      location: invocation.location,
-      ...(invocation.target ? { target: invocation.target } : {}),
-      ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
-      ...(invocation.rerunFrom ? { rerunFrom: invocation.rerunFrom } : {}),
-      ...(invocation.verbose ? { verbose: Math.min(invocation.verbose, 2) as 1 | 2 } : {}),
-      ...(invocation.force ? { force: true as const } : {}),
-      workflow,
-    }
+    const workflow = selectedWorkflow(program, invocation.targets)
 
-    if (invocation.location === "remote") {
-      if (invocation.rerunFrom && program.remote)
-        throw new CliFailure("CI_REMOTE_TARGET_UNAVAILABLE", ExitCode.providerUnavailable,
-          "Explicit compute reruns require negotiated hosted support; a custom remote handler cannot ignore this option.")
-      const result = program.remote
-        ? await program.remote(request)
-        : await builtInRemote(request, projectRoot(workflowPath), workflowPath)
-
-      if (format === "json") {
-        printJson({
-          schemaVersion: 1,
-          ok: true,
-          command: invocation.command,
-          location: invocation.location,
-          ...(invocation.target ? { target: invocation.target } : {}),
-          ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
-          workflow: workflow.id,
-          result,
-        })
-      }
-
-      return ExitCode.success
-    }
-
-    const defaults = defaultLocalOptions(workflowPath)
+    const defaults = defaultLocalOptions(workflowPath, format)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
     // project's `local` export, a runner for developer machines, does not apply there.
     const overrides = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? {}
@@ -1329,7 +953,6 @@ export const main = async (
         schemaVersion: 1,
         ok: true,
         command: invocation.command,
-        location: invocation.location,
         ...(invocation.target ? { target: invocation.target } : {}),
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
@@ -1391,6 +1014,13 @@ export const runCli = async (
     for (const [key, value] of Object.entries(projectEnvironment(cwd))) {
       if (process.env[key] === undefined) process.env[key] = value
     }
+    const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
+    // Host settings only matter to the commands that talk to the host.
+    if (!["push", "merge", "doctor", "oidc", "login", "setup"].includes(command ?? "")) {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      rejectRemovedFlags(args, command)
+    }
     const remaining: string[] = []
     for (let index = 0; index < args.length; index++) {
       const argument = args[index]!
@@ -1448,38 +1078,27 @@ export const runCli = async (
       await runOidc(args.slice(1), cwd, host ? remoteHeaders(host) : new Headers({ "content-type": "application/json" }), host)
       return
     }
-    // A configured hosted suite does not need a local workflow to dispatch Git HEAD.
-    // Keep explicit paths and discovered programs on the existing custom-runner path.
     const explicit = args.some((arg) => arg === "--workflow" || arg.startsWith("--workflow=") || looksLikeWorkflowPath(arg))
-    // Readiness must not import project modules, initialize markers, inspect a
-    // dirty tree as execution input, or create a remote workflow.
+    // Readiness must not import project modules or initialize markers.
     if (!explicit) {
-      const invocation = parseInvocation(args, value => { format = value }, cwd)
+      const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "doctor") {
         process.exitCode = await main({ workflow: CI.workflow("hosted", function* () {}) }, args,
           resolve(cwd, ".cloudflare/ci/workflow.ts"))
         return
       }
-    } else if (args[0] === "doctor") {
-      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "doctor checks the current project's remote configuration; do not pass a workflow path")
-    }
-    if (!explicit) {
-      const invocation = parseInvocation(args, value => { format = value }, cwd)
       if (!invocation.help && invocation.command === "run" && !invocation.targets.length) {
         const path = findWorkflow(cwd)
         if (!path || (basename(path).startsWith("ci.") && readFileSync(path, "utf8").trim() === "")) {
           requireAction(invocation.targets)
         }
       }
-      if (invocation.location === "remote" && invocation.command === "run") {
-        process.exitCode = await main({ workflow: CI.workflow("hosted", function* () {}) }, args,
-          resolve(cwd, ".cloudflare/ci/workflow.ts"))
-        return
-      }
+    } else if (args[0] === "doctor") {
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "doctor checks the current project's host configuration; do not pass a workflow path")
     }
     if (!explicit && !findWorkflow(cwd)) {
-      const invocation = parseInvocation(args, value => { format = value }, cwd)
-      if (invocation.location === "local" && (invocation.help || invocation.command !== "run")) {
+      const invocation = parseInvocation(args, value => { format = value })
+      if (invocation.help || invocation.command !== "run") {
         let program: Program
         try { program = inferJavaScriptProgram(resolve(cwd)) }
         catch (error) {

@@ -1,0 +1,30 @@
+# Vendored from voidzero-dev/vite-task@bcc8e1207e0a2365c65da29674a966fbedbe4cdf (crates/fspy_shared_unix),
+# with workspace inheritance spelled out. ../../Cargo.toml patches it in.
+[package]
+name = "fspy_shared_unix"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+allocator-api2 = { version = "0.2", default-features = false, features = ["alloc"] }
+anyhow = "1.0.103"
+base64 = "0.23.0"
+wincode = { version = "0.6.0", default-features = false, features = ["alloc", "derive"] }
+bstr = { version = "1.12.0", default-features = false, features = ["alloc", "std"] }
+fspy_shared = { git = "https://github.com/voidzero-dev/vite-task", rev = "bcc8e1207e0a2365c65da29674a966fbedbe4cdf" }
+nix = { version = "0.32.0", features = ["fs"] }
+fspy_nostd = { git = "https://github.com/voidzero-dev/vite-task", rev = "bcc8e1207e0a2365c65da29674a966fbedbe4cdf" }
+fspy_nostd_alloc = { git = "https://github.com/voidzero-dev/vite-task", rev = "bcc8e1207e0a2365c65da29674a966fbedbe4cdf" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+elf = { version = "0.8.0", default-features = false }
+fspy_seccomp_unotify = { git = "https://github.com/voidzero-dev/vite-task", rev = "bcc8e1207e0a2365c65da29674a966fbedbe4cdf", features = ["target"] }
+memmap2 = "0.9.11"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+phf = { version = "0.14.0", features = ["macros"] }
+
+[lib]
+doctest = false

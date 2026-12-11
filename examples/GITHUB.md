@@ -11,23 +11,19 @@ choose the integration you need:
 | Keep deployment tools; remove a stored Cloudflare token | [cf OIDC](./oidc-cf) or [Wrangler OIDC](./oidc-wrangler). |
 | Approve a safe diff | [Safe-change approval](./small-change). |
 
-## Run the same checks remotely
+## Run the same checks on your host
 
-After an operator installs the GitHub App and enrolls your repository on a host:
+`effect-ci run test build` always runs where you invoke it. To run a commit on
+your host, push it:
 
 ```sh
-effect-ci oidc --service https://your-ci-host
-effect-ci doctor --remote
-effect-ci run test build --remote
+effect-ci login https://your-ci-host
+effect-ci doctor
+effect-ci push
 ```
 
-Enrollment writes public repository/service metadata, not credentials. Local users
-need an authorized Access session. GitHub Actions uses `id-token: write` and the
-public host URL; no stored Effect CI token is required.
-
-The host must advertise the requested goals. Runs use a pushed commit, not
-uncommitted local edits. Adding `--remote` does not install the App or configure
-its program. [Host setup](../apps/effect-ci/DEMO-HOST.md).
+Local users need an authorized Access session. The host runs the pushed commit,
+not uncommitted local edits. [Host setup](../apps/effect-ci/DEMO-HOST.md).
 
 ## Deployment credentials only
 

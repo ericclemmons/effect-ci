@@ -10,57 +10,25 @@ import * as Effect from "effect/Effect"
 const pem = (root: string, value: string | undefined): string | undefined =>
   !value ? undefined : value.includes("-----BEGIN ") ? value : readFileSync(resolve(root, value), "utf8")
 
+/** A GitHub Actions job with an OIDC identity (`permissions: id-token: write`). A
+ * developer's or agent's machine is never one, even with the signing key. */
+export const trustedRunner = (env: NodeJS.ProcessEnv): boolean =>
+  env.GITHUB_ACTIONS === "true" && !!env.ACTIONS_ID_TOKEN_REQUEST_URL && !!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN
+
 /**
  * Signed input evidence for `reuse: true` checks, with no project code: set
- * `EFFECT_CI_CHECK_PUBLIC_KEY` to verify (CI), and `EFFECT_CI_CHECK_PRIVATE_KEY`
- * to also sign passing runs (a trusted agent or developer). Each is a PEM or a
- * path to one. Evidence lives in the project's `refs/notes/effect-ci-inputs`.
+ * `EFFECT_CI_CHECK_PUBLIC_KEY` to verify, and `EFFECT_CI_CHECK_PRIVATE_KEY` on a
+ * trusted runner to also sign passing runs. Each is a PEM or a path to one.
+ * Evidence lives in the project's `refs/notes/effect-ci-inputs`.
  */
 export const environmentCheckCache = (root: string, env: NodeJS.ProcessEnv = process.env): CheckCache | undefined => {
   const publicKey = pem(root, env.EFFECT_CI_CHECK_PUBLIC_KEY)
   if (!publicKey) return undefined
-  const privateKey = pem(root, env.EFFECT_CI_CHECK_PRIVATE_KEY)
+  if (env.EFFECT_CI_CHECK_PRIVATE_KEY && !trustedRunner(env))
+    process.stderr.write("effect-ci: EFFECT_CI_CHECK_PRIVATE_KEY is ignored: only a trusted runner (GitHub Actions with id-token: write) signs check evidence\n")
+  const privateKey = trustedRunner(env) ? pem(root, env.EFFECT_CI_CHECK_PRIVATE_KEY) : undefined
   return inputEvidenceCheckCache({ cwd: root, publicKey, ...(privateKey ? { privateKey } : {}) })
 }
-
-export interface ReceiptHost {
-  /** The host's origin, such as https://effect-ci.example.workers.dev. */
-  readonly url: string
-  readonly headers: () => Promise<Headers>
-  /** The project's Artifacts repository on that host. */
-  readonly repo: string
-}
-
-/**
- * Host-issued receipts: after a `reuse: true` Vite+ check passes here, submit what it
- * read to the host, which signs a receipt bound to this repository, check and
- * evidence, and to the Access identity that sent it. The host's own runs then report
- * the check `verified` when their container workspace matches. Never reuses locally;
- * the local Vite+ cache already does. A failed submission never fails the run.
- */
-export const receiptCheckCache = (host: ReceiptHost, fetchImpl: typeof fetch = fetch): CheckCache => ({
-  lookup: () => Effect.succeed(false),
-  record: request => Effect.gen(function* () {
-    const subject = receiptSubject(request, host.repo)
-    // `reuse: { agents: false }`: the host never reuses an agent's pass for this check.
-    if (!subject || request.workspace.kind !== "local" || request.policy.agents === false) return
-    const evidence = traceRun(request.workspace.cwd, subject.task)
-    if (!evidence) {
-      yield* Effect.logWarning(`${request.stepId}: Vite+ did not trace a cached run, so there is no evidence for a receipt`)
-      return
-    }
-    const { repo, ...rest } = subject
-    const response = yield* Effect.tryPromise(async () => fetchImpl(new URL("/receipts", host.url), {
-      method: "POST", headers: await host.headers(), body: JSON.stringify({ repo, subject: rest, evidence }),
-    }))
-    if (response.status !== 201) {
-      yield* Effect.logWarning(`${request.stepId}: the host did not issue a receipt (${response.status} ${(yield* Effect.promise(() => response.text())).slice(0, 200)})`)
-      return
-    }
-    const { claim } = (yield* Effect.promise(() => response.json())) as { claim: { agent: string; evidence: string } }
-    yield* Effect.logWarning(`${request.stepId}: receipt from ${new URL(host.url).host} for ${claim.agent} (evidence ${claim.evidence.slice(0, 12)})`)
-  }).pipe(Effect.catch(error => Effect.logWarning(`${request.stepId}: could not submit evidence for a receipt: ${String(error)}`))),
-})
 
 let trusted: ReadonlyArray<TrustedEvidence> = []
 let hostEvidence: string | undefined

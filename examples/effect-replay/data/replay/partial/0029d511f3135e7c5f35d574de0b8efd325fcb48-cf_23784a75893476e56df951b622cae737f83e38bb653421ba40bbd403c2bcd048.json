@@ -1,0 +1,96 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "63c02f521375665e6e24c38fcc8af0f3ce31520d",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:3ea80d97e1bc06e971f2b54f0aecb574358409726cd27ee8f8f01177af8af991",
+ "jobs": [
+  "Diagnostics",
+  "Diagnostics 2"
+ ],
+ "setup": {
+  "fork": "checkout"
+ },
+ "instance": "cf_23784a75893476e56df951b622cae737f83e38bb653421ba40bbd403c2bcd048",
+ "status": "complete",
+ "totalMs": 37974,
+ "prepare": {
+  "totalMs": null,
+  "checkoutMs": 2570,
+  "installExecMs": null,
+  "installPass": false,
+  "snapshotMs": null,
+  "checkoutCommitMs": 6632
+ },
+ "containers": 2,
+ "containerMs": 54404,
+ "checks": {
+  "Diagnostics": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-11T00:23:32.038Z",
+    "startAt": "2026-12-11T00:23:32.054Z",
+    "endAt": "2026-12-11T00:23:58.063Z",
+    "queueMs": 16
+   },
+   "stepMs": 26009,
+   "execMs": 25832,
+   "restoreMs": 67,
+   "steps": [
+    {
+     "index": "s:chown",
+     "ms": 51
+    },
+    {
+     "index": "s:install",
+     "ms": 23526
+    },
+    {
+     "index": 0,
+     "ms": 2238
+    }
+   ],
+   "container": "cf_23784a75893476e56df951b622cae737f83e38bb653421ba40bbd403c2bcd048",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Diagnostics 2": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-11T00:23:32.038Z",
+    "startAt": "2026-12-11T00:23:32.054Z",
+    "endAt": "2026-12-11T00:24:00.449Z",
+    "queueMs": 16
+   },
+   "stepMs": 28395,
+   "execMs": 25220,
+   "restoreMs": 3052,
+   "steps": [
+    {
+     "index": "s:chown",
+     "ms": 206
+    },
+    {
+     "index": "s:install",
+     "ms": 22876
+    },
+    {
+     "index": 0,
+     "ms": 2078
+    }
+   ],
+   "container": "cf_23784a75893476e56df951b622cae737f83e38bb653421ba40bbd403c2bcd048:step=Diagnostics 2",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

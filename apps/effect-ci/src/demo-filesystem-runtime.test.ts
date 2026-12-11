@@ -45,6 +45,8 @@ test(
       }
       const cwd="/workspace/repository/test/fixtures/demo";
       export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){return{id:'live:'+name,name,size:0};} async hasForkCheckout(){return false;} async checkoutFork(){}
         async checkout(){}
         async restore(snapshot){restores.push(snapshot.id);}
         async getCachedSnapshot(){cacheReads++;return undefined}

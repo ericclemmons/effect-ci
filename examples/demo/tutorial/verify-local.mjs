@@ -60,12 +60,12 @@ if (!discovered.targets.includes("build")) throw new Error("Build was not discov
 run("plan", "build", "--format=mermaid");
 // No input or output configuration: Vite+ traces the scripts' reads and writes.
 // TypeScript 7.1's macOS tsc is traced; 7.0's is not (vite-task#587).
-run("run", "build", "--local", "--format=text");
-const repeated = run("run", "build", "--local", "--format=text");
+run("run", "build", "--format=text");
+const repeated = run("run", "build", "--format=text");
 if (!/tsc -b ◉ cache hit/.test(repeated) || !/vp build ◉ cache hit/.test(repeated))
   throw new Error("Repeated build did not report a cache hit");
 rmSync(join(project, ".cloudflare/output"), { recursive: true });
-const restored = run("run", "build", "--local", "--format=text");
+const restored = run("run", "build", "--format=text");
 if (
   !/tsc -b ◉ cache hit/.test(restored) ||
   !/vp build ◉ cache hit/.test(restored) ||
@@ -73,7 +73,7 @@ if (
 )
   throw new Error("A cache hit did not restore deleted output");
 writeFileSync(join(project, "src/main.ts"), 'document.title = "Effect CI";');
-const changed = run("run", "build", "--local", "--format=text");
+const changed = run("run", "build", "--format=text");
 if (!/tsc -b ○ cache miss/.test(changed) || !/vp build ○ cache miss/.test(changed))
   throw new Error("Changed source did not report a cache miss");
 
@@ -85,7 +85,7 @@ mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
 const authoredWorkflow = (file) =>
   cpSync(fileURLToPath(new URL(file, import.meta.url)), join(project, ".cloudflare/ci/ci.ts"));
 const authored = (label) => {
-  const output = run("run", "build", "--local", "--format=text", "-v");
+  const output = run("run", "build", "--format=text", "-v");
   if (!/✓ build depends on install/.test(output))
     throw new Error(`${label}: the build did not pass`);
   if (existsSync(join(project, "vite.config.js")))

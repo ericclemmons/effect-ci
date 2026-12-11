@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { commandDiagnosticLimit, decodeCommandDiagnostics } from "../../../packages/ci/src/command-diagnostics.ts";
-import { remoteErrorMessage } from "../../../packages/cli/src/remote-diagnostics.ts";
 
 test("retained real native lint failure preserves same-attempt stdout/stderr for remote agents", {
   skip: process.env.LIVE_NATIVE_COMMAND_DIAGNOSTICS !== "1",
@@ -32,8 +31,6 @@ test("retained real native lint failure preserves same-attempt stdout/stderr for
   assert.equal(d.cwd, "/workspace/repository/test/fixtures/demo"); assert.equal(d.output.truncated, false);
   assert.match(d.output.stdout, /eslint\(no-undef\)/); assert.match(d.output.stdout, /'process' is not defined/);
   assert.match(d.output.stdout, /'console' is not defined/); assert.match(d.output.stderr, /npm notice/);
-  assert.match(remoteErrorMessage(full.error.message)!, /stdout:/);
-  assert.doesNotMatch(remoteErrorMessage(full.error.message)!, /effect-ci-command-error-v1/);
   // Optional operator-local actual CLI receipt; compare it to independent full
   // native checkpoint output, never treat this unsigned local file as authority.
   if (process.env.LIVE_NATIVE_COMMAND_CLI_RECEIPT) {

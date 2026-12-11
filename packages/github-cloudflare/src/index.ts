@@ -220,7 +220,7 @@ const approvalHandler = (
       const name = request.id ? `${request.stepId}:${request.id}` : request.stepId
 
       // The pending request, on the run's event stream: whoever follows the run
-      // (effect-ci push, run --remote) can show it and answer it.
+      // (effect-ci push) can show it and answer it.
       await step.do(`approval:request:${name}`, async () => ({
         approval: {
           requestId: request.requestId,
@@ -289,6 +289,8 @@ export const workflowEntrypoint = <A>(
     const remoteCheckout = github ? undefined : options.remoteCheckout?.(this.env, event.payload)
     const root = typeof options.root === "function" ? options.root(event.payload) : options.root
     const cache = typeof options.cache === "function" ? options.cache(event.payload) : options.cache
+    // Supersede per check, by inputs, on the run's branch (Cloudflare.branchSupersede).
+    const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       binding,
@@ -303,6 +305,7 @@ export const workflowEntrypoint = <A>(
       ...(options.workspaceSnapshots ? { workspaceSnapshots: options.workspaceSnapshots } : {}),
       revision: event.payload.revision,
       step,
+      ...(supersede ? { supersede } : {}),
       // Source credentials cannot write checks/comments or read another installed
       // repository. Reporting retains its independent host-only credential path.
       ...(github ? { token: () => GitHub.createInstallationToken(credentials(this.env), github.installationId, github.repositoryName.split("/")[1] ?? "") } : {}),

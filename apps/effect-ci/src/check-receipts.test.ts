@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import type { InputEvidence, ReceiptSubject } from "@effect-ci/ci/input-evidence-match";
-import { artifactsRepoName, issueHostReceipts, receiptIdentityAllowed, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
+import { artifactsRepoName, issueHostReceipts, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
 
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });
 const subject: ReceiptSubject = { repo: "app", workflowId: "walkthrough", stepId: "lint", task: "lint",
@@ -35,17 +35,7 @@ test("a run's Artifacts repository name comes from its remote in this namespace"
   assert.equal(artifactsRepoName("https://github.com/acme/app.git", "effect-ci"), undefined);
 });
 
-test("only listed identities may submit evidence; unset means none", () => {
-  const environment = { EFFECT_CI_RECEIPT_IDENTITIES: "Ops@Example.com, service-token:abc.access" };
-  assert.equal(receiptIdentityAllowed(environment, "ops@example.com"), true);
-  assert.equal(receiptIdentityAllowed(environment, "service-token:abc.access"), true);
-  // Someone else Access admits, such as a broader email-domain policy.
-  assert.equal(receiptIdentityAllowed(environment, "contractor@example.com"), false);
-  assert.equal(receiptIdentityAllowed(environment, "service-token:other.access"), false);
-  assert.equal(receiptIdentityAllowed({}, "ops@example.com"), false);
-});
-
-test("a host run's own passing checks become receipts the next run of the same files trusts", async () => {
+test("only a host run's own passing checks become receipts the next run of the same files trusts", async () => {
   const added: unknown[] = [];
   const exports = { CheckReceipts: { getByName: () => ({
     add: async (_repo: string, _key: string, receipt: unknown) => { added.push(receipt); },
@@ -56,6 +46,8 @@ test("a host run's own passing checks become receipts the next run of the same f
   const { repo: _, ...check } = subject;
   const report = [JSON.stringify({ subject: check, evidence }), "not json", JSON.stringify({ subject: { scope: "other" }, evidence }), ""].join("\n");
   assert.equal(await issueHostReceipts(environment, exports, parameters, "artifacts-app-abc", report), 1, "only well-formed lines are signed");
+  // A receipt an older host signed for an agent's pass is never trusted.
+  added.push(await signReceipt(environment, { ...subject, repo: "app" }, evidence, "service-token:abc.access"));
   const trusted = await trustedEvidence(environment, exports, parameters);
   assert.deepEqual(trusted.map(entry => [entry.agent, entry.subject.stepId]), [["host-run:artifacts-app-abc", "lint"]]);
   // Another repository's run, or a host without a key, signs nothing.

@@ -1,0 +1,87 @@
+{
+ "revision": "c29a3376af7405df3d25bf4ee545de9edd0f37e7",
+ "image": "image-c8902f3fc0b1",
+ "shape": "image",
+ "instance": "cf_b5a4387f4734336dae10f2eb22473226e6f1fcddb82c0936518c0cfa4f9c2ee7",
+ "totalMs": 9102,
+ "steps": [
+  {
+   "name": "workspace-lineage:plan",
+   "ms": 13
+  },
+  {
+   "name": "checkout",
+   "ms": 2812
+  },
+  {
+   "name": "checkout:commit",
+   "ms": 73
+  },
+  {
+   "name": "command:[\"typecheck\",1]",
+   "ms": 2081
+  },
+  {
+   "name": "command:[\"test\",1]",
+   "ms": 3577
+  },
+  {
+   "name": "command:[\"format\",1]",
+   "ms": 3531
+  },
+  {
+   "name": "command:[\"bundle\",1]",
+   "ms": 5798
+  }
+ ],
+ "containers": {
+  "run": [
+   {
+    "operation": "checkout",
+    "start": 1796950601176,
+    "ms": 2476
+   },
+   {
+    "operation": "run pnpm install --offline --frozen-lockfile --store-dir /pnpm-store && pnpm typeche (input: checkout)",
+    "start": 1796950603795,
+    "ms": 2045
+   }
+  ],
+  ":step=test": [
+   {
+    "operation": "fork: start from the image, own checkout",
+    "start": 1796950604007,
+    "ms": 1981
+   },
+   {
+    "operation": "run pnpm install --offline --frozen-lockfile --store-dir /pnpm-store && pnpm test (input: checkout)",
+    "start": 1796950606012,
+    "ms": 1317
+   }
+  ],
+  ":step=format": [
+   {
+    "operation": "fork: start from the image, own checkout",
+    "start": 1796950604002,
+    "ms": 2463
+   },
+   {
+    "operation": "run pnpm install --offline --frozen-lockfile --store-dir /pnpm-store && pnpm format (input: checkout)",
+    "start": 1796950606486,
+    "ms": 793
+   }
+  ],
+  ":step=bundle": [
+   {
+    "operation": "fork: start from the image, own checkout",
+    "start": 1796950604139,
+    "ms": 3292
+   },
+   {
+    "operation": "run pnpm install --offline --frozen-lockfile --store-dir /pnpm-store && pnpm bundle (input: checkout)",
+    "start": 1796950607461,
+    "ms": 2086
+   }
+  ]
+ }
+}

@@ -279,18 +279,19 @@ jobs:
           cat "$output"
           test "$status" -eq 2
           grep --fixed-strings '"code": "CI_UNKNOWN_TARGET"' "$output"
-      - name: Return a stable remote-provider exit
+      - name: Reject the removed --remote flag with a hint
         run: |
           output="$RUNNER_TEMP/effect-ci-remote.json"
           if pnpm --silent effect-ci --workflow examples/exported-actions/.cloudflare/ci/workflow.ts --remote --format=json >"$output"; then
-            echo "Expected unconfigured remote execution to fail" >&2
+            echo "Expected --remote to be rejected" >&2
             exit 1
           else
             status=$?
           fi
           cat "$output"
-          test "$status" -eq 3
-          grep --fixed-strings '"code": "CI_REMOTE_UNAVAILABLE"' "$output"
+          test "$status" -eq 2
+          grep --fixed-strings '"code": "CI_USAGE_ERROR"' "$output"
+          grep --fixed-strings 'effect-ci push' "$output"
 
   dependency-aware-reruns:
     name: dependency-aware rerun selection
@@ -407,6 +408,10 @@ jobs:
   signed-evidence:
     name: verification-evidence / signed Git note reuse
     runs-on: ubuntu-latest
+    # Only a trusted runner (a job with an OIDC identity) signs check evidence.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
@@ -415,7 +420,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - name: Record locally and verify with a public-only CI runner
+      - name: Record on a trusted runner and verify with the public key only
         env:
           EFFECT_CI_EVENT: push
           EFFECT_CI_REVISION: ${{ github.sha }}

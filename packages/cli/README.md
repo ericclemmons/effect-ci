@@ -1,7 +1,8 @@
 # CLI
 
-`effect-ci` discovers and runs a project's CI workflow, or dispatches it to a hosted
-Cloudflare CI app. Run `effect-ci --help` for execution and planning commands.
+`effect-ci` discovers and runs a project's CI workflow where you invoke it: a
+laptop, an agent sandbox, or your host's container. `effect-ci push` runs a commit
+on your host. Run `effect-ci --help` for execution and planning commands.
 
 ```sh
 pnpm add -D effect-ci@latest                       # CLI + SDK (import * as CI from "effect-ci")
@@ -31,13 +32,10 @@ and `CF_ACCESS_CLIENT_SECRET`.
 | `effect-ci list` | Runnable project goals. |
 | `effect-ci plan test build --format=mermaid` | Dependency graph; no execution. |
 | `effect-ci plan test build --format=dot` | Graphviz DOT graph; no execution. |
-| `effect-ci run test build` | Execute remotely after OIDC enrollment, locally otherwise. |
-| `effect-ci run test build --local` | Execute working-tree edits locally. |
-| `effect-ci run test build --remote` | Dispatch advertised goals to an enrolled host. |
-| `effect-ci doctor --remote` | Check host access without starting a run. |
+| `effect-ci run test build` | Execute here, working-tree edits included. |
+| `effect-ci doctor` | Check host access without starting a run. |
 | `effect-ci oidc -- <command>` | Run a child with temporary deployment credentials. |
-| `effect-ci run <goals...> --remote --rerun-from <run UUID>` | Rerun compute goals on the host, reusing a previous run's results. |
-| `effect-ci run --remote --env-file path/to/.env.production` | Load host settings from a file before dispatching. |
+| `effect-ci --env-file path/to/.env push` | Load host settings from a file for `push`, `merge`, `doctor` or `oidc`. |
 | `effect-ci --workflow path/to/workflow.ts run [target]` | Use a workflow file (or package directory) instead of discovery. |
 | `effect-ci --version [-v]` | Print the running version; `-v` also shows which install runs. |
 
@@ -134,6 +132,31 @@ a fast-forward, or with `--squash` one new commit with the branch's files.
 [Merge queue](../../apps/effect-ci/src/merge-queue.ts#symbol=BranchQueue "source")
 [Git endpoint](../../apps/effect-ci/src/git-endpoint.ts#symbol=gitEndpoint "source")
 
+## Approvals
+
+A local `effect-ci run` asks in the terminal, as `effect-ci push` does for a
+hosted run. A local run cannot wait, so Enter rejects:
+
+```console
+$ effect-ci run deploy --local
+
+⏸ Approval requested: Ship it?
+  Lint and build passed.
+Ship it? [approve=y / reject=n or Enter] n
+Error [CI_APPROVAL_REJECTED]: deploy was rejected
+```
+
+Parallel steps ask one at a time. `EFFECT_CI_APPROVAL_<STEP>` and
+`EFFECT_CI_APPROVAL` answer first. Without a terminal (agent or `--format=json`
+output, CI, piped stdin or stdout), the run fails instead:
+
+```console
+$ effect-ci run deploy --local < /dev/null
+Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
+```
+
+[Terminal prompt](src/approvals.ts#symbol=promptApproval "source")
+
 ## Environment
 
 | Variable | Default | Meaning |
@@ -206,26 +229,29 @@ The package is unpublished. Install this repository's dependencies and add its
 
 [CLI entrypoint](./src/effect-ci.ts "source")
 
-## Remote project selection
+## Run here, push to the host
 
-`effect-ci run --remote` runs the project in the current directory through your
-configured hosted service. For a nested project, change to its directory or pass
-`--workflow path/to/project/.cloudflare/ci/workflow.ts`. An explicit workflow
-filename is preserved too; `--workflow path/to/project` selects package-script
-discovery. Exported goals use the same service, for example
-`effect-ci run check --remote --workflow examples/exported-actions/.cloudflare/ci/workflow.ts`.
+`effect-ci run` always runs where you invoke it, with the same commands and the
+same Vite+ caches: a laptop, an agent sandbox, or the host's container, where the
+host runs it for each pushed commit. To validate a commit on the host, push it with
+`effect-ci push`; nothing else runs work remotely.
 
-The CLI sends the repository-relative project directory and, when needed, the
-workflow filename with the pushed commit. The host installs the project and
-discovers its workflow inside the isolated workspace. No per-recipe Worker or
-deployment is needed. The CLI checks host support before dispatching a selected
-project. Older generic hosts reject selection
-without starting the wrong workflow. Legacy fixed-goal hosts retain their existing
-repository-root goal-dispatch behavior. Hosts reject absolute paths, traversal,
-and unsupported selection.
-Authentication, source authorization, and clean-worktree checks are unchanged.
+Only a trusted runner signs evidence that lets a later run skip a check: the host
+for its own runs, or a GitHub Actions job with `id-token: write` holding
+`EFFECT_CI_CHECK_PRIVATE_KEY`. A run on a developer's or agent's machine never
+signs or submits evidence, so it cannot make the host skip a check.
 
-[Remote dispatch](./src/index.ts#symbol=builtInRemote "source")
+The removed `run` flags fail with a hint:
+
+```console
+$ effect-ci run build --remote
+Error [CI_USAGE_ERROR]: --remote was removed: `effect-ci push` runs the commit on your host
+$ effect-ci run build --local
+Error [CI_USAGE_ERROR]: --local was removed: `effect-ci run` always runs where you invoke it
+```
+
+`--rerun-from` is gone too, and `--env-file` works only for the host commands:
+`push`, `merge`, `doctor` and `oidc`.
 
 [Hosted project execution](../../apps/effect-ci/src/standalone-program.ts#symbol=standaloneProgram "source")
 
@@ -234,18 +260,14 @@ Authentication, source authorization, and clean-worktree checks are unchanged.
 Run `effect-ci oidc --service https://your-hosted-ci-origin` once from a repository with
 a GitHub remote. Authenticate through the hosted app's Cloudflare Access policy;
 the command reuses configured Access credentials or the `cloudflared` session.
-Established setups can use the existing `EFFECT_CI_REMOTE_TOKEN` too. Environment
-files and aliases work as they do for `effect-ci run --remote`.
+Established setups can use the existing `EFFECT_CI_REMOTE_TOKEN` too. `--env-file`
+loads these settings as it does for `effect-ci push`.
 
 The GitHub App must be installed on the repository. Successful enrollment writes
 `.cloudflare/ci/oidc.json` with the service origin and repository name. Commit that
 file; it contains no credentials. Repeating enrollment is safe.
 
-After enrollment, `effect-ci run build` defaults to remote execution. Use
-`effect-ci run build --local` for fast feedback on working-tree edits. `list` and
-`plan` stay local; `--remote` remains available explicitly. A host URL or private
-API profile alone does not change the default. Remote errors never silently run
-work locally.
+Enrollment does not change where `effect-ci run` runs: it still runs here.
 
 In CI, use `effect-ci oidc -- pnpm exec wrangler deploy` or
 `effect-ci oidc -- pnpm exec cf deploy`. The command uses GitHub Actions OIDC (with
@@ -263,29 +285,12 @@ in the shared app. Project enrollment cannot grant itself arbitrary permissions.
 [Hosted service configuration](../../apps/effect-ci/README.md#unified-cli-and-workload-identity)
 
 
-## Identity for remote execution
+## Identity for the host
 
-Human remote runs show command output and the same CI summary as local runs.
-Hosted command output arrives when each command finishes. Cloudflare's internal
-step and attempt records remain available in JSON output. The CLI bounds each
-log subscription to 30 seconds, checks the same run's status after interruptions,
-and resumes from its event cursor while the run remains live. A missing terminal
-log event does not hide a confirmed failure or trigger another run. When status
-confirms completion before the terminal event arrives, JSON contains the confirmed
-result and the events received so far; that event list may be incomplete.
-
-`effect-ci doctor --remote` and `effect-ci run --remote` automatically choose identity:
-local users reuse their enrolled Cloudflare Access session; GitHub Actions and
-hosted CI use their execution-platform identity. Dispatch, status, and logs all
-use the same repository authorization. The CLI obtains fresh GitHub tokens as
-requests are made, so reconnecting logs does not reuse an expired job token.
-
-In GitHub Actions, give the job `permissions: id-token: write` and configure the
-public `EFFECT_CI_REMOTE_URL`. Run `effect-ci oidc` once to enroll that repository, then
-`effect-ci run build --remote`. CI enrollment never changes the checkout and never needs
-an Access secret or stored Effect CI API token. Local enrollment saves only the
-public origin and repository name in `.cloudflare/ci/oidc.json`, which subsequent
-remote commands discover automatically.
+`effect-ci doctor` and `effect-ci push` choose identity automatically: local users
+reuse their Cloudflare Access session (`effect-ci login`), agents an Access service
+token. `effect-ci doctor` and `effect-ci oidc` in GitHub Actions or a hosted run use
+that execution platform's identity, with fresh tokens for each request.
 
 [Remote authentication](./src/workload-auth.ts "source")
 

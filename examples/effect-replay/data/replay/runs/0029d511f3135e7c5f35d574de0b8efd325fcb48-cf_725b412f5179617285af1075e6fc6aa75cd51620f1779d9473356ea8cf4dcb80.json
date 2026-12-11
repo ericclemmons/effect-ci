@@ -1,0 +1,709 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "07eca181923035b6214f86b003538dc46d197edc",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:319f40f77ca1a16eaa0873e79479129ed7383b48192a79ac3d104ed1e340f931",
+ "setup": "image",
+ "instance": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80",
+ "status": "complete",
+ "totalMs": 342588,
+ "containers": 21,
+ "containerMs": 3306229,
+ "checks": {
+  "Static": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 332,
+   "containerStartMs": 828,
+   "initStartMs": 778,
+   "checkoutMs": 9868,
+   "handoffMs": 182,
+   "chownMs": 43,
+   "installMs": 11555,
+   "execMs": 76521,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 21621
+    },
+    {
+     "index": 1,
+     "ms": 40406
+    },
+    {
+     "index": 2,
+     "ms": 13195
+    },
+    {
+     "index": 3,
+     "ms": 1011
+    },
+    {
+     "index": 4,
+     "ms": 288
+    }
+   ],
+   "jobMs": 99252,
+   "endMs": 99584,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Static",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Check)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 332,
+   "containerStartMs": 976,
+   "initStartMs": 937,
+   "checkoutMs": 9830,
+   "handoffMs": 201,
+   "chownMs": 46,
+   "installMs": 11193,
+   "execMs": 123053,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 123053
+    }
+   ],
+   "jobMs": 145435,
+   "endMs": 145767,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Check)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Deno)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 332,
+   "containerStartMs": 793,
+   "initStartMs": 767,
+   "checkoutMs": 9865,
+   "handoffMs": 179,
+   "chownMs": 47,
+   "installMs": 11421,
+   "execMs": 104910,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 104910
+    }
+   ],
+   "jobMs": 127354,
+   "endMs": 127686,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Deno)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Tests TS 5.9)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 332,
+   "containerStartMs": 1419,
+   "initStartMs": 1381,
+   "checkoutMs": 9559,
+   "handoffMs": 253,
+   "chownMs": 57,
+   "installMs": 12259,
+   "execMs": 130025,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 130025
+    }
+   ],
+   "jobMs": 153702,
+   "endMs": 154034,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Tests TS 5.9)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Tests TS 6.0)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 332,
+   "containerStartMs": 1527,
+   "initStartMs": 1487,
+   "checkoutMs": 9977,
+   "handoffMs": 383,
+   "chownMs": 47,
+   "installMs": 12179,
+   "execMs": 129139,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 129139
+    }
+   ],
+   "jobMs": 153401,
+   "endMs": 153733,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Tests TS 6.0)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Alchemy)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1563,
+   "initStartMs": 1533,
+   "checkoutMs": 9648,
+   "handoffMs": 192,
+   "chownMs": 165,
+   "installMs": 11349,
+   "execMs": 68463,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 68463
+    }
+   ],
+   "jobMs": 91628,
+   "endMs": 91985,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Types (Alchemy)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Build": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1710,
+   "initStartMs": 1692,
+   "checkoutMs": 9147,
+   "handoffMs": 205,
+   "chownMs": 44,
+   "installMs": 10974,
+   "execMs": 119051,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 50
+    },
+    {
+     "index": 1,
+     "ms": 9
+    },
+    {
+     "index": 2,
+     "ms": 113589
+    },
+    {
+     "index": 3,
+     "ms": 5403
+    }
+   ],
+   "jobMs": 141279,
+   "endMs": 141636,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Build",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "dprint plugin": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1615,
+   "initStartMs": 1553,
+   "checkoutMs": 9661,
+   "handoffMs": 237,
+   "chownMs": 47,
+   "installMs": 11589,
+   "execMs": 52044,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 69
+    },
+    {
+     "index": 1,
+     "ms": 562
+    },
+    {
+     "index": 2,
+     "ms": 23055
+    },
+    {
+     "index": 3,
+     "ms": 26427
+    },
+    {
+     "index": 4,
+     "ms": 1931
+    }
+   ],
+   "jobMs": 75470,
+   "endMs": 75827,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=dprint plugin",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1565,
+   "initStartMs": 1547,
+   "checkoutMs": 10232,
+   "handoffMs": 320,
+   "chownMs": 59,
+   "installMs": 20026,
+   "dockerdReadyMs": 1620,
+   "imagesLoadMs": 32192,
+   "imagesReadyAfterStartMs": 33812,
+   "prePullWaitMs": 3191,
+   "execMs": 285143,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 3191
+    },
+    {
+     "index": 1,
+     "ms": 281952
+    }
+   ],
+   "jobMs": 317502,
+   "endMs": 317859,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node 24 (platform-node))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1150,
+   "initStartMs": 1107,
+   "checkoutMs": 10756,
+   "handoffMs": 271,
+   "chownMs": 59,
+   "installMs": 20925,
+   "dockerdReadyMs": 1576,
+   "imagesLoadMs": 33157,
+   "imagesReadyAfterStartMs": 34733,
+   "prePullWaitMs": 2486,
+   "execMs": 74896,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2486
+    },
+    {
+     "index": 1,
+     "ms": 72410
+    }
+   ],
+   "jobMs": 108494,
+   "endMs": 108851,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node 24 (platform-node))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush queued))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1481,
+   "initStartMs": 1452,
+   "checkoutMs": 10142,
+   "handoffMs": 229,
+   "chownMs": 59,
+   "installMs": 19969,
+   "dockerdReadyMs": 1449,
+   "imagesLoadMs": 31500,
+   "imagesReadyAfterStartMs": 32949,
+   "prePullWaitMs": 2576,
+   "execMs": 153601,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2576
+    },
+    {
+     "index": 1,
+     "ms": 151025
+    }
+   ],
+   "jobMs": 185644,
+   "endMs": 186001,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush queued))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush first))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1144,
+   "initStartMs": 1119,
+   "checkoutMs": 10497,
+   "handoffMs": 208,
+   "chownMs": 101,
+   "installMs": 20005,
+   "dockerdReadyMs": 1495,
+   "imagesLoadMs": 32255,
+   "imagesReadyAfterStartMs": 33750,
+   "prePullWaitMs": 2992,
+   "execMs": 152341,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2992
+    },
+    {
+     "index": 1,
+     "ms": 149349
+    }
+   ],
+   "jobMs": 184436,
+   "endMs": 184793,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush first))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush last))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1715,
+   "initStartMs": 1675,
+   "checkoutMs": 10344,
+   "handoffMs": 266,
+   "chownMs": 89,
+   "installMs": 21604,
+   "dockerdReadyMs": 1453,
+   "imagesLoadMs": 32806,
+   "imagesReadyAfterStartMs": 34259,
+   "prePullWaitMs": 1945,
+   "execMs": 148206,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 1945
+    },
+    {
+     "index": 1,
+     "ms": 146261
+    }
+   ],
+   "jobMs": 182389,
+   "endMs": 182746,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush last))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush 1))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1502,
+   "initStartMs": 1471,
+   "checkoutMs": 10565,
+   "handoffMs": 294,
+   "chownMs": 59,
+   "installMs": 20789,
+   "dockerdReadyMs": 1459,
+   "imagesLoadMs": 33020,
+   "imagesReadyAfterStartMs": 34479,
+   "prePullWaitMs": 2825,
+   "execMs": 149655,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2825
+    },
+    {
+     "index": 1,
+     "ms": 146830
+    }
+   ],
+   "jobMs": 182983,
+   "endMs": 183340,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node (effect/ui, flush 1))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Deno)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1487,
+   "initStartMs": 1451,
+   "checkoutMs": 10370,
+   "handoffMs": 364,
+   "chownMs": 101,
+   "installMs": 21113,
+   "dockerdReadyMs": 1489,
+   "imagesLoadMs": 32392,
+   "imagesReadyAfterStartMs": 33881,
+   "prePullWaitMs": 1952,
+   "execMs": 308620,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 1952
+    },
+    {
+     "index": 1,
+     "ms": 306668
+    }
+   ],
+   "jobMs": 342215,
+   "endMs": 342572,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Deno)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Deno (effect/ui))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1571,
+   "initStartMs": 1538,
+   "checkoutMs": 9887,
+   "handoffMs": 230,
+   "chownMs": 65,
+   "installMs": 20856,
+   "dockerdReadyMs": 1453,
+   "imagesLoadMs": 33094,
+   "imagesReadyAfterStartMs": 34547,
+   "prePullWaitMs": 3511,
+   "execMs": 125441,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 3511
+    },
+    {
+     "index": 1,
+     "ms": 121930
+    }
+   ],
+   "jobMs": 158225,
+   "endMs": 158582,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Deno (effect/ui))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Bun)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1828,
+   "initStartMs": 1784,
+   "checkoutMs": 10662,
+   "handoffMs": 364,
+   "chownMs": 154,
+   "installMs": 22311,
+   "dockerdReadyMs": 1513,
+   "imagesLoadMs": 34617,
+   "imagesReadyAfterStartMs": 36130,
+   "prePullWaitMs": 2673,
+   "execMs": 259108,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2673
+    },
+    {
+     "index": 1,
+     "ms": 256435
+    }
+   ],
+   "jobMs": 294592,
+   "endMs": 294949,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Bun)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Bun (effect/ui))": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1460,
+   "initStartMs": 1418,
+   "checkoutMs": 11793,
+   "handoffMs": 215,
+   "chownMs": 86,
+   "installMs": 20879,
+   "dockerdReadyMs": 1481,
+   "imagesLoadMs": 33729,
+   "imagesReadyAfterStartMs": 35210,
+   "prePullWaitMs": 2274,
+   "execMs": 109905,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2274
+    },
+    {
+     "index": 1,
+     "ms": 107631
+    }
+   ],
+   "jobMs": 144549,
+   "endMs": 144906,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Bun (effect/ui))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node 22.19.0 minimum)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1172,
+   "initStartMs": 1144,
+   "checkoutMs": 10198,
+   "handoffMs": 304,
+   "chownMs": 46,
+   "installMs": 11755,
+   "execMs": 18013,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 18013
+    }
+   ],
+   "jobMs": 41651,
+   "endMs": 42008,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Node 22.19.0 minimum)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Documentation)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1531,
+   "initStartMs": 1495,
+   "checkoutMs": 9561,
+   "handoffMs": 233,
+   "chownMs": 51,
+   "installMs": 12594,
+   "execMs": 24607,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 24607
+    }
+   ],
+   "jobMs": 48705,
+   "endMs": 49062,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Documentation)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Browser)": {
+   "pass": true,
+   "exitCode": 0,
+   "queueMs": 357,
+   "containerStartMs": 1204,
+   "initStartMs": 1177,
+   "checkoutMs": 9452,
+   "handoffMs": 171,
+   "chownMs": 45,
+   "installMs": 10868,
+   "execMs": 105446,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 2909
+    },
+    {
+     "index": 1,
+     "ms": 102537
+    }
+   ],
+   "jobMs": 127323,
+   "endMs": 127680,
+   "container": "cf_725b412f5179617285af1075e6fc6aa75cd51620f1779d9473356ea8cf4dcb80:job=Test (Browser)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

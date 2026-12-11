@@ -64,7 +64,7 @@ test("agent JSON distinguishes checkpoint uncertainty from a verified process ex
   const { writes, original } = captureStdout()
   try {
     const workflow = CI.workflow("unknown-command-fixture", () => Effect.fail(new CIInternal.CommandCheckpointError("install", "pnpm install", "/workspace")))
-    const code = await main({ workflow }, ["run", "--local", "--format=json"])
+    const code = await main({ workflow }, ["run", "--format=json"])
     assert.equal(code, 1, "CLI failure is not an observed child exit 1")
     const value = JSON.parse(writes.join(""))
     assert.equal(value.ok, false)
@@ -80,7 +80,7 @@ test("agent JSON does not invent an exit code for a missing container result", a
   const { writes, original } = captureStdout()
   try {
     const workflow = CI.workflow("unknown-container-fixture", () => Effect.fail(new CIInternal.CommandExecutionError("test", "node --test", "/workspace")))
-    assert.equal(await main({ workflow }, ["run", "--local", "--format=json"]), 1)
+    assert.equal(await main({ workflow }, ["run", "--format=json"]), 1)
     const value = JSON.parse(writes.join(""))
     assert.equal(value.error.code, "CI_COMMAND_OUTCOME_UNKNOWN")
     assert.deepEqual(value.error.details, { command: "node --test", cwd: "/workspace", stepId: "test",

@@ -51,7 +51,6 @@ add Effect CI to [an existing app](./zero-config).
 [API](../packages/ci/CHECK.md)
 
 - [Reuse](./verification-evidence)
-- [Agent fan-out: agents lint, CI reuses](./agent-fanout)
 
 ## Package managers
 
@@ -114,6 +113,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 
 - [Balance test shards](./timing-aware-splitting)
 - [Build a static site](./containerless-site)
+- [Cache commands by the files they read](./traced-cache)
 - [Cache package downloads](./package-manager-cache)
 - [Cache Turborepo tasks](./turborepo-cache)
 - [Cache Vite+ tasks](./vite-plus-cache)
@@ -121,6 +121,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Choose a runner](./runner-selection)
 - [Customize a container](./customize-container)
 - [Customize caching](./cache-policy)
+- [Fan out checks from a lockfile image](./image-fanout)
 - [Use a custom runner image](./custom-runner-image)
 - [Deploy a Worker](./workers-deploy)
 - [Deploy in order](./ordered-deploy)
@@ -151,8 +152,7 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 Hosted credentials and service setup live in the [host guide](../apps/effect-ci/README.md).
 
 The hosted runner discovers project workflows; basic recipes do not need separate
-Workers or deployments. From this repository, select a recipe with
-`effect-ci run --remote --workflow examples/node-npm/.cloudflare/ci/workflow.ts`.
-The runner checks out the pushed commit and runs that project's workflow in its
-workspace. It does not upload local edits or import recipes into the host Worker.
-See [remote project selection](../packages/cli/README.md#remote-project-selection).
+Workers or deployments. From this repository, run a recipe here with
+`effect-ci run --workflow examples/node-npm/.cloudflare/ci/workflow.ts`.
+`effect-ci push` runs the pushed commit on your host, with the same commands. It
+does not upload local edits or import recipes into the host Worker.

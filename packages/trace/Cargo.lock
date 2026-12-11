@@ -541,7 +541,6 @@ dependencies = [
 [[package]]
 name = "fspy_shared_unix"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
 dependencies = [
  "allocator-api2",
  "anyhow",

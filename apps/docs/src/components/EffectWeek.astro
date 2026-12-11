@@ -1,0 +1,430 @@
+---
+// A real week of Effect-TS/effect's CI, both ways. GitHub's half is measured: every Check run of the
+// effect-replay pilot's 20 PRs and their merge commits. Effect CI's half is simulated on the same
+// pushes from measured durations and predicted decisions. Data: src/effect-week.json, written by
+// examples/effect-replay/scripts/effect-week.ts. Server-rendered finished (the whole week); the
+// browser fetches the same file and replays it when it scrolls into view.
+import week from "../effect-week.json"
+import weekUrl from "../effect-week.json?url"
+
+type Job = [number, number, number, number, string]
+type Run = { lane: number; kind: string; push: number; end: number; verdict: number | null; result: string; jobs: Job[] }
+type Totals = { pushes: number; verdicts: number; verdictMinutesP50: number; runnerMinutes: number; wastedMinutes: number; merges: number; mainVerified: number }
+const warp = week.warp as [number, number][]
+const total = warp.at(-1)![1]
+const played = (real: number) => {
+  for (let i = 1; i < warp.length; i++) {
+    const [r0, p0] = warp[i - 1]!, [r1, p1] = warp[i]!
+    if (real <= r1) return p0 + (r1 === r0 ? 0 : ((real - r0) / (r1 - r0)) * (p1 - p0))
+  }
+  return total
+}
+const lanes = week.lanes
+const LANE = 14
+const height = lanes.length * LANE
+const pending = week.predictions === "pending"
+const n = (value: number) => Math.round(value).toLocaleString("en-US")
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+const runs = (side: "github" | "effect") => week[side].runs as unknown as Run[]
+const totals = (side: "github" | "effect") => week[side].totals as Totals
+const cloudflareRuns = week.provenance.cloudflareRuns.length
+const githubDurations = Object.entries(week.provenance.durations).filter(([, source]) => source === "github").map(([name]) => name)
+const halves = [
+  { id: "github", name: "GitHub Actions", note: "measured", minutes: "Runner minutes" },
+  { id: "effect", name: "Effect CI", note: pending ? "simulated · prediction pending" : "simulated from measured durations and predicted decisions", minutes: "Container minutes" },
+] as const
+const counters = (side: "github" | "effect") => {
+  const t = totals(side)
+  return [
+    { key: "minutes", label: halves.find(h => h.id === side)!.minutes, value: n(t.runnerMinutes) },
+    { key: "wasted", label: "Wasted on cancels", value: n(t.wastedMinutes) },
+    { key: "verdict", label: "Push → verdict, p50", value: `${t.verdictMinutesP50.toFixed(1)} min` },
+    { key: "pushes", label: "Pushes with a verdict", value: `${t.verdicts} / ${t.pushes}` },
+    { key: "main", label: "main commits verified", value: `${t.mainVerified} / ${t.merges}` },
+  ]
+}
+// The finished week, one bar per run, for the first paint and without JavaScript.
+const bar = (run: Run) => ({ x: played(run.push), w: Math.max(played(run.end) - played(run.push), total / 2000), y: run.lane * LANE + 2 })
+---
+<section class="week" aria-labelledby="effect-week" data-week data-src={weekUrl}>
+  <div class="top">
+    <div>
+      <h2 id="effect-week">A real week of Effect's CI: {n(totals("github").pushes)} pushes, both ways</h2>
+      <p class="source">Effect-TS/effect, {day(week.window.from)}–{new Date(week.window.to).getUTCDate()}, 2026: every push of {week.lanes.length - 1} merged PRs and their {totals("github").merges} merges, at their real times.</p>
+    </div>
+    <div class="controls">
+      <button type="button" class="play" data-play aria-label="Play">Play</button>
+      <span class="clock" data-clock aria-live="off">{new Date(week.window.to).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" })} UTC</span>
+    </div>
+  </div>
+
+  {halves.map(half => <div class="half" data-side={half.id}>
+    <div class="head">
+      <b>{half.name}</b>
+      <small data-pending={half.id === "effect" && pending || undefined}>{half.note}</small>
+    </div>
+    <div class="board">
+      <ol class="labels" aria-label="Lanes">
+        {lanes.map(lane => <li><a href={lane.url} title={lane.author ? `${lane.title} (${lane.author})` : lane.title} data-agent={lane.agent || undefined}>{lane.label}</a></li>)}
+      </ol>
+      <div class="plot" style={`height:${height}px`}>
+        <svg class="still" viewBox={`0 0 ${total} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+          {lanes.map((_, i) => i % 2 === 0 && <rect class="stripe" x="0" y={i * LANE} width={total} height={LANE} />)}
+          {runs(half.id).map(run => { const b = bar(run); return <rect class={`r-${run.result}`} x={b.x} y={b.y} width={b.w} height={LANE - 4} /> })}
+        </svg>
+        <canvas data-canvas aria-hidden="true"></canvas>
+      </div>
+    </div>
+    <dl class="counters" aria-label={`${half.name} counters`}>
+      {counters(half.id).map(c => <div data-counter={c.key}><dt>{c.label}</dt><dd>{c.value}</dd></div>)}
+    </dl>
+  </div>)}
+
+  <div class="scrub">
+    <span class="tick">{day(week.window.from)}</span>
+    <input type="range" min="0" max={total} step="1" value={total} data-scrub aria-label="Time in the week: move to see both CIs at that moment" />
+    <span class="tick">{day(week.window.to)}</span>
+  </div>
+
+  <ul class="legend" aria-label="Legend">
+    <li><i class="k-queue"></i><span><b>Queue</b> waiting for a runner (GitHub) or a Container to start (Effect CI)</span></li>
+    <li><i class="k-run"></i><span><b>Running</b> one row per job, longest on top</span></li>
+    <li><i class="k-green"></i><span><b>Green</b> or <b class="red">failed</b>, as each job finished; a tick marks each push</span></li>
+    <li><i class="k-cancel"></i><span><b>Cancel</b> GitHub cancels the whole run on a new push; Effect CI only the checks whose inputs changed</span></li>
+    <li><i class="k-keep"></i><span><b>Keep</b> the next push didn't change this job's inputs, so it kept running and its result counts for both</span></li>
+    <li><i class="k-reuse"></i><span><b>Reuse</b> an earlier green result still holds, so the job doesn't run</span></li>
+    <li><i class="k-merge"></i><span><b>Merge</b> GitHub runs main after the merge, cancelled by the next one; Effect CI's merge queue verifies before it lands</span></li>
+  </ul>
+
+  <p class="foot">
+    <b>Measured on GitHub</b> (top): {week.github.runs.length} <code>Check</code> runs, each job's queue, start, end and cancellation as GitHub recorded them.{" "}
+    <b>Effect CI</b> (bottom) is simulated on the same pushes at the same moments. Each job's duration is <b>measured on Cloudflare</b>{" "}
+    (median of the {cloudflareRuns} green {week.provenance.cloudflareSet === "warm" ? "warm-host " : ""}runs of commit <code>0029d511</code>, from Container start{githubDurations.length ? <>; {githubDurations.join(", ")} isn't replayed and uses GitHub's median</> : null}),
+    and each job passes or fails as it did on GitHub ({n(week.provenance.outcomesAssumedGreen)} jobs GitHub never finished count as green).
+    {pending
+      ? <>{" "}<b class="pending">Prediction pending:</b> which jobs each push runs, keeps or reuses isn't predicted yet, so here every job runs and every in-flight job is cancelled, as on GitHub.</>
+      : <>{" "}Which jobs each push runs, keeps or reuses is <b>predicted from traces</b>: each job's reads were traced once, locally (in Docker on a Mac, at <code>{week.provenance.traceCommit}</code>),
+        and checked against every push's diff. Build and Bundle aren't traced, so they always run; Bun's reads are approximated by its Node twin.
+        A local spot-check on three real pushes matched 11 of 12 decisions. The miss is a tracer bug that keeps dprint plugin from ever reusing until it's fixed, so its reuse here is an upper bound.
+        {week.provenance.unpredicted.length ? <>{" "}GitHub cancelled {week.provenance.unpredicted.length} commits before any job started; nothing predicts them, so all their jobs run.</> : null}</>}
+    {" "}Runner minutes count from a job's start (GitHub) or checkout (Effect CI) to its end. Quiet stretches longer than 4 minutes are shortened; the clock shows real time (UTC).{" "}
+    <a href="/examples/effect-replay/">The case study</a>
+  </p>
+</section>
+
+<script>
+  import { mount } from "@cloudflare/nimbus-docs/client"
+
+  type Job = [number, number, number, number, string]
+  type Run = { lane: number; kind: string; push: number; end: number; verdict: number | null; result: string; jobs: Job[] }
+  type Week = { window: { from: string }; jobs: string[]; lanes: unknown[]; warp: [number, number][]; github: { runs: Run[] }; effect: { runs: Run[] } }
+
+  // Seconds of the replay for the whole week. The camera shows WINDOW played seconds around the playhead.
+  const DURATION = 80
+  const WINDOW = 75 * 60
+
+  mount("[data-week]", (root) => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
+    const button = root.querySelector<HTMLButtonElement>("[data-play]")!
+    const scrub = root.querySelector<HTMLInputElement>("[data-scrub]")!
+    const clock = root.querySelector<HTMLElement>("[data-clock]")!
+    let week: Week | undefined
+    let total = Number(scrub.max)
+    let at = total // played seconds
+    let zoom = 1 // 0: follow the playhead, 1: the whole week
+    let playing = false
+    let frame = 0
+    let visible = false
+    let started = false
+
+    const played = (real: number) => {
+      const warp = week!.warp
+      for (let i = 1; i < warp.length; i++) {
+        const [r0, p0] = warp[i - 1]!, [r1, p1] = warp[i]!
+        if (real <= r1) return p0 + (r1 === r0 ? 0 : ((real - r0) / (r1 - r0)) * (p1 - p0))
+      }
+      return total
+    }
+    const realOf = (p: number) => {
+      const warp = week!.warp
+      for (let i = 1; i < warp.length; i++) {
+        const [r0, p0] = warp[i - 1]!, [r1, p1] = warp[i]!
+        if (p <= p1) return r0 + (p1 === p0 ? 0 : ((p - p0) / (p1 - p0)) * (r1 - r0))
+      }
+      return warp.at(-1)![0]
+    }
+
+    // Colors come from the theme; read again when it changes.
+    let colors: Record<string, string> = {}
+    const readColors = () => {
+      const style = getComputedStyle(root)
+      for (const name of ["queue", "run", "green", "red", "cancel", "keep", "reuse", "tick", "stripe", "text", "merge"]) colors[name] = style.getPropertyValue(`--w-${name}`).trim()
+    }
+
+    const halves = [...root.querySelectorAll<HTMLElement>(".half")].map(half => ({
+      side: half.dataset.side as "github" | "effect",
+      canvas: half.querySelector<HTMLCanvasElement>("[data-canvas]")!,
+      counters: Object.fromEntries([...half.querySelectorAll<HTMLElement>("[data-counter]")].map(el => [el.dataset.counter!, el.querySelector("dd")!])),
+    }))
+
+    const fmt = (value: number) => Math.round(value).toLocaleString("en-US")
+    const median = (xs: number[]) => {
+      if (!xs.length) return NaN
+      const s = [...xs].sort((a, b) => a - b), mid = Math.floor(s.length / 2)
+      return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
+    }
+
+    const draw = (half: typeof halves[number], real: number, from: number, to: number) => {
+      const { canvas } = half
+      const runs = week![half.side].runs
+      const lanes = week!.lanes.length
+      const width = canvas.clientWidth, height = canvas.clientHeight
+      const dpr = devicePixelRatio || 1
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) { canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr) }
+      const ctx = canvas.getContext("2d")!
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, width, height)
+      const lane = height / lanes
+      const x = (realSeconds: number) => ((played(realSeconds) - from) / (to - from)) * width
+      const px = 1 / dpr
+      ctx.fillStyle = colors.stripe!
+      for (let i = 0; i < lanes; i += 2) ctx.fillRect(0, i * lane, width, lane)
+      // Shortened quiet stretches, as faint dashed lines with how long they were (not in the whole-week view).
+      const warp = week!.warp
+      ctx.font = `10px ${getComputedStyle(root).fontFamily}`
+      ctx.textBaseline = "top"
+      for (let i = 2; i < warp.length; i++) {
+        const [r0, p0] = warp[i - 1]!, [r1, p1] = warp[i]!
+        const quiet = r1 - r0 - (p1 - p0)
+        if (zoom > .5 || quiet < 1800 || r1 > real) continue
+        const gx = ((p1 - from) / (to - from)) * width
+        if (gx < 0 || gx > width) continue
+        ctx.fillStyle = colors.tick!
+        ctx.globalAlpha = .35
+        for (let y = 0; y < height; y += 6) ctx.fillRect(gx, y, px, 3)
+        ctx.globalAlpha = 1
+        if (half.side === "github" && zoom < .5) { ctx.fillStyle = colors.text!; ctx.fillText(`+${quiet >= 5400 ? `${Math.round(quiet / 3600)}h` : `${Math.round(quiet / 60)}m`}`, gx + 3, 1) }
+      }
+      const jobs = week!.jobs.length
+      for (const run of runs) {
+        if (run.push > real) break
+        const left = x(run.push), right = x(run.end)
+        if (right < -4 || left > width + 4) continue
+        const top = run.lane * lane + 1.5, rows = (lane - 3) / jobs
+        for (const [job, q, s, e, state] of run.jobs) {
+          const y = top + job * rows, h = Math.max(rows, px)
+          // A reuse or keep decision is a mark at the push, not a bar.
+          if ((state === "r" || state === "k") && e === 0) continue
+          const queued = run.push + q, begun = run.push + s, ended = run.push + e
+          if (real > queued && begun > queued) {
+            ctx.fillStyle = colors.queue!
+            const a = x(queued), b = x(Math.min(real, begun))
+            ctx.fillRect(a, y, Math.max(b - a, px), h)
+          }
+          if (real > begun && ended > begun) {
+            const done = real >= ended
+            ctx.fillStyle = !done ? colors.run! : state === "s" ? colors.green! : state === "f" ? colors.red! : state === "c" ? colors.cancel! : colors.keep!
+            const a = x(begun), b = x(Math.min(real, ended))
+            ctx.fillRect(a, y, Math.max(b - a, px), h)
+          }
+        }
+        // The push itself: a tick (a diamond for a merge), and what Effect CI decided at it.
+        const mid = run.lane * lane + lane / 2
+        ctx.fillStyle = colors.tick!
+        if (run.kind === "merge") {
+          ctx.fillStyle = colors.merge!
+          ctx.beginPath(); ctx.moveTo(left, mid - 4); ctx.lineTo(left + 4, mid); ctx.lineTo(left, mid + 4); ctx.lineTo(left - 4, mid); ctx.closePath(); ctx.fill()
+        } else ctx.fillRect(left - px, run.lane * lane, 2 * px, lane)
+        const kept = run.jobs.filter(j => j[4] === "k" && j[3] === 0).length, reused = run.jobs.filter(j => j[4] === "r").length
+        if (kept) { ctx.strokeStyle = colors.keep!; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(left + 6, mid, 2.5, 0, Math.PI * 2); ctx.stroke() }
+        if (reused) { ctx.fillStyle = colors.reuse!; ctx.beginPath(); ctx.arc(left + (kept ? 12 : 6), mid, 2.5, 0, Math.PI * 2); ctx.fill() }
+        // A cancel: an × where the run (GitHub) or a superseded check (Effect CI) stopped.
+        const stops = run.jobs.filter(j => j[4] === "c").map(j => run.push + j[3])
+        const stop = half.side === "github" ? (run.result === "cancelled" ? run.end : undefined) : stops.length ? Math.max(...stops) : undefined
+        if (stop !== undefined && real >= stop) {
+          const cx = x(stop)
+          ctx.strokeStyle = colors.red!; ctx.lineWidth = 1.5
+          ctx.beginPath(); ctx.moveTo(cx - 3, mid - 3); ctx.lineTo(cx + 3, mid + 3); ctx.moveTo(cx + 3, mid - 3); ctx.lineTo(cx - 3, mid + 3); ctx.stroke()
+        }
+      }
+    }
+
+    const count = (half: typeof halves[number], real: number) => {
+      const runs = week![half.side].runs
+      let minutes = 0, wasted = 0, pushes = 0, verdicts = 0, merges = 0, verified = 0
+      const waits: number[] = []
+      for (const run of runs) {
+        if (run.push > real) break
+        for (const [, , s, e, state] of run.jobs) {
+          const begun = run.push + s, ended = run.push + e
+          minutes += Math.max(0, Math.min(real, ended) - begun)
+          const thrown = half.side === "github" ? run.result === "cancelled" && real >= run.end : state === "c" && real >= ended
+          if (thrown) wasted += ended - begun
+        }
+        if (run.kind === "merge") { merges++; if (run.result === "success" && run.verdict !== null && run.verdict <= real) verified++ }
+        else { pushes++; if (run.verdict !== null && run.verdict <= real) { verdicts++; waits.push(run.verdict - run.push) } }
+      }
+      const p50 = median(waits)
+      half.counters.minutes!.textContent = fmt(minutes / 60)
+      half.counters.wasted!.textContent = fmt(wasted / 60)
+      half.counters.verdict!.textContent = Number.isNaN(p50) ? "–" : `${(p50 / 60).toFixed(1)} min`
+      half.counters.pushes!.textContent = `${verdicts} / ${pushes}`
+      half.counters.main!.textContent = `${verified} / ${merges}`
+    }
+
+    const paint = () => {
+      if (!week) return
+      const real = realOf(at)
+      const span = WINDOW
+      const followFrom = Math.min(Math.max(at - span * .8, 0), Math.max(total - span, 0))
+      const from = followFrom * (1 - zoom), to = (followFrom + span) * (1 - zoom) + total * zoom
+      for (const half of halves) { draw(half, real, from, to); count(half, real) }
+      scrub.value = String(Math.round(at))
+      const now = new Date(Date.parse(week.window.from) + real * 1000)
+      clock.textContent = `${now.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" })} UTC`
+    }
+
+    const label = () => {
+      button.textContent = playing ? "Pause" : at >= total ? "Replay" : "Play"
+      button.setAttribute("aria-label", button.textContent)
+      root.dataset.live = String(playing)
+    }
+    // One loop: advances the playhead while playing, and eases the camera between following and the whole week.
+    let last = 0
+    const loop = (now: number) => {
+      const dt = last ? Math.min((now - last) / 1000, .1) : 0
+      last = now
+      if (playing) {
+        at = Math.min(total, at + (dt * total) / DURATION)
+        if (at >= total) { playing = false; label() }
+      }
+      const target = playing || at < total ? 0 : 1
+      zoom += (target - zoom) * Math.min(1, dt * 3)
+      if (Math.abs(target - zoom) < .002) zoom = target
+      paint()
+      if (playing || zoom !== target) frame = requestAnimationFrame(loop)
+      else { frame = 0; last = 0 }
+    }
+    const kick = () => { if (!frame) { last = 0; frame = requestAnimationFrame(loop) } }
+    const play = () => {
+      if (reduced) { at = total; zoom = 1; paint(); return label() }
+      if (at >= total) { at = 0; zoom = 0 }
+      playing = true; label(); kick()
+    }
+    const pause = () => { playing = false; label(); kick() }
+
+    const load = async () => {
+      if (week) return
+      week = await (await fetch(root.dataset.src!)).json() as Week
+      // Within a run, one row per job, longest on top: the run reads as a staircase of finishing jobs.
+      for (const side of [week.github, week.effect]) for (const run of side.runs) {
+        run.jobs.sort((a, b) => b[3] - a[3])
+        run.jobs.forEach((job, row) => { job[0] = row })
+      }
+      total = week.warp.at(-1)![1]
+      readColors()
+      root.dataset.ready = "true"
+      paint()
+    }
+    button.addEventListener("click", async () => { await load(); playing ? pause() : play() })
+    scrub.addEventListener("input", async () => {
+      await load()
+      playing = false; at = Number(scrub.value); zoom = at >= total ? 1 : 0; label(); paint()
+    })
+
+    const theme = new MutationObserver(() => { readColors(); paint() })
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] })
+    const scheme = matchMedia("(prefers-color-scheme: dark)")
+    const onScheme = () => { readColors(); paint() }
+    scheme.addEventListener("change", onScheme)
+    const resize = new ResizeObserver(() => paint())
+    resize.observe(root)
+
+    // Load and start when first visible; pause off-screen and resume on return.
+    const seen = new IntersectionObserver(async ([entry]) => {
+      visible = entry!.isIntersecting
+      if (!visible) { if (playing) { pause(); started = false } return }
+      await load()
+      if (!started && !reduced && visible) { started = true; if (at >= total) at = 0; play() }
+    }, { threshold: .25 })
+    seen.observe(root)
+    return () => { cancelAnimationFrame(frame); seen.disconnect(); theme.disconnect(); resize.disconnect(); scheme.removeEventListener("change", onScheme) }
+  })
+</script>
+
+<style>
+  :global(#main-content > div:has([data-week])) { max-width: min(100%, 80rem); }
+  .week {
+    --w-queue: color-mix(in srgb, var(--nb-muted-foreground) 30%, transparent);
+    --w-run: #2f7de1; --w-green: #1f9d55; --w-red: #d93838; --w-cancel: color-mix(in srgb, var(--nb-muted-foreground) 55%, transparent);
+    --w-keep: #0aa5a5; --w-reuse: #1f9d55; --w-merge: #8250df;
+    --w-tick: var(--nb-foreground); --w-text: var(--nb-muted-foreground); --w-stripe: color-mix(in srgb, var(--nb-muted) 70%, transparent);
+    --lane: 14px;
+    position: relative; margin: 0 0 2.5rem; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card);
+  }
+  :global([data-theme="dark"]) .week { --w-run: #4a90f0; --w-green: #3fb950; --w-red: #f85149; --w-keep: #2cc4c4; --w-reuse: #3fb950; --w-merge: #a371f7; }
+  @media (prefers-color-scheme: dark) { :global(:root:not([data-theme="light"])) .week { --w-run: #4a90f0; --w-green: #3fb950; --w-red: #f85149; --w-keep: #2cc4c4; --w-reuse: #3fb950; --w-merge: #a371f7; } }
+
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1rem; }
+  h2 { margin: 0 0 .35rem; font-size: 1.35rem; line-height: 1.3; color: var(--nb-foreground); text-wrap: balance; }
+  .source { margin: 0; font-size: .8rem; line-height: 1.45; color: var(--nb-muted-foreground); }
+  .controls { display: flex; align-items: center; gap: .75rem; }
+  .play { font: inherit; font-size: .8rem; font-weight: 600; padding: .4rem .8rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); color: var(--nb-foreground); cursor: pointer; }
+  .clock { font-family: var(--nb-font-mono); font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--nb-foreground); white-space: nowrap; }
+
+  .half { border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; }
+  .half + .half { margin-top: .75rem; }
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; padding: .45rem .7rem; background: var(--nb-muted); font-size: .8rem; }
+  .head b { color: var(--nb-foreground); }
+  .head small { font-size: .72rem; line-height: 1.35; color: var(--nb-muted-foreground); }
+  .head small[data-pending] { padding: .05rem .4rem; border-radius: 999px; font-weight: 600; color: var(--nb-warning-foreground, #7a4d00); background: var(--nb-warning-muted, #fff3cd); }
+  .board { display: grid; grid-template-columns: 3.6rem minmax(0, 1fr); padding: .4rem .7rem .4rem 0; }
+  .labels { margin: 0 !important; padding: 0 !important; list-style: none; }
+  .labels li { height: var(--lane); margin: 0; padding-left: 0; line-height: 1; display: flex; align-items: center; justify-content: flex-end; padding-right: .45rem; }
+  .labels a { font-family: var(--nb-font-mono); font-size: 9px; line-height: 1; color: var(--nb-muted-foreground); text-decoration: none; }
+  .labels a:hover { color: var(--nb-foreground); text-decoration: underline; }
+  .labels li:first-child a { font-weight: 700; color: var(--nb-foreground); }
+  .plot { position: relative; min-width: 0; }
+  .plot svg, .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .still .stripe { fill: var(--w-stripe); }
+  .still .r-success { fill: var(--w-green); } .still .r-failure { fill: var(--w-red); } .still .r-cancelled { fill: var(--w-cancel); }
+  .week[data-ready] .still { visibility: hidden; }
+
+  .counters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; border-top: 1px solid var(--nb-border); }
+  .counters div { padding: .45rem .7rem; min-width: 0; }
+  .counters div + div { border-left: 1px solid var(--nb-border); }
+  .counters dt { font-size: .7rem; line-height: 1.3; color: var(--nb-muted-foreground); }
+  .counters dd { margin: 0; font-family: var(--nb-font-mono); font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .half[data-side="effect"] .counters dd { color: color-mix(in srgb, var(--nb-success) 80%, var(--nb-foreground)); }
+
+  .scrub { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .6rem; margin-top: .75rem; }
+  .scrub .tick { font-family: var(--nb-font-mono); font-size: .7rem; color: var(--nb-muted-foreground); }
+  .scrub input { width: 100%; margin: 0; accent-color: var(--nb-foreground); }
+
+  .legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: .45rem 1.25rem; margin: .8rem 0 0; padding: 0; list-style: none; font-size: .74rem; color: var(--nb-muted-foreground); }
+  .legend li { display: flex; align-items: flex-start; gap: .5rem; margin: 0; line-height: 1.35; }
+  .legend b { color: var(--nb-foreground); font-weight: 600; }
+  .legend b.red { color: var(--w-red); }
+  .legend i { flex: none; margin-top: .3rem; width: .9rem; height: .55rem; border-radius: 2px; }
+  .k-queue { background: var(--w-queue); } .k-run { background: var(--w-run); } .k-green { background: var(--w-green); } .k-red { background: var(--w-red); }
+  .k-cancel { background: var(--w-cancel); position: relative; }
+  .k-cancel::after { content: "×"; position: absolute; inset: 0; font-style: normal; font-weight: 700; font-size: .75rem; line-height: .55rem; text-align: center; color: var(--w-red); }
+  .k-keep { background: var(--w-keep); }
+  .k-reuse { width: .55rem !important; border-radius: 50% !important; background: var(--w-reuse); }
+  .k-merge { width: .55rem !important; height: .55rem; border-radius: 1px !important; transform: rotate(45deg); background: var(--w-merge); }
+
+  .foot { margin: .75rem 0 0; font-size: .75rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .foot b { color: var(--nb-foreground); font-weight: 600; }
+  .foot b.pending { color: var(--nb-warning-foreground, #7a4d00); background: var(--nb-warning-muted, #fff3cd); padding: 0 .3rem; border-radius: 3px; }
+  button:focus-visible, .scrub input:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+
+  @media (max-width: 48rem) {
+    .week { padding: .9rem; }
+    .counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .counters div + div { border-left: 0; }
+    .counters div:nth-child(even) { border-left: 1px solid var(--nb-border); }
+    .counters div:nth-child(n + 3) { border-top: 1px solid var(--nb-border); }
+    .counters div:last-child { grid-column: 1 / -1; border-left: 0; }
+    .board { grid-template-columns: 3.1rem minmax(0, 1fr); }
+  }
+</style>

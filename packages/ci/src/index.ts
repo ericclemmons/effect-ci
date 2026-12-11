@@ -19,7 +19,7 @@ import type { RuntimeObservers } from "./observers.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   actionFactories, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, imageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
   TraceBinary, VitePlusAvailable, WorkflowPlanError,
 } from "./internal.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -73,9 +73,9 @@ export type CheckReuseScope = "commit" | "inputs"
 export interface CheckReuse {
   readonly scope?: CheckReuseScope
   /**
-   * `false`: never reuse a pass an agent reported (a host receipt for an agent's run).
-   * Use it for checks that gate deploys or security: they always run on the host.
-   * Agents do not submit evidence for them.
+   * `false`: never reuse a pass an agent reported. A host reuses only its own runs'
+   * receipts and no agent submits evidence, so the host already behaves this way;
+   * existing workflows that set it keep working.
    */
   readonly agents?: false
 }
@@ -542,7 +542,8 @@ export class ImageNotFoundError extends Error {
  * checked and never guessed: `CI.image(new URL("./Dockerfile", import.meta.url))`.
  * A missing Dockerfile fails the workflow when it plans, locally too.
  *
- * The image is named after the Dockerfile's content (`imageName`). A host
+ * The image is named after the Dockerfile and the files its `COPY`/`ADD` read
+ * from its directory, the build context (`imageName`). A host
  * picks the machine before project code runs, so a run that started elsewhere
  * fails here at once, and the host runs it again in that image, building it
  * first, in the run, when it lacks it. A local run uses your machine. */
@@ -551,8 +552,7 @@ export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
   if (!path || !existsSync(path)) return Effect.fail(new ImageNotFoundError(path ?? dockerfile.href))
   const current = process.env.EFFECT_CI_IMAGE
   if (current === undefined) return Effect.void
-  const content = readFileSync(path)
-  const name = imageName(content)
+  const name = dockerfileImageName(path)
   return current === name ? Effect.void
     : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), name, current))
 })

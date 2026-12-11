@@ -31,7 +31,7 @@ const checkout = (branch: string) => {
 
 /** `effect-ci run -v`; `during` runs once both checks have started. */
 const run = (directory: string, during?: () => void) => new Promise<string>((resolve, reject) => {
-  const child = spawn(process.execPath, [cli, "run", "--local", "--format=text", "-v"], {
+  const child = spawn(process.execPath, [cli, "run", "--format=text", "-v"], {
     cwd: directory, env: { ...process.env, AI_AGENT: "", EFFECT_CI_REMOTE_URL: "", CHECK_SECONDS: during ? "3" : "0" },
   })
   let output = ""

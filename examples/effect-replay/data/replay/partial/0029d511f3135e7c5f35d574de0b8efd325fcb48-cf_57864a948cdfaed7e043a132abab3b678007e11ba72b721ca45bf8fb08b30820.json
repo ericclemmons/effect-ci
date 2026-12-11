@@ -1,0 +1,49 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "63c02f521375665e6e24c38fcc8af0f3ce31520d",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:3ea80d97e1bc06e971f2b54f0aecb574358409726cd27ee8f8f01177af8af991",
+ "jobs": [
+  "Diagnostics"
+ ],
+ "instance": "cf_57864a948cdfaed7e043a132abab3b678007e11ba72b721ca45bf8fb08b30820",
+ "status": "complete",
+ "totalMs": 32624,
+ "prepare": {
+  "totalMs": 27584,
+  "checkoutMs": 3120,
+  "installExecMs": 23639,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 1,
+ "containerMs": 32434,
+ "checks": {
+  "Diagnostics": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-11T00:15:38.117Z",
+    "startAt": "2026-12-11T00:15:38.137Z",
+    "endAt": "2026-12-11T00:15:43.138Z",
+    "queueMs": 20
+   },
+   "stepMs": 5001,
+   "execMs": 4824,
+   "restoreMs": 74,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 4815
+    }
+   ],
+   "container": "cf_57864a948cdfaed7e043a132abab3b678007e11ba72b721ca45bf8fb08b30820",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

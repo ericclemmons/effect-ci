@@ -22,6 +22,8 @@ test("native demo Workflow mints and later returns the same receipt without re-e
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const commands=[];
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){return{id:'live:'+name,name,size:0};} async hasForkCheckout(){return false;} async checkoutFork(){}
       checkout(){} restore(){} getCachedSnapshot(){} putCachedSnapshot(){}
       checkpoint(name){return {id:'fixture-'+name,name,size:1}}
       readFile(path){return path==='package.json'?JSON.stringify(manifest):undefined}

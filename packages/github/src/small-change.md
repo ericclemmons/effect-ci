@@ -3,7 +3,7 @@
 Reuse the work. Review the change.
 
 ```text
-agent: effect-ci run test build --remote
+agent: effect-ci push
 PR:    verify receipts → small-change → approve or normal review
 merge: GitHub's existing rules + the user's auto-merge setting
 ```

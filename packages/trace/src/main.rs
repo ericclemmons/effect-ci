@@ -1,6 +1,7 @@
 //! `effect-ci-trace <out.json> <program> [args...]`
 //!
-//! Runs the program under fspy, then writes every path it touched to `<out.json>`, its output
+//! Runs the program under fspy, then writes every path it touched to `<out.json>` (the folders it
+//! made count as writes), its output
 //! to `<out.json>.stdout` and `<out.json>.stderr`, and exits with the program's code. The output
 //! also streams through as it runs.
 
@@ -63,8 +64,8 @@ async fn main() -> ExitCode {
                         reads.insert(format!("{path:?}"));
                         (&mut writes, path)
                     }
-                    PathAccess::Write(path) | PathAccess::RenameTarget(path) => (&mut writes, path),
-                    PathAccess::Mkdir(_) => continue,
+                    // A folder the command made is its output, like a file it wrote, never its input.
+                    PathAccess::Write(path) | PathAccess::RenameTarget(path) | PathAccess::Mkdir(path) => (&mut writes, path),
                 };
                 // IpcPath's Debug is a quoted string; parse it back to keep escapes right.
                 set.insert(format!("{path:?}"));

@@ -47,6 +47,11 @@ export interface CheckAttempt {
   readonly reads?: CheckReads
   readonly result?: CheckResult
   readonly cancelled?: { readonly by: string; readonly input: string }
+  /** When the run that owns it last said it is still running it (its clock). A waiting run only
+   * looks for change, so clocks need not agree. */
+  readonly beat?: number
+  /** Why a waiting run stopped waiting for it: its run ended without a result, or stopped beating. */
+  readonly abandoned?: string
 }
 
 /** The coordinator's RPC surface, as a runner calls it. */
@@ -57,10 +62,13 @@ export interface BranchCoordinatorApi {
   latest(key: string, run: string): Promise<CheckAttempt | undefined>
   attempt(id: string): Promise<CheckAttempt | undefined>
   start(attempt: CheckAttempt): Promise<void>
-  update(id: string, patch: Partial<Pick<CheckAttempt, "state" | "reads" | "result" | "cancelled">> & { readonly countFor?: string }): Promise<void>
+  update(id: string, patch: AttemptPatch): Promise<void>
   log(line: string): Promise<void>
   timeline(): Promise<ReadonlyArray<string>>
 }
+
+/** What a run changes on an attempt: its outcome, a heartbeat, or a newer commit it counts for. */
+export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "result" | "cancelled" | "beat" | "abandoned">> & { readonly countFor?: string }
 
 /** Results kept per attempt. A Durable Object value holds at most 2 MB. */
 const outputLimit = 32 * 1024
@@ -121,12 +129,14 @@ export class BranchState implements BranchCoordinatorApi {
     if (dropped.length) await this.storage.delete(dropped.map(id => `attempt:${id}`))
   }
 
-  async update(id: string, patch: Partial<Pick<CheckAttempt, "state" | "reads" | "result" | "cancelled">> & { readonly countFor?: string }): Promise<void> {
+  async update(id: string, patch: AttemptPatch): Promise<void> {
     const attempt = await this.storage.get<CheckAttempt>(`attempt:${id}`)
     if (!attempt) return
     const { countFor, ...rest } = patch
+    const { abandoned: _abandoned, ...kept } = attempt
     const next: CheckAttempt = {
-      ...attempt, ...rest,
+      // Its own run's outcome: it was alive after all.
+      ...(rest.state && !rest.abandoned ? kept : attempt), ...rest,
       ...(rest.result ? { result: capped(rest.result) } : {}),
       ...(countFor && !attempt.countsFor.includes(countFor) ? { countsFor: [...attempt.countsFor, countFor] } : {}),
     }
@@ -215,6 +225,16 @@ export interface SupersedeOptions {
   readonly tracer?: string
   /** How often a running check looks at the branch head, in milliseconds. Default 1000. */
   readonly poll?: number
+  /** Which commands are checks. Default: every command of an action nothing consumes, from the
+   * run's own plan. A host that plans the project in a Container (its Worker never imports the
+   * project's workflow) names them itself. */
+  readonly check?: (stepId: string, command: string) => boolean
+  /** How often a running check tells its coordinator it is still running, in milliseconds. A run
+   * that waits for another run's check stops waiting after four heartbeats with none. Default 15000. */
+  readonly heartbeat?: number
+  /** Whether a Workflow run has ended (or is gone). A run waiting for another run's check stops
+   * waiting as soon as that run ended without the check's result. */
+  readonly runEnded?: (run: string) => Promise<boolean>
 }
 
 /** `SupersedeOptions` for a run of `repository` at `ref` (`refs/heads/<branch>`), or undefined for a tag or detached run. */
@@ -226,6 +246,10 @@ export const branchSupersede = (options: {
   readonly changes: SupersedeOptions["changes"]
   readonly tracer?: string
   readonly poll?: number
+  readonly check?: SupersedeOptions["check"]
+  readonly heartbeat?: number
+  /** The runs' Workflow: a run waiting for another run's check asks it whether that run ended. */
+  readonly workflow?: Workflow
 }): SupersedeOptions | undefined => {
   const branch = options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
@@ -236,7 +260,21 @@ export const branchSupersede = (options: {
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
     ...(options.tracer ? { tracer: options.tracer } : {}),
     ...(options.poll ? { poll: options.poll } : {}),
+    ...(options.check ? { check: options.check } : {}),
+    ...(options.heartbeat ? { heartbeat: options.heartbeat } : {}),
+    ...(options.workflow ? { runEnded: workflowRunEnded(options.workflow) } : {}),
   }
+}
+
+/** A Workflow run ended: complete, errored or terminated, or no such instance. A status it can't
+ * read counts as still running: only the heartbeat decides then. */
+export const workflowRunEnded = (workflow: Workflow) => async (run: string): Promise<boolean> => {
+  let instance: WorkflowInstance
+  try { instance = await workflow.get(run) } catch { return true }
+  try {
+    const { status } = await instance.status()
+    return status === "complete" || status === "errored" || status === "terminated"
+  } catch { return false }
 }
 
 /** One check command, as the runner hands it over. */
@@ -271,6 +309,41 @@ const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undef
   return JSON.stringify(reads).length > readsLimit ? undefined : reads
 }
 
+/**
+ * Waits for another run's attempt to finish. It stops waiting when the attempt is gone, when the run
+ * that owns it ended without finishing it, or when its heartbeat stopped: that run died. The attempt
+ * is then marked abandoned, so no other run waits for it either.
+ */
+const waitFor = async (options: SupersedeOptions, attempt: CheckAttempt): Promise<CheckAttempt> => {
+  const { coordinator } = options
+  const heartbeat = options.heartbeat ?? 15_000
+  let done = attempt
+  // This run's own clock: when the attempt's heartbeat last changed, and when its run was last asked.
+  let beat = attempt.beat, beaten = Date.now(), asked = 0
+  const abandon = async (reason: string) => {
+    await coordinator.update(attempt.id, { state: "failed", abandoned: reason }).catch(() => undefined)
+    return { ...done, state: "failed" as const, abandoned: reason }
+  }
+  for (;;) {
+    if (Date.now() - asked >= heartbeat && options.runEnded) {
+      asked = Date.now()
+      if (await options.runEnded(done.run).catch(() => false)) {
+        // Its last update may have landed just before the run ended.
+        const last = await coordinator.attempt(attempt.id)
+        if (last && last.state !== "running") return last
+        return abandon(`run ${done.run} ended without its result`)
+      }
+    }
+    await sleep(options.poll ?? 1000)
+    const next = await coordinator.attempt(attempt.id)
+    if (!next) return { ...done, state: "cancelled", abandoned: "its attempt is gone" }
+    done = next
+    if (done.state !== "running") return done
+    if (done.beat !== beat) { beat = done.beat; beaten = Date.now() }
+    else if (Date.now() - beaten > 4 * heartbeat) return abandon(`no heartbeat from run ${done.run} for ${Math.round((Date.now() - beaten) / 1000)}s`)
+  }
+}
+
 /** The exit code a cancelled check reports: 128 + SIGINT, as a shell reports an interrupted command. */
 export const supersededExitCode = 130
 
@@ -289,7 +362,7 @@ export const runSuperseded = async (options: SupersedeOptions, check: Superseded
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
     const changes = await options.changes(earlier.commit, check.commit)
     if (earlier.state === "passed") {
-      const input = Supersede.changedInput(earlier.reads, changes)
+      const input = earlier.result ? Supersede.changedInput(earlier.reads, changes) : "its result"
       if (input === undefined) {
         await coordinator.update(earlier.id, { countFor: check.commit })
         await say(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)
@@ -300,18 +373,16 @@ export const runSuperseded = async (options: SupersedeOptions, check: Superseded
       const predicted = Supersede.changedInput(earlier.prediction, changes)
       if (predicted === undefined) {
         await say(`running on ${short(earlier.commit)}, inputs unchanged: waiting for its result`)
-        let done = earlier
-        while (done.state === "running") {
-          await sleep(options.poll ?? 1000)
-          done = await coordinator.attempt(earlier.id) ?? { ...done, state: "cancelled" }
-        }
-        const read = done.state === "passed" ? Supersede.changedInput(done.reads, changes) : `it ${done.state}`
+        const done = await waitFor(options, earlier)
+        const read = done.abandoned ? `stopped waiting: ${done.abandoned}`
+          : done.state === "passed" && done.result ? Supersede.changedInput(done.reads, changes)
+          : done.state === "passed" ? "it passed without a result" : `it ${done.state}`
         if (read === undefined) {
           await coordinator.update(done.id, { countFor: check.commit })
           await say(`passed on ${short(done.commit)}, counts for ${short(check.commit)}: inputs unchanged`)
           return done.result!
         }
-        await say(`on ${short(done.commit)} ${done.state === "passed" ? `read '${read}', which ${short(check.commit)} changed` : read}: running on ${short(check.commit)}`)
+        await say(`on ${short(done.commit)} ${done.state === "passed" && done.result && !done.abandoned ? `read '${read}', which ${short(check.commit)} changed` : read}: running on ${short(check.commit)}`)
       } else {
         await say(`running on ${short(earlier.commit)}, but ${short(check.commit)} changed '${predicted}': running on ${short(check.commit)}`)
       }
@@ -321,7 +392,7 @@ export const runSuperseded = async (options: SupersedeOptions, check: Superseded
   // Run it here, traced, and watch the branch for newer commits.
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
-  await coordinator.start({ id, key, label, run: check.run, commit: check.commit, ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  await coordinator.start({ id, key, label, run: check.run, commit: check.commit, ...(prediction ? { prediction } : {}), state: "running", countsFor: [], beat: Date.now() })
   await say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(prediction.files).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`)
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
   const tracePath = `.effect-ci/cache/supersede-${crypto.randomUUID()}.json`
@@ -329,9 +400,15 @@ export const runSuperseded = async (options: SupersedeOptions, check: Superseded
     `else /bin/sh -c ${quote(check.command)}; fi`
   let current = check.commit
   let finished = false
+  let beat = Date.now()
   const watching = (async (): Promise<{ readonly head: string; readonly input: string } | undefined> => {
     while (!finished) {
       await sleep(options.poll ?? 1000)
+      // Still running it: a run waiting for this result knows it is alive.
+      if (!finished && Date.now() - beat >= (options.heartbeat ?? 15_000)) {
+        beat = Date.now()
+        await coordinator.update(id, { beat }).catch(() => undefined)
+      }
       const head = await coordinator.head().catch(() => undefined)
       if (finished || !head || head === current || head === check.commit) continue
       if (options.protected) {

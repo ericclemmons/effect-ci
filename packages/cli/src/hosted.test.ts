@@ -22,7 +22,7 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
     `)
     for (const entrypoint of ["effect-ci.ts", "hosted.ts"]) {
       const result = spawnSync(process.execPath, [
-        fileURLToPath(new URL(entrypoint, import.meta.url)), "run", "--local", "--format=json",
+        fileURLToPath(new URL(entrypoint, import.meta.url)), "run", "--format=json",
       ], { cwd: root, encoding: "utf8", timeout: 20_000, env: { PATH: process.env.PATH } })
       assert.equal(result.error, undefined)
       assert.equal(result.status, 0, result.stdout + result.stderr)
@@ -52,7 +52,7 @@ test("hosted planning doesn't execute commands and a failed authored command isn
       export default CI.workflow("failed authored workflow", () => fail());
     `)
     const invoke = (command: string) => spawnSync(process.execPath, [
-      fileURLToPath(new URL("hosted.ts", import.meta.url)), command, "--local", "--format=json",
+      fileURLToPath(new URL("hosted.ts", import.meta.url)), command, "--format=json",
     ], { cwd: root, encoding: "utf8", timeout: 20_000, env: { PATH: process.env.PATH } })
     const plan = invoke("plan")
     assert.equal(plan.status, 0, plan.stdout + plan.stderr)

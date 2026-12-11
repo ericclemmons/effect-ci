@@ -1,0 +1,90 @@
+   0s main 84d29d4: commit 0 to https://effect-ci-checks.ericclemmons.workers.dev/git/supersede-host-mxid2hc1.git
+   9s main effect-ci: queued for main: first in line
+   9s main effect-ci: checking 84d29d4 on main (nothing yet)
+   9s main effect-ci: main 84d29d4: run https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-supersede-host-mxid2hc1-84d29d408cd09ca6bd61ce24319ebf6df9d186c7
+ 149s main effect-ci: checking a/
+ 149s main effect-ci: checked a/input.txt: one
+ 149s main effect-ci:
+ 149s main effect-ci: CI execution summary: supersede-by-inputs/checkA
+ 149s main effect-ci: Environment: development
+ 149s main effect-ci:
+ 149s main effect-ci: ✓ checkout
+ 149s main effect-ci:
+ 149s main effect-ci: ✓ check-a depends on checkout
+ 154s main effect-ci: checking b/
+ 154s main effect-ci: checked b/input.txt: one
+ 154s main effect-ci:
+ 154s main effect-ci: CI execution summary: supersede-by-inputs/checkB
+ 154s main effect-ci: Environment: development
+ 154s main effect-ci:
+ 154s main effect-ci: ✓ checkout
+ 154s main effect-ci:
+ 154s main effect-ci: ✓ check-b depends on checkout
+ 154s main effect-ci: ✓ main 84d29d4: checks passed
+ 157s main effect-ci: ✓ main → 84d29d4
+ 157s main To https://effect-ci-checks.ericclemmons.workers.dev/git/supersede-host-mxid2hc1.git
+ 157s main push exited 0
+ 157s feature 470b0ce: commit 1 changes a/ and b/
+ 162s feature#1 effect-ci: feature 470b0ce: run https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-supersede-host-mxid2hc1-470b0cecc52f931519de38bf440e6b5bbeec24c4
+ 251s feature ca1b6df: commit 2 changes only a/
+ 256s feature#2 effect-ci: feature ca1b6df: run https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-supersede-host-mxid2hc1-ca1b6df56a1ee613ab700f9ab56360ef3ed68f2f
+ 261s feature#1 effect-ci: Command failed (130): # effect-ci run checkA
+ 261s feature#1 effect-ci:  r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci'; [ -z "${EFFECT_CI_CLI_PACKAGE:-}" ] || r="env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci"; rm -f .git/effect-ci-host-evidence.jsonl; EFFECT_CI_HOST_EVIDENCE="$PWD/.git/effect-ci-host-evidence.jsonl" EFFECT_CI_TRUSTED_EVIDENCE=/tmp/effect-ci-trusted-evidence.json EFFECT_CI_HOST_CHECK=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 $r run checkA --local --format=text
+ 261s feature#1 effect-ci: effect-ci: superseded by ca1b6df: 'a/input.txt' changed, cancelled; the run for ca1b6df reruns it
+ 261s feature#1 effect-ci: check-a failed (exit 130)
+ 261s feature#1 effect-ci: effect-ci: superseded by ca1b6df: 'a/input.txt' changed, cancelled; the run for ca1b6df reruns it
+ 308s feature#1 effect-ci: checking b/
+ 308s feature#1 effect-ci: checked b/input.txt: b1
+ 308s feature#1 effect-ci:
+ 308s feature#1 effect-ci: CI execution summary: supersede-by-inputs/checkB
+ 308s feature#1 effect-ci: Environment: development
+ 308s feature#1 effect-ci:
+ 308s feature#1 effect-ci: ✓ checkout
+ 308s feature#1 effect-ci:
+ 308s feature#1 effect-ci: ✓ check-b depends on checkout
+ 308s feature#1 effect-ci: Command failed (130): # effect-ci run checkA
+ 308s feature#1 effect-ci:  r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci'; [ -z "${EFFECT_CI_CLI_PACKAGE:-}" ] || r="env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci"; rm -f .git/effect-ci-host-evidence.jsonl; EFFECT_CI_HOST_EVIDENCE="$PWD/.git/effect-ci-host-evidence.jsonl" EFFECT_CI_TRUSTED_EVIDENCE=/tmp/effect-ci-trusted-evidence.json EFFECT_CI_HOST_CHECK=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 $r run checkA --local --format=text
+ 308s feature#1 effect-ci: effect-ci: superseded by ca1b6df: 'a/input.txt' changed, cancelled; the run for ca1b6df reruns it
+ 308s feature#1 effect-ci: ✗ feature 470b0ce: checks failed
+ 308s feature#1 To https://effect-ci-checks.ericclemmons.workers.dev/git/supersede-host-mxid2hc1.git
+ 360s feature#2 effect-ci: checking b/
+ 360s feature#2 effect-ci: checked b/input.txt: b1
+ 360s feature#2 effect-ci:
+ 360s feature#2 effect-ci: CI execution summary: supersede-by-inputs/checkB
+ 360s feature#2 effect-ci: Environment: development
+ 360s feature#2 effect-ci:
+ 360s feature#2 effect-ci: ✓ checkout
+ 360s feature#2 effect-ci:
+ 360s feature#2 effect-ci: ✓ check-b depends on checkout
+ 420s feature#2 effect-ci: checking a/
+ 420s feature#2 effect-ci: checked a/input.txt: a2
+ 420s feature#2 effect-ci:
+ 420s feature#2 effect-ci: CI execution summary: supersede-by-inputs/checkA
+ 420s feature#2 effect-ci: Environment: development
+ 420s feature#2 effect-ci:
+ 420s feature#2 effect-ci: ✓ checkout
+ 420s feature#2 effect-ci:
+ 420s feature#2 effect-ci: ✓ check-a depends on checkout
+ 420s feature#2 effect-ci: ✓ feature ca1b6df: checks passed
+ 420s feature#2 To https://effect-ci-checks.ericclemmons.workers.dev/git/supersede-host-mxid2hc1.git
+ 420s feature pushes exited 0, 0
+
+main coordinator timeline:
+  84d29d4 pushed
+  84d29d4 [check-a] # effect-ci run checkA: running on 84d29d4, no trace yet
+  84d29d4 [check-b] # effect-ci run checkB: running on 84d29d4, no trace yet
+  84d29d4 [check-a] # effect-ci run checkA: passed on 84d29d4
+  84d29d4 [check-b] # effect-ci run checkB: passed on 84d29d4
+
+feature coordinator timeline:
+  470b0ce pushed
+  470b0ce [check-b] # effect-ci run checkB: running on 470b0ce, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/package.json'
+  470b0ce [check-a] # effect-ci run checkA: running on 470b0ce, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/package.json'
+  ca1b6df pushed after 470b0ce
+  470b0ce [check-b] # effect-ci run checkB: ca1b6df landed on feature, inputs unchanged: keeps running for ca1b6df
+  470b0ce [check-a] # effect-ci run checkA: superseded by ca1b6df: 'a/input.txt' changed, cancelled; the run for ca1b6df reruns it
+  470b0ce [check-b] # effect-ci run checkB: passed on 470b0ce, counts for ca1b6df: inputs unchanged
+  ca1b6df [check-a] # effect-ci run checkA: cancelled on 470b0ce (superseded by ca1b6df): running on ca1b6df
+  ca1b6df [check-a] # effect-ci run checkA: running on ca1b6df, predicted reads: '.cloudflare', '.cloudflare/ci', '.cloudflare/ci/package.json'
+  ca1b6df [check-b] # effect-ci run checkB: passed on 470b0ce, counts for ca1b6df: inputs unchanged, reused
+  ca1b6df [check-a] # effect-ci run checkA: passed on ca1b6df

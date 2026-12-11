@@ -107,7 +107,8 @@ lists them.
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-4` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
-| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs (and so containers) at once, GitHub Free's concurrent-job limit. Further pushes queue. |
+| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
+| | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
@@ -118,7 +119,7 @@ lists them.
 
 ### Instance size
 
-Each run gets one container. The default, `standard-4` (4 vCPU, 12 GiB memory,
+Each check of a run gets its own container. The default, `standard-4` (4 vCPU, 12 GiB memory,
 20 GB disk), matches the CPU of a public GitHub `ubuntu-latest` runner (4 vCPU,
 16 GB), so a default host is not slower than GitHub by construction. The
 smallest size that runs the walkthrough starter's lint and build is
@@ -135,18 +136,17 @@ that lint without JS plugins also fit `standard-1`.
 
 ### Environment and snapshots
 
-A run works like a GitHub job: checkout, install and your workflow share one
-live container. The host does not snapshot after each step. It saves the
-prepared environment (tools, dependency stores, task caches) only when a
-lockfile or toolchain file changes (`pnpm-lock.yaml`, `mise.toml`, `.nvmrc`, …),
-like a cache keyed on the lockfile, and each run starts from that saved
-environment. If a container is lost mid-run, the run fails and you rerun it.
+The host plans a run in one Container: it checks the commit out, installs, and
+asks the project's workflow which checks it has (`effect-ci plan`). It then
+starts each check in a Container of its own, from the run's image. Each check
+checks the commit out itself and installs from the image, so the host never
+snapshots the workspace or saves an environment between runs. Put what every
+check needs (tools, a prefetched dependency store) in the image: a `CI.image`
+Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
+changes. If a container is lost mid-run, the run fails and you rerun it.
 
-Before a run starts, the host plans the workflow (like `effect-ci plan`: action
-bodies run, commands do not) and snapshots only the steps that more than one
-action consumes, so parallel actions can each start from them. Keep action
-bodies free of side effects outside `exec`: they also run during the plan.
-Set `workspaceSnapshots: "every-action"` to snapshot after every step instead.
+Keep action bodies free of side effects outside `exec`: they also run during
+the plan.
 
 ## Push a project
 
@@ -204,7 +204,8 @@ Use the service token instead of a browser login:
 pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
-The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
+`--env-file` loads host settings for `push`, `merge`, `doctor` and `oidc`. `effect-ci run`
+always runs where you invoke it and needs none. The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET`; nothing else is needed to push. Plain Git takes the
 same variables once the helper is installed:
 
@@ -214,13 +215,13 @@ pnpx effect-ci login                  # service token: no browser; installs the 
 git push origin my-branch             # the helper trades the service token for an Access JWT
 ```
 
-### Agents run checks, the host reuses them
+### The host reuses its own passes
 
-The host can skip checks your agents already ran. Mark a check
-`CI.check(…, { reuse: true })` and run a package.json script with
-`workspace.exec("pnpm lint")`. Locally that runs through Vite+, which traces what
-it reads. A command that isn't a script, such as `workspace.exec("vp lint")`, is
-not traced and gets no receipt:
+The host can skip a check one of its own runs already passed for the same files.
+Mark a check `CI.check(…, { reuse: true })` and run a package.json script with
+`workspace.exec("pnpm lint")`. That runs through Vite+, which traces what it reads.
+A command that isn't a script, such as `workspace.exec("vp lint")`, is not traced
+and gets no receipt:
 
 ```ts
 export const lint = CI.check("lint", function* () {
@@ -229,50 +230,25 @@ export const lint = CI.check("lint", function* () {
 }, { reuse: true });
 ```
 
-Then have each agent run it in its own clean worktree:
+1. A whole-project host run reports what Vite+ traced each passing check reading:
+   a SHA-256 for every file it read, its directory listings and env vars.
+2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY` (`host-run:<run>`). Setup
+   generates that key once, as a Worker secret. The receipt binds the repository,
+   the check, the evidence digest, and the run.
+3. When a later run has the same files, on any ref (main after a fast-forward or a
+   squash), it prints `◆ lint … verified by the receipt for host-run:…` instead of
+   running lint. Any changed input makes the check run, and the run prints the
+   first difference.
 
-```sh
-pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env run lint
-# [lint] lint: receipt from effect-ci.<subdomain>.workers.dev for service-token:… (evidence fa2ea3990ac3)
-```
-
-1. When the project has its `cloudflare` remote and the host is signed in, a passing
-   check sends what Vite+ traced it reading to the host. That's a SHA-256 for every
-   file it read, its directory listings and env vars.
-2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY`. Setup generates that
-   key once, as a Worker secret. The receipt binds the repository, the check, the
-   evidence digest, and the Access identity that sent it.
-3. When main fast-forwards to that tree and you push, the run prints
-   `◆ lint … verified by the receipt for …` instead of running lint. Any changed input
-   makes the check run, and the run prints the first difference.
-
-Directory listings are compared too. A checkout with ignored build output, such
-as `.cloudflare/output` from an earlier `vp build`, lists entries the host's
-fresh checkout does not, so its receipt never matches
-(`.cloudflare entries changed`). Lint from a worktree that has not built.
+Only the host's own runs produce receipts. `effect-ci run` on a developer's or
+agent's machine runs every check there, with its Vite+ cache, and never submits
+evidence, so nothing it does can make the host skip a check. Receipts an older
+host issued for an agent's pass are no longer trusted.
 
 Reads inside `node_modules` are not compared file by file. The lockfile's digest and
 the package manager version (`packageManager` or `devEngines.packageManager`) stand
 for them. This trusts a frozen-lockfile install of the same lockfile to produce
-equivalent dependencies, so evidence from macOS matches the Linux workspace.
-Agents need to rebase onto main, check, and fast-forward, as in a merge queue. A
-merge commit whose tree no agent checked runs the check. Set `EFFECT_CI_RECEIPTS=0`
-to stop submitting evidence.
-
-A receipt is only as trustworthy as whoever is allowed to submit evidence. An
-allowed agent that claims a pass for code that fails gets the check skipped. Two
-guardrails limit this:
-
-- **Who may submit.** The host issues receipts only to identities in
-  `EFFECT_CI_RECEIPT_IDENTITIES`. Setup sets that to the `--email` operators
-  and the agent service token (`service-token:<client id>`). To list others, set
-  the variable when you deploy, as a comma-separated list. Anyone else Access
-  admits gets a 403, and their checks run on the host. Anyone outside Access is
-  always fully checked.
-- **Which checks.** For checks that gate deploys or security, set
-  `CI.check("test", …, { reuse: { agents: false } })`. Agents don't submit evidence
-  for them, and the host never reuses an agent's pass, so they always run on the
-  host.
+equivalent dependencies.
 
 ## Deploy from main with short-lived credentials
 
@@ -405,9 +381,8 @@ built or pushed, so setup needs no Docker.
 The first command in each fresh container installs, as root, what the image
 lacks: Git, curl and Python 3 (apt), pnpm, Vite+ and the `effect-ci` CLI at
 the host's version (npm). Every project command then runs as `node` (uid
-1000). This adds about 30 seconds to a cold start. Later runs of the same
-project restore the workspace snapshot, which already holds the tools and the
-Vite+ cache.
+1000). This adds about 30 seconds to each container's cold start; an image
+that already has them skips it.
 
 ### Bring your own image
 
@@ -522,7 +497,8 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Piece | Purpose |
 | --- | --- |
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
-| Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once |
+| Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once. Each check in its own Container |
+| Durable Object `BranchCoordinator` | One per repository and branch: a new commit supersedes only the checks whose inputs it changed |
 | Workflow `<worker>-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |

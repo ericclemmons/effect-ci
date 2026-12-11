@@ -17,7 +17,9 @@ its result to be reused for the same commit:
 Create `.cloudflare/ci/workflow.ts`. Its `local` export configures a
 `gitNotesCheckCache`. With only `EFFECT_CI_CHECK_PUBLIC_KEY` set, it reads and
 verifies signed results. With `EFFECT_CI_CHECK_PRIVATE_KEY` also set, it writes
-them too. Without a public key, the check always runs.
+them too. Set the private key only on a trusted runner, such as a GitHub Actions
+job with `id-token: write`; never on a developer's or agent's machine. Without a
+public key, the check always runs.
 
 [`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {14-20}")
 
@@ -33,9 +35,9 @@ cd examples/verification-evidence
 effect-ci run
 ```
 
-Run the check with the writer configured on a clean commit. Push the commit and
-its notes; a reader with the enrolled public key can reuse the result. Missing or
-mismatched signatures run the check normally.
+A trusted runner runs the check with the writer configured on a clean commit and
+pushes the notes; a reader with the enrolled public key can reuse the result.
+Missing or mismatched signatures run the check normally.
 
 The host chooses trusted signers and input contracts. A PR cannot enroll its
 own key. Working-tree edits and a different commit require fresh checks.
@@ -65,7 +67,10 @@ EFFECT_CI_CHECK_PUBLIC_KEY="$(cat public.pem)" \
 
 You don't need the `local` export for this. When `EFFECT_CI_CHECK_PUBLIC_KEY` is
 set, `effect-ci run` wires input evidence itself, keyed to the project's Git
-repository. Each key is a PEM or a path to one. A `checkCache` from your own
+repository. Each key is a PEM or a path to one. It signs with
+`EFFECT_CI_CHECK_PRIVATE_KEY` only on a trusted runner (GitHub Actions with
+`id-token: write`); anywhere else it ignores that key, says so, and only verifies.
+The Effect CI host ignores both keys and reuses only its own receipts. A `checkCache` from your own
 `local` export takes precedence. In code, import it from `effect-ci/input-evidence`.
 
 The [test](./.cloudflare/ci/tests/input-evidence.test.ts) squashes a docs edit

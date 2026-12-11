@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
 import { sidebar } from "../src/repository.mjs"
@@ -7,6 +7,7 @@ import { sidebar } from "../src/repository.mjs"
 const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
 const replay = JSON.parse(readFileSync(resolve(import.meta.dirname, "../src/run-replay.json"), "utf8"))
+const week = JSON.parse(readFileSync(resolve(import.meta.dirname, "../src/effect-week.json"), "utf8"))
 
 test("the homepage replays a real run of each scenario side by side, finished before JavaScript loads", () => {
   assert.match(homepage, /id="run-replay"/)
@@ -27,6 +28,26 @@ test("the homepage replays a real run of each scenario side by side, finished be
   assert.doesNotMatch(homepage, /data-node="runner"/, "the factory animation is gone")
 })
 
+test("Effect's week replays every pilot push on both sides, finished before JavaScript loads", () => {
+  assert.match(homepage, /id="effect-week"/)
+  const src = homepage.match(/data-week data-src="([^"]+)"/)?.[1]
+  assert.ok(src && existsSync(resolve(output, src.replace(/^\//, ""))), "the replay's data is a built asset")
+  assert.equal(week.lanes.length, 21)
+  for (const side of ["github", "effect"]) {
+    const { runs, totals } = week[side]
+    assert.equal(runs.filter(run => run.kind === "push").length, totals.pushes)
+    assert.equal(runs.filter(run => run.kind === "merge").length, totals.merges)
+    assert.ok(runs.every((run, i) => i === 0 || run.push >= runs[i - 1].push), `${side} runs are in push order`)
+    assert.match(homepage, new RegExp(`data-side="${side}"[^]*?<dd[^>]*>${totals.runnerMinutes.toLocaleString("en-US")}</dd>`), `${side} counters are rendered finished`)
+  }
+  // GitHub's half is measured: its runs and pushes are the same commits Effect CI's half replays.
+  assert.deepEqual(week.effect.runs.map(run => run.sha), week.github.runs.map(run => run.sha))
+  assert.equal(week.effect.totals.mainVerified, week.effect.totals.merges, "the merge queue verifies every merge before it lands")
+  assert.ok(!week.effect.runs.some(run => run.kind === "merge" && run.jobs.some(job => job[4] === "c")), "main is never cancelled")
+  if (week.predictions === "pending") assert.match(homepage, /prediction pending/)
+  else assert.doesNotMatch(homepage, /prediction pending/i)
+  assert.match(homepage, /href="\/examples\/effect-replay\/"/)
+})
 
 test("About is separate from Getting started and Install keeps the setup instructions", () => {
   const navigation = sidebar()

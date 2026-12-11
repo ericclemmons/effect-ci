@@ -1,0 +1,90 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "79ad54ffdf82c319af78f41ee17824ec713b26a3",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:89c3cdbaf06be68052d3d206ec1c7801858a9b3201455c7bfc2e9acfd9225bbb",
+ "jobs": [
+  "Test (Node)",
+  "dprint plugin",
+  "Test (Browser)"
+ ],
+ "instance": "cf_7709746173a38c662eb6016e7cb81f105e7442d1d7bc914907fa081d535a7ded",
+ "status": "errored",
+ "totalMs": 476899,
+ "prepare": {
+  "totalMs": 128298,
+  "checkoutMs": 73656,
+  "installExecMs": 23928,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 3,
+ "containerMs": 562615,
+ "checks": {
+  "dprint plugin": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T22:48:36.812Z",
+    "startAt": "2026-12-10T22:48:36.833Z",
+    "endAt": "2026-12-10T22:49:31.975Z",
+    "queueMs": 21
+   },
+   "stepMs": 55142,
+   "execMs": 55070,
+   "restoreMs": 64,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 76
+    },
+    {
+     "index": 1,
+     "ms": 260
+    },
+    {
+     "index": 2,
+     "ms": 22834
+    },
+    {
+     "index": 3,
+     "ms": 29578
+    },
+    {
+     "index": 4,
+     "ms": 2309
+    }
+   ]
+  },
+  "Test (Node)": {
+   "pass": false,
+   "exitCode": null,
+   "queue": {
+    "readyAt": "2026-12-10T22:48:36.812Z",
+    "startAt": "2026-12-10T22:48:36.833Z",
+    "endAt": "2026-12-10T22:54:25.392Z",
+    "queueMs": 21
+   },
+   "stepMs": 348559,
+   "execMs": null,
+   "restoreMs": null,
+   "steps": [],
+   "error": "\"\""
+  },
+  "Test (Browser)": {
+   "pass": false,
+   "exitCode": null,
+   "queue": {
+    "readyAt": "2026-12-10T22:48:36.812Z",
+    "startAt": "2026-12-10T22:48:36.833Z",
+    "endAt": "2026-12-10T22:49:37.719Z",
+    "queueMs": 21
+   },
+   "stepMs": 60886,
+   "execMs": null,
+   "restoreMs": null,
+   "steps": [],
+   "error": "\"\""
+  }
+ }
+}

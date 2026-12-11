@@ -1,0 +1,22 @@
+$ effect-ci run build -v
+[build] node build.mjs: cache miss, no previous run
+built out/greeting.txt
+$ git clean -fdx -e .effect-ci   # a fresh checkout, with the cache restored
+$ effect-ci run build -v
+[build] node build.mjs: cache hit, replaying
+built out/greeting.txt
+$ ls out
+greeting.txt
+logs
+$ git clean -fdx -e .effect-ci
+$ effect-ci run test -v
+[test] bun test: cache miss, no previous run
+ 0 fail
+$ git clean -fdx -e .effect-ci
+$ effect-ci run test -v
+[test] bun test: cache hit, replaying
+ 0 fail
+$ echo "export const greeting = (name: string) => \`hello there, \${name}\`" > src/greeting.ts
+$ effect-ci run test -v
+[test] bun test: cache miss, 'src/greeting.ts' changed
+ 0 fail
