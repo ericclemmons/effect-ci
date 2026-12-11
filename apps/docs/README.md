@@ -37,6 +37,15 @@ browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
 
+Above the replay, "The next push" compares what happens when a new push lands
+while CI runs. GitHub's column is Effect-TS/effect's measured week of `Check`
+runs, copied from the effect-replay data into
+`examples/supersede-by-inputs/data/github-week.json`. Effect CI's column is its
+behavior on the same pushes, with the supersede-by-inputs example's real terminal
+output. It shows no estimated Effect CI numbers.
+
+[The next push](./src/components/SupersedeVsGitHub.astro "source")
+
 `/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
 matrix compares execution environments. Rows and applicability
 come from `examples/COVERAGE.md`; new example directories are included automatically.

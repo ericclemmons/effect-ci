@@ -245,6 +245,10 @@ export const readRecord = (root: string, key: string): TraceRecord | undefined =
   }
 }
 
+/** Drops a stored run, so the next run misses. */
+export const removeRecord = (root: string, key: string): void =>
+  rmSync(join(cacheDirectory(root), `${key}.json`), { force: true })
+
 export const writeRecord = (root: string, key: string, record: TraceRecord): void => {
   const path = join(ensureCacheDirectory(root), `${key}.json`)
   writeFileSync(`${path}.tmp`, JSON.stringify(record))

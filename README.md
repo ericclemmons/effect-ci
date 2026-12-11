@@ -10,8 +10,8 @@
 | Feature | Try it |
 | --- | --- |
 | ✅ Existing package scripts | [Run without a workflow](./examples/zero-config) |
-| ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#3-inspect-before-running) |
-| ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#6-run-on-a-host) |
+| ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#2-see-your-ci-before-it-runs) |
+| ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#4-run-it-on-your-cloudflare) |
 | ✅ Self-host in your Cloudflare account | [One command, behind Access](./apps/effect-ci/SELF-HOST.md) |
 | ✅ Task caching | [Vite+](./examples/vite-plus-cache) · [Turborepo](./examples/turborepo-cache) |
 | ✅ Signed check reuse | [Reuse verified checks](./examples/verification-evidence) |
@@ -27,16 +27,12 @@
 Node 24.11+ or 26+ and Git. In any project:
 
 ```sh
-pnpm config set --location=project --json minimumReleaseAgeExclude '["effect-ci"]'
-pnpm add -D effect-ci@latest
-pnpm exec effect-ci list      # package.json scripts and Vite+ tasks become actions
-pnpm exec effect-ci run build
+pnpx effect-ci list           # package.json scripts and Vite+ tasks become actions
+pnpx effect-ci run build
 ```
 
-The first command lets pnpm install `effect-ci` releases newer than its
-minimum release age (a day by default); `effect-ci` publishes often.
-
-Workflows import the SDK from the same package: `import * as CI from "effect-ci"`.
+To write a workflow, add the SDK (`pnpm add -D effect-ci`) and import it:
+`import * as CI from "effect-ci"`. Once installed, `pnpx effect-ci` runs your project's copy.
 
 ## Run CI on your own Cloudflare host
 
@@ -45,15 +41,13 @@ One command deploys a host to your Cloudflare account, behind Cloudflare Access
 
 ```sh
 cf auth login
-pnpx effect-ci@latest setup     # prints the host URL
+pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup   # prints the host URL
 pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push             # in your app's Git repository
 ```
 
 Rerun setup to update the host. See the self-hosting guide for backups and teardown.
-pnpm installs releases at least a day old, and `pnpx` reuses its cached copy for up to a day, even for `@latest`.
-For the newest release, put these flags before the package:
-`pnpx --config.minimumReleaseAgeExclude=effect-ci --config.dlx-cache-max-age=0 --allow-build=workerd effect-ci@latest setup`.
+pnpm skips releases younger than a day; the flag lets setup deploy the newest one.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):

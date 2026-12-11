@@ -104,6 +104,7 @@ Keep download caches, task caches, workspace checkpoints, and signed commit evid
 | [Customize or disable caching](./cache-policy) | ✅ | ✅ | ✅ | ✅ |
 | [Reuse verified checks for a commit](./verification-evidence) | ✅ | ✅ | ✅ | 🔜 |
 | [Rerun only affected checks](./dependency-aware-reruns) | ✅ | ✅ | ✅ | 🔜 |
+| [Cancel only the checks a new push changed](./supersede-by-inputs) | — | ✅ | 🔜 | 🔜 |
 | [Keep rerun history and reuse passed steps](./immutable-attempts) | ✅ | ✅ | ✅ | 🔜 |
 
 ### Secrets and outbound authentication
@@ -124,7 +125,7 @@ Integration recipes compose the earlier ingredients. Notification channels are n
 | Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | :---: | :---: | :---: | :---: |
 | [Run GitHub CI on Cloudflare](./github-cloudflare-ci) ([deploy service](../apps/effect-ci)) | — | — | — | ✅ |
-| [Run CI remotely from the CLI](./demo#7-run-on-your-own-host) | — | — | — | ✅ |
+| [Run CI remotely from the CLI](./demo#4-run-it-on-your-cloudflare) | — | — | — | ✅ |
 | [Release from verified local checks](./release-flywheel) | — | ✅ | — | ✅ |
 | [Approve a deployment in GitHub](./hitl-deploy) | ✅ | ✅ | ✅ | 🔜 |
 | [Approve a release in Slack](./cloudflare-hitl-release) | — | — | — | ✅ |
