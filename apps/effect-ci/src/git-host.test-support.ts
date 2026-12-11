@@ -6,8 +6,9 @@
 //   its refs do not move;
 // - a receive-pack while another one runs on the same repository is refused with
 //   `ERR artifacts_git_receive_pack_busy` (band 3 when the request asked for side-band);
-// - a protocol v0 fetch's last round (`done`) of a shallow fetch lacks the shallow
-//   list Git expects again there (`fatal: git fetch-pack: expected shallow list`).
+// - a protocol v0 shallow fetch's round without `done` is answered as if it said
+//   `done`, pack and all; Git then reads the leftover NAK where the next round's
+//   shallow list belongs (`fatal: git fetch-pack: expected shallow list`).
 import { execFileSync, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -65,23 +66,12 @@ export const storage = async (root: string, options: StorageOptions = {}) => {
     if (options.artifacts && request.method === "POST" && url.pathname.endsWith("/git-upload-pack") && !String(request.headers["git-protocol"] ?? "").includes("version=2")) {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
-      const body = Buffer.concat(chunks);
-      const text = (request.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body).toString("latin1");
-      if (!/deepen /.test(text) || !text.includes("0009done\n")) return void backend(root, request, response, body);
-      // Artifacts' answer to the last round: no shallow list, straight to NAK and the pack.
-      const parts: Buffer[] = [];
-      let status = 200, headers: Record<string, string> = {};
-      await backend(root, request, { writeHead: (code: number, head: Record<string, string>) => { status = code; headers = head; return response; },
-        write: (chunk: Buffer) => { parts.push(Buffer.from(chunk)); return true; }, end: () => response } as unknown as Sink, body);
-      let answer = Buffer.concat(parts);
-      if (answer.subarray(4, 12).toString() === "shallow " || answer.subarray(4, 14).toString() === "unshallow ") {
-        for (let offset = 0; offset + 4 <= answer.length;) {
-          const size = Number.parseInt(answer.subarray(offset, offset + 4).toString(), 16);
-          if (size === 0) { answer = answer.subarray(offset + 4); break; }
-          offset += size;
-        }
-      }
-      return void response.writeHead(status, headers).end(answer);
+      let body = Buffer.concat(chunks);
+      if (request.headers["content-encoding"] === "gzip") { body = gunzipSync(body); delete request.headers["content-encoding"]; }
+      const text = body.toString("latin1");
+      // Artifacts answers a shallow fetch's rounds as if each said `done`: with the pack.
+      if (/deepen /.test(text) && !text.endsWith("0009done\n")) body = Buffer.concat([body, Buffer.from("0009done\n")]);
+      return void backend(root, request, response, body);
     }
     if (!options.artifacts || request.method !== "POST" || !url.pathname.endsWith("/git-receive-pack"))
       return void backend(root, request, response);

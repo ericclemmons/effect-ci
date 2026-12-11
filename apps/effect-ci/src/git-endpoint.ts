@@ -96,16 +96,43 @@ const parseReport = (body: Uint8Array) => {
 const gunzip = async (bytes: Uint8Array) =>
   new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 
-/** A protocol v0 shallow fetch's last round (`deepen …`, then `done`): the shallow list
- * its answer must start with, from the same round asked without `done`. Live Artifacts
- * leaves the list out of that answer, and Git then stops (`expected shallow list`). */
-const shallowList = async (request: Uint8Array, post: (body: Uint8Array) => Promise<Response>) => {
-  const done = encoder.encode("0009done\n");
-  const tail = request.subarray(request.length - done.length);
-  if (!done.every((byte, index) => tail[index] === byte) || !readPkts(request).lines.some(line => decoder.decode(line).startsWith("deepen"))) return undefined;
-  const answer = new Uint8Array(await (await post(concat(request.subarray(0, request.length - done.length), flush))).arrayBuffer());
-  const { lines, end } = readPkts(answer);
-  return lines.length && lines.every(line => /^(un)?shallow /.test(decoder.decode(line))) ? answer.subarray(0, end) : undefined;
+/** A protocol v0 fetch request that is a round without `done`, and whether it sent haves. */
+const roundWithoutDone = (request: Uint8Array) => decoder.decode(request.subarray(Math.max(0, request.length - 9))).endsWith("0009done\n") ? undefined
+  : { haves: decoder.decode(request).includes("have ") };
+
+/** The answer to a v0 round without `done` ends where Git's does: after the shallow
+ * list when the round sent no haves, else at its ACK/NAK. Live Artifacts answers a
+ * shallow fetch's round as if it said `done`, NAK and pack included, and Git then reads
+ * those leftovers as the next round's answer (`expected shallow list`). A pack that
+ * follows `ACK … ready` (no-done) is Git's own and stays. */
+const endRound = (haves: boolean) => {
+  let buffer = new Uint8Array(), passing = false;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      if (passing) return controller.enqueue(chunk);
+      buffer = concat(buffer, chunk);
+      let offset = 0;
+      while (offset + 4 <= buffer.length) {
+        const length = Number.parseInt(decoder.decode(buffer.subarray(offset, offset + 4)), 16);
+        if (!Number.isFinite(length)) { passing = true; break; }
+        const size = length === 0 ? 4 : length;
+        if (offset + size > buffer.length) break;
+        const payload = buffer.subarray(offset + 4, offset + size);
+        if (payload.length && (payload[0]! <= 3 || decoder.decode(payload.subarray(0, 4)) === "PACK")) {
+          controller.enqueue(buffer.subarray(0, offset));
+          controller.terminate();
+          return;
+        }
+        offset += size;
+        if (length === 0 && !haves) { controller.enqueue(buffer.subarray(0, offset)); controller.terminate(); return; }
+        if (/^ACK \S+ ready/.test(decoder.decode(payload))) { passing = true; break; }
+      }
+      if (passing) { controller.enqueue(buffer); return; }
+      controller.enqueue(buffer.subarray(0, offset));
+      buffer = buffer.subarray(offset);
+    },
+    flush(controller) { if (buffer.length) controller.enqueue(buffer); },
+  });
 };
 
 export interface GitHost {
@@ -158,26 +185,13 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
   }
   if (service === "git-upload-pack") {
     const encoding = request.headers.get("content-encoding");
-    const post = (body: Uint8Array, gzip: boolean) => upstream("/git-upload-pack", { method: "POST", body: body as Uint8Array<ArrayBuffer>,
-      headers: { "content-type": "application/x-git-upload-pack-request", ...(gzip && encoding ? { "content-encoding": encoding } : {}) } });
     const body = new Uint8Array(await request.arrayBuffer());
-    const shallow = request.headers.get("git-protocol")?.includes("version=2") ? undefined
-      : await shallowList(encoding === "gzip" ? await gunzip(body) : body, plain => post(plain, false));
-    const response = await post(body, true);
+    const response = await upstream("/git-upload-pack", { method: "POST", body: body as Uint8Array<ArrayBuffer>,
+      headers: { "content-type": "application/x-git-upload-pack-request", ...(encoding ? { "content-encoding": encoding } : {}) } });
+    const v0Round = request.headers.get("git-protocol")?.includes("version=2") ? undefined : roundWithoutDone(encoding === "gzip" ? await gunzip(body) : body);
     // Revoke once the pack has been sent.
-    let head: Uint8Array | undefined = shallow ? new Uint8Array() : undefined;
-    const answer = response.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        if (!head) return controller.enqueue(chunk);
-        head = concat(head, chunk);
-        if (head.length < 14) return;
-        // Artifacts leaves the shallow list out of a v0 fetch's last round; Git expects it there again.
-        const text = decoder.decode(head.subarray(4, 14));
-        controller.enqueue(text.startsWith("shallow ") || text.startsWith("unshallow ") ? head : concat(shallow!, head));
-        head = undefined;
-      },
-      flush(controller) { if (head?.length) controller.enqueue(head); void revoke(); },
-    }));
+    const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
+      ?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   }
   return forwardPush(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}` });

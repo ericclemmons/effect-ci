@@ -275,7 +275,9 @@ const mainCases: Case[] = [
     } else expect(run.status === 0 ? main === undefined : main === base, "deleted, or refused and kept", run);
   } },
   { name: "push --atomic main + branch (all or nothing)", main: true, run: async c => {
-    const { dir, base } = await seedMain(c);
+    const { dir } = await seedMain(c);
+    // A live host takes back a main moved behind its back: compare with main as it is now.
+    const base = (await c.refs()).get("refs/heads/main");
     const sha = await c.commit(dir, c.target.host === "green" ? "broken" : "atomic");
     const run = await c.git(["push", "--atomic", "REMOTE", "HEAD:refs/heads/main", `HEAD:${c.ref("atomic-main")}`], { cwd: dir });
     clean(run, "atomic push");
