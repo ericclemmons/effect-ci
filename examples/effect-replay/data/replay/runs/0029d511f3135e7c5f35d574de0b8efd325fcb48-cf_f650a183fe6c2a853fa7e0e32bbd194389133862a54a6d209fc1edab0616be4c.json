@@ -1,0 +1,654 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "8ca20758636b534b751a44f39589db61925b3996",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:3ea80d97e1bc06e971f2b54f0aecb574358409726cd27ee8f8f01177af8af991",
+ "instance": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c",
+ "status": "complete",
+ "totalMs": 454099,
+ "prepare": {
+  "totalMs": 72452,
+  "checkoutMs": 5780,
+  "installExecMs": 23897,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 21,
+ "containerMs": 4017405,
+ "checks": {
+  "Static": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:55:38.326Z",
+    "queueMs": 18
+   },
+   "stepMs": 82962,
+   "execMs": 82805,
+   "restoreMs": 90,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 21335
+    },
+    {
+     "index": 1,
+     "ms": 44471
+    },
+    {
+     "index": 2,
+     "ms": 15559
+    },
+    {
+     "index": 3,
+     "ms": 1162
+    },
+    {
+     "index": 4,
+     "ms": 271
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Check)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:14.175Z",
+    "queueMs": 18
+   },
+   "stepMs": 178811,
+   "execMs": 131939,
+   "restoreMs": 46749,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 131869
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Types (Check)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Deno)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:09.892Z",
+    "queueMs": 18
+   },
+   "stepMs": 174528,
+   "execMs": 127790,
+   "restoreMs": 46583,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 127679
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Types (Deno)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Tests TS 5.9)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:01.068Z",
+    "queueMs": 18
+   },
+   "stepMs": 165704,
+   "execMs": 121150,
+   "restoreMs": 44481,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 121087
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Types (Tests TS 5.9)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Tests TS 6.0)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:05.763Z",
+    "queueMs": 18
+   },
+   "stepMs": 170399,
+   "execMs": 126084,
+   "restoreMs": 44229,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 126027
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Types (Tests TS 6.0)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Types (Alchemy)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:56:17.989Z",
+    "queueMs": 18
+   },
+   "stepMs": 122625,
+   "execMs": 67912,
+   "restoreMs": 54623,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 67857
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Types (Alchemy)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Build": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:03.699Z",
+    "queueMs": 18
+   },
+   "stepMs": 168335,
+   "execMs": 123707,
+   "restoreMs": 44537,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 102
+    },
+    {
+     "index": 1,
+     "ms": 7
+    },
+    {
+     "index": 2,
+     "ms": 117140
+    },
+    {
+     "index": 3,
+     "ms": 6392
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Build",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "dprint plugin": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:55:57.972Z",
+    "queueMs": 18
+   },
+   "stepMs": 102608,
+   "execMs": 49851,
+   "restoreMs": 52673,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 97
+    },
+    {
+     "index": 1,
+     "ms": 344
+    },
+    {
+     "index": 2,
+     "ms": 21717
+    },
+    {
+     "index": 3,
+     "ms": 25354
+    },
+    {
+     "index": 4,
+     "ms": 2275
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=dprint plugin",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-11T00:00:36.978Z",
+    "queueMs": 18
+   },
+   "stepMs": 381614,
+   "execMs": 335092,
+   "restoreMs": 46377,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 27817
+    },
+    {
+     "index": 1,
+     "ms": 307204
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node 24 (platform-node))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:56:45.286Z",
+    "queueMs": 18
+   },
+   "stepMs": 149922,
+   "execMs": 96453,
+   "restoreMs": 53295,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25058
+    },
+    {
+     "index": 1,
+     "ms": 71322
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node 24 (platform-node))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush queued))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:55.777Z",
+    "queueMs": 18
+   },
+   "stepMs": 220413,
+   "execMs": 167058,
+   "restoreMs": 53267,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 24893
+    },
+    {
+     "index": 1,
+     "ms": 142088
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node (effect/ui, flush queued))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush first))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:58:01.050Z",
+    "queueMs": 18
+   },
+   "stepMs": 225686,
+   "execMs": 170926,
+   "restoreMs": 54659,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 26061
+    },
+    {
+     "index": 1,
+     "ms": 144793
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node (effect/ui, flush first))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush last))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:58:04.838Z",
+    "queueMs": 18
+   },
+   "stepMs": 229474,
+   "execMs": 183084,
+   "restoreMs": 46293,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 27898
+    },
+    {
+     "index": 1,
+     "ms": 155118
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node (effect/ui, flush last))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node (effect/ui, flush 1))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:56.051Z",
+    "queueMs": 18
+   },
+   "stepMs": 220687,
+   "execMs": 175252,
+   "restoreMs": 45352,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25571
+    },
+    {
+     "index": 1,
+     "ms": 149602
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node (effect/ui, flush 1))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Deno)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-11T00:00:20.799Z",
+    "queueMs": 18
+   },
+   "stepMs": 365435,
+   "execMs": 320780,
+   "restoreMs": 44339,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 26421
+    },
+    {
+     "index": 1,
+     "ms": 294302
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Deno)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Deno (effect/ui))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:28.246Z",
+    "queueMs": 18
+   },
+   "stepMs": 192882,
+   "execMs": 148069,
+   "restoreMs": 44669,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 24870
+    },
+    {
+     "index": 1,
+     "ms": 123128
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Deno (effect/ui))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Bun)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-11T00:00:10.877Z",
+    "queueMs": 18
+   },
+   "stepMs": 355513,
+   "execMs": 309326,
+   "restoreMs": 45549,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 30881
+    },
+    {
+     "index": 1,
+     "ms": 278404
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Bun)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Bun (effect/ui))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:57:20.954Z",
+    "queueMs": 18
+   },
+   "stepMs": 185590,
+   "execMs": 139440,
+   "restoreMs": 45534,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 30902
+    },
+    {
+     "index": 1,
+     "ms": 108476
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Bun (effect/ui))",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Node 22.19.0 minimum)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:55:16.160Z",
+    "queueMs": 18
+   },
+   "stepMs": 60796,
+   "execMs": 18263,
+   "restoreMs": 42396,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 18190
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Node 22.19.0 minimum)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Documentation)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:55:33.814Z",
+    "queueMs": 18
+   },
+   "stepMs": 78450,
+   "execMs": 25048,
+   "restoreMs": 53295,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 24990
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Documentation)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Test (Browser)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:54:15.346Z",
+    "startAt": "2026-12-10T23:54:15.364Z",
+    "endAt": "2026-12-10T23:56:50.171Z",
+    "queueMs": 18
+   },
+   "stepMs": 154807,
+   "execMs": 108665,
+   "restoreMs": 45597,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 3596
+    },
+    {
+     "index": 1,
+     "ms": 105028
+    }
+   ],
+   "container": "cf_f650a183fe6c2a853fa7e0e32bbd194389133862a54a6d209fc1edab0616be4c:step=Test (Browser)",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

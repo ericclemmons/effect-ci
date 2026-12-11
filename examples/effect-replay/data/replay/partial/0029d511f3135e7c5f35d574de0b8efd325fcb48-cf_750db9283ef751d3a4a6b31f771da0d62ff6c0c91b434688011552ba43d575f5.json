@@ -1,0 +1,42 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "79ad54ffdf82c319af78f41ee17824ec713b26a3",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:89c3cdbaf06be68052d3d206ec1c7801858a9b3201455c7bfc2e9acfd9225bbb",
+ "jobs": [
+  "Test (Documentation)"
+ ],
+ "instance": "cf_750db9283ef751d3a4a6b31f771da0d62ff6c0c91b434688011552ba43d575f5",
+ "status": "complete",
+ "totalMs": 143785,
+ "prepare": {
+  "totalMs": 118533,
+  "checkoutMs": 93532,
+  "installExecMs": 24237,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 1,
+ "containerMs": 143698,
+ "checks": {
+  "Test (Documentation)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T22:45:27.395Z",
+    "startAt": "2026-12-10T22:45:27.417Z",
+    "endAt": "2026-12-10T22:45:52.626Z",
+    "queueMs": 22
+   },
+   "stepMs": 25209,
+   "execMs": 25138,
+   "restoreMs": 61,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25131
+    }
+   ]
+  }
+ }
+}

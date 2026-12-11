@@ -1,0 +1,308 @@
+{
+  "window": {
+    "from": "2026-12-03T00:01:05Z",
+    "to": "2026-12-10T21:06:01Z"
+  },
+  "runs": 1684,
+  "jobs": 37441,
+  "authors": 56,
+  "prBranches": 286,
+  "pushesPerBranch": {
+    "p50": 4,
+    "p90": 8
+  },
+  "treesKnown": "1401/1636 commits",
+  "byEvent": {
+    "pull_request": {
+      "runs": 1434,
+      "conclusions": {
+        "failure": 97,
+        "cancelled": 692,
+        "action_required": 8,
+        "success": 637
+      },
+      "greenWallMinutes": {
+        "n": 637,
+        "p50": 7.35,
+        "p90": 38.72,
+        "max": 79.07
+      },
+      "runnerMinutes": 99468.23
+    },
+    "push": {
+      "runs": 247,
+      "conclusions": {
+        "success": 81,
+        "cancelled": 164,
+        "failure": 2
+      },
+      "greenWallMinutes": {
+        "n": 81,
+        "p50": 6.28,
+        "p90": 11.47,
+        "max": 26.35
+      },
+      "runnerMinutes": 8373.53
+    },
+    "workflow_dispatch": {
+      "runs": 3,
+      "conclusions": {
+        "success": 3
+      },
+      "greenWallMinutes": {
+        "n": 3,
+        "p50": 4.85,
+        "p90": 4.97,
+        "max": 4.97
+      },
+      "runnerMinutes": 144.22
+    }
+  },
+  "runnerMinutes": {
+    "total": 107985.98,
+    "byLabel": {
+      "ubuntu-latest": {
+        "jobs": 9425,
+        "minutes": 20577.45,
+        "queueMinutes": {
+          "n": 9425,
+          "p50": 0.03,
+          "p90": 2.27,
+          "max": 11.4
+        }
+      },
+      "namespace-profile-linux-small": {
+        "jobs": 9888,
+        "minutes": 24079.15,
+        "queueMinutes": {
+          "n": 9888,
+          "p50": 0.15,
+          "p90": 7.3,
+          "max": 31.38
+        }
+      },
+      "namespace-profile-linux-default": {
+        "jobs": 18128,
+        "minutes": 63329.38,
+        "queueMinutes": {
+          "n": 18128,
+          "p50": 0.15,
+          "p90": 6.03,
+          "max": 75.05
+        }
+      }
+    }
+  },
+  "stepMinutes": {
+    "setup": 20929.52,
+    "work": 57518.9,
+    "setupShare": "27%"
+  },
+  "cancelledRunnerMinutes": 55463.53,
+  "sameTreeRechecks": {
+    "runs": 34,
+    "runnerMinutes": 1954.6,
+    "note": "runs whose git tree already had a green Check run earlier in the window"
+  },
+  "flakyTrees": 0,
+  "greenJobMinutes": {
+    "Build": {
+      "n": 1108,
+      "p50": 2.93,
+      "p90": 3.57,
+      "max": 5.87
+    },
+    "Bundle": {
+      "n": 876,
+      "p50": 6.02,
+      "p90": 7.37,
+      "max": 9.18
+    },
+    "Lint": {
+      "n": 1,
+      "p50": 1.38,
+      "p90": 1.38,
+      "max": 1.38
+    },
+    "Scaffold (bun)": {
+      "n": 5,
+      "p50": 3.07,
+      "p90": 3.9,
+      "max": 3.9
+    },
+    "Scaffold (npm)": {
+      "n": 5,
+      "p50": 4.3,
+      "p90": 4.57,
+      "max": 4.57
+    },
+    "Scaffold (pnpm)": {
+      "n": 5,
+      "p50": 4.4,
+      "p90": 5.4,
+      "max": 5.4
+    },
+    "Scaffold (yarn)": {
+      "n": 5,
+      "p50": 4.05,
+      "p90": 5,
+      "max": 5
+    },
+    "Scaffold": {
+      "n": 1,
+      "p50": 4.38,
+      "p90": 4.38,
+      "max": 4.38
+    },
+    "Static": {
+      "n": 1282,
+      "p50": 2.13,
+      "p90": 2.35,
+      "max": 5.2
+    },
+    "Test (Browser)": {
+      "n": 1244,
+      "p50": 2.78,
+      "p90": 3.27,
+      "max": 16
+    },
+    "Test (Bun (effect/ui))": {
+      "n": 1103,
+      "p50": 2.18,
+      "p90": 2.72,
+      "max": 8.3
+    },
+    "Test (Bun)": {
+      "n": 918,
+      "p50": 4.53,
+      "p90": 5.83,
+      "max": 8.98
+    },
+    "Test (Deno (effect/ui))": {
+      "n": 1076,
+      "p50": 2.32,
+      "p90": 2.83,
+      "max": 6.53
+    },
+    "Test (Deno)": {
+      "n": 907,
+      "p50": 4.58,
+      "p90": 5.83,
+      "max": 8.85
+    },
+    "Test (Documentation)": {
+      "n": 1307,
+      "p50": 1.23,
+      "p90": 1.8,
+      "max": 4.75
+    },
+    "Test (Node (effect/ui, flush 1))": {
+      "n": 1067,
+      "p50": 2.68,
+      "p90": 3.35,
+      "max": 9
+    },
+    "Test (Node (effect/ui, flush first))": {
+      "n": 1062,
+      "p50": 2.7,
+      "p90": 3.28,
+      "max": 6.92
+    },
+    "Test (Node (effect/ui, flush last))": {
+      "n": 1068,
+      "p50": 2.7,
+      "p90": 3.4,
+      "max": 6.4
+    },
+    "Test (Node (effect/ui, flush queued))": {
+      "n": 1070,
+      "p50": 2.7,
+      "p90": 3.32,
+      "max": 8.68
+    },
+    "Test (Node 1/4)": {
+      "n": 1,
+      "p50": 2.85,
+      "p90": 2.85,
+      "max": 2.85
+    },
+    "Test (Node 2/4)": {
+      "n": 1,
+      "p50": 2.45,
+      "p90": 2.45,
+      "max": 2.45
+    },
+    "Test (Node 22.19.0 minimum)": {
+      "n": 1276,
+      "p50": 0.78,
+      "p90": 1.02,
+      "max": 4.13
+    },
+    "Test (Node 24 (platform-node))": {
+      "n": 1084,
+      "p50": 2.45,
+      "p90": 2.85,
+      "max": 8
+    },
+    "Test (Node 3/4)": {
+      "n": 1,
+      "p50": 4.17,
+      "p90": 4.17,
+      "max": 4.17
+    },
+    "Test (Node 4/4)": {
+      "n": 1,
+      "p50": 3.15,
+      "p90": 3.15,
+      "max": 3.15
+    },
+    "Test (Node)": {
+      "n": 884,
+      "p50": 5.13,
+      "p90": 6.28,
+      "max": 9.55
+    },
+    "Types (Alchemy)": {
+      "n": 1223,
+      "p50": 1.92,
+      "p90": 2.75,
+      "max": 4.75
+    },
+    "Types (Check)": {
+      "n": 1066,
+      "p50": 3.22,
+      "p90": 4.52,
+      "max": 8.57
+    },
+    "Types (Deno)": {
+      "n": 1137,
+      "p50": 2.53,
+      "p90": 3.78,
+      "max": 8.28
+    },
+    "Types (Tests TS 5.9)": {
+      "n": 1140,
+      "p50": 2.7,
+      "p90": 4,
+      "max": 8.22
+    },
+    "Types (Tests TS 6.0)": {
+      "n": 1150,
+      "p50": 2.67,
+      "p90": 3.88,
+      "max": 7.98
+    },
+    "Types": {
+      "n": 1030,
+      "p50": 0.05,
+      "p90": 0.07,
+      "max": 3
+    },
+    "dprint plugin": {
+      "n": 941,
+      "p50": 1.78,
+      "p90": 1.95,
+      "max": 3.8
+    }
+  }
+}

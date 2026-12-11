@@ -1,0 +1,82 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "79ad54ffdf82c319af78f41ee17824ec713b26a3",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:89c3cdbaf06be68052d3d206ec1c7801858a9b3201455c7bfc2e9acfd9225bbb",
+ "jobs": [
+  "Test (Documentation)",
+  "Test (Browser)",
+  "Test (Node)"
+ ],
+ "instance": "cf_f5479388488d40a9fc93ebef79788c524ef5d788ac09fa1c5cd8f674b1622014",
+ "status": "complete",
+ "totalMs": 228527,
+ "prepare": {
+  "totalMs": 59315,
+  "checkoutMs": 4898,
+  "installExecMs": 22483,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 4,
+ "containerMs": 321372,
+ "checks": {
+  "Test (Node)": {
+   "pass": false,
+   "exitCode": null,
+   "queue": {
+    "readyAt": "2026-12-10T23:02:40.245Z",
+    "startAt": "2026-12-10T23:02:40.269Z",
+    "endAt": "2026-12-10T23:03:40.916Z",
+    "queueMs": 24
+   },
+   "stepMs": 60647,
+   "execMs": null,
+   "restoreMs": null,
+   "steps": [],
+   "error": "{\"commands\":[{\"command\":\"bash .cloudflare/ci/run.sh <<'REPLAY_SCRIPT'\\nset -eo pipefail\\nexport EFFECT_INTEGRATION_TESTS='1'\\nexport EFFECT_MSSQL_INTEGRATION_TESTS='0'\\nexport TESTCONTAINERS_RYUK_DISABLED='true'\\n__replay_step 0\\nfor i in $(seq 1 300); do docker info >/dev/null 2>&1 && break; sleep 0.2; done; docker info >/dev/null || { docker info; sudo tail -30 /var/log/dockerd.log; exit 1; }\\ndocker pull ghcr.io/tursodatabase/libsql-server:main &\\ndocker pull postgres:14-alpine &\\ndocker pull mysql:lts &\\ndocker pull vitess/vttestserver:mysql80 &\\ndocker pull redis:alpine &\\ndocker pull coredns/coredns:1.14.7 &\\nwait\\n__replay_step 1\\nEFFECT_UI_TESTS=0 pnpm test --max-concurrency=10\\n__replay_step end\\nREPLAY_SCRIPT\",\"cwd\":\"/workspace/repository\"}],\"events\":[{\"type\":\"step.output\",\"workflowId\":\"effect-check\",\"stepId\":\"Test (Node)\",\"stream\":\"stdout\",\"text\":\"/tmp/tmp.2tIJF7u0Wm/script: line 10: docker: command not found\\n/tmp/tmp.2tIJF7u0Wm/script: line 10: docker: command not found\\nREPLAY_RESULT {\\\"exitCode[truncated output]"
+  },
+  "Test (Documentation)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:02:40.245Z",
+    "startAt": "2026-12-10T23:02:40.269Z",
+    "endAt": "2026-12-10T23:03:43.770Z",
+    "queueMs": 24
+   },
+   "stepMs": 63501,
+   "execMs": 25302,
+   "restoreMs": 38189,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25221
+    }
+   ]
+  },
+  "Test (Browser)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:02:40.245Z",
+    "startAt": "2026-12-10T23:02:40.269Z",
+    "endAt": "2026-12-10T23:05:29.432Z",
+    "queueMs": 24
+   },
+   "stepMs": 169163,
+   "execMs": 125835,
+   "restoreMs": 43311,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 4515
+    },
+    {
+     "index": 1,
+     "ms": 121247
+    }
+   ]
+  }
+ }
+}

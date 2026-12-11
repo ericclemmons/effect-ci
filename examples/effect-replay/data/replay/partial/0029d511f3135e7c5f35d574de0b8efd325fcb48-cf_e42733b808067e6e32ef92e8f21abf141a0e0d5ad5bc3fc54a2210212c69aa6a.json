@@ -1,0 +1,80 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "63c02f521375665e6e24c38fcc8af0f3ce31520d",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:3ea80d97e1bc06e971f2b54f0aecb574358409726cd27ee8f8f01177af8af991",
+ "jobs": [
+  "Diagnostics",
+  "Diagnostics 2"
+ ],
+ "setup": {
+  "slim": true
+ },
+ "instance": "cf_e42733b808067e6e32ef92e8f21abf141a0e0d5ad5bc3fc54a2210212c69aa6a",
+ "status": "complete",
+ "totalMs": 97148,
+ "prepare": {
+  "totalMs": 57657,
+  "checkoutMs": 3786,
+  "installExecMs": 26582,
+  "installPass": true,
+  "snapshotMs": 26559,
+  "checkoutCommitMs": 67
+ },
+ "containers": 2,
+ "containerMs": 72338,
+ "checks": {
+  "Diagnostics": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-11T00:22:27.573Z",
+    "startAt": "2026-12-11T00:22:27.589Z",
+    "endAt": "2026-12-11T00:22:29.374Z",
+    "queueMs": 16
+   },
+   "stepMs": 1785,
+   "execMs": 1624,
+   "restoreMs": 66,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 1617
+    }
+   ],
+   "container": "cf_e42733b808067e6e32ef92e8f21abf141a0e0d5ad5bc3fc54a2210212c69aa6a",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  },
+  "Diagnostics 2": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-11T00:22:27.573Z",
+    "startAt": "2026-12-11T00:22:27.589Z",
+    "endAt": "2026-12-11T00:23:07.044Z",
+    "queueMs": 16
+   },
+   "stepMs": 39455,
+   "execMs": 5497,
+   "restoreMs": 33869,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 5450
+    }
+   ],
+   "container": "cf_e42733b808067e6e32ef92e8f21abf141a0e0d5ad5bc3fc54a2210212c69aa6a:step=Diagnostics 2",
+   "machine": {
+    "cpus": 4,
+    "memoryBytes": 13264994304,
+    "cgroupMemoryMax": "12884901888",
+    "nodeHeapLimitBytes": 2248146944
+   }
+  }
+ }
+}

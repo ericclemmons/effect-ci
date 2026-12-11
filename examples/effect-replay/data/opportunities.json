@@ -1,0 +1,107 @@
+{
+  "cancelled": {
+    "pr": {
+      "runs": 692,
+      "finishedGreenMinutesDiscarded": 15390.85,
+      "killedMinutes": 36248.9,
+      "killedJobs": 8846,
+      "killedAt75PercentOrMore": 4578,
+      "neverStartedJobs": 0
+    },
+    "main": {
+      "runs": 164,
+      "finishedGreenMinutesDiscarded": 1169.85,
+      "killedMinutes": 2467.37,
+      "killedJobs": 2232,
+      "killedAt75PercentOrMore": 388,
+      "neverStartedJobs": 0
+    }
+  },
+  "pushGapMinutes": {
+    "agent": {
+      "n": 548,
+      "p10": 2.42,
+      "p50": 6.28,
+      "p90": 63.12
+    },
+    "human": {
+      "n": 600,
+      "p10": 2.08,
+      "p50": 8.57,
+      "p90": 811.13
+    },
+    "underSevenMinutes": {
+      "agent": "295/548",
+      "human": "276/600"
+    }
+  },
+  "pushToPush": {
+    "pairs": 902,
+    "filesChanged": {
+      "p50": 2,
+      "p90": 9
+    },
+    "oneOrTwoFiles": 517,
+    "docsOrChangesetOnly": 12
+  },
+  "main": {
+    "commitsWithRuns": 199,
+    "green": 59,
+    "cancelled": 138,
+    "unverifiedStretchMinutes": {
+      "n": 59,
+      "p10": 9.13,
+      "p50": 58.33,
+      "p90": 649.28
+    }
+  },
+  "failures": {
+    "runs": 99,
+    "firstFailureMinutes": {
+      "n": 99,
+      "p10": 1.17,
+      "p50": 2.43,
+      "p90": 7.47
+    },
+    "runVerdictMinutes": {
+      "n": 99,
+      "p10": 5.58,
+      "p50": 6.83,
+      "p90": 9.78
+    },
+    "byJob": {
+      "Test (Node)": 16,
+      "Test (Deno)": 20,
+      "Test (Bun)": 13,
+      "Build": 11,
+      "Types (Check)": 22,
+      "Test (Node (effect/ui, flush first))": 3,
+      "Test (Deno (effect/ui))": 7,
+      "Test (Node (effect/ui, flush 1))": 4,
+      "Test (Node (effect/ui, flush queued))": 2,
+      "Test (Node (effect/ui, flush last))": 3,
+      "Test (Bun (effect/ui))": 6,
+      "Static": 34,
+      "Types (Deno)": 11,
+      "Test (Documentation)": 3,
+      "Test (Node 22.19.0 minimum)": 1,
+      "Types (Tests TS 6.0)": 3,
+      "Test (Node 24 (platform-node))": 1,
+      "Types (Alchemy)": 1,
+      "Types (Tests TS 5.9)": 3,
+      "Test (Browser)": 1,
+      "Bundle": 9
+    }
+  },
+  "dprintPlugin": {
+    "runs": 1138,
+    "diffKnown": 1009,
+    "touchedItsInputs": 34,
+    "minutesOnUntouchedInputs": 1651.7
+  },
+  "reruns": 18,
+  "peakConcurrentJobs": 262,
+  "agentShare": {
+    "prRuns": "672/1434"
+  }
+}

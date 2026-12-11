@@ -1,0 +1,17 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "d1d36fb37df06d8f93dfce21903e20ef732aeb7e",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:319f40f77ca1a16eaa0873e79479129ed7383b48192a79ac3d104ed1e340f931",
+ "jobs": [
+  "Diagnostics",
+  "Diagnostics (Docker)"
+ ],
+ "setup": "image",
+ "instance": "cf_6114a4b7e4efd2768cf8c46529bb89dbe37e5346a130cc9d9e01e97211d03b00",
+ "status": "errored",
+ "totalMs": 543,
+ "containers": 0,
+ "containerMs": 0,
+ "checks": {}
+}

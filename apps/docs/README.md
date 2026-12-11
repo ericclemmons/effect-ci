@@ -37,6 +37,16 @@ browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
 
+After it, "A real week of Effect's CI" replays every push of the effect-replay pilot (20 merged
+Effect-TS/effect PRs and their merges, Dec 3–10) at its real time, compressed to 80 seconds with
+quiet stretches shortened: GitHub's measured runs above, Effect CI's simulated runs below, one lane
+per PR plus `main`, with live counters. The data is `src/effect-week.json`, written by the case
+study's `scripts/effect-week.ts`; its README says what is measured and what is predicted. The page
+renders the whole week finished; the browser fetches the same file and plays it when it scrolls
+into view, or shows the finished week with reduced motion.
+
+[Effect week](./src/components/EffectWeek.astro "source")
+
 Above the replay, "The next push" compares what happens when a new push lands
 while CI runs. GitHub's column is Effect-TS/effect's measured week of `Check`
 runs, copied from the effect-replay data into

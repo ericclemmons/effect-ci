@@ -1,0 +1,16 @@
+{
+ "image-ee126ce56cf4": {
+  "instance": "cf_a3124798da0922504d76f7694816f30f330858b440d5fb6774097a1f96279539",
+  "totalSeconds": 632.108,
+  "steps": {
+   "source:repository-1": 0.174,
+   "workspace-lineage:plan-1": 0.025,
+   "checkout-1": 14.014,
+   "checkout:commit-1": 0.06,
+   "action:\"build image\"-1": 168.439,
+   "action:\"push image\"-1": 449.092
+  },
+  "dockerBuildSeconds": 168,
+  "imageBytes": 12257148664
+ }
+}

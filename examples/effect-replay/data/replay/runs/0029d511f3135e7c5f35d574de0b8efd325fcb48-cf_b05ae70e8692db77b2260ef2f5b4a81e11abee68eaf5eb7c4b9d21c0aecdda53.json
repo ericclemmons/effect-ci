@@ -1,0 +1,497 @@
+{
+ "upstream": "0029d511f3135e7c5f35d574de0b8efd325fcb48",
+ "revision": "67542904c3f33640bd840f73775cfd612bbaf8e6",
+ "worker": "https://effect-replay-bench.ericclemmons.workers.dev",
+ "imageRef": "registry.cloudflare.com/0db135ec469e2f216fcea26426f29755/effect-replay-bench-ci-images@sha256:1af13eb740bd759b75a5418250dd19463f9d14036f6c451de08b939cae9b8361",
+ "instance": "cf_b05ae70e8692db77b2260ef2f5b4a81e11abee68eaf5eb7c4b9d21c0aecdda53",
+ "status": "complete",
+ "totalMs": 441661,
+ "prepare": {
+  "totalMs": 58377,
+  "checkoutMs": 5121,
+  "installExecMs": 23827,
+  "installPass": true,
+  "snapshotMs": null
+ },
+ "containers": 18,
+ "containerMs": 3972909,
+ "checks": {
+  "Static": {
+   "pass": false,
+   "exitCode": 134,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:30:57.145Z",
+    "queueMs": 16
+   },
+   "stepMs": 70087,
+   "execMs": 69967,
+   "restoreMs": 82,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 23229
+    },
+    {
+     "index": 1,
+     "ms": 46732
+    }
+   ],
+   "failureTail": "$ oxlint -f unix && dprint check\nCompiling https://plugins.dprint.dev/markdown-0.20.0.wasm\nCompiling https://plugins.dprint.dev/json-0.21.1.wasm\nCompiling https://plugins.dprint.dev/typescript-0.93.4.wasm\n$ effect-jsdocs --check\n\n<--- Last few GCs --->\n\n[2346:0x14623000]    45288 ms: Mark-Compact 2039.7 (2058.8) -> 2031.8 (2059.0) MB, pooled: 0.0 MB, 682.90 / 0.01 ms (average mu = 0.134, current mu = 0.014) allocation failure; scavenge might not succeed\n[2346:0x14623000]    45959 ms: Mark-Compact 2039.8 (2059.0) -> 2031.8 (2059.0) MB, pooled: 0.0 MB, 651.24 / 0.00 ms (average mu = 0.085, current mu = 0.028) allocation failure; scavenge might not succeed\n\nFATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory\n----- Native stack trace -----\n\n 1: 0x841e50  [node]\n 2: 0x8420bd node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]\n 3: 0xcd4e4b  [node]\n 4: 0xf44785  [node]\n 5: 0xf4298c  [node]\n 6: 0xf35a24  [node]\n 7: 0xf3584c  [node]\n 8: 0xf351df  [node]\n 9: 0xf1136d  [node]\n10: 0x13ce531  [node]\n11: 0x7f4c7fe7ea76 \nAborted\n[ELIFECYCLE] Command failed with exit code 134.\n"
+  },
+  "Types (Check)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:32:39.006Z",
+    "queueMs": 16
+   },
+   "stepMs": 171948,
+   "execMs": 115163,
+   "restoreMs": 56750,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 115108
+    }
+   ]
+  },
+  "Types (Deno)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:32:58.061Z",
+    "queueMs": 16
+   },
+   "stepMs": 191003,
+   "execMs": 128755,
+   "restoreMs": 62172,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 128685
+    }
+   ]
+  },
+  "Types (Tests TS 5.9)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:33:05.837Z",
+    "queueMs": 16
+   },
+   "stepMs": 198779,
+   "execMs": 136673,
+   "restoreMs": 62054,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 136612
+    }
+   ]
+  },
+  "Types (Tests TS 6.0)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:31:54.140Z",
+    "queueMs": 16
+   },
+   "stepMs": 127082,
+   "execMs": 126531,
+   "restoreMs": 371,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 126481
+    }
+   ]
+  },
+  "Types (Alchemy)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:30:58.165Z",
+    "queueMs": 16
+   },
+   "stepMs": 71107,
+   "execMs": 70613,
+   "restoreMs": 446,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 70547
+    }
+   ]
+  },
+  "Build": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:32:39.772Z",
+    "queueMs": 16
+   },
+   "stepMs": 172714,
+   "execMs": 120467,
+   "restoreMs": 52180,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 124
+    },
+    {
+     "index": 1,
+     "ms": 7
+    },
+    {
+     "index": 2,
+     "ms": 114083
+    },
+    {
+     "index": 3,
+     "ms": 6184
+    }
+   ]
+  },
+  "dprint plugin": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:31:25.978Z",
+    "queueMs": 16
+   },
+   "stepMs": 98920,
+   "execMs": 51586,
+   "restoreMs": 47283,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 103
+    },
+    {
+     "index": 1,
+     "ms": 356
+    },
+    {
+     "index": 2,
+     "ms": 22339
+    },
+    {
+     "index": 3,
+     "ms": 26325
+    },
+    {
+     "index": 4,
+     "ms": 2379
+    }
+   ]
+  },
+  "Test (Node)": {
+   "pass": false,
+   "exitCode": 1,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:36:10.313Z",
+    "queueMs": 16
+   },
+   "stepMs": 383255,
+   "execMs": 330868,
+   "restoreMs": 52126,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 26894
+    },
+    {
+     "index": 1,
+     "ms": 303909
+    }
+   ],
+   "failureTail": "est.ts (1 test) 2ms\n ✓  effect  packages/effect/test/schema/representation/toMultiDocument.test.ts (1 test) 1ms\n ✓  effect  packages/effect/test/ai/Model.test.ts (1 test) 1ms\n ✓  effect  packages/effect/test/observability/OtlpEnvHeaders.test.ts (1 test) 3ms\n ✓  effect  packages/effect/test/CauseMapAnnotations.test.ts (1 test) 1ms\n ✓  effect  packages/effect/test/http/FindMyWay/methods.test.ts (2 tests) 1ms\n ✓  effect  packages/effect/test/http/FindMyWay/matching-order.test.ts (1 test) 2ms\n ✓  effect  packages/effect/test/MutableHashSet.test.ts (1 test) 1ms\n ✓  effect  packages/effect/test/Reducer.test.ts (1 test) 1ms\n ✓  effect  packages/effect/test/persistence/BackingPersistence.test.ts (4 tests) 3ms\n ✓  effect  packages/effect/test/TxRef.test.ts (1 test) 1ms\n ✓  effect  packages/effect/test/cli/Ansi.test.ts (2 tests) 1ms\n ✓  effect  packages/effect/test/persistence/PersistedCache.test.ts (4 tests) 11ms\n ✓  effect  packages/effect/test/ai/McpServer/v2025_06_18.test.ts (183 tests | 9 skipped) 847ms\n   ✓ Mcp Conformance (2025-06-18) (18)\n     ✓ Base Protocol (18)\n       ✓ Messages (16)\n         ✓ Responses (5)\n           ✓ MUST return exactly one result response for a successful request 345ms\n           ✓ MUST return exactly one error response for a failed request 346ms\n   ✓ Mcp Conformance (2025-06-18) (9)\n     ✓ Utilities (9)\n       ✓ Cancellation (5)\n         ✓ SHOULD allow a later request to reuse an unknown cancelled identifier 357ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaJITCompiler.test.ts (41 tests) 48ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaCompilerRegression.test.ts (23 tests) 123ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaCompilerConstruction.test.ts (31 tests) 73ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaJITCompilerCheckedSources.test.ts (129 tests) 952ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaCompilerApi.test.ts (18 tests) 38ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaJITCompilerFallback.test.ts (8 tests) 16ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaJITCompilerExcessProperties.test.ts (7 tests) 14ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaAOTCompilerBuild.test.ts (4 tests) 36ms\n ✓  effect-isolated  packages/effect/test/schema/HMR.test.ts (8 tests) 215ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaCompilerConcurrency.test.ts (5 tests) 32ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaAOTCompiler.test.ts (15 tests) 1628ms\n   ✓ SchemaAOTCompiler (15)\n     ✓ runs generated decoders without dynamic code generation 1536ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaCompilerArray.test.ts (3 tests) 15ms\n ✓  scripts  scripts/issue-reporters.test.ts (2 tests) 32ms\n ✓  effect-isolated  packages/effect/test/schema/SchemaCompilerStartup.test.ts (1 test) 16ms\n ✓  scripts  scripts/codemods/jsdoc.test.ts (4 tests) 96ms\n ✓  scripts  scripts/stack-chains.test.ts (1 test) 48ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/Client.test.ts (16 tests) 4955ms\n   ✓ PgliteClient (16)\n     ✓ basic insert/select 1475ms\n     ✓ fromClient (2)\n       ✓ works 1147ms\n       ✓ refreshArrayTypes 1097ms\n     ✓ identifies the pglite driver on directly constructed clients 1107ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/Transaction.test.ts (7 tests) 1605ms\n   ✓ PgliteClient transactions (7)\n     ✓ withTransaction commit 1490ms\n     ✓ withTransaction rollback 1490ms\n     ✓ withTransaction with BeginTransaction sets the isolation level 1472ms\n     ✓ nested transaction commits both 1493ms\n     ✓ nested transaction rollback via savepoint 1493ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/Migrator.test.ts (4 tests) 2626ms\n   ✓ PgliteMigrator (1)\n     ✓ runs migrations and records them 2608ms\n   ✓ Migrator.make (3)\n     ✓ wraps a run with no pending migrations in a span 2618ms\n     ✓ reuses a migrations table whose name needs quoting 2625ms\n     ✓ transforms only the migrations table writes 2622ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/SqlErrorClassification.test.ts (3 tests) 13ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/PersistedQueue.test.ts (1 test) 1530ms\n   ✓ PersistedQueue SQL migrations (1)\n     ✓ runs fresh-install migrations once 1527ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/SqlRunnerStorage.test.ts (2 tests) 2618ms\n   ✓ SqlRunnerStorage (2)\n     ✓ does not starve the shared PGlite connection (shardLockDisableAdvisory: false) 1697ms\n     ✓ does not starve the shared PGlite connection (shardLockDisableAdvisory: true) 2616ms\n ✓  @effect/sql-pglite  packages/sql/pglite/test/Json.test.ts (10 tests) 1573ms\n   ✓ PgliteClient JSON values (10)\n     ✓ json preserves the string \"null\" 1561ms\n     ✓ json preserves the string \"123\" 1563ms\n     ✓ json preserves the string \"hello\" 1563ms\n     ✓ json preserves the string \"\" 1564ms\n     ✓ json preserves the string \"\\\"quoted\\\"\\\\\\n\" 1565ms\n\n⎯⎯⎯⎯⎯⎯ Failed Suites 6 ⎯⎯⎯⎯⎯⎯⎯\n\n\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL   @effect/platform-node-shared  packages/platform/node-shared/test/NodeChildProcessSpawner.test.ts > shared suite > NodeChildProcessSpawner > spawn > process control > should force kill a process when its scope closes\n FAIL   @effect/platform-node-shared  packages/platform/node-shared/test/NodeChildProcessSpawner.test.ts > shared suite > NodeChildProcessSpawner.layerProxyProcess > spawn > process control > should force kill a process when its scope closes\nAssertionError: expected false to be true\n\n- Expected\n+ Received\n\n- true\n+ false\n\n ❯ packages/effect/test/process/ChildProcessSpawnerTest.ts:663:22\n    661|               )\n    662|\n    663|               assert.isTrue(completed)\n       |                      ^\n    664|             }))\n    665|         })\n ❯ ~effect/Effect/successCont packages/effect/src/internal/effect.ts:1587:28\n ❯ ~effect/Effect/evaluate packages/effect/src/internal/core.ts:609:30\n ❯ FiberImpl.runLoop packages/effect/src/internal/effect.ts:741:43\n ❯ FiberImpl.evaluate packages/effect/src/internal/effect.ts:665:23\n ❯ packages/effect/src/internal/effect.ts:648:23\n ❯ FiberImpl.evaluate packages/effect/src/internal/effect.ts:646:29\n ❯ packages/effect/src/internal/effect.ts:1287:17\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\n\n\n Test Files  1 failed | 714 passed | 4 skipped (719)\n      Tests  2 failed | 20128 passed | 15 expected fail | 251 skipped (20396)\n   Start at  23:31:07\n   Duration  302.13s (tests 78%, import 8%, setup 8%, transform 6%, environment 1%)\n\n    Isolate  292 workers spawned · ~130ms startup each (spawn + environment, per file)\n             at least ~12.55s faster with isolate: false — reuses workers across files instead of one per file\n\n[ELIFECYCLE] Test failed. See above for more details.\n"
+  },
+  "Test (Node 24 (platform-node))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:32:18.123Z",
+    "queueMs": 16
+   },
+   "stepMs": 151065,
+   "execMs": 98726,
+   "restoreMs": 52222,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 27121
+    },
+    {
+     "index": 1,
+     "ms": 71536
+    }
+   ]
+  },
+  "Test (Node (effect/ui, flush queued))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:33:37.820Z",
+    "queueMs": 16
+   },
+   "stepMs": 230762,
+   "execMs": 183412,
+   "restoreMs": 47299,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 28427
+    },
+    {
+     "index": 1,
+     "ms": 154905
+    }
+   ]
+  },
+  "Test (Node (effect/ui, flush first))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:32:47.079Z",
+    "queueMs": 16
+   },
+   "stepMs": 180021,
+   "execMs": 179293,
+   "restoreMs": 683,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 28054
+    },
+    {
+     "index": 1,
+     "ms": 151180
+    }
+   ]
+  },
+  "Test (Node (effect/ui, flush last))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:33:39.246Z",
+    "queueMs": 16
+   },
+   "stepMs": 232188,
+   "execMs": 184733,
+   "restoreMs": 47400,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 27390
+    },
+    {
+     "index": 1,
+     "ms": 157277
+    }
+   ]
+  },
+  "Test (Node (effect/ui, flush 1))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:33:26.128Z",
+    "queueMs": 16
+   },
+   "stepMs": 219070,
+   "execMs": 175452,
+   "restoreMs": 43576,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25743
+    },
+    {
+     "index": 1,
+     "ms": 149648
+    }
+   ]
+  },
+  "Test (Deno)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:35:45.536Z",
+    "queueMs": 16
+   },
+   "stepMs": 358478,
+   "execMs": 325252,
+   "restoreMs": 33162,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25971
+    },
+    {
+     "index": 1,
+     "ms": 299236
+    }
+   ]
+  },
+  "Test (Deno (effect/ui))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:33:07.922Z",
+    "queueMs": 16
+   },
+   "stepMs": 200864,
+   "execMs": 153457,
+   "restoreMs": 47363,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 27262
+    },
+    {
+     "index": 1,
+     "ms": 126127
+    }
+   ]
+  },
+  "Test (Bun)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:35:46.185Z",
+    "queueMs": 16
+   },
+   "stepMs": 359127,
+   "execMs": 298919,
+   "restoreMs": 60178,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 26649
+    },
+    {
+     "index": 1,
+     "ms": 272196
+    }
+   ]
+  },
+  "Test (Bun (effect/ui))": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:33:00.721Z",
+    "queueMs": 16
+   },
+   "stepMs": 193663,
+   "execMs": 141390,
+   "restoreMs": 52194,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 27399
+    },
+    {
+     "index": 1,
+     "ms": 113918
+    }
+   ]
+  },
+  "Test (Node 22.19.0 minimum)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:31:02.061Z",
+    "queueMs": 16
+   },
+   "stepMs": 75003,
+   "execMs": 18183,
+   "restoreMs": 56766,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 18121
+    }
+   ]
+  },
+  "Test (Documentation)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:31:12.597Z",
+    "queueMs": 16
+   },
+   "stepMs": 85539,
+   "execMs": 25308,
+   "restoreMs": 60198,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 25243
+    }
+   ]
+  },
+  "Test (Browser)": {
+   "pass": true,
+   "exitCode": 0,
+   "queue": {
+    "readyAt": "2026-12-10T23:29:47.042Z",
+    "startAt": "2026-12-10T23:29:47.058Z",
+    "endAt": "2026-12-10T23:32:39.926Z",
+    "queueMs": 16
+   },
+   "stepMs": 172868,
+   "execMs": 110546,
+   "restoreMs": 62273,
+   "steps": [
+    {
+     "index": 0,
+     "ms": 3822
+    },
+    {
+     "index": 1,
+     "ms": 106650
+    }
+   ]
+  }
+ }
+}
