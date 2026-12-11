@@ -3,10 +3,24 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { complete, github, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
 
+// Published docs only move forward: a run for an older commit keeps a newer published snapshot.
+// main moving on (release commits, other merges) doesn't supersede a commit until its docs publish.
+async function superseded(sha) {
+  let published
+  try {
+    const response = await fetch("https://effect-ci-docs.ericclemmons.workers.dev/readiness.json", { redirect: "error", signal: AbortSignal.timeout(15_000) })
+    published = response.ok ? (await response.json())?.sha : undefined
+  } catch {
+    return false
+  }
+  if (!/^[a-f0-9]{40}$/.test(published ?? "") || published === sha) return false
+  return (await github(`compare/${sha}...${published}`)).status === "ahead"
+}
+
 async function collect() {
   if (process.argv.includes("--verify-current")) {
     const snapshot = await loadReadiness()
-    if ((await github("commits/main")).sha !== snapshot.sha) throw new Error("Main advanced; preserving the published docs")
+    if (await superseded(snapshot.sha)) throw new Error("Newer docs were published; preserving them")
     return
   }
   const sha = process.env.DOCS_READINESS_SHA
@@ -15,8 +29,8 @@ async function collect() {
     if (!/^[a-f0-9]{40}$/.test(sha ?? "")) throw new Error("DOCS_READINESS_SHA is required when waiting")
     const deadline = Date.now() + 30 * 60_000
     for (;;) {
-      if ((await github("commits/main")).sha !== sha) {
-        console.log("Main advanced; preserving the published docs")
+      if (await superseded(sha)) {
+        console.log("Newer docs are published; preserving them")
         if (process.env.GITHUB_OUTPUT) await writeFile(process.env.GITHUB_OUTPUT, "ready=false\n", { flag: "a" })
         return
       }

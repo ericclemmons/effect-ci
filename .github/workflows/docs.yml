@@ -46,14 +46,21 @@ jobs:
       group: docs-publish
       cancel-in-progress: false
     env:
-      DOCS_READINESS_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       DOCS_READINESS_SNAPSHOT: .cloudflare/state/readiness.json
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       # Only same-repository main pushes reach this job; never execute PR artifacts.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.DOCS_READINESS_SHA }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 20
+      # publish.yml pushes release commits with GITHUB_TOKEN, so no checks run on them.
+      # The docs show the change a release commit releases.
+      - name: Pick the commit whose checks the docs show
+        run: |
+          sha=$(git log -1 --format=%H --invert-grep --grep='^chore(release): ' HEAD)
+          git checkout --quiet "$sha"
+          echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -78,7 +85,7 @@ jobs:
         if: steps.snapshot.outputs.ready == 'true'
         env:
           DOCS_HOSTED_SNAPSHOT: .cloudflare/state/hosted.json
-      - name: Verify main has not advanced
+      - name: Verify no newer docs were published
         if: steps.snapshot.outputs.ready == 'true'
         run: node apps/docs/scripts/snapshot.mjs --verify-current
       - name: Publish static documentation
