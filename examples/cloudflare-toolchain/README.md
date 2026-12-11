@@ -8,8 +8,8 @@ end.
 ## Prepare the toolchain in an action
 
 Create `.cloudflare/ci/actions.ts`. Check out the source, then add a prepare
-action. It installs Python and pip with `apt-get`, then installs pinned Python build
-tools:
+action. It installs Python and pip with `apt-get` (with `sudo` when it does not run
+as root, as on the Effect CI host), then installs pinned Python build tools:
 
 [`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L11 "source")
 
