@@ -19,6 +19,8 @@ test("the same hosted app verifies its OFF-mode proposal independently while ori
     const snapshots=new Map(),commands=[],messages=[],github=[];let sequence=0,message=0,unknown=false,verificationFails=false;
     const blank='export const greeting = "";\\n',fixed='export const greeting = "Hello from a shared package.";\\n';
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){const value={id:'live:'+name,name,size:0};snapshots.set(value.id,{...this.files});return value;} async hasForkCheckout(){return false;} async checkoutFork(){}
       files={greeting:blank};
       materialize(snapshot){if(snapshot){const saved=snapshots.get(snapshot.id);if(!saved)throw Error('Missing snapshot');this.files={...saved}}}
       checkout(){this.files={greeting:blank}} restore(snapshot){this.materialize(snapshot)} stop(){} getCachedSnapshot(){} putCachedSnapshot(){}

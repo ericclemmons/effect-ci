@@ -1027,9 +1027,9 @@ export interface RunnerOptions {
    * GitHub job: it snapshots only an action whose workspace several later
    * actions consume (from the run's plan), a fork, an output inspection, or a
    * changed environment (lockfiles/toolchain). A lost container fails the run.
-   * Without a workspace cache (the image is the environment), the checkout is
-   * never snapshotted: a check that forks from it starts a fresh Container from
-   * the run's image and checks the commit out itself.
+   * When an image provides the environment (`container.image` and no workspace
+   * cache), the checkout is never snapshotted: a check that forks from it starts
+   * a fresh Container from the run's image and checks the commit out itself.
    * "every-action" snapshots after each action so a lost container resumes. */
   readonly workspaceSnapshots?: WorkspaceSnapshots
   readonly revision: string
@@ -1196,6 +1196,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const snapshotEveryAction = options.workspaceSnapshots === "every-action" || options.reuseWorkspace === false
   // Actions that ran a command: their workspace is no longer the plain checkout.
   const changed = new Set<string>()
+  // Whether this run checked its commit out (a workspace may come from elsewhere).
+  let checkedOut = false
   const checkoutToken = (perform: (token: string | undefined) => Promise<void>) =>
     options.withCheckoutToken ? options.withCheckoutToken(perform) : (async () => {
       await perform(typeof options.token === "function" ? await options.token() : options.token)
@@ -1212,6 +1214,9 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   let identityName = ""
   let cache: WorkspaceContainerStub | undefined
   let cachePolicy = options.cache === false ? undefined : options.cache
+  // An image provides the environment: the runner names one, and no workspace
+  // cache is configured to restore on top of it.
+  const imageEnvironment = cachePolicy === undefined && options.container?.image !== undefined
   const targetDirectory = options.targetDirectory ?? defaultTargetDirectory
   const checkout = (cachePaths?: ReadonlyArray<string>) => checkoutToken(token => primary.checkout(
     options.repository, options.revision, targetDirectory, options.container, token, cachePaths,
@@ -1346,6 +1351,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const cwd = options.root
             ? `${targetDirectory}/${options.root}`
             : targetDirectory
+          checkedOut = true
 
           return CI.Workspace.remote(options.workspaceId, cwd)
         },
@@ -1495,10 +1501,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             ...(input ? { revision: input } : {}),
             ...(options.container ? { options: options.container } : {}),
           }
-          // The run's checkout, unchanged, in the run's image with no workspace
-          // cache: its forks check the commit out themselves, so it is never
-          // snapshotted, however many actions consume it.
-          const plainCheckout = !snapshotEveryAction && cache === undefined && !workspace.revision && !changed.has(stepId)
+          // The run's checkout, unchanged, when the image is the environment (no
+          // workspace cache): its forks check the commit out themselves, so it is
+          // never snapshotted, however many actions consume it.
+          const plainCheckout = imageEnvironment && checkedOut && !snapshotEveryAction && !workspace.revision && !changed.has(stepId)
           // Snapshot only when it earns its keep: every action when configured,
           // a forked workspace (its consumers fork again), or a changed environment.
           const durable = !plainCheckout && (snapshotEveryAction || saveEnvironment ||

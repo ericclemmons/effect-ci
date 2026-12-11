@@ -54,7 +54,7 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
         const binding={getByName:stub};
         const step={do:async(name,a,b)=>(typeof a==='function'?a:b)({attempt:1})};
         const runner=makeRunner({binding,workspaceId:'run',repository:'https://example.invalid/acme.git',revision:'a'.repeat(40),
-          step,...(input.snapshots?{workspaceSnapshots:input.snapshots}:{})});
+          step,container:{image:input.image??'registry.cloudflare.com/acme/ci@sha256:'+'a'.repeat(64)},...(input.snapshots?{workspaceSnapshots:input.snapshots}:{})});
         const definition=workflow(input.shape);
         const event={type:'workflow_dispatch',payload:{},revision:'a'.repeat(40),source:{kind:'git',repository:'https://example.invalid/acme.git',revision:'a'.repeat(40)}};
         // As a runner Worker does: plan the fan-out, then run.

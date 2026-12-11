@@ -40,6 +40,8 @@ test("native showcase checkpoints authored actions, consumes the checked build a
     export class HealthChartRenderer extends WorkerEntrypoint {render(){return new Uint8Array([1,2])}}
     export class PrivateSlackImages extends DurableObject {upload(){return{ok:true,fileId:'F123'}}}
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){return{id:'live:'+name,name,size:0};} async hasForkCheckout(){return false;} async checkoutFork(){}
       stop(){stopped++}
       async checkout(){}
       async restore(){}

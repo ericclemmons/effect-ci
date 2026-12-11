@@ -17,6 +17,8 @@ test("the showcase consumes a signed checked build in another run and rebuilds e
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const snapshots=new Map(),publications=[];let sequence=0,builds=0,published;
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){const value={id:'live:'+name,name,size:0};snapshots.set(value.id,{...this.files});return value;} async hasForkCheckout(){return false;} async checkoutFork(){}
       files={};
       materialize(snapshot){if(!snapshot)return;const saved=snapshots.get(snapshot.id);if(!saved)throw Error('Expired snapshot');this.files={...saved}}
       checkout(){} restore(snapshot){this.materialize(snapshot)} getCachedSnapshot(){} putCachedSnapshot(){}

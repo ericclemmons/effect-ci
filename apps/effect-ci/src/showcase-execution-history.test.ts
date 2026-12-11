@@ -26,6 +26,8 @@ test("the same hosted demo returns signed immutable observations of its actual n
     let failLint=false;
     let unavailable=false;
     export class WorkspaceContainer extends DurableObject {
+      // The unchanged checkout commits live; forks of it check out for themselves.
+      async commitLive(name){return{id:'live:'+name,name,size:0};} async hasForkCheckout(){return false;} async checkoutFork(){}
       checkout(){} restore(){} stop(){} getCachedSnapshot(){} putCachedSnapshot(){}
       checkpoint(name){return{id:'PRIVATE-SNAPSHOT-'+name,name,size:1}}
       commitLive(name){return{id:'PRIVATE-SNAPSHOT-'+name,name,size:1}}
