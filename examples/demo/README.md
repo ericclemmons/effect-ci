@@ -361,20 +361,7 @@ that every test ran once. [Split tests across parallel jobs](../test-splitting)
 deals files out round-robin; [Balance test shards](../timing-aware-splitting)
 uses the last run's timings.
 
-## Effect CI vs GitHub Actions
-
-|                | GitHub Actions                             | Effect CI                                  |
-| -------------- | ------------------------------------------ | ------------------------------------------ |
-| Configuration  | YAML per workflow                          | Your scripts, or one `ci.ts`               |
-| See the plan   | Push, then read the log                    | `effect-ci plan`: text, JSON, Mermaid, DOT |
-| Run it locally | No                                         | `effect-ci run`                            |
-| Caching        | `actions/cache` keys by hand               | Traced; nothing to configure               |
-| Protected main | Branch protection and merge queue settings | Always on; `effect-ci merge`               |
-| Passed checks  | Run again in the merge queue               | Replayed from a signed receipt             |
-| Approval       | Environment settings, browser              | `approval.request(…)`, terminal or Slack   |
-| Rollback       | An `if: failure()` step                    | `rollback` on the action                   |
-
-The [homepage](../../apps/docs/ABOUT.md) replays one real run of each, step by step, at real speed.
+See [how it beats GitHub Actions](../../apps/docs/ABOUT.md#how-it-beats-github-actions) on the homepage.
 
 ## Next
 
