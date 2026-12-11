@@ -101,7 +101,8 @@
           "unstableApiUsage": "error"
         },
         "allowedExperimentalApis": [
-          "effect/Glob"
+          "effect/Glob",
+          "effect/Supervisor"
         ],
         "allowedUnstableApis": [
           "effect/Graph",

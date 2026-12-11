@@ -79,7 +79,7 @@ export function makeSourceQueries(source: SourceService, options: {
   readonly event: WorkflowEventShape
   readonly mode: "plan" | "execute"
 }): SourceQueries {
-  // One comparison per run: plan discovery and execution share its answer.
+  // One comparison per run, however many actions ask for it.
   const memo = new Map<string, SourceChanges>()
   const changes = (comparison?: SourceComparison): Effect.Effect<SourceChanges, unknown> => {
     const key = JSON.stringify(comparison ?? null)

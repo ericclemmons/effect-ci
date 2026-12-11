@@ -21,61 +21,75 @@ const tracking = () => {
 }
 
 const checkout = CI.action("checkout", () => function* () { return CI.Workspace.local("/repo") })
-const command = (id: string, options: CI.ActionOptions = {}) => CI.action(id, () => function* () {
+const command = (id: string) => CI.action(id, () => function* () {
   const workspace = yield* checkout()
   return yield* workspace.exec(id)
-}, options)
+})
 
-test("independent actions yielded one after another run concurrently", async () => {
+const edges = (plan: CI.WorkflowPlan) => Object.fromEntries(plan.nodes.map(node => [node.id, { dependencies: node.dependencies, after: node.after }]))
+
+test("actions yielded one after another run in order, and the plan shows it", async () => {
   const lint = command("lint"), typecheck = command("typecheck"), test = command("test")
   const workflow = CI.workflow("checks", function* () {
     yield* lint()
     yield* typecheck()
     yield* test()
   })
-  const { executor, overlaps } = tracking()
+  const { executor, overlaps, order } = tracking()
   const run = await CI.runPromise(workflow, { output: "silent", executor })
-  assert.deepEqual([...overlaps].sort(), ["lint + test", "lint + typecheck", "test + typecheck"])
-  // The same plan `effect-ci plan` shows: siblings, no edges between them.
+  assert.deepEqual([...overlaps], [])
+  assert.deepEqual(order, ["start lint", "end lint", "start typecheck", "end typecheck", "start test", "end test"])
   const planned = await CI.runPromise(workflow, { mode: "plan", output: "silent" })
   for (const result of [run, planned]) {
-    assert.deepEqual(Object.fromEntries(result.plan.nodes.map(node => [node.id, [...node.dependencies, ...node.after]])), {
-      checkout: [], lint: ["checkout"], typecheck: ["checkout"], test: ["checkout"],
+    assert.deepEqual(edges(result.plan), {
+      checkout: { dependencies: [], after: [] },
+      lint: { dependencies: ["checkout"], after: [] },
+      typecheck: { dependencies: ["checkout"], after: ["lint"] },
+      test: { dependencies: ["checkout"], after: ["typecheck"] },
     })
   }
 })
 
-test("prerequisites an action's construction yields run concurrently too", async () => {
-  const lint = command("lint"), build = command("build")
-  const release = CI.action("release", function* () {
-    yield* lint()
-    const workspace = yield* build()
-    return () => workspace.exec("release")
-  })
-  const { executor, overlaps } = tracking()
-  await CI.runPromise(CI.workflow("release", () => release()), { output: "silent", executor })
-  assert.deepEqual([...overlaps], ["build + lint"])
-})
-
-test("an ordered action waits for everything yielded before it", async () => {
-  const lint = command("lint"), test = command("test")
-  const deploy = command("deploy", { ordered: true })
-  const workflow = CI.workflow("ordered", function* () {
-    yield* lint()
-    yield* test()
+test("Effect.all runs actions concurrently as siblings; what follows waits for all of them", async () => {
+  const lint = command("lint"), typecheck = command("typecheck"), deploy = command("deploy")
+  const workflow = CI.workflow("checks", function* () {
+    yield* Effect.all([lint(), typecheck()], { concurrency: "unbounded" })
     yield* deploy()
   })
   const { executor, overlaps, order } = tracking()
   const run = await CI.runPromise(workflow, { output: "silent", executor })
-  assert.deepEqual([...overlaps], ["lint + test"])
+  assert.deepEqual([...overlaps], ["lint + typecheck"])
   assert.ok(order.indexOf("start deploy") > order.indexOf("end lint"))
-  assert.ok(order.indexOf("start deploy") > order.indexOf("end test"))
-  assert.deepEqual(run.plan.nodes.find(node => node.id === "deploy")?.after, ["lint", "test"])
+  assert.ok(order.indexOf("start deploy") > order.indexOf("end typecheck"))
+  const planned = await CI.runPromise(workflow, { mode: "plan", output: "silent" })
+  for (const result of [run, planned]) {
+    assert.deepEqual(edges(result.plan), {
+      checkout: { dependencies: [], after: [] },
+      lint: { dependencies: ["checkout"], after: [] },
+      typecheck: { dependencies: ["checkout"], after: [] },
+      deploy: { dependencies: ["checkout"], after: ["lint", "typecheck"] },
+    })
+  }
 })
 
-test("actions started early see the services the runner provides on the workflow", async () => {
+test("an action's definition orders its prerequisites the same way", async () => {
+  const lint = command("lint"), build = command("build"), test = command("test")
+  const release = CI.action("release", function* () {
+    yield* lint()
+    const [workspace] = yield* Effect.all([build(), test()], { concurrency: "unbounded" })
+    return () => workspace.exec("release")
+  })
+  const { executor, overlaps, order } = tracking()
+  const run = await CI.runPromise(CI.workflow("release", () => release()), { output: "silent", executor })
+  assert.deepEqual([...overlaps], ["build + test"])
+  assert.ok(order.indexOf("start build") > order.indexOf("end lint"))
+  assert.deepEqual(edges(run.plan).release, { dependencies: ["build", "lint", "test"], after: [] })
+  assert.deepEqual(edges(run.plan).build, { dependencies: ["checkout"], after: ["lint"] })
+})
+
+test("actions see the services the runner provides on the workflow", async () => {
   // The CLI provides its runner services (Vite+ detection, log level, step logger)
-  // on `workflow.effect`; an action started concurrently must still see them.
+  // on `workflow.effect`; every action, including concurrent ones, must see them.
   const Runner = Context.Reference<string>("test/Runner", { defaultValue: () => "missing" })
   const seen: Record<string, string> = {}
   const logged: string[] = []
@@ -102,17 +116,15 @@ test("actions started early see the services the runner provides on the workflow
   assert.deepEqual(logged.sort(), ["build", "lint"])
 })
 
-test("a failed check does not start an ordered deploy; independent checks still finish", async () => {
-  let deployed = false, tested = false
-  const lint = CI.check("lint", () => function* () { return yield* Effect.fail(Error("lint failed")) })
-  const test = CI.check("test", () => function* () {
-    if ((yield* CI.executionMode) === "plan") return
-    yield* Effect.sleep(30); tested = true
+test("a failed check stops what the workflow yields after it", async () => {
+  let deployed = false
+  const lint = CI.check("lint", () => function* () {
+    if ((yield* CI.executionMode) === "execute") return yield* Effect.fail(Error("lint failed"))
   })
-  const deploy = CI.action<void>("deploy", () => function* () { if ((yield* CI.executionMode) === "execute") deployed = true }, { ordered: true })
-  await assert.rejects(CI.runPromise(CI.workflow("gate", function* () {
-    yield* lint(); yield* test(); yield* deploy()
-  }), { output: "silent" }), /lint failed/)
-  assert.equal(tested, true)
+  const deploy = CI.action<void>("deploy", () => function* () { if ((yield* CI.executionMode) === "execute") deployed = true })
+  const workflow = CI.workflow("gate", function* () { yield* lint(); yield* deploy() })
+  await assert.rejects(CI.runPromise(workflow, { output: "silent" }), /lint failed/)
   assert.equal(deployed, false)
+  const planned = await CI.runPromise(workflow, { mode: "plan", output: "silent" })
+  assert.deepEqual(edges(planned.plan).deploy, { dependencies: [], after: ["lint"] })
 })

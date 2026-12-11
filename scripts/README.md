@@ -28,7 +28,10 @@ Temporary extending configs apply the same warning-as-error policy to copy-out
 examples without adding a dependency on the repository root to their tsconfigs.
 
 API allowances are intentional: `effect/Glob` implements the
-[adopted path-matching decision](../docs/adr/2026-11-04-effect-globs.md), and
+[adopted path-matching decision](../docs/adr/2026-11-04-effect-globs.md),
+`effect/Supervisor` lets the runtime see which fiber forked which, so sequential
+`yield*` and `Effect.all` branches get their plan order
+([demand-order.ts](../packages/ci/src/demand-order.ts)), and
 `effect/Graph` implements CLI plan rendering. The Alchemy provider adapter and its HTTP contract tests use
 `effect/http/HttpClient`, `HttpClientRequest` and `FetchHttpClient`, matching
 Alchemy/Distilled’s transport. Their experimental/unstable rules remain errors
