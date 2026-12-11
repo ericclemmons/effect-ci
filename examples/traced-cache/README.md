@@ -66,5 +66,9 @@ It skips the Bun case without `bun` on `PATH`.
 ## What this proves, and what it doesn't
 
 Proven: on macOS (arm64) and in Docker on Linux (arm64), with `effect-ci run`.
-Not run here: Linux x64 and Cloudflare Containers, which use the shipped
-`linux-x64` binary built from the same code.
+
+Not proven: Bun on Linux x64. In Docker on a Mac, linux/amd64 runs under
+Rosetta, which can't install fspy's seccomp filter. There `bun test` still runs
+and passes, but isn't cached (`not cached: could not install seccomp filter for
+/usr/local/bin/bun`). That fallback never gives a false hit. The `build` case
+passes there.
