@@ -132,6 +132,15 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/receipts" && access) return issueReceipt(request, environment, context.exports, context.access);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
+    // What a branch's coordinator decided, in order: which checks a new commit cancelled, kept or reused.
+    if (path === "/timeline" && access && request.method === "GET") {
+      const url = new URL(request.url);
+      const [repo, branch] = [url.searchParams.get("repo"), url.searchParams.get("branch")];
+      const repository = repo && environment.ARTIFACTS ? await artifactsRemote(environment.ARTIFACTS, repo) : undefined;
+      if (!repository || !branch) return new Response("Pass ?repo=<name>&branch=<name>\n", { status: 400 });
+      const namespace = (context.exports as unknown as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator;
+      return Response.json(await Cloudflare.branchCoordinator(namespace, repository, branch).timeline());
+    }
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
       const token = environment.EFFECT_CI_API_TOKEN;
@@ -142,6 +151,12 @@ async function route(request: Request, environment: Environment, context: Execut
     return new Response("Not found", { status: 404 });
   }
 }
+
+/** A pushed repository's remote, as runs name it; undefined when there is no such repository. */
+const artifactsRemote = async (binding: Artifacts, repo: string) => {
+  try { using artifacts = await binding.get(repo); return (await artifacts.info()).remote; }
+  catch { return undefined; }
+};
 
 /** Started by the Workflow event subscription for every push to the host's
  * namespace. Starts the pushed commit's run under its deterministic ID, so a run
