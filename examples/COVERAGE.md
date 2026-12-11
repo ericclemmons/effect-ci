@@ -104,6 +104,7 @@ Keep download caches, task caches, workspace checkpoints, and signed commit evid
 | [Customize or disable caching](./cache-policy) | ✅ | ✅ | ✅ | ✅ |
 | [Reuse verified checks for a commit](./verification-evidence) | ✅ | ✅ | ✅ | 🔜 |
 | [Rerun only affected checks](./dependency-aware-reruns) | ✅ | ✅ | ✅ | 🔜 |
+| [Cancel only the checks a new push changed](./supersede-by-inputs) | — | ✅ | 🔜 | 🔜 |
 | [Keep rerun history and reuse passed steps](./immutable-attempts) | ✅ | ✅ | ✅ | 🔜 |
 
 ### Secrets and outbound authentication

@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { join, relative } from "node:path"
@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Semaphore from "effect/Semaphore"
+import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
@@ -971,6 +972,67 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     }
     yield* Effect.logInfo(`${command}: cache miss, ${record ? `'${changed}' changed` : "no previous run"}`)
     Trace.ensureCacheDirectory(root)
+    // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
+    // the protected default branch.
+    const branch = Supersede.currentBranch(root)
+    let prediction = record ?? Trace.readRecord(root, key)
+    for (let started = Supersede.headCommit(root); ;) {
+      if (!branch || !started) return (yield* traceRun(workspace, command, tracer, root, cwd, key)).result
+      const startedOn = started
+      let current = startedOn
+      const watch = Effect.gen(function* () {
+        for (;;) {
+          yield* Effect.sleep(supersedePoll)
+          const head = Supersede.headCommit(root)
+          if (!head || head === current) continue
+          if (branch.protected) {
+            yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, the protected branch: never cancelled, keeps running for ${Supersede.short(startedOn)}`)
+          } else {
+            const input = Supersede.changedInput(prediction, Supersede.commitChanges(root, current, head))
+            if (input !== undefined) return { head, input }
+            yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, inputs unchanged: keeps running for ${Supersede.short(head)}`)
+          }
+          current = head
+        }
+      })
+      const raced = yield* Effect.raceFirst(
+        traceRun(workspace, command, tracer, root, cwd, key).pipe(Effect.map(done => ({ done }))),
+        watch.pipe(Effect.map(superseded => ({ superseded }))))
+      if ("superseded" in raced) {
+        const { head, input } = raced.superseded
+        yield* Effect.logInfo(`${command}: superseded by ${Supersede.short(head)}: '${input}' changed, cancelled and rerunning on ${Supersede.short(head)}`)
+        started = head
+        continue
+      }
+      if (current === startedOn) return raced.done.result
+      // Commits landed while it ran: check its real reads against everything they changed.
+      const input = Supersede.changedInput(raced.done.record, Supersede.commitChanges(root, startedOn, current))
+      if (input === undefined) {
+        yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}, counts for ${Supersede.short(current)}: inputs unchanged`)
+        return raced.done.result
+      }
+      // Its record would describe files it never read.
+      Trace.removeRecord(root, key)
+      if (branch.protected) {
+        yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}; ${Supersede.short(current)} changed '${input}', so ${Supersede.short(current)} needs its own run`)
+        return raced.done.result
+      }
+      yield* Effect.logInfo(`${command}: read '${input}', which ${Supersede.short(current)} changed: rerunning on ${Supersede.short(current)}`)
+      prediction = raced.done.record
+      started = current
+    }
+  })
+
+/** How often a running traced command checks for a new commit. */
+const supersedePoll = Duration.millis(500)
+
+/** One traced run of a command: its result and the record it stored, if any. */
+const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string) =>
+  Effect.gen(function* () {
+    const runtime = yield* Runtime
+    const stepId = yield* CurrentStep
+    const base = join(Trace.cacheDirectory(root), key)
+    const shown = { cache: false, [displayedCommand]: command } as const
     const run = `${base}.run.json`
     const traced = runtime.execute(stepId, workspace, `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
     const untraced = runtime.execute(stepId, workspace, command, shown)
@@ -988,7 +1050,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
         return Effect.fail(error)
       }),
     )
-    if (outcome.retried) return outcome.result
+    if (outcome.retried) return { result: outcome.result, record: undefined }
     const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
     const next = Trace.recordRun(root, cwd, command, trace)
@@ -997,7 +1059,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
       renameSync(`${run}.stderr`, `${base}.stderr`)
       Trace.writeRecord(root, key, next)
     } else yield* Effect.logInfo(`${command}: not cached${trace.incomplete ? `: ${trace.incomplete}` : ""}`)
-    return result
+    return { result, record: next }
   })
 
 /**
@@ -1690,9 +1752,26 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
           })))
     })
 
-    return Effect.sync(() => child.kill("SIGTERM"))
+    // Interrupted (a cancelled or superseded check): stop the command and everything it started.
+    return Effect.sync(() => killTree(child.pid))
   }),
 })
+
+/** SIGTERM to a process and its descendants, children first, so none outlives a cancelled command. */
+const killTree = (pid: number | undefined) => {
+  if (pid === undefined) return
+  const children = new Map<number, Array<number>>()
+  try {
+    for (const line of execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).split("\n")) {
+      const [child, parent] = line.trim().split(/\s+/).map(Number)
+      if (child && parent) children.set(parent, [...children.get(parent) ?? [], child])
+    }
+  } catch { /* no ps: only the command itself */ }
+  const order: Array<number> = []
+  const visit = (id: number) => { for (const child of children.get(id) ?? []) visit(child); order.push(id) }
+  visit(pid)
+  for (const id of order) try { process.kill(id, "SIGTERM") } catch { /* already gone */ }
+}
 
 const withStepPolicy = <A, E, R>(
   effect: Effect.Effect<A, E, R>,

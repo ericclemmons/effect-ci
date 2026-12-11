@@ -1,0 +1,10 @@
+[check-a] node check.mjs a: cache miss, 'a/input.txt' changed
+[check-b] node check.mjs b: cache miss, 'b/input.txt' changed
+checking a/
+checking b/
+[check-a] node check.mjs a: 6b5c6e2 landed on main, the protected branch: never cancelled, keeps running for c6d8c08
+[check-b] node check.mjs b: 6b5c6e2 landed on main, the protected branch: never cancelled, keeps running for c6d8c08
+checked a/input.txt: two
+[check-a] node check.mjs a: passed on c6d8c08; 6b5c6e2 changed 'a/input.txt', so 6b5c6e2 needs its own run
+checked b/input.txt: two
+[check-b] node check.mjs b: passed on c6d8c08, counts for 6b5c6e2: inputs unchanged

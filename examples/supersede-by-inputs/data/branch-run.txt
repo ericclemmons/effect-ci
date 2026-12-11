@@ -1,0 +1,10 @@
+[check-a] node check.mjs a: cache miss, 'a/input.txt' changed
+[check-b] node check.mjs b: cache miss, 'b/input.txt' changed
+checking a/
+checking b/
+[check-a] node check.mjs a: superseded by d16c6d1: 'a/input.txt' changed, cancelled and rerunning on d16c6d1
+[check-b] node check.mjs b: d16c6d1 landed on feature, inputs unchanged: keeps running for d16c6d1
+checking a/
+checked b/input.txt: two
+[check-b] node check.mjs b: passed on a224991, counts for d16c6d1: inputs unchanged
+checked a/input.txt: three
