@@ -107,7 +107,8 @@ lists them.
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-4` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
-| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs (and so containers) at once, GitHub Free's concurrent-job limit. Further pushes queue. |
+| `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
+| | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
@@ -118,7 +119,7 @@ lists them.
 
 ### Instance size
 
-Each run gets one container. The default, `standard-4` (4 vCPU, 12 GiB memory,
+Each check of a run gets its own container. The default, `standard-4` (4 vCPU, 12 GiB memory,
 20 GB disk), matches the CPU of a public GitHub `ubuntu-latest` runner (4 vCPU,
 16 GB), so a default host is not slower than GitHub by construction. The
 smallest size that runs the walkthrough starter's lint and build is
@@ -135,18 +136,17 @@ that lint without JS plugins also fit `standard-1`.
 
 ### Environment and snapshots
 
-A run works like a GitHub job: checkout, install and your workflow share one
-live container. The host does not snapshot after each step. It saves the
-prepared environment (tools, dependency stores, task caches) only when a
-lockfile or toolchain file changes (`pnpm-lock.yaml`, `mise.toml`, `.nvmrc`, …),
-like a cache keyed on the lockfile, and each run starts from that saved
-environment. If a container is lost mid-run, the run fails and you rerun it.
+The host plans a run in one Container: it checks the commit out, installs, and
+asks the project's workflow which checks it has (`effect-ci plan`). It then
+starts each check in a Container of its own, from the run's image. Each check
+checks the commit out itself and installs from the image, so the host never
+snapshots the workspace or saves an environment between runs. Put what every
+check needs (tools, a prefetched dependency store) in the image: a `CI.image`
+Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
+changes. If a container is lost mid-run, the run fails and you rerun it.
 
-Before a run starts, the host plans the workflow (like `effect-ci plan`: action
-bodies run, commands do not) and snapshots only the steps that more than one
-action consumes, so parallel actions can each start from them. Keep action
-bodies free of side effects outside `exec`: they also run during the plan.
-Set `workspaceSnapshots: "every-action"` to snapshot after every step instead.
+Keep action bodies free of side effects outside `exec`: they also run during
+the plan.
 
 ## Push a project
 
@@ -381,9 +381,8 @@ built or pushed, so setup needs no Docker.
 The first command in each fresh container installs, as root, what the image
 lacks: Git, curl and Python 3 (apt), pnpm, Vite+ and the `effect-ci` CLI at
 the host's version (npm). Every project command then runs as `node` (uid
-1000). This adds about 30 seconds to a cold start. Later runs of the same
-project restore the workspace snapshot, which already holds the tools and the
-Vite+ cache.
+1000). This adds about 30 seconds to each container's cold start; an image
+that already has them skips it.
 
 ### Bring your own image
 
@@ -498,7 +497,8 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Piece | Purpose |
 | --- | --- |
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
-| Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once |
+| Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once. Each check in its own Container |
+| Durable Object `BranchCoordinator` | One per repository and branch: a new commit supersedes only the checks whose inputs it changed |
 | Workflow `<worker>-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |

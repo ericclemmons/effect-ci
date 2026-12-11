@@ -56,14 +56,29 @@ This matches standard public GitHub Linux runner CPU capacity, with less RAM
 (GitHub provides 16 GB) and more disk (GitHub provides 14 GB).
 Hardware sizing does not imply the same preinstalled tools or performance.
 
+On the `standalone` host each check gets its own Container, like a GitHub job:
+up to 20 of a run's checks at once (`EFFECT_CI_RUN_CONTAINERS`, GitHub Free's
+concurrent-job limit), plus the one that plans the run.
+
 ## Host configuration
 
 [SELF-HOST.md](./SELF-HOST.md) deploys the `standalone` profile (the default).
 [DEMO-HOST.md](./DEMO-HOST.md) covers the `demo` profile: App, secrets, Access and CLI setup.
-The `standalone` profile checks out the caller's Git origin at the requested HEAD,
-installs dependencies, and runs the same CLI inside the container at the repository
-root by default. It discovers `.cloudflare/ci/workflow.ts` or conventional package
-scripts there. The host never imports repository workflow code.
+The `standalone` profile runs each check of a push in its own Container:
+
+1. `project workflow` checks out the commit, installs dependencies and plans the
+   project with the same CLI (`effect-ci plan --format=json`, and `effect-ci list`
+   for the action names). It discovers `.cloudflare/ci/workflow.ts` or conventional
+   package scripts at the repository root by default.
+2. Each check (an action nothing else runs on its way) starts its own Container from
+   the run's image, checks the commit out, installs, and runs `effect-ci run <check>`.
+   Checks the project ordered (`after`) wait for each other.
+
+The host Worker never imports repository workflow code: the plan
+comes back from a Container as JSON. A plan the CLI can't make (a check that isn't
+exported, say) runs the whole workflow in the planning Container, as one action.
+
+[Host program](./src/standalone-program.ts#symbol=standaloneProgram "source")
 
 ### Push without GitHub
 
@@ -94,7 +109,14 @@ was within about five seconds, and the commit's run lands it when it passes.
 The host mints a 10-minute read token for each run's checkout and revokes it afterwards.
 
 Without an authored workflow, the run uses the package's `check`,
-`lint`, `test` and `build` scripts. See the [push dispatcher](./src/artifacts-push.ts "source")
+`lint`, `test` and `build` scripts, each in its own Container.
+
+A push to a feature branch supersedes per check, by inputs: a `BranchCoordinator`
+Durable Object per repository and branch hands the new commit to the run in flight.
+Each check runs traced (`effect-ci-trace`), so a new commit cancels only the checks
+whose reads it changed; the others keep running and count for it, and a passed check
+whose reads are unchanged is reused. The default branch never cancels; its commits go
+through the merge queue. See [supersede by inputs](../../examples/supersede-by-inputs/README.md#on-the-effect-ci-host). See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 
 For Vite+ task caching, prefer pnpm. The default transport restores

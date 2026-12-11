@@ -289,15 +289,17 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       const cancel = () => void reader.cancel().catch(() => undefined);
       signal?.addEventListener("abort", cancel);
+      // Stopped while the request was on its way: the listener came too late to hear it.
+      if (signal?.aborted) cancel();
       let buffer = "", read = 0;
       for (;;) {
         const { done, value } = await reader.read();
         buffer += value ?? "";
         const lines = buffer.split("\n");
         buffer = done ? "" : lines.pop() ?? "";
-        read += lines.length;
         for (const line of lines) {
           if (!line.trim()) continue;
+          read++;
           let event: { eventId?: number; type?: string; output?: unknown; error?: { message?: unknown } };
           try { event = JSON.parse(line); } catch { continue; }
           if (typeof event.eventId === "number") cursor = event.eventId;

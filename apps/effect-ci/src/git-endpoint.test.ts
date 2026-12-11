@@ -139,14 +139,22 @@ const host = () => {
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
 
   /** `git push` through the host: one ref update, side-band on. Returns what Git prints and its report. */
-  const push = async (ref: string, before: string, after: string) => {
+  let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
+  const push = async (ref: string, before: string, after: string, onLine?: (line: string) => void) => {
     const request = concat(pkt(`${before} ${after} ${ref}\0 report-status side-band-64k quiet object-format=sha1 agent=git/2.50\n`),
       new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
-      events: async () => new Response(""), queue, pollMs: 5,
+      events: (id, cursor) => events(id, cursor), queue, pollMs: 5,
     });
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let bytes = new Uint8Array();
+    const reader = response.body!.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes = concat(bytes, value);
+      if (onLine) for (const line of value.length ? new TextDecoder().decode(value).split("\n") : []) onLine(line);
+    }
     const progress: string[] = [];
     let reportBytes = new Uint8Array();
     for (const line of readPkts(bytes).lines) {
@@ -169,7 +177,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, push, dispatch, environment, index, commit, filesAt, history, release,
+  return { refs, states, created, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = true; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -328,4 +336,45 @@ test("a failed command streams its output to the pusher, not its JSON or npm's c
     output: { stdout: "✔ counter works\n✖ queue race: broken on purpose\nℹ fail 1\n", stderr: "npm warn peer effect\nnpm notice New major version\nError [CI_COMMAND_FAILED]: vp run test\n" } };
   const lines = eventLines({ type: "step_failed", error: { message: `[effect-ci-command-error-v1]${JSON.stringify(error)}\n    at run (worker.js:1)` } });
   assert.deepEqual(lines, ["project workflow failed (exit 1)", "Error [CI_COMMAND_FAILED]: vp run test", "✔ counter works", "✖ queue race: broken on purpose", "ℹ fail 1", "    at run (worker.js:1)"]);
+});
+
+/** The host's /runs/<id>/events while a run is held: one step's output at a time, until it ends. */
+const liveEvents = (states: Map<string, string>) => async (id: string, cursor?: number) => {
+  let n = cursor ?? 0;
+  return new Response(new ReadableStream({
+    async pull(controller) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      if (!states.get(id)!.startsWith("running")) return controller.close();
+      n++;
+      controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: n, type: "step_completed", output: { stdout: `check ${n} passed` } })}\n`));
+    },
+  }));
+};
+
+test("git push to protected main streams its run's output while the run goes, then lands", async t => {
+  const { push, holdRuns, release, setEvents, states, refs, restore } = host();
+  t.after(restore);
+  holdRuns();
+  setEvents(liveEvents(states));
+  const seen: string[] = [];
+  const pushing = push("refs/heads/main", base, fresh, line => seen.push(line));
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.ok(seen.some(line => line.includes("check 1 passed")), "the run's output arrives before it ends");
+  release();
+  const { report, progress } = await pushing;
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"], progress.join("\n"));
+  assert.equal(refs.get("refs/heads/main"), fresh);
+});
+
+test("a run whose event stream has nothing yet: the push waits for it and hears how it ended", async t => {
+  const { push, holdRuns, release, restore } = host();
+  t.after(restore);
+  // Every events request ends at once, empty: the run is quiet (a long build, an image).
+  holdRuns();
+  const pushing = push("refs/heads/feature", zero, fresh);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  release();
+  const { progress, report } = await pushing;
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/feature"]);
+  assert.ok(progress.some(line => line.includes("feature 3333333: checks passed")), progress.join("\n"));
 });

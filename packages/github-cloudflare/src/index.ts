@@ -289,6 +289,8 @@ export const workflowEntrypoint = <A>(
     const remoteCheckout = github ? undefined : options.remoteCheckout?.(this.env, event.payload)
     const root = typeof options.root === "function" ? options.root(event.payload) : options.root
     const cache = typeof options.cache === "function" ? options.cache(event.payload) : options.cache
+    // Supersede per check, by inputs, on the run's branch (Cloudflare.branchSupersede).
+    const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       binding,
@@ -303,6 +305,7 @@ export const workflowEntrypoint = <A>(
       ...(options.workspaceSnapshots ? { workspaceSnapshots: options.workspaceSnapshots } : {}),
       revision: event.payload.revision,
       step,
+      ...(supersede ? { supersede } : {}),
       // Source credentials cannot write checks/comments or read another installed
       // repository. Reporting retains its independent host-only credential path.
       ...(github ? { token: () => GitHub.createInstallationToken(credentials(this.env), github.installationId, github.repositoryName.split("/")[1] ?? "") } : {}),
