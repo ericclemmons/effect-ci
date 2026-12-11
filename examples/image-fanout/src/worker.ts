@@ -21,8 +21,14 @@ export class WorkspaceContainer extends Cloudflare.WorkspaceContainer {
     }
   }
   events() { return this.ctx.storage.get<Array<unknown>>("events") }
-  override checkout(...args: Parameters<Cloudflare.WorkspaceContainer["checkout"]>) { return this.record("checkout", () => super.checkout(...args)) }
-  override checkoutFork(...args: Parameters<Cloudflare.WorkspaceContainer["checkoutFork"]>) { return this.record("fork: own checkout in the image", () => super.checkoutFork(...args)) }
+  private forking = false
+  override checkout(...args: Parameters<Cloudflare.WorkspaceContainer["checkout"]>) {
+    return this.forking ? super.checkout(...args) : this.record("checkout", () => super.checkout(...args))
+  }
+  override checkoutFork(...args: Parameters<Cloudflare.WorkspaceContainer["checkoutFork"]>) {
+    this.forking = true
+    return this.record("fork: start from the image, own checkout", () => super.checkoutFork(...args)).finally(() => { this.forking = false })
+  }
   override checkpoint(...args: Parameters<Cloudflare.WorkspaceContainer["checkpoint"]>) { return this.record(`snapshot ${args[0]}`, () => super.checkpoint(...args)) }
   override realizeLive(...args: Parameters<Cloudflare.WorkspaceContainer["realizeLive"]>) { return this.record("snapshot (for a fork)", () => super.realizeLive(...args)) }
   override execute(...args: Parameters<Cloudflare.WorkspaceContainer["execute"]>) {

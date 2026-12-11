@@ -69,7 +69,7 @@ async function run(params: Record<string, unknown>): Promise<{ id: string; insta
 
 // ── 1. The image's name, from the commit's own files ────────────────────────────
 const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "image-fanout-"))
-execFileSync("sh", ["-c", `git archive ${revision} ${project} | tar -x -C '${checkout}'`], { cwd: here })
+execFileSync("sh", ["-c", `git archive ${revision} ${project} | tar -x -C '${checkout}'`], { cwd: path.resolve(here, "../..") })
 const image = dockerfileImageName(path.join(checkout, project, "Dockerfile"))
 fs.rmSync(checkout, { recursive: true, force: true })
 console.log(`${revision.slice(0, 8)}: project/Dockerfile + the files it copies → ${image}`)
@@ -99,8 +99,8 @@ const events = await (await fetch(`${workerUrl}/events/${id}`)).json() as Record
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`
 const total = Date.parse(instance.end!) - Date.parse(instance.start)
 console.log(`  ${id}: ${instance.status} in ${seconds(total)}`)
-for (const step of instance.steps.filter(step => step.name.startsWith("action:")))
-  console.log(`    ${step.name.slice(7).padEnd(14)} ${seconds(Date.parse(step.end!) - Date.parse(step.start)).padStart(7)}`)
+const steps = instance.steps.filter(step => step.end).map(step => ({ name: step.name.replace(/-1$/, ""), ms: Date.parse(step.end!) - Date.parse(step.start) }))
+for (const step of steps) console.log(`    ${seconds(step.ms).padStart(7)}  step ${step.name}`)
 for (const [container, list] of Object.entries(events)) {
   console.log(`    Container ${container}`)
   for (const event of list) console.log(`      ${seconds(event.ms).padStart(7)}  ${event.operation}`)
@@ -109,6 +109,6 @@ const results = path.join(here, "results")
 fs.mkdirSync(results, { recursive: true })
 fs.writeFileSync(path.join(results, `${revision.slice(0, 8)}-${shape}-${id.slice(0, 8)}.json`), JSON.stringify({
   revision, image, shape, instance: id, totalMs: total,
-  actions: instance.steps.filter(step => step.name.startsWith("action:")).map(step => ({ name: step.name.slice(7), ms: Date.parse(step.end!) - Date.parse(step.start) })),
+  steps,
   containers: events,
 }, null, 1) + "\n")
