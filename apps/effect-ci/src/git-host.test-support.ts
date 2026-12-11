@@ -5,11 +5,14 @@
 // - a receive-pack that asks for `quiet` is answered with an empty 200 body, and
 //   its refs do not move;
 // - a receive-pack while another one runs on the same repository is refused with
-//   `ERR artifacts_git_receive_pack_busy` (band 3 when the request asked for side-band).
+//   `ERR artifacts_git_receive_pack_busy` (band 3 when the request asked for side-band);
+// - a protocol v0 fetch's last round (`done`) of a shallow fetch lacks the shallow
+//   list Git expects again there (`fatal: git fetch-pack: expected shallow list`).
 import { execFileSync, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { gitReader } from "./git-reader.test-support.ts";
@@ -21,7 +24,8 @@ export const listen = (server: Server) => new Promise<number>(resolve => server.
 const pktLine = (text: string) => `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`;
 
 /** Answer one request with git http-backend (CGI) over the bare repositories in `root`. */
-const backend = (root: string, request: IncomingMessage, response: ServerResponse, body?: Buffer) => new Promise<void>(resolve => {
+type Sink = Pick<ServerResponse, "writeHead" | "write" | "end">;
+const backend = (root: string, request: IncomingMessage, response: Sink, body?: Buffer) => new Promise<void>(resolve => {
   const url = new URL(request.url!, "http://storage");
   const child = spawn(httpBackend, [], { env: { ...process.env, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1",
     PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), REQUEST_METHOD: request.method!, CONTENT_TYPE: request.headers["content-type"] ?? "",
@@ -58,6 +62,27 @@ export const storage = async (root: string, options: StorageOptions = {}) => {
   const seen = { busy: 0, quiet: 0 };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://storage");
+    if (options.artifacts && request.method === "POST" && url.pathname.endsWith("/git-upload-pack") && !String(request.headers["git-protocol"] ?? "").includes("version=2")) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = Buffer.concat(chunks);
+      const text = (request.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body).toString("latin1");
+      if (!/deepen /.test(text) || !text.includes("0009done\n")) return void backend(root, request, response, body);
+      // Artifacts' answer to the last round: no shallow list, straight to NAK and the pack.
+      const parts: Buffer[] = [];
+      let status = 200, headers: Record<string, string> = {};
+      await backend(root, request, { writeHead: (code: number, head: Record<string, string>) => { status = code; headers = head; return response; },
+        write: (chunk: Buffer) => { parts.push(Buffer.from(chunk)); return true; }, end: () => response } as unknown as Sink, body);
+      let answer = Buffer.concat(parts);
+      if (answer.subarray(4, 12).toString() === "shallow " || answer.subarray(4, 14).toString() === "unshallow ") {
+        for (let offset = 0; offset + 4 <= answer.length;) {
+          const size = Number.parseInt(answer.subarray(offset, offset + 4).toString(), 16);
+          if (size === 0) { answer = answer.subarray(offset + 4); break; }
+          offset += size;
+        }
+      }
+      return void response.writeHead(status, headers).end(answer);
+    }
     if (!options.artifacts || request.method !== "POST" || !url.pathname.endsWith("/git-receive-pack"))
       return void backend(root, request, response);
     const chunks: Buffer[] = [];
