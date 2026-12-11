@@ -41,6 +41,7 @@ const defaultImage = "cloudflare/debian-trixie"
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
+const forkCheckoutLost = "This fork's checkout is gone: its container stopped. Rerun the workflow"
 // Dependency and toolchain inputs. A prepared environment is saved again only when these change.
 const environmentFiles = /(^|\/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|deno\.lock|Cargo\.lock|go\.sum|uv\.lock|poetry\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|mise\.toml|\.tool-versions|\.nvmrc|\.node-version)$/
 const uncheckpointedContainerLost = "Workspace has uncheckpointed changes but its container stopped; inspect the failed action, never restore an ancestor or rerun its commands automatically"
@@ -55,6 +56,10 @@ export interface ContainerSnapshotValue {
   readonly id: string
   readonly name?: string
   readonly size: number
+  /** A live revision that is the run's checkout, unchanged: a fork starts a
+   * fresh Container from the run's image and checks the commit out itself,
+   * instead of restoring a snapshot of it. */
+  readonly checkout?: true
 }
 
 const snapshotValue = (snapshot: ContainerSnapshotValue): ContainerSnapshotValue => ({
@@ -146,6 +151,15 @@ interface WorkspaceContainerStub {
   readonly claimLineage: (stepId: string, revisionId: string) => Promise<boolean>
   readonly commitLive: (name: string, commit: WorkspaceCommit) => Promise<ContainerSnapshotValue>
   readonly realizeLive: (revisionId: string) => Promise<ContainerSnapshotValue>
+  readonly hasForkCheckout: (revisionId: string) => Promise<boolean>
+  readonly checkoutFork: (
+    revisionId: string,
+    repository: string,
+    revision: string,
+    targetDirectory: string,
+    options?: WorkspaceContainerOptions,
+    token?: string,
+  ) => Promise<void>
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
   readonly getCachedFingerprint: () => Promise<string | undefined>
   readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
@@ -415,6 +429,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     const container = this.container()
+    if (revision.checkout && await this.ctx.storage.get<string>("forkCheckout") === revision.id) {
+      if (!container.running) throw new Error(forkCheckoutLost)
+      this.workingCheckpointId = revision.id
+      this.dirty = false
+      this.activeStepId = stepId
+      return
+    }
     if (isLive(revision)) {
       // Never snapshotted: only the live workspace that committed it holds it.
       const current = await this.ctx.storage.get<string | null>("liveRevision")
@@ -711,6 +732,32 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return snapshot
   }
 
+  /** Whether this fork Container holds its own checkout of the run's checkout revision. */
+  async hasForkCheckout(revisionId: string): Promise<boolean> {
+    return this.container().running && await this.ctx.storage.get<string>("forkCheckout") === revisionId
+  }
+
+  /** A fork of the run's unchanged checkout: start a fresh Container from the
+   * run's image and check the commit out, instead of restoring a snapshot. The
+   * image provides the environment (tools, a prefetched dependency store); the
+   * fork's own commands install from it. A lost fork checks out again. */
+  async checkoutFork(
+    revisionId: string,
+    repository: string,
+    revision: string,
+    targetDirectory = defaultTargetDirectory,
+    options: WorkspaceContainerOptions = {},
+    token?: string,
+  ): Promise<void> {
+    if (!this.container().running) await this.ctx.storage.delete(["workingMutation", "forkCheckout"])
+    await this.checkout(repository, revision, targetDirectory, options, token)
+    await this.ctx.storage.delete("workingMutation")
+    await this.ctx.storage.put("forkCheckout", revisionId)
+    this.workingCheckpointId = revisionId
+    this.activeStepId = undefined
+    this.dirty = false
+  }
+
   /** Snapshot a live revision for a fork or an output inspection, once. */
   async realizeLive(revisionId: string): Promise<ContainerSnapshotValue> {
     return this.ctx.blockConcurrencyWhile(async () => {
@@ -967,6 +1014,9 @@ export interface RunnerOptions {
    * GitHub job: it snapshots only an action whose workspace several later
    * actions consume (from the run's plan), a fork, an output inspection, or a
    * changed environment (lockfiles/toolchain). A lost container fails the run.
+   * Without a workspace cache (the image is the environment), the checkout is
+   * never snapshotted: a check that forks from it starts a fresh Container from
+   * the run's image and checks the commit out itself.
    * "every-action" snapshots after each action so a lost container resumes. */
   readonly workspaceSnapshots?: WorkspaceSnapshots
   readonly revision: string
@@ -1093,7 +1143,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const realized = new Map<string, Promise<ContainerSnapshotValue>>()
   const inputRevision = async (stepId: string, workspace?: CI.Workspace): Promise<ContainerSnapshotValue | undefined> => {
     const revision = workspace?.revision?.value as ContainerSnapshotValue | undefined
-    if (!isLive(revision) || await routes.get(stepId) === primaryName) return revision
+    // A fork of the unchanged checkout checks out for itself (forkFrom): no snapshot.
+    if (!isLive(revision) || revision!.checkout || await routes.get(stepId) === primaryName) return revision
     let snapshot = realized.get(revision!.id)
     if (!snapshot) {
       snapshot = bodyOperation(stepId, `${stepId}:realize`, () => primary.realizeLive(revision!.id))
@@ -1102,6 +1153,18 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return snapshot
   }
   const snapshotEveryAction = options.workspaceSnapshots === "every-action" || options.reuseWorkspace === false
+  // Actions that ran a command: their workspace is no longer the plain checkout.
+  const changed = new Set<string>()
+  const checkoutToken = (perform: (token: string | undefined) => Promise<void>) =>
+    options.withCheckoutToken ? options.withCheckoutToken(perform) : (async () => {
+      await perform(typeof options.token === "function" ? await options.token() : options.token)
+    })()
+  /** Before a fork of the plain checkout runs anything: its own fresh checkout,
+   * in the run's image. Called inside the journaled operation that needs it. */
+  const forkFrom = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
+    if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id)) return
+    await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, options.container, token))
+  }
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
   let environmentFingerprint: string | undefined
@@ -1109,15 +1172,9 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   let cache: WorkspaceContainerStub | undefined
   let cachePolicy = options.cache === false ? undefined : options.cache
   const targetDirectory = options.targetDirectory ?? defaultTargetDirectory
-  const checkout = (cachePaths?: ReadonlyArray<string>) => {
-    const perform = (token: string | undefined) => primary.checkout(
-      options.repository, options.revision, targetDirectory, options.container, token, cachePaths,
-    )
-    return options.withCheckoutToken ? options.withCheckoutToken(perform) : (async () => {
-      const token = typeof options.token === "function" ? await options.token() : options.token
-      await perform(token)
-    })()
-  }
+  const checkout = (cachePaths?: ReadonlyArray<string>) => checkoutToken(token => primary.checkout(
+    options.repository, options.revision, targetDirectory, options.container, token, cachePaths,
+  ))
 
   const runner: Runner = {
     outputs: {
@@ -1270,6 +1327,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             throw new Error(`Cannot materialize ${revision.provider} with Cloudflare`)
           }
 
+          changed.add(stepId)
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
           if (options.durableCommands && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
@@ -1280,7 +1338,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               input, cachePolicy?.paths, targetDirectory, options.container]
             const recorded = await executeRecordedCommandStep(options.step,
               { command, stepId, workspace, options: stepOptions }, `command:${id}`, {
-                launch: async () => (await containerFor(stepId, workspace)).launchRecordedCommand(id, args),
+                launch: async () => {
+                  const container = await containerFor(stepId, workspace)
+                  await forkFrom(stepId, container, input)
+                  return container.launchRecordedCommand(id, args)
+                },
                 result: async () => (await containerFor(stepId, workspace)).recordedCommandResult(id, args),
               })
             if (recorded) {
@@ -1293,6 +1355,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const environment = await options.commandEnvironment?.(stepId)
           const execute = async () => {
             try {
+              await forkFrom(stepId, container, input)
               return await container.execute(
                 command, workspace.cwd, stepId,
                 input,
@@ -1336,14 +1399,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
 
-          return fileOperation(stepId, "exists", () =>
-            container.exists(
-              path,
-              workspace.cwd,
-              stepId,
-              input,
-              options.container,
-            ))
+          return fileOperation(stepId, "exists", async () => {
+            await forkFrom(stepId, container, input)
+            return container.exists(path, workspace.cwd, stepId, input, options.container)
+          })
         },
         catch: RunnerOperationError.from,
       }),
@@ -1361,14 +1420,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
 
-          return fileOperation(stepId, "read", () =>
-            container.readFile(
-              path,
-              workspace.cwd,
-              stepId,
-              input,
-              options.container,
-            ))
+          return fileOperation(stepId, "read", async () => {
+            await forkFrom(stepId, container, input)
+            return container.readFile(path, workspace.cwd, stepId, input, options.container)
+          })
         },
         catch: RunnerOperationError.from,
       }),
@@ -1390,12 +1445,18 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             ...(input ? { revision: input } : {}),
             ...(options.container ? { options: options.container } : {}),
           }
+          // The run's checkout, unchanged, in the run's image with no workspace
+          // cache: its forks check the commit out themselves, so it is never
+          // snapshotted, however many actions consume it.
+          const plainCheckout = !snapshotEveryAction && cache === undefined && !workspace.revision && !changed.has(stepId)
           // Snapshot only when it earns its keep: every action when configured,
           // a forked workspace (its consumers fork again), or a changed environment.
-          const durable = snapshotEveryAction || saveEnvironment ||
+          const durable = !plainCheckout && (snapshotEveryAction || saveEnvironment ||
             await routes.get(stepId) !== undefined && await routes.get(stepId) !== primaryName ||
-            fanout === undefined || fanout === null || fanout.includes(stepId)
-          const commit = async () => {
+            fanout === undefined || fanout === null || fanout.includes(stepId))
+          const commit = async (): Promise<ContainerSnapshotValue> => {
+            if (plainCheckout) return { ...await primary.commitLive(`${stepId}-workspace`, record), checkout: true }
+            await forkFrom(stepId, await containerFor(stepId, workspace), input)
             if (!durable) return (await containerFor(stepId, workspace)).commitLive(`${stepId}-workspace`, record)
             for (let attempt = 0; ; attempt++) {
               try {
@@ -1449,6 +1510,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const snapshot = await bodyOperation(stepId, `${stepId}:checkpoint-${checkpointId}`, async () => {
             // A publishing action may not have executed a command/read yet.
             // Materialize its dependency revision before capturing this snapshot.
+            await forkFrom(stepId, container, input)
             const exists = await container.exists(".", workspace.cwd, stepId,
               input, options.container)
             if (!exists) throw new Error("Cannot checkpoint a missing workspace")
