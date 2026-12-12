@@ -1,14 +1,21 @@
-# Publish static assets without a container
+# Publish to Workers Static Assets from a Worker host
 
-Publish commit-pinned HTML, CSS, and JavaScript through Workers Static Assets.
-Optionally compile a small TypeScript entrypoint in an isolated Worker first.
+Publish commit-pinned HTML, CSS, and JavaScript through Cloudflare's Static
+Assets upload API from a dedicated Worker host. Optionally compile a small
+TypeScript entrypoint in an isolated Worker first.
+
+This is a Cloudflare host proof, not a recipe you add to your repository. It runs
+only on its own Worker, which holds the deploy credential. Effect CI does not run
+it, so it has no Feature parity row. To build and serve a static site without a
+container, start with [the containerless site](../containerless-site). To deploy
+a Worker the usual way, with `cf deploy` in a container, see [Deploy a Worker](../workers-deploy).
 
 ```text
 read source → compile when needed → upload assets → deploy → check the site
 ```
 
-The snippets on this page come from this example's files, which CI runs end to
-end.
+The snippets on this page come from this example's files. CI runs their offline
+tests.
 
 ## Try the site
 
@@ -17,12 +24,12 @@ and click **Verify compiled JavaScript**.
 
 ## Define the workflow
 
-Create `.agents/ci.ts`. Each action asks the `StaticAssets` host
-service for one step: capture the pinned source, upload and deploy it, then
+The workflow lives in `src/ci.ts`, beside its host. Each action asks the
+`StaticAssets` host service for one step: capture the pinned source, upload and deploy it, then
 check the served site. In plan mode the actions return placeholders and make no
 calls:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source")
+[`src/ci.ts`](./src/ci.ts "source")
 
 The workflow supports `publish` for the three `site/` files and `build` for the
 three `build-site/` files.

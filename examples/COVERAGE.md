@@ -142,7 +142,6 @@ Start with ordering and migrations, then add a recovery path.
 | Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | :---: | :---: | :---: | :---: |
 | [Deploy an app to Cloudflare Workers](./workers-deploy) | ✅ | ✅ | ✅ | 🔜 |
-| [Build or publish static files without a container](./static-assets-source) | — | — | — | ✅ · containerless |
 | [Build and serve a static site without a container](./containerless-site) | — | ✅ | — | — |
 | [Deploy apps in dependency order](./ordered-deploy) | ✅ | ✅ | ✅ | ✅ |
 | [Migrate D1 before deploying a Worker](./d1-migration) | ✅ | ✅ | ✅ | 🔜 |
@@ -168,10 +167,13 @@ Start with ordering and migrations, then add a recovery path.
   [HTTP error → verified unmerged PR](../apps/effect-ci/PUBLIC-REPAIR.md) are
   verifier scripts, not workflows, so they have no row. No repair is
   automatically merged or deployed.
-- [Static assets](./static-assets-source) and the [containerless site](./containerless-site)
-  run on their own Worker host (`cf workflows instances create`), which provides the
-  `StaticAssets` or `SiteHost` service; both ran there without a Container. An Effect
-  CI host has neither service, so their Effect CI on Cloudflare cells read —.
+- The [containerless site](./containerless-site) runs on its own Worker host
+  (`cf workflows instances create`), which provides the `SiteHost` service; it ran
+  there without a Container. An Effect CI host has no such service, so its Effect
+  CI on Cloudflare cell reads —.
+- [Workers Static Assets publishing](./static-assets-source) is a Cloudflare host
+  proof with a host-held deploy credential, not a recipe, so it has no row. Its
+  workflow sits in `src/ci.ts` so Effect CI hosts do not try to run it.
 - Slack's reviewed release proof is not strict healthy automatic progression.
   Uncertain health needs a decision; rejection or timeout restores the prior allocation.
 - Setup guides are not verified one-click installers. Use each app's documented
