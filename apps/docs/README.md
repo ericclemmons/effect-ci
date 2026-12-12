@@ -63,6 +63,10 @@ shows. It shows no estimated Effect CI numbers.
 `/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
 matrix compares execution environments. Rows and applicability
 come from `examples/COVERAGE.md`; new example directories are included automatically.
+A row exists only for an example with a GitHub Actions or Effect CI workflow
+(`.github/workflows/*.yml`, `.cloudflare/ci/*.ts` or `src/workflow.ts`): the build
+fails on a `COVERAGE.md` row without one or without an applicable environment,
+and skips new example directories without one.
 Colors come from a completed GitHub check snapshot for one `main` commit. The
 commit link and UTC capture time identify the evidence. The browser makes no
 GitHub or readiness API requests, and the matrix works without JavaScript.
@@ -81,14 +85,15 @@ or required action. Missing, skipped, cancelled and neutral checks show a gray
 em dash (—), because they do not establish success or failure. Not-applicable
 cells also show an em dash and do not count toward progress. The columns are
 GitHub Actions, Effect CI (local), Effect CI on GitHub Actions, and Effect CI on
-Cloudflare. Local Cloudflare runtime checks count as Effect CI (local), and only
-native `Cloudflare / <recipe>` checks from the Effect CI App count as Effect CI on
-Cloudflare. The page does not infer readiness from historical coverage ticks. The
-Effect CI on Cloudflare column reports evidence for that exact
-commit, not whether a recipe is supported. For example, npm and pnpm workflows
-can run remotely even when that snapshot has no matching native check. Checks
-labeled `GitHub Actions / <recipe>` do not establish Cloudflare execution, even
-when the Effect CI App publishes them.
+Cloudflare. Local Cloudflare runtime checks count as Effect CI (local). The
+Effect CI on Cloudflare (Hosted) column counts only recipe runs on the Effect CI
+host (`/hosted.json`, below), not GitHub checks. The page does not infer readiness
+from historical coverage ticks. Each column reports evidence for one commit, not
+whether a recipe is supported. Checks labeled `GitHub Actions / <recipe>` do not
+establish Cloudflare execution, even when the Effect CI App publishes them. Hosted
+cells count toward the column percentage and the overall progress like the other
+columns; the column header reads "not run" only when the build collected no hosted
+runs at all.
 
 The walkthrough comes from
 `examples/demo/README.md` at `/walkthrough/`; `/examples/demo/` remains a compatibility route.

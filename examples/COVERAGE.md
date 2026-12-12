@@ -6,6 +6,10 @@ Choose a group by the job you need to solve. Within each group, simpler ingredie
 come before recipes that compose them. The [recipe guide](./README.md)
 provides suggested learning paths and explains the boundaries between similar examples.
 
+Every row links an example with a runnable GitHub Actions or Effect CI workflow
+(`.github/workflows/*.yml`, `.cloudflare/ci/*.ts` or `src/workflow.ts`); the docs
+build fails on a row without one. Planned work without an example has no row.
+
 Rows marked for conventional GitHub Actions include comparison YAML alongside the
 portable Effect CI version. ✅ means end-to-end execution in that actual environment;
 local `cf dev` counts as Effect CI (local), not Effect CI on Cloudflare. 🔜 means unverified roadmap coverage,
@@ -31,7 +35,7 @@ Start with a conventional pipeline: install with npm or pnpm, pick a Node.js ver
 | [Cache dependency downloads](./package-manager-cache) | ✅ | ✅ | ✅ | ✅ |
 | [Discover actions automatically](./zero-config) | ✅ | ✅ | ✅ | ✅ |
 | [Run a single check from the CLI](./exported-actions) | ✅ | ✅ | ✅ | ✅ |
-| [Check changes before pushing](./demo) | ✅ | ✅ | ✅ | ✅ |
+| [Check changes before pushing](./demo) | ✅ | ✅ | ✅ | — |
 
 ### Checkout and build artifacts
 
@@ -90,6 +94,7 @@ Add inspectable routing, parallel checks, retry policy, and compensation one at 
 | [Split tests across parallel jobs](./test-splitting) | ✅ | ✅ | ✅ | ✅ |
 | [Balance test shards using recorded timings](./timing-aware-splitting) | ✅ | ✅ | ✅ | ✅ |
 | [Run checks in parallel from one workspace](./snapshot-fanout) | ✅ | ✅ | ✅ | ✅ |
+| [Fan out checks from a lockfile image](./image-fanout) | — | — | — | ✅ |
 | [Distribute a native Turbo task graph](./turbo-distributed) | — | ✅ | ✅ | 🔜 |
 | [Self-merge safe changes](./small-change) | — | ✅ | 🔜 | 🔜 |
 
@@ -126,54 +131,43 @@ Integration recipes compose the earlier ingredients. Notification channels are n
 | Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | :---: | :---: | :---: | :---: |
 | [Run GitHub CI on Cloudflare](./github-cloudflare-ci) ([deploy service](../apps/effect-ci)) | — | — | — | ✅ |
-| [Run CI remotely from the CLI](./demo#4-run-it-on-your-cloudflare) | — | — | — | ✅ |
 | [Release from verified local checks](./release-flywheel) | — | ✅ | — | ✅ |
 | [Approve a deployment in GitHub](./hitl-deploy) | ✅ | ✅ | ✅ | 🔜 |
 | [Approve a release in Slack](./cloudflare-hitl-release) | — | — | — | ✅ |
-| [Request release approval in Discord](../apps/effect-ci/README.md#discord--slack-notifications-and-hitl) | — | — | — | 🔜 |
 
 ### Deployment and progressive release
 
-Start with ordering and migrations, then study health gates and opt-in human review.
+Start with ordering and migrations, then add a recovery path.
 
 | Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | :---: | :---: | :---: | :---: |
 | [Deploy an app to Cloudflare Workers](./workers-deploy) | ✅ | ✅ | ✅ | 🔜 |
-| [Build or publish static files without a container](./static-assets-source) | — | — | — | — |
+| [Build or publish static files without a container](./static-assets-source) | — | — | — | ✅ · containerless |
 | [Build and serve a static site without a container](./containerless-site) | — | ✅ | — | — |
 | [Deploy apps in dependency order](./ordered-deploy) | ✅ | ✅ | ✅ | ✅ |
 | [Migrate D1 before deploying a Worker](./d1-migration) | ✅ | ✅ | ✅ | 🔜 |
 | [Recover from a deploy failure after migration](./d1-migration#rollback-is-not-filesystem-rewind) | 🔜 | ✅ | 🔜 | 🔜 |
-| [Roll out a Worker with health checks](./health-mediated-release) | 🔜 | 🔜 | 🔜 | 🔜 |
-| [Review a rollout when health is uncertain](./health-mediated-approval) | — | 🔜 | — | 🔜 |
-| Deploy monorepo apps in dependency order | 🔜 | 🔜 | 🔜 | 🔜 |
-| Manage multiple Workers and their settings as code | 🔜 | 🔜 | 🔜 | 🔜 |
-| Keep a long-running rollout on compatible code | 🔜 | 🔜 | 🔜 | 🔜 |
-| Create and clean up PR preview deployments | 🔜 | 🔜 | 🔜 | 🔜 |
-
-### Diagnosis and repair
-
-Inspect an existing verified Flue repair, then distinguish it from automatic healing.
-
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Inspect a verified Flue repair proposal](./flue-repair) | — | — | — | ✅ |
-| Repair, verify, and propose a fix for a failed action | 🔜 | 🔜 | 🔜 | 🔜 |
-| Route a Cloudflare observability issue into a self-healing workflow | — | 🔜 | — | 🔜 |
 
 ## Evidence boundaries
 
-- The demo's Cloudflare cell covers the enrolled hosted program. It does not prove
-  arbitrary uploaded workflow execution. [Actual runs](../apps/effect-ci/TRUSTED-REMOTE.md).
+- The demo has no `.cloudflare/ci` workflow, so the Effect CI host does not run
+  it and its Cloudflare cell is not applicable here. Its remote runs are recorded
+  in [actual runs](../apps/effect-ci/TRUSTED-REMOTE.md).
+- Image fan-out's Cloudflare cell is the runs recorded in
+  [its README](./image-fanout/README.md), driven by its own Worker. The Effect CI
+  host does not run it, so Feature parity shows that cell as not run. Its
+  `scripts/local.ts` replays the checks with Docker, not the Effect CI runner, so
+  its local cell is not applicable.
 - [Artifacts source example](./artifacts-source/README.md)
   includes a private repository-root fixture, revoked upload tokens and anonymous
   Git rejection. It is Artifacts upload/binding proof, not private GitHub remote import.
 - Containerless recipes verify bounded formatting, project ESM and static-site
   paths separately. They do not imply full Vite+, native binaries or arbitrary
   lifecycle scripts can run in an isolate. Credentials stay in fixed-target brokers.
-- The demo's [HTTP error → verified unmerged PR](../apps/effect-ci/PUBLIC-REPAIR.md)
-  is recorded separately from the still-unverified WOBS recipe above. No repair
-  is automatically merged or deployed.
+- [Flue repair](./flue-repair/README.md) and the demo's
+  [HTTP error → verified unmerged PR](../apps/effect-ci/PUBLIC-REPAIR.md) are
+  verifier scripts, not workflows, so they have no row. No repair is
+  automatically merged or deployed.
 - [Static assets](./static-assets-source) and the [containerless site](./containerless-site)
   run on their own Worker host (`cf workflows instances create`), which provides the
   `StaticAssets` or `SiteHost` service; both ran there without a Container. An Effect
