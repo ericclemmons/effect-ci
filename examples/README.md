@@ -126,7 +126,6 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Merge your own PR when it meets team rules](./small-change)
 - [Preinstall tools for every CI run](./custom-runner-image)
 - [Propose a repair](./flue-repair)
-- [Publish static assets](./static-assets-source)
 - [Release the exact code you checked locally](./release-flywheel)
 - [Rerun a failed check and the jobs that depend on it](./dependency-aware-reruns)
 - [Resume a Cloudflare build from a saved step](./cloudflare-runner)
