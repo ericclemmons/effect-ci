@@ -1,7 +1,10 @@
 name: Effect CI host
 
 # CD for the standalone host (apps/effect-ci): every main push deploys it, so
-# hosted runs and the docs' Hosted column measure main. A dispatch deploys any
+# hosted runs and the docs' Hosted column measure main. Runs install the CLI
+# version in packages/effect-ci/package.json, so after a release publish.yml
+# dispatches this on main again, and the host runs the CLI that push released;
+# that deploy's completion publishes the docs again. A dispatch deploys any
 # stage, e.g. effect-ci-bench. Deployment state lives in the account's Cloudflare
 # State Store. A workstation deploy with EFFECT_CI_GITHUB_REPOSITORY writes this
 # job's secrets into the GitHub environment named after the stage

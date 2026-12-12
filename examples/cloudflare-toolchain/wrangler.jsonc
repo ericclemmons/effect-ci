@@ -10,7 +10,7 @@
       "scheduling_policy": "durable_object",
       "images": {
         "workspace": {
-          "dockerfile": "../../packages/cloudflare/Dockerfile"
+          "dockerfile": "./.agents/Dockerfile"
         }
       }
     }

@@ -452,6 +452,10 @@ The custom-image adapter builds the example's Dockerfile as a named image with
 select Cloudflare's managed Trixie image. Its hosted proof disables live workspace
 reuse so the downstream check must materialize the preceding checkpoint.
 
+The Python-toolchain and system-package adapters build those examples'
+`.agents/Dockerfile` as the `python` and `imagemagick` images, the same files
+`CI.image` names on an Effect CI host.
+
 The Node-version and Mise adapters use the host's `Dockerfile.mise`. It copies the
 official Mise 2026.9.11 static binary from a digest-pinned image alongside the
 Sandbox 1.0 shim; project runtimes are installed by the unchanged consumer actions,

@@ -5,6 +5,15 @@ container using a mounted workspace. It does not provide immutable snapshots.
 
 [Container runner](./src/index.ts#symbol=makeRunner "source")
 
+Pass `dockerfile` instead of `image` to build the container from the Dockerfile
+the workflow names with `CI.image`, so local and host runs share one image. The
+build uses the Dockerfile's directory as its context and tags the result
+`effect-ci/image-<hash>`, named after its content like the host's image. An
+unchanged Dockerfile reuses the built image; the first command's log shows the
+build.
+
+[Workflow configuration](../../examples/system-package/.agents/ci.ts#symbol=local "source")
+
 ## File snapshots
 
 The `@effect-ci/local-container/snapshots` entrypoint exports

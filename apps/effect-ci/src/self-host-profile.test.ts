@@ -195,10 +195,13 @@ test("an image is named after its Dockerfile and the context files it copies, li
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("this repository's container recipes name two CI.image Dockerfiles", () => {
+test("this repository's container recipes name four CI.image images", () => {
+  // traced-cache's Dockerfile matches customize-container's, so they share one image.
   const images = workflowImages(fileURLToPath(new URL("../../../examples", import.meta.url)));
-  assert.deepEqual(images.map(image => image.dockerfile.split("/examples/")[1]).sort(),
-    ["customize-container/.agents/ci/Dockerfile", "docker-in-docker/.agents/ci/Dockerfile"]);
+  assert.deepEqual(images.map(image => image.dockerfile.split("/examples/")[1]).sort(), [
+    "cloudflare-toolchain/.agents/Dockerfile", "customize-container/.agents/ci/Dockerfile",
+    "docker-in-docker/.agents/ci/Dockerfile", "system-package/.agents/Dockerfile",
+  ]);
 });
 
 test("the Worker accepts exactly the instance types the deploy profile accepts", () => {

@@ -48,4 +48,4 @@ cf workflows instances create effect-ci-example-custom-runner-image --body '{"in
 ```
 
 Choose your own resource names before deploying into another account.
-For tools that can install at runtime, see [system packages](../system-package).
+To add a system package to one workflow's image, see [Install system tools](../system-package).

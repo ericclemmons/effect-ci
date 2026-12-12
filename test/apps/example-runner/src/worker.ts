@@ -121,12 +121,12 @@ export const ConditionalDeployWorkflow = Cloudflare.workflowEntrypoint(condition
 
 export const PythonToolchainWorkflow = Cloudflare.workflowEntrypoint(pythonToolchain, {
   root: "examples/cloudflare-toolchain",
-  container: { instance: "standard-1" },
+  container: { image: "python", instance: "standard-1" },
 })
 
 export const SystemPackageWorkflow = Cloudflare.workflowEntrypoint(systemPackage, {
   root: "examples/system-package",
-  container: { instance: "standard-1" },
+  container: { image: "imagemagick", instance: "standard-1" },
 })
 
 export const PackageManagerCacheWorkflow = Cloudflare.workflowEntrypoint(packageManagerCache, {

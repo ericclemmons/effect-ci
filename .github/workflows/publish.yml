@@ -25,6 +25,8 @@ on:
 permissions:
   contents: write
   id-token: write
+  # Redeploys the host once this release is on npm.
+  actions: write
 concurrency:
   group: publish
   cancel-in-progress: false
@@ -77,3 +79,11 @@ jobs:
           git tag "v$VERSION"
           git push origin HEAD:main "v$VERSION"
           gh release create "v$VERSION" --verify-tag --generate-notes --title "effect-ci $VERSION"
+      # The host runs the CLI version in packages/effect-ci/package.json at its commit.
+      # main's push deployed it with the previous release; deploy the release commit so
+      # hosted runs use the CLI this push changed. A dispatch is the one event that
+      # GITHUB_TOKEN may start.
+      - name: Redeploy the host with this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run host.yml --ref main

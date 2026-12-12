@@ -56,16 +56,16 @@ add Effect CI to [an existing app](./zero-config).
 
 Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 
-- [Apt](./system-package)
 - [npm](./node-npm)
 - [pnpm](./node-pnpm)
-- [Python](./cloudflare-toolchain)
 
 ## CI.image
 
 [API](../packages/ci/IMAGE.md)
 
 - [Customize a container](./customize-container)
+- [Install system tools](./system-package)
+- [Install Python on Cloudflare](./cloudflare-toolchain)
 
 ## CI.secret
 
@@ -120,6 +120,8 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Call authenticated APIs](./secret-outbound)
 - [Choose a runner](./runner-selection)
 - [Customize a container](./customize-container)
+- [Install system tools](./system-package)
+- [Install Python on Cloudflare](./cloudflare-toolchain)
 - [Customize caching](./cache-policy)
 - [Fan out checks from a lockfile image](./image-fanout)
 - [Use a custom runner image](./custom-runner-image)
