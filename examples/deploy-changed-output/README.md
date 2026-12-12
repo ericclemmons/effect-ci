@@ -1,4 +1,4 @@
-# Deploy only changed build output
+# Skip a deploy when the built files are unchanged
 
 A shared package changed, but the app did not. Should it deploy?
 Compare the rebuilt output, not just the app's source files.

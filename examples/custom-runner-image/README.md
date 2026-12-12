@@ -1,4 +1,4 @@
-# Use a custom runner image
+# Preinstall tools for every CI run
 
 Bake tools into the runner image instead of installing them on every run.
 

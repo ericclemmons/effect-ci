@@ -1,4 +1,4 @@
-# Inspect files and restore a checkpoint
+# Restore workspace files after a temporary edit
 
 Read project files through a workspace, then restore an exact revision after a
 temporary edit. The source fixture stays unchanged.

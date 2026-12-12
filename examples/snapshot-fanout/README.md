@@ -1,4 +1,4 @@
-# Run checks in parallel from one workspace
+# Install once and run checks in parallel
 
 Install once, then give parallel checks independent copies of the prepared files.
 

@@ -1,4 +1,4 @@
-# Trigger CI from a deployment hook
+# Start CI from a deployment webhook
 
 Send a deployment event through the same build/deploy workflow as other CI.
 

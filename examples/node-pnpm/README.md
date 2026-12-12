@@ -1,4 +1,4 @@
-# Run CI with pnpm
+# Test and build a pnpm project
 
 Run your pnpm scripts as checks. Lint is required,
 formatting is advisory, and both run before test and build.

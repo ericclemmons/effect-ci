@@ -1,4 +1,4 @@
-# Choose a Node.js version
+# Run CI with your project’s Node.js version
 
 Run CI with the version your project declares.
 

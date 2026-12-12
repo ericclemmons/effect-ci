@@ -1,4 +1,4 @@
-# Checkout from GitLab
+# Run CI on a specific GitLab commit
 
 Run the same source-reading workflow against a GitLab commit.
 

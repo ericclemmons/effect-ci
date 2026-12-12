@@ -28,128 +28,128 @@ add Effect CI to [an existing app](./zero-config).
 
 [API](../packages/ci/ACTION.md)
 
-- [Exports](./exported-actions)
-- [Retries](./retry)
-- [Rollback](./rollback-compensation)
-- [Timeouts](./execution-policy)
+- [Limit how long a build runs and how often it retries](./execution-policy)
+- [Retry a flaky test automatically](./retry)
+- [Run one check from the terminal](./exported-actions)
+- [Undo a deploy if a later check fails](./rollback-compensation)
 
 ## CI.Approval
 
 [API](../packages/ci/APPROVAL.md)
 
-- [GitHub](./hitl-deploy)
-- [Slack](./cloudflare-hitl-release)
+- [Approve a deploy in GitHub before it ships](./hitl-deploy)
+- [Approve or reject a release in Slack](./cloudflare-hitl-release)
 
 ## CI.Artifact
 
 [API](../packages/ci/ARTIFACT.md)
 
-- [Between jobs](./portable-artifacts)
+- [Use one job’s build output in another job](./portable-artifacts)
 
 ## CI.check
 
 [API](../packages/ci/CHECK.md)
 
-- [Reuse](./verification-evidence)
+- [Skip checks that already passed for this commit](./verification-evidence)
 
 ## Package managers
 
 Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 
-- [npm](./node-npm)
-- [pnpm](./node-pnpm)
+- [Test and build a pnpm project](./node-pnpm)
+- [Test and build an npm project](./node-npm)
 
 ## CI.image
 
 [API](../packages/ci/IMAGE.md)
 
-- [Customize a container](./customize-container)
-- [Install system tools](./system-package)
-- [Install Python on Cloudflare](./cloudflare-toolchain)
+- [Add system tools to your CI image](./system-package)
+- [Give one workflow its own Dockerfile](./customize-container)
+- [Run Python builds on Cloudflare](./cloudflare-toolchain)
 
 ## CI.secret
 
 [API](../packages/ci/SECRET.md)
 
-- [Redaction](./secure-secrets)
+- [Keep secrets out of job logs and containers](./secure-secrets)
 
 ## CI.Source
 
 [API](../packages/ci/SOURCE.md)
 
-- [Artifacts](./artifacts-source)
-- [changed](./conditional-deploy)
-- [Durable Objects](./durable-object-source)
-- [GitHub](./source-providers)
-- [GitLab](./gitlab-source)
-- [R2](./r2-source)
+- [Build a Git commit stored in Cloudflare Artifacts](./artifacts-source)
+- [Deploy only on pushes to main](./conditional-deploy)
+- [Reuse a fixed set of files from a Durable Object](./durable-object-source)
+- [Run CI on a specific GitLab commit](./gitlab-source)
+- [Run CI on files from a private R2 bucket](./r2-source)
+- [Switch between local files and a Git commit](./source-providers)
 
 ## CI.Toolchain
 
 [API](../packages/ci/TOOLCHAIN.md)
 
-- [Mise](./mise-toolchain)
-- [Node](./node-version)
-- [Turbo](./turbo-distributed)
-- [Turbo split benchmark](./turbo-split-bench)
+- [Compare Turborepo build times with one or many containers](./turbo-split-bench)
+- [Run CI with your project’s Node.js version](./node-version)
+- [Run each Turborepo task as a separate CI job](./turbo-distributed)
+- [Run Node.js and Python versions set in Mise](./mise-toolchain)
 
 ## CI.workflow
 
 [API](../packages/ci/WORKFLOW.md)
 
-- [Matrix](./matrix)
-- [Optional checks](./optional-checks)
-- [Parallel checks](./snapshot-fanout)
+- [Install once and run checks in parallel](./snapshot-fanout)
+- [Report formatting issues without blocking CI](./optional-checks)
+- [Test every combination of locale and currency](./matrix)
 
 ## CI.Workspace
 
 [API](../packages/ci/WORKSPACE.md)
 
-- [changed](./deploy-changed-output)
-- [checkpoint](./workspace)
-- [exec](./local-container)
+- [Restore workspace files after a temporary edit](./workspace)
+- [Run CI locally without installing its tools](./local-container)
+- [Skip a deploy when the built files are unchanged](./deploy-changed-output)
 
 ## Recipes
 
-- [Balance test shards](./timing-aware-splitting)
-- [Build a static site](./containerless-site)
-- [Cache commands by the files they read](./traced-cache)
-- [Cache package downloads](./package-manager-cache)
-- [Cache Turborepo tasks](./turborepo-cache)
-- [Cache Vite+ tasks](./vite-plus-cache)
-- [Call authenticated APIs](./secret-outbound)
-- [Choose a runner](./runner-selection)
-- [Customize a container](./customize-container)
-- [Install system tools](./system-package)
-- [Install Python on Cloudflare](./cloudflare-toolchain)
-- [Customize caching](./cache-policy)
-- [Fan out checks from a lockfile image](./image-fanout)
-- [Use a custom runner image](./custom-runner-image)
-- [Deploy a Worker](./workers-deploy)
-- [Deploy in order](./ordered-deploy)
-- [Deploy with cf OIDC](./oidc-cf)
-- [Deploy with Wrangler OIDC](./oidc-wrangler)
-- [Format in an isolate](./dynamic-worker-checks)
-- [Keep previous attempts](./immutable-attempts)
-- [Migrate D1](./d1-migration)
+- [Add system tools to your CI image](./system-package)
+- [Balance parallel jobs using past test times](./timing-aware-splitting)
+- [Build and run your app’s Docker image in CI](./docker-in-docker)
+- [Build and serve a static site in a Worker](./containerless-site)
+- [Call a private API without giving the job a token](./secret-outbound)
+- [Choose which folders CI caches or turn caching off](./cache-policy)
+- [Deploy the backend before the frontend](./ordered-deploy)
+- [Deploy with cf without storing a Cloudflare token](./oidc-cf)
+- [Deploy with Wrangler without storing a Cloudflare token](./oidc-wrangler)
+- [Format code in a Cloudflare Worker](./dynamic-worker-checks)
+- [Give one workflow its own Dockerfile](./customize-container)
+- [Keep unaffected checks running after a push](./supersede-by-inputs)
+- [Merge your own PR when it meets team rules](./small-change)
+- [Preinstall tools for every CI run](./custom-runner-image)
 - [Propose a repair](./flue-repair)
 - [Publish static assets](./static-assets-source)
-- [Release from local checks](./release-flywheel)
-- [Rerun affected checks](./dependency-aware-reruns)
-- [Resume on Cloudflare](./cloudflare-runner)
+- [Release the exact code you checked locally](./release-flywheel)
+- [Rerun a failed check and the jobs that depend on it](./dependency-aware-reruns)
+- [Resume a Cloudflare build from a saved step](./cloudflare-runner)
+- [Retry failed steps without losing the original run](./immutable-attempts)
+- [Reuse command results when files they read haven’t changed](./traced-cache)
+- [Reuse downloaded packages across runs](./package-manager-cache)
+- [Reuse Turborepo task results across runs](./turborepo-cache)
+- [Reuse Vite+ build output across runs](./vite-plus-cache)
 - [Review uncertain health](./health-mediated-approval)
 - [Roll out with health checks](./health-mediated-release)
-- [Run Docker inside CI](./docker-in-docker)
-- [Run existing Turbo CI tasks](./turbo-ci)
-- [Run GitHub CI on Cloudflare](./github-cloudflare-ci)
-- [Run on Blacksmith](./blacksmith)
-- [Self-merge safe changes](./small-change)
-- [Split tests](./test-splitting)
+- [Run all Turborepo tasks in one workspace](./turbo-ci)
+- [Run GitHub checks on Cloudflare](./github-cloudflare-ci)
+- [Run one test suite across several jobs](./test-splitting)
+- [Run package scripts without writing a workflow](./zero-config)
+- [Run parallel checks with dependencies preinstalled](./image-fanout)
+- [Run Python builds on Cloudflare](./cloudflare-toolchain)
+- [Run your GitHub Actions jobs on Blacksmith](./blacksmith)
 - [Start a Vite+ React Worker](./vite-react-cloudflare)
-- [Supersede checks by inputs](./supersede-by-inputs)
-- [Test in an isolate](./dynamic-project-checks)
-- [Trigger a deployment hook](./deploy-hook)
-- [Use existing package scripts](./zero-config)
+- [Start CI from a deployment webhook](./deploy-hook)
+- [Switch between GitHub and self-hosted runners](./runner-selection)
+- [Test an untrusted HTTP handler in isolation](./dynamic-project-checks)
+- [Test and deploy a Cloudflare Worker](./workers-deploy)
+- [Update your D1 database before deploying a Worker](./d1-migration)
 
 Hosted credentials and service setup live in the [host guide](../apps/effect-ci/README.md).
 

@@ -1,4 +1,4 @@
-# Test untrusted code without a container
+# Test an untrusted HTTP handler in isolation
 
 Check a project's HTTP handler without giving its code access to the CI host.
 

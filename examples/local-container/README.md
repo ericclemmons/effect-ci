@@ -1,4 +1,4 @@
-# Run CI in a local container
+# Run CI locally without installing its tools
 
 Keep CI's tools and system packages out of your machine.
 

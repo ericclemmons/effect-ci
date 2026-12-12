@@ -13,8 +13,8 @@ const links = [...features.matchAll(/<span class="feature-title"[^>]*>\s*<a href
 
 test("feature links reach the relevant guides and sections", () => {
   for (const [title, href] of [
-    ["Check changes before pushing", "/walkthrough/"],
-    ["Recover from a deploy failure after migration", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
+    ["Check a React app locally before you push", "/walkthrough/"],
+    ["Undo a D1 migration if deployment fails", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
   ]) assert.equal(links.find(link => link.title === title)?.href, href)
 })
 
@@ -57,7 +57,7 @@ test("every feature row links a GitHub Actions or Effect CI example", () => {
   const paths = exampleFiles(root)
   assert.throws(() => compatibility(`${header}| Create and clean up PR preview deployments | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
   assert.throws(() => compatibility(`${header}| [Roll out a Worker with health checks](./health-mediated-release) | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
-  assert.throws(() => compatibility(`${header}| [Run CI with npm](./node-npm) | — | — | — | — |\n`, {}, paths), /no applicable environment/)
+  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | — | — | — | — |\n`, {}, paths), /no applicable environment/)
   const extra = compatibility(header, { "../examples/fanout-reuse-bench/README.md": "# Bench", "../examples/turbo-ci/README.md": "# Turbo" }, paths)
   assert.deepEqual(extra.flatMap(group => group.rows.map(row => row.recipe)), ["turbo-ci"], "unlisted examples without a workflow get no row")
 })

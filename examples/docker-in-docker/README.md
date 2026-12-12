@@ -1,4 +1,4 @@
-# Build and run Docker in CI
+# Build and run your app’s Docker image in CI
 
 Run a project's Dockerfile inside a Cloudflare CI container.
 

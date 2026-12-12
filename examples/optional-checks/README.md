@@ -1,4 +1,4 @@
-# Run required and optional checks
+# Report formatting issues without blocking CI
 
 Run lint and formatting together, without letting advisory formatting block CI.
 

@@ -1,4 +1,4 @@
-# Format code without a container
+# Format code in a Cloudflare Worker
 
 Run a formatter in a Worker isolate instead of starting a container.
 

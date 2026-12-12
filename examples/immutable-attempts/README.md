@@ -1,4 +1,4 @@
-# Keep rerun history and reuse passed steps
+# Retry failed steps without losing the original run
 
 Start a new attempt without erasing the failed run or repeating unrelated work.
 

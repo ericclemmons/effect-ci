@@ -1,4 +1,4 @@
-# Install Python on Cloudflare
+# Run Python builds on Cloudflare
 
 Add Python and pinned Python build tools to the image your workflow runs in, with
 one Dockerfile that the Effect CI host, a Cloudflare Worker runner and

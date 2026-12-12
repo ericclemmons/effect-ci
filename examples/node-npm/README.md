@@ -1,4 +1,4 @@
-# Run CI with npm
+# Test and build an npm project
 
 Write checkout, install, lint, test, and build once, then run the same workflow
 locally or in CI. The lockfile selects npm automatically.

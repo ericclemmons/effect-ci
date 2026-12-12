@@ -1,4 +1,4 @@
-# Resume CI steps on Cloudflare
+# Resume a Cloudflare build from a saved step
 
 Run checkout, install, and build as durable actions without handling snapshot IDs.
 

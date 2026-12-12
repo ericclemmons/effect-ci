@@ -189,7 +189,7 @@ fences; executable code and configuration should link to their source.
 Write each example README as a walkthrough for adding the feature to an existing
 project. Embed the files a reader creates or changes, in order, and skip fixture
 noise. See
-[Customize a container](../../examples/customize-container).
+[Give one workflow its own Dockerfile](../../examples/customize-container).
 
 For a real example, see the [exported action recipe](../../examples/exported-actions).
 README edits and included source edits refresh the development site. Internal doc

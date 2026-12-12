@@ -1,4 +1,4 @@
-# Checkout from Cloudflare Artifacts
+# Build a Git commit stored in Cloudflare Artifacts
 
 Build a commit stored in Artifacts without putting Git credentials in a container.
 

@@ -1,4 +1,4 @@
-# Deploy with wrangler using OIDC
+# Deploy with Wrangler without storing a Cloudflare token
 
 Deploy a Worker with `wrangler deploy` from GitHub Actions, using a short-lived
 Cloudflare credential from Effect CI. No Cloudflare or Access secret belongs in

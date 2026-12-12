@@ -1,4 +1,4 @@
-# Cache tasks with Turborepo
+# Reuse Turborepo task results across runs
 
 Keep Turborepo's task cache between CI runs without recreating its hashing rules.
 

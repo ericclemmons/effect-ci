@@ -1,4 +1,4 @@
-# Fan out checks from a lockfile image
+# Run parallel checks with dependencies preinstalled
 
 Bake the lockfile's packages into the CI image, then give every check its own
 Container: it starts from that image, checks the commit out and installs

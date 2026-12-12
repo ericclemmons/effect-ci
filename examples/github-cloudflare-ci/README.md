@@ -1,4 +1,4 @@
-# Run GitHub CI on Cloudflare
+# Run GitHub checks on Cloudflare
 
 Keep source and checks on GitHub while Cloudflare runs checkout, install, and build.
 

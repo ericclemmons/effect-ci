@@ -1,4 +1,4 @@
-# Customize or disable caching
+# Choose which folders CI caches or turn caching off
 
 Keep cache storage policy out of the actions that do the work.
 

@@ -1,4 +1,4 @@
-# Build and serve a static site without a container
+# Build and serve a static site in a Worker
 
 Build a small interactive site in a Dynamic Worker and serve its output without
 starting a container.

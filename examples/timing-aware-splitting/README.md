@@ -1,4 +1,4 @@
-# Balance test shards using recorded timings
+# Balance parallel jobs using past test times
 
 > How do I use previous test durations to balance the work across parallel jobs?
 

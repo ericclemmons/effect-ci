@@ -1,4 +1,4 @@
-# Approve a release in Slack
+# Approve or reject a release in Slack
 
 Build on Cloudflare, ask a reviewer in Slack, and release only after approval.
 
