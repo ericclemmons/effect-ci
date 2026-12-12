@@ -15,7 +15,7 @@ export const preparePython = CI.action(
   () => function* () {
     const workspace = yield* checkout()
     const prepared = yield* workspace.exec(
-      "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends python3 python3-pip",
+      's=; [ "$(id -u)" = 0 ] || s=sudo; $s apt-get update && $s env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends python3 python3-pip',
       { cache: false },
     )
 

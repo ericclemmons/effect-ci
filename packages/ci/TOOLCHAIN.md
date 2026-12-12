@@ -29,6 +29,10 @@ through Mise. Missing or invalid version configuration fails with `ToolchainErro
 `CI.Toolchain.turbo(workspace)` supplies `tags(...)` for the experimental native
 graph adapter. It expands tagged tasks during execution and keeps Turbo's task
 hashing and cache behavior. Ordinary planning does not expand that graph.
+A runner that starts a workspace per revision (Cloudflare, the file-snapshot
+runner) runs one action per task. A runner with one workspace (no runner, a local
+container, or a workflow inside one host Container) runs the planned tasks there
+with Turbo's own scheduler, in one action, and takes no snapshot.
 
 [Run tagged tasks](../../examples/turbo-distributed/.agents/ci.ts#symbol=default "source")
 

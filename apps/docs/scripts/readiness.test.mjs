@@ -95,10 +95,10 @@ test("hosted cells come from host runs and never hide a missing or failed run", 
   const run = (recipe, conclusion) => ({ recipe, conclusion, instanceId: `artifacts-r-${recipe}`, url: `https://host/runs/${recipe}` })
   const hosted = validateHosted({ sha: "a".repeat(40), host: "https://host", fetchedAt: new Date().toISOString(),
     runs: [run("node-npm", "success"), run("retry", "failure"), run("matrix", "timed_out")] })
-  assert.deepEqual(hostedResult(hosted, "node-npm"), { passing: true, failing: false, state: "artifacts-r-node-npm: success", href: "https://host/runs/node-npm" })
+  assert.deepEqual(hostedResult(hosted, "node-npm"), { reported: true, passing: true, failing: false, state: "artifacts-r-node-npm: success", href: "https://host/runs/node-npm" })
   for (const recipe of ["retry", "matrix"]) assert.equal(hostedResult(hosted, recipe).failing, true, recipe)
   const absent = hostedResult(hosted, "workspace")
-  assert.equal(absent.passing || absent.failing, false)
+  assert.equal(absent.reported || absent.passing || absent.failing, false)
   assert.equal(absent.state, "not run on the host")
   assert.equal(hostedResult(validateHosted(null), "node-npm").state, "not run (no hosted results)")
   assert.throws(() => validateHosted({ sha: "short", runs: [] }), /Invalid hosted snapshot/)

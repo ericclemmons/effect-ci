@@ -18,8 +18,11 @@ unavailable. Source changes and built-output changes answer different questions.
 ## checkpoint
 
 `workspace.checkpoint(name)` captures a revision before temporary work. It returns
-a `WorkspaceCheckpoint`. The runner must provide workspace persistence; the
-default local filesystem alone cannot create checkpoints.
+a `WorkspaceCheckpoint`. A checkpoint always saves the workspace, once, even on a
+runner that otherwise snapshots nothing (Cloudflare's default `when-needed`).
+Without a runner (a developer machine, or a workflow inside one host Container),
+it copies the workspace's directory. A runner that cannot save its workspaces
+fails the checkpoint instead of returning one that restores nothing.
 
 [Save, edit, and restore](../../examples/workspace/.agents/ci/actions.ts#symbol=restore "source")
 
@@ -60,8 +63,9 @@ need a host-local path. Absolute paths and `..` are rejected.
 ## restore
 
 `checkpoint.restore()` returns the saved workspace revision. It does not undo
-network requests, deployments, or other external side effects. Restoration can
-fail if the runner cannot access the saved revision.
+network requests, deployments, or other external side effects. Restoration fails
+if the runner cannot access the saved revision. Without a runner, it returns a new
+copy of the saved directory; the workspace you edited keeps its edits.
 
 [Checkpoint example](../../examples/workspace) · [Snapshot runner](../local-container)
 

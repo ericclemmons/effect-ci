@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
-import { sidebar } from "../src/repository.mjs"
+import { compatibility, exampleFiles } from "../src/compatibility.mjs"
+import { root, sidebar } from "../src/repository.mjs"
 
 const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
@@ -12,8 +13,7 @@ const links = [...features.matchAll(/<span class="feature-title"[^>]*>\s*<a href
 
 test("feature links reach the relevant guides and sections", () => {
   for (const [title, href] of [
-    ["Run CI remotely from the CLI", "/walkthrough/#4-run-it-on-your-cloudflare"],
-    ["Request release approval in Discord", "/apps/effect-ci/#discord--slack-notifications-and-hitl"],
+    ["Check changes before pushing", "/walkthrough/"],
     ["Recover from a deploy failure after migration", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
   ]) assert.equal(links.find(link => link.title === title)?.href, href)
 })
@@ -42,4 +42,22 @@ test("feature parity is discoverable under Reference", () => {
   assert.ok(!navigation.find(group => group.label === "Getting started").items.some(item =>
     item.link === "/examples/features/"))
   assert.match(features, /<h1[^>]*>Feature parity<\/h1>/)
+})
+
+test("every feature row links a GitHub Actions or Effect CI example", () => {
+  const rows = [...features.matchAll(/<details class="feature"[\s\S]*?<\/details>/g)].map(([row]) => row)
+  assert.ok(rows.length > 50, "Feature rows must be present")
+  assert.equal(links.length, rows.length, "every row links its example")
+  for (const row of rows) {
+    const title = row.match(/<span class="feature-title"[^>]*>\s*<a [^>]*>([^<]+)/)?.[1]
+    assert.match(row, /data-recipe="[^"]+"/, title)
+    assert.ok(!row.includes("No GitHub Actions comparison") || !row.includes("No Effect CI workflow"), `${title} shows no workflow`)
+  }
+  const header = "### Group\n\n| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |\n| --- | :---: | :---: | :---: | :---: |\n"
+  const paths = exampleFiles(root)
+  assert.throws(() => compatibility(`${header}| Create and clean up PR preview deployments | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
+  assert.throws(() => compatibility(`${header}| [Roll out a Worker with health checks](./health-mediated-release) | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
+  assert.throws(() => compatibility(`${header}| [Run CI with npm](./node-npm) | — | — | — | — |\n`, {}, paths), /no applicable environment/)
+  const extra = compatibility(header, { "../examples/fanout-reuse-bench/README.md": "# Bench", "../examples/turbo-ci/README.md": "# Turbo" }, paths)
+  assert.deepEqual(extra.flatMap(group => group.rows.map(row => row.recipe)), ["turbo-ci"], "unlisted examples without a workflow get no row")
 })

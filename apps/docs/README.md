@@ -37,6 +37,10 @@ browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
 
+Right after the replay, the home page renders `ABOUT.md`: "How it beats GitHub
+Actions" is a table of the differences behind the replay, each true of the current
+release. The walkthrough links to it instead of keeping its own copy.
+
 After it, "A real week of Effect's CI" replays every push of the effect-replay pilot (20 merged
 Effect-TS/effect PRs and their merges, Dec 3–10) at its real time, compressed to 80 seconds with
 quiet stretches shortened: GitHub's measured runs above, Effect CI's simulated runs below, one lane
@@ -47,18 +51,22 @@ into view, or shows the finished week with reduced motion.
 
 [Effect week](./src/components/EffectWeek.astro "source")
 
-Above the replay, "The next push" compares what happens when a new push lands
-while CI runs. GitHub's column is Effect-TS/effect's measured week of `Check`
-runs, copied from the effect-replay data into
+`/examples/supersede-by-inputs/` ends with "The next push", which compares what
+happens when a new push lands while CI runs. GitHub's column is Effect-TS/effect's
+measured week of `Check` runs, copied from the effect-replay data into
 `examples/supersede-by-inputs/data/github-week.json`. Effect CI's column is its
-behavior on the same pushes, with the supersede-by-inputs example's real terminal
-output. It shows no estimated Effect CI numbers.
+behavior on the same pushes, which the example's real terminal output above it
+shows. It shows no estimated Effect CI numbers.
 
 [The next push](./src/components/SupersedeVsGitHub.astro "source")
 
 `/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
 matrix compares execution environments. Rows and applicability
 come from `examples/COVERAGE.md`; new example directories are included automatically.
+A row exists only for an example with a GitHub Actions or Effect CI workflow
+(`.github/workflows/*.yml`, `.agents/ci.ts`, `.agents/ci/*.ts` or `src/workflow.ts`): the build
+fails on a `COVERAGE.md` row without one or without an applicable environment,
+and skips new example directories without one.
 Colors come from a completed GitHub check snapshot for one `main` commit. The
 commit link and UTC capture time identify the evidence. The browser makes no
 GitHub or readiness API requests, and the matrix works without JavaScript.
@@ -77,14 +85,15 @@ or required action. Missing, skipped, cancelled and neutral checks show a gray
 em dash (—), because they do not establish success or failure. Not-applicable
 cells also show an em dash and do not count toward progress. The columns are
 GitHub Actions, Effect CI (local), Effect CI on GitHub Actions, and Effect CI on
-Cloudflare. Local Cloudflare runtime checks count as Effect CI (local), and only
-native `Cloudflare / <recipe>` checks from the Effect CI App count as Effect CI on
-Cloudflare. The page does not infer readiness from historical coverage ticks. The
-Effect CI on Cloudflare column reports evidence for that exact
-commit, not whether a recipe is supported. For example, npm and pnpm workflows
-can run remotely even when that snapshot has no matching native check. Checks
-labeled `GitHub Actions / <recipe>` do not establish Cloudflare execution, even
-when the Effect CI App publishes them.
+Cloudflare. Local Cloudflare runtime checks count as Effect CI (local). The
+Effect CI on Cloudflare (Hosted) column counts only recipe runs on the Effect CI
+host (`/hosted.json`, below), not GitHub checks. The page does not infer readiness
+from historical coverage ticks. Each column reports evidence for one commit, not
+whether a recipe is supported. Checks labeled `GitHub Actions / <recipe>` do not
+establish Cloudflare execution, even when the Effect CI App publishes them. Hosted
+cells count toward the column percentage and the overall progress like the other
+columns; the column header reads "not run" only when the build collected no hosted
+runs at all.
 
 The walkthrough comes from
 `examples/demo/README.md` at `/walkthrough/`; `/examples/demo/` remains a compatibility route.

@@ -1,3 +1,6 @@
+import { existsSync, readdirSync } from "node:fs"
+import { join } from "node:path"
+
 export const environments = ["GitHub Actions", "Effect CI (local)", "Effect CI on GitHub Actions", "Effect CI on Cloudflare"]
 
 // Implementations to compare side by side. `headline` is the environment whose coverage the product is judged by.
@@ -7,6 +10,17 @@ export const products = [
 ]
 
 const effectOrder = ["ci.ts", "actions.ts"]
+const sourceDirs = [".github/workflows", ".agents", ".agents/ci"]
+
+// Workflow sources under examples/, relative to the repository root.
+export function exampleFiles(root) {
+  return readdirSync(join(root, "examples"), { withFileTypes: true }).filter(entry => entry.isDirectory())
+    .flatMap(entry => [...sourceDirs.flatMap(dir => {
+      const path = join(root, "examples", entry.name, dir)
+      return existsSync(path) ? readdirSync(path).filter(file => /\.(ya?ml|ts)$/.test(file)).map(file => `${dir}/${file}`) : []
+    }), ...existsSync(join(root, "examples", entry.name, "src/workflow.ts")) ? ["src/workflow.ts"] : []]
+      .map(file => `examples/${entry.name}/${file}`))
+}
 
 // Source files that implement a recipe for each product, in reading order, from paths relative to examples/<recipe>/.
 export function implementationFiles(recipe, paths) {
@@ -14,14 +28,19 @@ export function implementationFiles(recipe, paths) {
   const own = paths.filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length))
   const rank = name => (effectOrder.indexOf(name) + 1 || effectOrder.length + 1)
   return {
-    github: own.filter(path => path === ".github/workflows/github.yml"),
-    effect: own.filter(path => /^\.agents\/(?:ci\/)?[^/]+\.ts$/.test(path))
+    github: own.filter(path => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && path !== ".github/workflows/effect-on-github.yml"),
+    effect: own.filter(path => /^\.agents\/(?:ci\/)?[^/]+\.ts$/.test(path) || path === "src/workflow.ts")
       .sort((a, b) => rank(a.split("/").at(-1)) - rank(b.split("/").at(-1)) || a.localeCompare(b)),
   }
 }
 
 // Reuse the maintained coverage catalog's ordering and applicability, never its manual colors.
-export function compatibility(coverage, readmes) {
+// A row exists only for a recipe with a GitHub Actions or Effect CI example (`paths`, from exampleFiles).
+export function compatibility(coverage, readmes, paths) {
+  const runnable = recipe => {
+    const files = recipe ? implementationFiles(recipe, paths) : { github: [], effect: [] }
+    return files.github.length + files.effect.length > 0
+  }
   const groups = []
   let group
   for (const line of coverage.split("\n")) {
@@ -34,7 +53,10 @@ export function compatibility(coverage, readmes) {
     const link = feature.match(/\[([^\]]+)\]\(([^)]+)\)/)
     const [, title, target] = link ?? []
     const recipe = target?.match(/^\.\/([^/#)]+)/)?.[1]
-    group.rows.push({ title: title ?? feature, recipe, link: target, cells: cells.map(cell => cell !== "—") })
+    const row = { title: title ?? feature, recipe, link: target, cells: cells.map(cell => cell !== "—") }
+    if (!runnable(recipe)) throw new Error(`examples/COVERAGE.md: "${row.title}" links no GitHub Actions or Effect CI example under examples/`)
+    if (!row.cells.some(Boolean)) throw new Error(`examples/COVERAGE.md: "${row.title}" has no applicable environment`)
+    group.rows.push(row)
   }
   const listed = new Set(groups.flatMap(group => group.rows.map(row => row.recipe)))
   const extra = Object.entries(readmes)
@@ -42,7 +64,7 @@ export function compatibility(coverage, readmes) {
       const [, recipe] = path.match(/examples\/([^/]+)\/README\.md$/)
       return { recipe, link: `./${recipe}`, title: body.match(/^# (.+)/m)?.[1] ?? recipe, cells: environments.map(() => true) }
     })
-    .filter(row => !listed.has(row.recipe))
+    .filter(row => !listed.has(row.recipe) && runnable(row.recipe))
     .sort((a, b) => a.recipe.localeCompare(b.recipe))
   if (extra.length) groups.push({ title: "More examples", rows: extra })
   return groups

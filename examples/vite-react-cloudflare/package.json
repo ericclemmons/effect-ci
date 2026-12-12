@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "tsc -b && vp build",
-    "lint": "vp lint",
+    "lint": "vp lint --deny-warnings",
     "preview": "vp preview"
   },
   "dependencies": {

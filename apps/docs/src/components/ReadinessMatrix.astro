@@ -1,7 +1,7 @@
 ---
-import { compatibility, environments, checkApp, checkNames, implementationFiles, products } from "../compatibility.mjs"
+import { compatibility, environments, exampleFiles, checkApp, checkNames, implementationFiles, products } from "../compatibility.mjs"
 import { join, posix } from "node:path"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { getCollection } from "astro:content"
 import { documentationId, href, repository } from "../repository.mjs"
 import coverage from "../../../../examples/COVERAGE.md?raw"
@@ -12,15 +12,9 @@ import { TabItem, Tabs } from "./ui/tabs"
 const readmes = import.meta.glob("../../../../examples/*/README.md", { query: "?raw", import: "default", eager: true })
 // import.meta.glob skips dot-directories, so read implementation sources directly.
 const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
-const sourceDirs = [".github/workflows", ".agents", ".agents/ci"]
-const sources = Object.fromEntries(readdirSync(join(root, "examples"), { withFileTypes: true }).filter(entry => entry.isDirectory())
-  .flatMap(entry => sourceDirs.flatMap(dir => {
-    const path = join(root, "examples", entry.name, dir)
-    return existsSync(path) ? readdirSync(path).filter(file => /\.(ya?ml|ts)$/.test(file)).map(file => `examples/${entry.name}/${dir}/${file}`) : []
-  }))
-  .map(path => [path, readFileSync(join(root, path), "utf8")]))
+const sources = Object.fromEntries(exampleFiles(root).map(path => [path, readFileSync(join(root, path), "utf8")]))
 const docs = new Set((await getCollection("docs")).map(page => page.id))
-const groups = compatibility(coverage, readmes)
+const groups = compatibility(coverage, readmes, Object.keys(sources))
 function featureHref(link) {
   const [path, fragment] = link.split("#")
   const source = posix.normalize(`examples/${path}`)
@@ -36,7 +30,7 @@ const results = groups.map(group => ({ ...group, rows: group.rows.map(row => ({ 
   results: row.cells.map((applicable, index) => !applicable ? undefined :
     environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
     cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
-  files: row.recipe ? implementationFiles(row.recipe, Object.keys(sources)) : { github: [], effect: [] },
+  files: implementationFiles(row.recipe, Object.keys(sources)),
 })) }))
 const rows = results.flatMap(group => group.rows)
 // An environment with no checks on this commit was not run, which is not the same as 0% passing.
@@ -58,17 +52,18 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
       <span class="head-product" style="grid-column: 2">GitHub Actions</span>
       <span class="head-product head-span" style="grid-column: 3 / span 3">Effect CI</span>
       {environments.map((_, index) => environmentLabels[index] && <span class="environment" style={`grid-column: ${index + 2}; grid-row: 2`}>{environmentLabels[index]}</span>)}
-      <a class="overall" href={`${repository}/commit/${snapshot.sha}`} title={`${passed} / ${cells.length} passing on main · ${snapshot.sha.slice(0, 7)} · ${snapshot.total_count} completed checks · ${checkedAt}`}>
+      <a class="overall" href={`${repository}/commit/${snapshot.sha}`} title={`${passed} / ${cells.length} passing on main · ${snapshot.sha.slice(0, 7)} · ${snapshot.total_count} completed checks · ${checkedAt}${hosted ? ` · ${hosted.runs.length} hosted runs of ${hosted.sha.slice(0, 7)}` : ""}`}>
         <progress max={cells.length} value={passed}></progress>
         <span class="environment-percent">{percent(passed, cells.length)}%</span>
         <time hidden datetime={snapshot.fetchedAt}>{checkedAt}</time>
       </a>
       {environments.map((environment, index) => <span class="environment-percent" style={`grid-column: ${index + 2}; grid-row: 3`}
-        title={reported[index] ? undefined : `No ${environment} checks were reported for ${snapshot.sha.slice(0, 7)}`}>{reported[index] ? `${percent(environmentCoverage[index], rows.length)}%` : "not run"}</span>)}
+        title={reported[index] ? undefined : environment === "Effect CI on Cloudflare" ? `No recipe runs were collected from the Effect CI host` :
+          `No ${environment} checks were reported for ${snapshot.sha.slice(0, 7)}`}>{reported[index] ? `${percent(environmentCoverage[index], rows.length)}%` : "not run"}</span>)}
     </div>
     {rows.map(row => <details class="feature" data-recipe={row.recipe}>
         <summary>
-          <span class="feature-title">{row.link ? <a href={featureHref(row.link)}>{row.title}</a> : row.title}</span>
+          <span class="feature-title"><a href={featureHref(row.link)}>{row.title}</a></span>
           {row.results.map((result, index) => <span class="cell">
             {result ? <a class="square" data-cell data-passing={result.passing || undefined} data-failing={result.failing || undefined}
               href={result.href} title={`${row.title} · ${environments[index]}: ${result.state}`}
