@@ -133,7 +133,6 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Keep previous attempts](./immutable-attempts)
 - [Migrate D1](./d1-migration)
 - [Propose a repair](./flue-repair)
-- [Publish static assets](./static-assets-source)
 - [Release from local checks](./release-flywheel)
 - [Rerun affected checks](./dependency-aware-reruns)
 - [Resume on Cloudflare](./cloudflare-runner)
