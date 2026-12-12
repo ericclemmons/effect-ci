@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@effect-ci/ci": "workspace:*",
-    "@effect-ci/cloudflare": "workspace:*"
+    "@effect-ci/cloudflare": "workspace:*",
+    "@effect-ci/local-container": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261001.1",

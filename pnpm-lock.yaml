@@ -524,6 +524,9 @@ importers:
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      '@effect-ci/local-container':
+        specifier: workspace:*
+        version: link:../../packages/local-container
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1

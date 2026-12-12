@@ -1,52 +1,64 @@
 # Install system tools
 
-Install an operating-system dependency before your build.
+Add an operating-system package, here ImageMagick, to the image your workflow
+runs in. Write it once in a Dockerfile; the Effect CI host and `effect-ci run`
+both build that Dockerfile, so no action installs anything at run time.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Define the actions
+## Write the Dockerfile
 
-Create `.agents/ci/actions.ts`. Start with the SDK import:
+Create `.agents/Dockerfile`. Start from the host's Node.js image and install the
+package with `apt-get`:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
+[`.agents/Dockerfile`](./.agents/Dockerfile "source {6}")
 
-Check out the source:
+## Name it from the workflow
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
+Create `.agents/ci.ts`. `CI.image` runs the workflow in that image on an Effect
+CI host. The `local` export builds the same Dockerfile for `effect-ci run`'s
+local container:
 
-Install the package with `apt-get`. The local container runs as root and has no
-`sudo`; the Effect CI host runs as `node`, which may use `sudo` without a password
-like the `ubuntu-latest` runner user. The command adds `sudo` only when it is not
-root. `{ cache: false }` keeps the install from being cached:
+[`.agents/ci.ts`](./.agents/ci.ts "source {8,14}")
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=installImageMagick "source {4-7}")
+The `import.meta.url` check keeps the workflow loadable in a Cloudflare Worker
+runner, which has no `import.meta.url` and names its container image itself.
 
-Use the installed tool in the next action:
+## Use the tool
+
+Create `.agents/ci/actions.ts`. The action only uses the tool; it does not
+install it:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyImageMagick "source")
-
-## Define the workflow
-
-Create `.agents/ci.ts`. Its `local` export runs the actions in a
-Debian-based Node.js container, so apt is available locally:
-
-[`.agents/ci.ts`](./.agents/ci.ts "source {10-11}")
 
 ## Run it
 
 With Docker running:
 
-```sh
-cd examples/system-package
-effect-ci run
+```console
+$ cd examples/system-package
+$ effect-ci run
+#6 naming to docker.io/effect-ci/image-a251098411bd:latest done
+Version: ImageMagick 7.1.1-43 Q16 x86_64 22550 https://imagemagick.org
+Copyright: (C) 1999 ImageMagick Studio LLC
+
+CI execution summary: system-package
+Environment: local-container
+
+✓ checkout
+
+✓ verify imagemagick depends on checkout
 ```
 
-The example installs ImageMagick and prints its version.
-To skip the install on every run, [bake tools into an image](../custom-runner-image).
+The first run builds `effect-ci/image-<hash>`, named after the Dockerfile's
+content like the host's image. Later runs reuse it until the Dockerfile changes.
+On a host, an unchanged Dockerfile keeps its image; a pull request that edits it
+runs in the new image. See [Customize a container](../customize-container).
 
 ## Compare with GitHub Actions
 
-On a GitHub-hosted runner, the same install needs explicit `sudo`:
+A GitHub-hosted runner cannot build its own image for a job, so each run
+installs the package with `sudo`:
 
 [`.github/workflows/github.yml`](./.github/workflows/github.yml#L15-L18 "source")

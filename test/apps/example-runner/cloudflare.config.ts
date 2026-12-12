@@ -7,6 +7,8 @@ const workspace = defineContainer({
   images: {
     workspace: { dockerfile: "../../../examples/custom-runner-image/Dockerfile" },
     mise: { dockerfile: "./Dockerfile.mise" },
+    python: { dockerfile: "../../../examples/cloudflare-toolchain/.agents/Dockerfile" },
+    imagemagick: { dockerfile: "../../../examples/system-package/.agents/Dockerfile" },
   },
 })
 

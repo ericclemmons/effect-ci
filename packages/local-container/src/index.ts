@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
@@ -15,11 +16,15 @@ class LocalContainerError extends Error {
 
 const containerRoot = "/workspace"
 
-export interface RunnerOptions {
+/** Run in `image`, or in an image built from `dockerfile`: the same Dockerfile a
+ * workflow names with `CI.image`, so local runs and host runs share one image. */
+export type RunnerOptions = {
   readonly engine?: string
-  readonly image: string
   readonly root?: string
-}
+} & (
+  | { readonly image: string; readonly dockerfile?: never }
+  | { readonly dockerfile: URL; readonly image?: never }
+)
 
 export interface Runner extends CI.RunOptions {
   readonly dispose: () => Promise<void>
@@ -60,11 +65,32 @@ const run = (
   }))
 })
 
+/** Build `dockerfile` with its directory as the context, named like the host names
+ * it (`effect-ci/image-<hash>`); an unchanged Dockerfile reuses the built image. */
+const buildImage = async (
+  engine: string,
+  dockerfile: URL,
+  onOutput?: (stream: "stdout" | "stderr", text: string) => void,
+): Promise<string> => {
+  const path = fileURLToPath(dockerfile)
+  if (!existsSync(path)) throw new CI.ImageNotFoundError(path)
+  const tag = `effect-ci/${CIInternal.dockerfileImageName(path)}`
+  if ((await run(engine, ["image", "inspect", tag])).exitCode === 0) return tag
+
+  const result = await run(engine, ["build", "--file", path, "--tag", tag, dirname(path)], onOutput)
+  if (result.exitCode !== 0) {
+    throw new Error(`Could not build ${tag} from ${path}\n${result.stderr || result.stdout}`)
+  }
+
+  return tag
+}
+
 export const makeRunner = (options: RunnerOptions): Runner => {
   const engine = options.engine ?? "docker"
   const name = `effect-ci-${process.pid}-${randomUUID().slice(0, 8)}`
   let hostRoot: string | undefined
   let started = false
+  let starting: Promise<void> | undefined
 
   const ensureWorkspace = (workspace: CI.Workspace): void => {
     if (workspace.kind !== "remote" || workspace.id !== name) {
@@ -82,10 +108,12 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return join(hostRoot, path)
   }
 
-  const ensureStarted = async (): Promise<void> => {
-    if (started) return
+  const start = async (
+    onOutput?: (stream: "stdout" | "stderr", text: string) => void,
+  ): Promise<void> => {
     if (!hostRoot) throw new Error("CI.Source.checkout must run before container commands")
 
+    const image = options.dockerfile ? await buildImage(engine, options.dockerfile, onOutput) : options.image
     const result = await run(engine, [
       "run",
       "--detach",
@@ -95,7 +123,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       `${hostRoot}:${containerRoot}`,
       "--workdir",
       containerRoot,
-      options.image,
+      image,
       "sh",
       "-lc",
       "trap : TERM INT; sleep infinity & wait",
@@ -108,13 +136,21 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     started = true
   }
 
+  // Concurrent first commands share one build and one container.
+  const ensureStarted = (
+    onOutput?: (stream: "stdout" | "stderr", text: string) => void,
+  ): Promise<void> => starting ??= start(onOutput).catch((error: unknown) => {
+    starting = undefined
+    throw error
+  })
+
   const executeArgs = async (
     workspace: CI.Workspace,
     args: ReadonlyArray<string>,
     onOutput?: (stream: "stdout" | "stderr", text: string) => void,
   ): Promise<ProcessResult> => {
     ensureWorkspace(workspace)
-    await ensureStarted()
+    await ensureStarted(onOutput)
 
     return run(engine, [
       "exec",
@@ -187,6 +223,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
       await run(engine, ["rm", "--force", name])
       started = false
+      starting = undefined
     },
   }
 }

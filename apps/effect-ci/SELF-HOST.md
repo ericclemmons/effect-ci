@@ -390,7 +390,9 @@ lacks: Git, curl, Python 3 and sudo (apt), pnpm, Vite+, Mise (for `CI.Toolchain.
 and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
 1000). Like the `ubuntu-latest` runner user, `node` may run `sudo` without a
 password, so a workflow can `sudo apt-get install` a system package. This adds about 30 seconds to each container's cold start; an image
-that already has them skips it.
+that already has them skips it. To install a system package once instead of in
+every run, name a [Dockerfile for the workflow](#an-image-for-one-workflow), as
+[Install system tools](../../examples/system-package) does.
 
 ### Bring your own image
 
