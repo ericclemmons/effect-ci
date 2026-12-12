@@ -72,7 +72,10 @@ commit link and UTC capture time identify the evidence. The browser makes no
 GitHub or readiness API requests, and the matrix works without JavaScript.
 
 The Documentation GitHub workflow runs after the main recipe, monorepo, OIDC or
-parallel-recipe workflow completes, including failed runs. It uses its read-only
+parallel-recipe workflow completes, including failed runs. It also runs after the
+host redeploy that `publish.yml` dispatches once a release is on npm: the host runs
+the CLI version at its commit, so only that deploy runs the CLI main's push
+released, and its Hosted column is the one that counts. It uses its read-only
 GitHub token to paginate and deduplicate checks for that exact commit, excluding
 its own documentation jobs. It waits up to 30 minutes for remaining checks. A
 newer main commit, incomplete results or an API error prevents publication and
