@@ -24,16 +24,16 @@ and returns the built assets:
 
 ## Define the workflow against a host service
 
-Create `.cloudflare/ci/workflow.ts`. The actions call a `SiteHost` service
+Create `.agents/ci.ts`. The actions call a `SiteHost` service
 instead of running commands, so the workflow needs no container. Declare the
 service first:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#L1-L13 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L1-L13 "source")
 
 Then chain checkout, build, publish, and verify. During planning, each action
 returns an empty value instead of calling the host:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#L14-L53 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L14-L53 "source")
 
 ## Build in a Dynamic Worker
 

@@ -9,7 +9,7 @@ dependent actions can pass a workspace directly.
 paths and checkpoints the workspace. It returns a `WorkspaceArtifact`, not a
 public download URL. The host owns storage and restoration.
 
-[Publish a build](../../examples/portable-artifacts/.cloudflare/ci/actions.ts#symbol=build "source")
+[Publish a build](../../examples/portable-artifacts/.agents/ci/actions.ts#symbol=build "source")
 
 ## restore
 
@@ -17,6 +17,6 @@ public download URL. The host owns storage and restoration.
 checkpoint. It can fail if the host cannot restore that revision. A local
 snapshot is not automatically a portable upload to another service.
 
-[Restore before deployment](../../examples/portable-artifacts/.cloudflare/ci/actions.ts#symbol=deploy "source")
+[Restore before deployment](../../examples/portable-artifacts/.agents/ci/actions.ts#symbol=deploy "source")
 
 [Between jobs](../../examples/portable-artifacts)

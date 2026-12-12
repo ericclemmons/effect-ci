@@ -15,32 +15,32 @@ runs these scripts by name:
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Install dependencies with `npm ci`. `{ cache: false }` keeps the install from
 being cached:
 
-[Install action](./.cloudflare/ci/actions.ts#symbol=install "source 'npm ci'")
+[Install action](./.agents/ci/actions.ts#symbol=install "source 'npm ci'")
 
 Each script action calls `install()` first, so Effect CI runs the shared
 installation once. `lint` runs the `lint` script:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=lint "source 'npm run lint'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source 'npm run lint'")
 
 `test` and `build` are the same, with `npm run test` and `npm run build`.
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs lint, test, and build on pull
+Create `.agents/ci.ts`. It runs lint, test, and build on pull
 requests, pushes, and manual runs:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 
@@ -57,7 +57,7 @@ The same pipeline as plain GitHub Actions YAML:
 
 ## Hosted runner
 
-`effect-ci run --workflow examples/node-npm/.cloudflare/ci/workflow.ts` runs this
+`effect-ci run --workflow examples/node-npm/.agents/ci.ts` runs this
 workflow where you invoke it, with the same commands your host runs.
 `effect-ci push` runs the pushed commit on your host, not local edits. No
 recipe-specific deployment is required.

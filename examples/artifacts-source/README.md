@@ -10,21 +10,21 @@ end.
 
 ## Check out through `CI.Source`
 
-Create `.cloudflare/ci/actions.ts`. The `checkout` action asks for `CI.Source`
+Create `.agents/ci/actions.ts`. The `checkout` action asks for `CI.Source`
 instead of running `git`, so the same action works with local files or with
 Artifacts:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L2 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L2 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source {2}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source {2}")
 
 The check reads a file from the checked-out workspace to prove the source arrived:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verify "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verify "source")
 
-Create `.cloudflare/ci/workflow.ts`:
+Create `.agents/ci.ts`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Supply the source from a Worker
 

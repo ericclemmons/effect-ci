@@ -15,5 +15,5 @@ jobs:
       cache-key: custom-build-cache
       cache-key-files: app/src/input.txt
       cache-path: app/.cache/build
-      workflow: .cloudflare/ci/workflow.ts
+      workflow: .agents/ci.ts
     secrets: inherit

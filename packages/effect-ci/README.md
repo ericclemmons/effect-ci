@@ -12,7 +12,7 @@ pnpm add -D effect-ci           # for the SDK, when you write a workflow
 Authored workflows import the SDK from this package:
 
 ```ts
-// .cloudflare/ci/workflow.ts
+// .agents/ci.ts
 import * as CI from "effect-ci"
 
 export const checkout = CI.action("checkout", function* () {

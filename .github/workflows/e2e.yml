@@ -232,10 +232,9 @@ jobs:
           # Only the secrets recipe resolves a host secret; other recipes get none.
           GITHUB_TOKEN: ${{ matrix.example == 'secure-secrets' && github.token || '' }}
         run: |
-          workflow="examples/${{ matrix.example }}/.cloudflare/ci/workflow.ts"
+          workflow="examples/${{ matrix.example }}/.agents/ci.ts"
           actions=()
           if [ "${{ matrix.example }}" = "zero-config" ]; then
-            workflow="examples/${{ matrix.example }}/.cloudflare/ci/ci.ts"
             actions=(format lint test build)
           elif [ "${{ matrix.example }}" = "demo" ]; then
             workflow="test/fixtures/demo"
@@ -255,12 +254,12 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - name: Discover explicitly exported actions
-        run: pnpm effect-ci --workflow examples/exported-actions/.cloudflare/ci/workflow.ts list --format=text
+        run: pnpm effect-ci --workflow examples/exported-actions/.agents/ci.ts list --format=text
       - name: Verify automatic cache defaults and opt-out
         run: node --test scripts/github-cache.test.ts
       - name: Plan one action as structured output
         run: |
-          output=$(pnpm --silent effect-ci --workflow examples/exported-actions/.cloudflare/ci/workflow.ts plan check --format=json)
+          output=$(pnpm --silent effect-ci --workflow examples/exported-actions/.agents/ci.ts plan check --format=json)
           echo "$output"
           OUTPUT="$output" node -e '
             const value = JSON.parse(process.env.OUTPUT)
@@ -270,7 +269,7 @@ jobs:
       - name: Reject an internal action
         run: |
           output="$RUNNER_TEMP/effect-ci-internal.json"
-          if pnpm --silent effect-ci --workflow examples/exported-actions/.cloudflare/ci/workflow.ts run checkout --format=json >"$output"; then
+          if pnpm --silent effect-ci --workflow examples/exported-actions/.agents/ci.ts run checkout --format=json >"$output"; then
             echo "Expected an unexported action to be rejected" >&2
             exit 1
           else
@@ -282,7 +281,7 @@ jobs:
       - name: Reject the removed --remote flag with a hint
         run: |
           output="$RUNNER_TEMP/effect-ci-remote.json"
-          if pnpm --silent effect-ci --workflow examples/exported-actions/.cloudflare/ci/workflow.ts --remote --format=json >"$output"; then
+          if pnpm --silent effect-ci --workflow examples/exported-actions/.agents/ci.ts --remote --format=json >"$output"; then
             echo "Expected --remote to be rejected" >&2
             exit 1
           else
@@ -306,7 +305,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - run: node --test examples/dependency-aware-reruns/.cloudflare/ci/tests/dependency-aware-reruns.test.ts
+      - run: node --test examples/dependency-aware-reruns/.agents/ci/tests/dependency-aware-reruns.test.ts
       - name: Verify committed input changes and owned checkpoint lineage
         run: node --test examples/dependency-aware-reruns/verification/source-rerun.test.ts
       - name: Verify the conventional comparison's explicit conditions
@@ -338,7 +337,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - run: pnpm effect-ci --workflow examples/d1-migration/.cloudflare/ci/workflow.ts plan
+      - run: pnpm effect-ci --workflow examples/d1-migration/.agents/ci.ts plan
       - run: pnpm --dir examples/d1-migration exec cf build --mode production
 
   immutable-attempts:
@@ -352,7 +351,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - run: node --test examples/immutable-attempts/.cloudflare/ci/tests/immutable-attempts.test.ts
+      - run: node --test examples/immutable-attempts/.agents/ci/tests/immutable-attempts.test.ts
 
   sdk-semantics:
     name: ${{ matrix.example }} / tests
@@ -381,7 +380,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - run: node --test examples/${{ matrix.example }}/.cloudflare/ci/tests/${{ matrix.example }}.test.ts
+      - run: node --test examples/${{ matrix.example }}/.agents/ci/tests/${{ matrix.example }}.test.ts
       - name: Verify persisted output-change decisions through the CLI
         if: matrix.example == 'conditional-deploy'
         run: node --test examples/conditional-deploy/verification/output-changes.test.ts examples/deploy-changed-output/workflow.test.ts
@@ -403,7 +402,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - run: node --test examples/vite-plus-cache/.cloudflare/ci/tests/automatic-data-tracking.test.ts
+      - run: node --test examples/vite-plus-cache/.agents/ci/tests/automatic-data-tracking.test.ts
 
   signed-evidence:
     name: verification-evidence / signed Git note reuse
@@ -439,10 +438,10 @@ jobs:
           '
           export EFFECT_CI_CHECK_PRIVATE_KEY="$(cat "$RUNNER_TEMP/effect-ci-private.pem")"
           export EFFECT_CI_CHECK_PUBLIC_KEY="$(cat "$RUNNER_TEMP/effect-ci-public.pem")"
-          pnpm effect-ci --workflow examples/verification-evidence/.cloudflare/ci/workflow.ts run --format=json
+          pnpm effect-ci --workflow examples/verification-evidence/.agents/ci.ts run --format=json
 
           unset EFFECT_CI_CHECK_PRIVATE_KEY
-          output=$(pnpm --silent effect-ci --workflow examples/verification-evidence/.cloudflare/ci/workflow.ts run --format=json)
+          output=$(pnpm --silent effect-ci --workflow examples/verification-evidence/.agents/ci.ts run --format=json)
           echo "$output"
           OUTPUT="$output" node -e '
             const value = JSON.parse(process.env.OUTPUT)
@@ -457,10 +456,10 @@ jobs:
       matrix:
         include:
           - example: node-npm
-            workflow: examples/node-npm/.cloudflare/ci/workflow.ts
+            workflow: examples/node-npm/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: zero-config
-            workflow: examples/zero-config/.cloudflare/ci/ci.ts
+            workflow: examples/zero-config/.agents/ci.ts
             actions: '["format", "lint", "test", "build"]'
             runs-on: '["ubuntu-latest"]'
           - example: demo
@@ -468,95 +467,95 @@ jobs:
             actions: '["lint", "check", "typecheck", "test", "build"]'
             runs-on: '["ubuntu-latest"]'
           - example: deploy-hook
-            workflow: examples/deploy-hook/.cloudflare/ci/workflow.ts
+            workflow: examples/deploy-hook/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             event: deploy_hook
           - example: matrix
-            workflow: examples/matrix/.cloudflare/ci/workflow.ts
+            workflow: examples/matrix/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: test-splitting
-            workflow: examples/test-splitting/.cloudflare/ci/workflow.ts
+            workflow: examples/test-splitting/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: timing-aware-splitting
-            workflow: examples/timing-aware-splitting/.cloudflare/ci/workflow.ts
+            workflow: examples/timing-aware-splitting/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: exported-actions
-            workflow: examples/exported-actions/.cloudflare/ci/workflow.ts
+            workflow: examples/exported-actions/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: node-pnpm
-            workflow: examples/node-pnpm/.cloudflare/ci/workflow.ts
+            workflow: examples/node-pnpm/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: optional-checks
-            workflow: examples/optional-checks/.cloudflare/ci/workflow.ts
+            workflow: examples/optional-checks/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: local-container
-            workflow: examples/local-container/.cloudflare/ci/workflow.ts
+            workflow: examples/local-container/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: execution-policy
-            workflow: examples/execution-policy/.cloudflare/ci/workflow.ts
+            workflow: examples/execution-policy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: conditional-deploy
-            workflow: examples/conditional-deploy/.cloudflare/ci/workflow.ts
+            workflow: examples/conditional-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: rollback-compensation
-            workflow: examples/rollback-compensation/.cloudflare/ci/workflow.ts
+            workflow: examples/rollback-compensation/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: secure-secrets
-            workflow: examples/secure-secrets/.cloudflare/ci/workflow.ts
+            workflow: examples/secure-secrets/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: portable-artifacts
-            workflow: examples/portable-artifacts/.cloudflare/ci/workflow.ts
+            workflow: examples/portable-artifacts/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: snapshot-fanout
-            workflow: examples/snapshot-fanout/.cloudflare/ci/workflow.ts
+            workflow: examples/snapshot-fanout/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: verification-evidence
-            workflow: examples/verification-evidence/.cloudflare/ci/workflow.ts
+            workflow: examples/verification-evidence/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: mise-toolchain
-            workflow: examples/mise-toolchain/.cloudflare/ci/workflow.ts
+            workflow: examples/mise-toolchain/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: node-version
-            workflow: examples/node-version/.cloudflare/ci/workflow.ts
+            workflow: examples/node-version/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             cache-key: node-version
             cache-key-files: examples/node-version/.node-version
             cache-path: examples/node-version/.effect-ci/cache/mise
           - example: system-package
-            workflow: examples/system-package/.cloudflare/ci/workflow.ts
+            workflow: examples/system-package/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: cache-policy
-            workflow: examples/cache-policy/.cloudflare/ci/workflow.ts
+            workflow: examples/cache-policy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             cache-key: custom-build-cache
             cache-key-files: examples/cache-policy/app/src/input.txt
             cache-path: examples/cache-policy/app/.cache/build
           - example: r2-source
-            workflow: examples/r2-source/.cloudflare/ci/workflow.ts
+            workflow: examples/r2-source/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: durable-object-source
-            workflow: examples/durable-object-source/.cloudflare/ci/workflow.ts
+            workflow: examples/durable-object-source/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: gitlab-source
-            workflow: examples/gitlab-source/.cloudflare/ci/workflow.ts
+            workflow: examples/gitlab-source/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: cloudflare-runner
-            workflow: examples/cloudflare-runner/.cloudflare/ci/workflow.ts
+            workflow: examples/cloudflare-runner/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: artifacts-source
-            workflow: examples/artifacts-source/.cloudflare/ci/workflow.ts
+            workflow: examples/artifacts-source/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: retry
-            workflow: examples/retry/.cloudflare/ci/workflow.ts
+            workflow: examples/retry/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: cloudflare-toolchain
-            workflow: examples/cloudflare-toolchain/.cloudflare/ci/workflow.ts
+            workflow: examples/cloudflare-toolchain/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: dynamic-worker-checks
-            workflow: examples/dynamic-worker-checks/.cloudflare/ci/workflow.ts
+            workflow: examples/dynamic-worker-checks/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: vite-plus-cache
-            workflow: examples/vite-plus-cache/.cloudflare/ci/workflow.ts
+            workflow: examples/vite-plus-cache/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             cache-key: vite-task
             cache-key-files: examples/vite-plus-cache/app/package-lock.json
@@ -564,51 +563,51 @@ jobs:
               node_modules/.vite/task-cache
               examples/vite-plus-cache/app/node_modules/.vite/task-cache
           - example: turborepo-cache
-            workflow: examples/turborepo-cache/.cloudflare/ci/workflow.ts
+            workflow: examples/turborepo-cache/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             cache-key: turbo-task
             cache-key-files: examples/turborepo-cache/app/package-lock.json
             cache-path: examples/turborepo-cache/app/.turbo/cache
           - example: package-manager-cache
-            workflow: examples/package-manager-cache/.cloudflare/ci/workflow.ts
+            workflow: examples/package-manager-cache/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             cache-key: npm-downloads
             cache-key-files: examples/package-manager-cache/app/package-lock.json
             cache-path: examples/package-manager-cache/app/.effect-ci/cache/npm
           - example: runner-selection
-            workflow: examples/runner-selection/.cloudflare/ci/workflow.ts
+            workflow: examples/runner-selection/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: ordered-deploy
-            workflow: examples/ordered-deploy/.cloudflare/ci/workflow.ts
+            workflow: examples/ordered-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: customize-container
-            workflow: examples/customize-container/.cloudflare/ci/workflow.ts
+            workflow: examples/customize-container/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             # Locally, CI.image only checks the Dockerfile; the runner brings Bun.
             bun: true
           - example: workers-deploy
-            workflow: examples/workers-deploy/.cloudflare/ci/workflow.ts
+            workflow: examples/workers-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: workspace
-            workflow: examples/workspace/.cloudflare/ci/workflow.ts
+            workflow: examples/workspace/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: turbo-ci
-            workflow: examples/turbo-ci/.cloudflare/ci/workflow.ts
+            workflow: examples/turbo-ci/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: turbo-distributed
-            workflow: examples/turbo-distributed/.cloudflare/ci/workflow.ts
+            workflow: examples/turbo-distributed/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: dependency-aware-reruns
-            workflow: examples/dependency-aware-reruns/.cloudflare/ci/workflow.ts
+            workflow: examples/dependency-aware-reruns/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: immutable-attempts
-            workflow: examples/immutable-attempts/.cloudflare/ci/workflow.ts
+            workflow: examples/immutable-attempts/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: d1-migration
-            workflow: examples/d1-migration/.cloudflare/ci/workflow.ts
+            workflow: examples/d1-migration/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
           - example: hitl-deploy
-            workflow: examples/hitl-deploy/.cloudflare/ci/workflow.ts
+            workflow: examples/hitl-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
             event: workflow_dispatch
             # Unprotected so PR CI never waits for a person. The production
@@ -654,7 +653,7 @@ jobs:
           output="$RUNNER_TEMP/hitl-deploy-${{ matrix.mode }}.log"
 
           if [ "${{ matrix.mode }}" = "rejected" ]; then
-            if pnpm effect-ci --workflow examples/hitl-deploy/.cloudflare/ci/workflow.ts >"$output" 2>&1; then
+            if pnpm effect-ci --workflow examples/hitl-deploy/.agents/ci.ts >"$output" 2>&1; then
               cat "$output"
               echo "Expected the rejected approval to fail" >&2
               exit 1
@@ -668,7 +667,7 @@ jobs:
               exit 1
             fi
           else
-            pnpm effect-ci --workflow examples/hitl-deploy/.cloudflare/ci/workflow.ts ${{ matrix.mode == 'plan' && 'plan' || 'run' }}
+            pnpm effect-ci --workflow examples/hitl-deploy/.agents/ci.ts ${{ matrix.mode == 'plan' && 'plan' || 'run' }}
           fi
 
   cloudflare-runner:
@@ -720,7 +719,7 @@ jobs:
         env:
           EFFECT_CI_EVENT: workflow_dispatch
         run: |
-          pnpm effect-ci --workflow examples/${{ matrix.example }}/.cloudflare/ci/workflow.ts plan
+          pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
           pnpm --filter ${{ matrix.package }} exec wrangler deploy \
             --dry-run \
             --containers-rollout=none
@@ -809,7 +808,7 @@ jobs:
         env:
           EFFECT_CI_EVENT: workflow_dispatch
         run: |
-          pnpm effect-ci --workflow examples/${{ matrix.example }}/.cloudflare/ci/workflow.ts plan
+          pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
           pnpm --filter ${{ matrix.package }} exec wrangler deploy \
             --dry-run \
             --containers-rollout=none
@@ -832,7 +831,7 @@ jobs:
         run: |
           node --test examples/containerless-site/src/*.test.ts
           pnpm --filter @effect-ci/containerless-site exec tsc --noEmit
-          pnpm effect-ci --workflow examples/containerless-site/.cloudflare/ci/workflow.ts plan
+          pnpm effect-ci --workflow examples/containerless-site/.agents/ci.ts plan
       - name: Verify production Worker bundle
         run: |
           EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci/app build
@@ -845,9 +844,9 @@ jobs:
       - name: Verify Cloudflare HITL locally
         env:
           EFFECT_CI_APPROVAL: approved
-        run: pnpm effect-ci --workflow examples/cloudflare-hitl-release/.cloudflare/ci/workflow.ts
+        run: pnpm effect-ci --workflow examples/cloudflare-hitl-release/.agents/ci.ts
       - name: Verify signed dispatch and duplicate delivery
-        run: node --test examples/github-cloudflare-ci/.cloudflare/ci/tests/webhook.test.ts
+        run: node --test examples/github-cloudflare-ci/.agents/ci/tests/webhook.test.ts
       - name: Verify Slack approvals and single-message progress
         run: node --test packages/ci/src/*.test.ts packages/github/src/*.test.ts packages/github-cloudflare/src/*.test.ts apps/effect-ci/src/*.test.ts apps/effect-ci/access.config.test.ts test/apps/example-runner/src/*.test.ts test/apps/notification-isolation/src/*.test.ts
       - name: Verify remote CLI authentication and event streaming
@@ -991,7 +990,7 @@ jobs:
       - run: pnpm install
       - name: Populate the download cache through Effect CI
         working-directory: examples/package-manager-cache
-        run: node ../../packages/cli/src/effect-ci.ts --workflow .cloudflare/ci/workflow.ts run
+        run: node ../../packages/cli/src/effect-ci.ts --workflow .agents/ci.ts run
       - name: Restore downloads into a fresh workspace without network access
         run: |
           fresh="$RUNNER_TEMP/package-manager-cache-fresh"

@@ -1,2 +1,0 @@
-// Compute selection does not change the action implementations.
-export { test } from "../../../runner-selection/.cloudflare/ci/actions.ts"

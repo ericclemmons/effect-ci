@@ -2,7 +2,7 @@ import * as CI from "@effect-ci/ci";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import workflow from "../.cloudflare/ci/standalone.ts";
+import workflow from "../.agents/ci/standalone.ts";
 import { repository, revision, isPinnedSource } from "./reference.ts";
 export { WorkspaceContainer } from "@effect-ci/cloudflare";
 

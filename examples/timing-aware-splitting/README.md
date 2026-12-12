@@ -60,36 +60,36 @@ a successful run. A failed workflow leaves previous history intact.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the imports and a checkout action:
+Create `.agents/ci/actions.ts`. Start with the imports and a checkout action:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L2 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L2 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Each shard returns its report, including the history it used, as a durable
 action result:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=ShardReport "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=ShardReport "source")
 
 Create one action per shard. Each needs its own action ID, because the runtime
 memoizes actions by ID, not by arguments:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=shards "source {2}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=shards "source {2}")
 
 The join waits for both shards and pipes their reports to the recorder's stdin.
 It materializes those reports in its own filesystem, so
 it works with isolated Containers as well as local runs:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=shellQuote "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=shellQuote "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=recordTimings "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=recordTimings "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs both shards in parallel, then
+Create `.agents/ci.ts`. It runs both shards in parallel, then
 records their timings:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5-6}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5-6}")
 
 ## Run it
 
@@ -99,7 +99,7 @@ From the repository root after `pnpm install`:
 cd examples/timing-aware-splitting
 effect-ci plan
 effect-ci run --format=text
-node --test .cloudflare/ci/tests/timing-aware-splitting.test.ts
+node --test .agents/ci/tests/timing-aware-splitting.test.ts
 ```
 
 Run the workflow twice. On a fresh checkout, the first run uses fallback weights;

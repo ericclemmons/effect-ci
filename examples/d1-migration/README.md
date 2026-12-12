@@ -22,25 +22,25 @@ Add the migration that creates the table:
 
 ## Encode the order in actions
 
-Create `.cloudflare/ci/actions.ts`. Check out and build the Worker:
+Create `.agents/ci/actions.ts`. Check out and build the Worker:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L13 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L13 "source")
 
 The migrate action requires the build and applies migrations to local D1:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=migrate "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=migrate "source")
 
 The deploy action requires the migration, so selecting deploy directly still
 migrates first. It retries a failed deploy:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source {2}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {2}")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It deploys on pull requests, pushes, and
+Create `.agents/ci.ts`. It deploys on pull requests, pushes, and
 manual runs:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 
@@ -65,6 +65,6 @@ as safe.
 This example attaches one to the migrate action with `rollback`. It drops the
 table and removes the migration record:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=rollbackMigration "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=rollbackMigration "source")
 
 See [Rollback](../rollback-compensation) for how compensation runs.

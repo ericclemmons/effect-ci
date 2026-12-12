@@ -151,8 +151,8 @@ changing into its directory or passing its workflow path. `effect-ci push` runs 
 pushed commit on the host:
 
 ```sh
-effect-ci run --workflow examples/node-npm/.cloudflare/ci/workflow.ts
-effect-ci run check --workflow examples/exported-actions/.cloudflare/ci/workflow.ts
+effect-ci run --workflow examples/node-npm/.agents/ci.ts
+effect-ci run check --workflow examples/exported-actions/.agents/ci.ts
 effect-ci push
 ```
 

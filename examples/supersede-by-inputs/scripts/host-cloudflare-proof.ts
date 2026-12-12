@@ -37,8 +37,8 @@ const say = (line: string) => {
 // A fresh checkout of the example, as its own Git repository. Each check runs for 60 seconds,
 // long enough to push the next commit while it runs.
 const directory = mkdtempSync(join(tmpdir(), "effect-ci-supersede-host-cf-"))
-for (const path of [".cloudflare", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
-const workflow = join(directory, ".cloudflare/ci/workflow.ts")
+for (const path of [".agents", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
+const workflow = join(directory, ".agents/ci.ts")
 writeFileSync(workflow, readFileSync(workflow, "utf8").replaceAll('"node check.mjs', '"CHECK_SECONDS=60 node check.mjs'))
 const git = (...args: Array<string>) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
 git("init", "-q", "-b", "main")

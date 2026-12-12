@@ -15,40 +15,40 @@ checks call your existing scripts:
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source, then install dependencies once. `--ignore-workspace`
 keeps pnpm on this example's own lockfile inside the effect-ci monorepo; drop it
 in a standalone project:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source 'pnpm install --ignore-workspace --frozen-lockfile'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source 'pnpm install --ignore-workspace --frozen-lockfile'")
 
 Lint and format each run a package script on the installed workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=lint "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=format "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=format "source")
 
 Test waits for both checks, which run at once. `CI.optional` keeps a format
 failure from blocking the test:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=test "source 'CI.optional(format())'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source 'CI.optional(format())'")
 
 Build runs after test:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It builds on pull requests, pushes, and
+Create `.agents/ci.ts`. It builds on pull requests, pushes, and
 manual runs. The named exports make `lint`, `format`, `test`, and `build` public
 CLI targets:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {16}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {16}")
 
 ## Run it
 
@@ -61,7 +61,7 @@ Request test, build, or both: their shared install and checks run once. Only
 `lint`, `format`, `test`, and `build` are public CLI targets.
 
 From the repository root, run the same goals with
-`effect-ci run test build --workflow examples/node-pnpm/.cloudflare/ci/workflow.ts`.
+`effect-ci run test build --workflow examples/node-pnpm/.agents/ci.ts`.
 `effect-ci push` runs the pushed commit on your host; no recipe-specific deployment is required.
 
 ## Compare with GitHub Actions

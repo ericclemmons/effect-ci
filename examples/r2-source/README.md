@@ -12,13 +12,13 @@ The snippets on this page come from this example's files, which CI tests.
 ## Write source-agnostic actions
 
 The actions do not know where the source comes from. They call `CI.Source`, and
-the host decides what checkout means. Create `.cloudflare/ci/actions.ts`:
+the host decides what checkout means. Create `.agents/ci/actions.ts`:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source {5-6}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {5-6}")
 
-Create `.cloudflare/ci/workflow.ts`:
+Create `.agents/ci.ts`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Try the local files
 
@@ -70,11 +70,11 @@ workspace container. It then runs the workflow with that source:
 
 [`src/worker.ts`](./src/worker.ts#symbol=R2SourceWorkflow "source 'readR2Source(this.env.SOURCE_BUCKET, parameters.repository, parameters.revision)' 'source,'")
 
-The hosted workflow is [`.cloudflare/ci/standalone.ts`](./.cloudflare/ci/standalone.ts).
+The hosted workflow is [`.agents/ci/standalone.ts`](./.agents/ci/standalone.ts).
 Its verifier runs in the restored container and also checks that no bucket
 binding or storage credential reached the container environment:
 
-[`.cloudflare/ci/standalone.ts`](./.cloudflare/ci/standalone.ts#symbol=verify "source")
+[`.agents/ci/standalone.ts`](./.agents/ci/standalone.ts#symbol=verify "source")
 
 ### Dispatch a run
 

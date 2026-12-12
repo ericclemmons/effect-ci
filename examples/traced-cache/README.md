@@ -16,11 +16,11 @@ Two commands show the two ways a trace can go wrong:
 
 ## The workflow
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=build "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
 [`build.mjs`](./build.mjs "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=test "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source")
 
 [`src/greeting.test.ts`](./src/greeting.test.ts "source")
 
@@ -31,9 +31,9 @@ Two commands show the two ways a trace can go wrong:
 
 On an Effect CI host, the workflow runs in an image with Bun:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=default "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source")
 
-[`.cloudflare/ci/Dockerfile`](./.cloudflare/ci/Dockerfile "source")
+[`.agents/Dockerfile`](./.agents/Dockerfile "source")
 
 ## Run it
 

@@ -24,25 +24,25 @@ filesystem observation cannot capture them.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Import the SDK:
+Create `.agents/ci/actions.ts`. Import the SDK:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source and install the app's dependencies:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
 Run the task with `vp run`. `npx` finds the app's own `vp`:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source {3}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source {3}")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs the build:
+Create `.agents/ci.ts`. It runs the build:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 The [runner](./src/worker.ts) automatically preserves `node_modules/.vite/task-cache`,
 including the nested app's cache. No cache key or paths are needed in the workflow.

@@ -12,14 +12,14 @@ runs end to end.
 
 ## Call the virtual hostname from a check
 
-In `.cloudflare/ci/actions.ts`, the command sends a placeholder bearer token to
+In `.agents/ci/actions.ts`, the command sends a placeholder bearer token to
 `credential.ci`. It also fails if the credential appears in its environment:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source 'http://credential.ci/verify'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source 'http://credential.ci/verify'")
 
 The workflow runs that check:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Intercept the hostname on the host
 

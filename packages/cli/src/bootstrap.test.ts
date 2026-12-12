@@ -25,7 +25,7 @@ test("explicit named run creates one empty marker and actually executes the infe
     cwd: root, encoding: "utf8", timeout: 30_000,
   })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(readFileSync(join(root, ".cloudflare/ci/ci.ts"), "utf8"), "")
+  assert.equal(readFileSync(join(root, ".agents/ci.ts"), "utf8"), "")
   assert.equal(readFileSync(join(root, "checked.txt"), "utf8"), "ok")
   assert.equal(initializeJavaScriptProject(["run"], root), undefined)
   const listed = spawnSync(process.execPath, [bin, "list", "--format=json"], { cwd: root, encoding: "utf8" })
@@ -36,7 +36,7 @@ test("explicit named run creates one empty marker and actually executes the infe
 test("plan, list and explicit paths never initialize", () => fixture(root => {
   for (const args of [["plan"], ["list"], ["run", "--workflow", "missing.ts"]]) {
     assert.equal(initializeJavaScriptProject(args, root), undefined)
-    assert.equal(existsSync(join(root, ".cloudflare")), false)
+    assert.equal(existsSync(join(root, ".agents")), false)
   }
 }))
 
@@ -63,7 +63,7 @@ test("bare CLI and --help describe commands without initializing or executing an
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /effect-ci plan --format=mermaid/)
     assert.match(result.stdout, /effect-ci run lint/)
-    assert.equal(existsSync(join(root, ".cloudflare")), false)
+    assert.equal(existsSync(join(root, ".agents")), false)
     assert.equal(existsSync(join(root, "checked.txt")), false)
   }
 }))
@@ -82,7 +82,7 @@ test("marker-free package supports list and graph planning without writing or ex
   assert.match(dot.stdout, /^digraph "bootstrap-fixture" \{/)
   assert.match(dot.stdout, /label="lint"/)
   assert.match(dot.stdout, /label="dependency"/)
-  assert.equal(existsSync(join(root, ".cloudflare")), false)
+  assert.equal(existsSync(join(root, ".agents")), false)
   assert.equal(existsSync(join(root, "checked.txt")), false)
 }))
 
@@ -99,31 +99,33 @@ test("explicit marker-free directory works for GitHub runners without generating
   assert.equal(run.status, 0, run.stderr)
   assert.equal(JSON.parse(run.stdout).ok, true)
   assert.equal(readFileSync(join(root, "checked.txt"), "utf8"), "ok")
-  assert.equal(existsSync(join(root, ".cloudflare")), false)
+  assert.equal(existsSync(join(root, ".agents")), false)
 }))
 
 test("unknown targets and packages with no actions fail before writing", () => fixture(root => {
   assert.throws(() => initializeJavaScriptProject(["run", "unknown"], root), /Unknown action target/)
-  assert.equal(existsSync(join(root, ".cloudflare")), false)
+  assert.equal(existsSync(join(root, ".agents")), false)
   writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: {} }))
   assert.throws(() => initializeJavaScriptProject(["run", "start"], root), /no package.json scripts/)
-  assert.equal(existsSync(join(root, ".cloudflare")), false)
+  assert.equal(existsSync(join(root, ".agents")), false)
 }))
 
-test("an existing workflow wins and is never overwritten", () => fixture(root => {
-  mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
-  writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), "existing workflow")
-  assert.equal(initializeJavaScriptProject(["run"], root), undefined)
-  assert.equal(existsSync(join(root, ".cloudflare/ci/ci.ts")), false)
-  assert.equal(readFileSync(join(root, ".cloudflare/ci/workflow.ts"), "utf8"), "existing workflow")
-}))
+test("an existing workflow wins and is never overwritten", () => {
+  for (const workflow of [".agents/ci.ts", ".cloudflare/ci/workflow.ts"]) fixture(root => {
+    mkdirSync(join(root, workflow, ".."), { recursive: true })
+    writeFileSync(join(root, workflow), "existing workflow")
+    assert.equal(initializeJavaScriptProject(["run"], root), undefined)
+    assert.equal(readFileSync(join(root, workflow), "utf8"), "existing workflow")
+    if (workflow !== ".agents/ci.ts") assert.equal(existsSync(join(root, ".agents")), false)
+  })
+})
 
 test("symlinked configuration directories cannot redirect initialization", () => fixture(root => {
   const outside = mkdtempSync(join(tmpdir(), "ci-bootstrap-outside-"))
   try {
-    symlinkSync(outside, join(root, ".cloudflare"))
+    symlinkSync(outside, join(root, ".agents"))
     assert.throws(() => initializeJavaScriptProject(["run", "lint"], root), /ordinary project-owned/)
-    assert.equal(existsSync(join(outside, "ci")), false)
+    assert.equal(existsSync(join(outside, "ci.ts")), false)
   } finally { rmSync(outside, { recursive: true, force: true }) }
 }))
 
@@ -182,7 +184,7 @@ test("Vite+ config tasks and arbitrary scripts are actions without executing the
   const unnamed = spawnSync(process.execPath, [bin, "run", "--agent"], { cwd: root, encoding: "utf8" })
   assert.equal(unnamed.status, 2, unnamed.stderr)
   assert.equal(JSON.parse(unnamed.stdout).error.code, "CI_ACTION_REQUIRED")
-  assert.equal(existsSync(join(root, ".cloudflare")), false)
+  assert.equal(existsSync(join(root, ".agents")), false)
   writeFileSync(join(root, "vite.config.ts"), 'export default { tasks: { build: { command: "do-not-run" } } }')
   const invalid = spawnSync(process.execPath, [bin, "list", "--agent"], { cwd: root, encoding: "utf8" })
   assert.equal(invalid.status, 2, invalid.stderr)

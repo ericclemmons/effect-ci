@@ -10,7 +10,7 @@ installer and command environment.
 It supplies `install({ locked? }?)` and `exec(command)`. Missing configuration
 fails with `ToolchainError`. Mise must already be available on the runner.
 
-[Install configured runtimes](../../examples/mise-toolchain/.cloudflare/ci/actions.ts#symbol=installToolchain "source")
+[Install configured runtimes](../../examples/mise-toolchain/.agents/ci/actions.ts#symbol=installToolchain "source")
 
 [Mise](../../examples/mise-toolchain)
 
@@ -20,7 +20,7 @@ fails with `ToolchainError`. Mise must already be available on the runner.
 `package.json#devEngines.runtime`. It supplies `install()` and `exec(command)`
 through Mise. Missing or invalid version configuration fails with `ToolchainError`.
 
-[Install the selected Node version](../../examples/node-version/.cloudflare/ci/actions.ts#symbol=installNode "source")
+[Install the selected Node version](../../examples/node-version/.agents/ci/actions.ts#symbol=installNode "source")
 
 [Node](../../examples/node-version)
 
@@ -34,7 +34,7 @@ runner) runs one action per task. A runner with one workspace (no runner, a loca
 container, or a workflow inside one host Container) runs the planned tasks there
 with Turbo's own scheduler, in one action, and takes no snapshot.
 
-[Run tagged tasks](../../examples/turbo-distributed/.cloudflare/ci/workflow.ts#symbol=default "source")
+[Run tagged tasks](../../examples/turbo-distributed/.agents/ci.ts#symbol=default "source")
 
 [Turbo](../../examples/turbo-distributed)
 

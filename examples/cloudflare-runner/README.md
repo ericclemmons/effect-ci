@@ -11,14 +11,14 @@ end.
 
 ## Return the workspace from each action
 
-Create `.cloudflare/ci/actions.ts`. Each action returns its updated workspace.
+Create `.agents/ci/actions.ts`. Each action returns its updated workspace.
 That return value is what the runner saves:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
-Create `.cloudflare/ci/workflow.ts`. It builds on manual runs:
+Create `.agents/ci.ts`. It builds on manual runs:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Add the Worker adapter
 

@@ -53,7 +53,7 @@ function recipes() {
   const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), {}, exampleFiles(root))
     .flatMap(group => group.rows).filter(row => !row.cells[hosted]).map(row => row.recipe))
   return readdirSync(join(root, "examples"), { withFileTypes: true })
-  .filter(entry => entry.isDirectory() && !notApplicable.has(entry.name) && existsSync(join(root, "examples", entry.name, ".cloudflare/ci")))
+  .filter(entry => entry.isDirectory() && !notApplicable.has(entry.name) && existsSync(join(root, "examples", entry.name, ".agents/ci.ts")))
   .map(entry => entry.name)
   .filter(name => !process.env.DOCS_HOSTED_RECIPES || process.env.DOCS_HOSTED_RECIPES.split(",").includes(name)).sort()
 }

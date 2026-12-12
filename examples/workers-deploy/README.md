@@ -30,32 +30,32 @@ The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Check out the source and install
+Create `.agents/ci/actions.ts`. Check out the source and install
 dependencies:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
 Test and build each start from the installed workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=test "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
 `deploy` runs only after both the tests and the build pass. It deploys the
 built workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source {2-3}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {2-3}")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Pull requests, pushes, and manual runs all
+Create `.agents/ci.ts`. Pull requests, pushes, and manual runs all
 select `deploy`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {7}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {7}")
 
 ## Run it
 

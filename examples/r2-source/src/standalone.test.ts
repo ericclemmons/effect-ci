@@ -19,7 +19,7 @@ test("recipe owns its config, image and fixture and imports only packages/owned 
   assert.match(config, /SOURCE_BUCKET: bindings\.r2\(\{ name: "effect-ci-r2-source-input" \}\)/);
   assert.match(config, /workersDev: false/); assert.match(config, /previewUrls: false/);
   assert.match(config, /dockerfile: "\.\/Dockerfile"/); assert.match(config, /name: "effect-ci-r2-source-checks"/);
-  for (const p of ["cloudflare.config.ts", "vite.config.ts", "tsconfig.json", "Dockerfile", "src/worker.ts", ".cloudflare/ci/standalone.ts"])
+  for (const p of ["cloudflare.config.ts", "vite.config.ts", "tsconfig.json", "Dockerfile", "src/worker.ts", ".agents/ci/standalone.ts"])
     assert.doesNotMatch(read(p), /apps\/|(?:\.\.\/){2,}.*examples\//, p);
   assert.ok(!Object.hasOwn(JSON.parse(read("tsconfig.json")), "extends"));
   assert.equal(createHash("sha256").update(read("source.json")).digest("hex"), "6759fef7f59ccbd363fb8c42062fb4903d98070d08da56c6ae873d9a75ea41cd");

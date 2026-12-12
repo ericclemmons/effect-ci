@@ -12,5 +12,5 @@ jobs:
   ci:
     uses: ./.github/workflows/effect-ci.yml
     with:
-      workflow: .cloudflare/ci/workflow.ts
+      workflow: .agents/ci.ts
       runs-on: ${{ vars.EFFECT_CI_RUNS_ON || '["ubuntu-latest"]' }}

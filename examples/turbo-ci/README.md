@@ -61,10 +61,10 @@ Expose it as both `ci` and `check`. Effect CI runs `check`:
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It checks out `app`, installs with the
+Create `.agents/ci.ts`. It checks out `app`, installs with the
 frozen lockfile, then runs the `check` script once:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {19}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {19}")
 
 ## Run it
 

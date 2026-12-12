@@ -17,10 +17,10 @@ const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus
 test("an effect-ci started by a traced command runs uncached, and says so with -v", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-trace-"))
   try {
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
+    mkdirSync(join(root, ".agents"), { recursive: true })
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
     writeFileSync(join(root, "input.txt"), "built")
-    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+    writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
 export const build = CI.action("build", () => function* () {
   const workspace = yield* (yield* CI.Source).checkout
   yield* workspace.exec(\`node -e "require('fs').writeFileSync('out.txt', require('fs').readFileSync('input.txt'))"\`)
@@ -61,7 +61,7 @@ export default CI.workflow("nested", () => build())
 test("a traced command that starts a cached vp run reruns uncached", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-vite-plus-"))
   try {
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
+    mkdirSync(join(root, ".agents"), { recursive: true })
     mkdirSync(join(root, "node_modules"))
     symlinkSync(vitePlus, join(root, "node_modules/vite-plus"), "dir")
     // vp by path, not node_modules/.bin/vp: effect-ci doesn't see a Vite+ project, so it traces the command.
@@ -70,7 +70,7 @@ test("a traced command that starts a cached vp run reruns uncached", { skip: !tr
       check: `node ${JSON.stringify(join(vitePlus, "bin/vp"))} run --cache lint`,
     } }))
     writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "nested-vite-plus", lockfileVersion: 3, packages: { "": { name: "nested-vite-plus" } } }))
-    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+    writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
 export const check = CI.action("check", () => function* () {
   const workspace = yield* (yield* CI.Source).checkout
   yield* workspace.exec("npm run check")

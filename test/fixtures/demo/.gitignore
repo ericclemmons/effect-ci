@@ -6,4 +6,4 @@ node_modules/
 .env.local
 .vite/
 # Created by an explicit effect-ci run; absent in the initial zero-config demo.
-.cloudflare/ci/ci.ts
+.agents/ci.ts

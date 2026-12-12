@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { SourceRevisions, readDurableSource } from "@effect-ci/cloudflare/durable-source";
-import workflow from "../.cloudflare/ci/standalone.ts";
+import workflow from "../.agents/ci/standalone.ts";
 import { digest, manifest, parameters, sourceId } from "./fixture.ts";
 
 class WorkerError extends Error {

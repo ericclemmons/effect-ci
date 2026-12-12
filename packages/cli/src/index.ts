@@ -6,7 +6,7 @@ import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseArgs, parseEnv } from "node:util"
 import { projectEnvironment } from "./project-env.ts"
@@ -494,10 +494,11 @@ Examples:
   effect-ci list                    Discover exact commands to run
   AI_AGENT=demo effect-ci list       Preview automatic agent-friendly JSON
 
-Without an explicit path, effect-ci discovers .cloudflare/ci/workflow.ts or an empty
-ci.ts marker from the current directory or one of its parents. Help never initializes
-a project. Auto-discovered scripts and Vite+ tasks require an explicit action name.
-A named run can initialize the CI marker.
+Without an explicit path, effect-ci discovers .agents/ci.ts from the current directory
+or one of its parents; .cloudflare/ci/workflow.ts and .cloudflare/ci/ci.ts still work.
+An empty .agents/ci.ts is a marker for package.json scripts and Vite+ tasks, which
+require an explicit action name. Help never initializes a project; a named run can
+create the empty marker.
 Run always runs here (a laptop, an agent sandbox, or the host's container) with
 the same commands and caches; only effect-ci push runs a commit on the host.
 A global effect-ci runs the project's own installed effect-ci when there is one
@@ -506,22 +507,20 @@ Output defaults to JSON for a directly detected coding agent and text otherwise.
 Detection uses @vercel/detect-agent, including AI_AGENT and tool-specific signals.
 No agent flag is needed. An explicit --format always wins.`
 
-const workflowNames = [
-  "workflow.ts",
-  "workflow.mts",
-  "workflow.js",
-  "workflow.mjs",
-  "ci.ts",
-  "ci.mts",
-  "ci.js",
-  "ci.mjs",
-] as const
+const entryExtensions = ["ts", "mts", "js", "mjs"] as const
+// .agents/ci.ts is the entry. The older .cloudflare/ci/{workflow,ci}.* layout is
+// still found, after .agents/ci.*, so existing projects keep working.
+const workflowCandidates = [
+  ...entryExtensions.map((extension) => join(".agents", `ci.${extension}`)),
+  ...["workflow", "ci"].flatMap((name) =>
+    entryExtensions.map((extension) => join(".cloudflare", "ci", `${name}.${extension}`))),
+]
 const findWorkflow = (cwd: string): string | undefined => {
   let directory = resolve(cwd)
 
   while (true) {
-    for (const name of workflowNames) {
-      const candidate = join(directory, ".cloudflare", "ci", name)
+    for (const name of workflowCandidates) {
+      const candidate = join(directory, name)
       if (existsSync(candidate)) return candidate
     }
 
@@ -586,7 +585,7 @@ const extractWorkflow = (
       ExitCode.usage,
       explicit
         ? `Workflow not found: ${resolve(cwd, explicit)}`
-        : `No .cloudflare/ci/workflow.ts found from ${resolve(cwd)}`,
+        : `No .agents/ci.ts found from ${resolve(cwd)}`,
     )
   }
 
@@ -601,7 +600,7 @@ export const loadProgram = async (
   // A runner may select a marker-free package directory explicitly. Keep its
   // inferred workflow's working root identical to ordinary local discovery.
   if (lstatSync(selected.path).isDirectory()) {
-    return { args: selected.args, path: join(selected.path, ".cloudflare/ci/ci.ts"),
+    return { args: selected.args, path: join(selected.path, ".agents/ci.ts"),
       program: inferJavaScriptProgram(selected.path) }
   }
   // Empty markers also work in CommonJS packages, where import otherwise yields default {}.
@@ -696,18 +695,17 @@ export const initializeJavaScriptProject = (
   requireAction(invocation.targets)
   const program = inferJavaScriptProgram(resolve(cwd))
   selectedWorkflow(program, invocation.targets)
-  for (const directory of [join(cwd, ".cloudflare"), join(cwd, ".cloudflare", "ci")]) {
-    if (existsSync(directory)) {
-      const entry = lstatSync(directory)
-      if (!entry.isDirectory() || entry.isSymbolicLink()) {
-        throw new CliFailure("CI_INITIALIZATION_UNSAFE", ExitCode.usage,
-          "Zero-config initialization requires ordinary project-owned directories")
-      }
-    } else {
-      mkdirSync(directory)
+  const directory = join(cwd, ".agents")
+  if (existsSync(directory)) {
+    const entry = lstatSync(directory)
+    if (!entry.isDirectory() || entry.isSymbolicLink()) {
+      throw new CliFailure("CI_INITIALIZATION_UNSAFE", ExitCode.usage,
+        "Zero-config initialization requires an ordinary project-owned .agents directory")
     }
+  } else {
+    mkdirSync(directory)
   }
-  const marker = join(cwd, ".cloudflare", "ci", "ci.ts")
+  const marker = join(directory, "ci.ts")
   writeFileSync(marker, "", { flag: "wx" })
   return marker
 }
@@ -716,10 +714,16 @@ const printJson = (value: unknown): void => {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`)
 }
 
-const projectRoot = (workflowPath: string): string =>
-  basename(dirname(workflowPath)) === "ci" && basename(dirname(dirname(workflowPath))) === ".cloudflare"
+const projectRoot = (workflowPath: string): string => {
+  // .agents/ci.ts and any workflow under .agents/ (such as .agents/ci/deploy.ts)
+  // belong to the directory that holds .agents.
+  const directories = dirname(workflowPath).split(sep)
+  const agents = directories.lastIndexOf(".agents")
+  if (agents > 0) return directories.slice(0, agents).join(sep) || sep
+  return basename(dirname(workflowPath)) === "ci" && basename(dirname(dirname(workflowPath))) === ".cloudflare"
     ? resolve(dirname(workflowPath), "../..")
     : dirname(workflowPath)
+}
 
 const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
@@ -880,7 +884,7 @@ const list = (program: Program, format: OutputFormat): void => {
 export const main = async (
   program: Program,
   args: ReadonlyArray<string> = process.argv.slice(2),
-  workflowPath: string = resolve(process.cwd(), ".cloudflare/ci/workflow.ts"),
+  workflowPath: string = resolve(process.cwd(), ".agents/ci.ts"),
 ): Promise<ExitCode> => {
   let format: OutputFormat = detectedFormat()
   const logs: StepLog[] = []
@@ -1090,7 +1094,7 @@ export const runCli = async (
       const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "doctor") {
         process.exitCode = await main({ workflow: CI.workflow("hosted", function* () {}) }, args,
-          resolve(cwd, ".cloudflare/ci/workflow.ts"))
+          resolve(cwd, ".agents/ci.ts"))
         return
       }
       if (!invocation.help && invocation.command === "run" && !invocation.targets.length) {
@@ -1116,7 +1120,7 @@ export const runCli = async (
           }
           throw error
         }
-        process.exitCode = await main(program, args, resolve(cwd, ".cloudflare/ci/ci.ts"))
+        process.exitCode = await main(program, args, resolve(cwd, ".agents/ci.ts"))
         return
       }
     }

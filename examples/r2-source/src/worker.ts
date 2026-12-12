@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { readR2Source } from "@effect-ci/cloudflare/r2-source";
-import workflow from "../.cloudflare/ci/standalone.ts";
+import workflow from "../.agents/ci/standalone.ts";
 import { sourceParameters } from "./parameters.ts";
 
 class WorkerError extends Error {

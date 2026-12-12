@@ -7,7 +7,7 @@ come before recipes that compose them. The [recipe guide](./README.md)
 provides suggested learning paths and explains the boundaries between similar examples.
 
 Every row links an example with a runnable GitHub Actions or Effect CI workflow
-(`.github/workflows/*.yml`, `.cloudflare/ci/*.ts` or `src/workflow.ts`); the docs
+(`.github/workflows/*.yml`, `.agents/ci.ts`, `.agents/ci/*.ts` or `src/workflow.ts`); the docs
 build fails on a row without one. Planned work without an example has no row.
 
 Rows marked for conventional GitHub Actions include comparison YAML alongside the
@@ -150,7 +150,7 @@ Start with ordering and migrations, then add a recovery path.
 
 ## Evidence boundaries
 
-- The demo has no `.cloudflare/ci` workflow, so the Effect CI host does not run
+- The demo has no `.agents/ci.ts` workflow, so the Effect CI host does not run
   it and its Cloudflare cell is not applicable here. Its remote runs are recorded
   in [actual runs](../apps/effect-ci/TRUSTED-REMOTE.md).
 - Image fan-out's Cloudflare cell is the runs recorded in

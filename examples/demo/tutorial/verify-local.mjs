@@ -81,9 +81,9 @@ if (!/tsc -b ○ cache miss/.test(changed) || !/vp build ○ cache miss/.test(ch
 // doesn't cache them, so the build runs every time.
 delete manifest.scripts;
 saveManifest();
-mkdirSync(join(project, ".cloudflare/ci"), { recursive: true });
+mkdirSync(join(project, ".agents"), { recursive: true });
 const authoredWorkflow = (file) =>
-  cpSync(fileURLToPath(new URL(file, import.meta.url)), join(project, ".cloudflare/ci/ci.ts"));
+  cpSync(fileURLToPath(new URL(file, import.meta.url)), join(project, ".agents/ci.ts"));
 const authored = (label) => {
   const output = run("run", "build", "--format=text", "-v");
   if (!/✓ build depends on install/.test(output))

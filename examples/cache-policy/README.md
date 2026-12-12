@@ -12,14 +12,14 @@ end.
 
 ## Write the actions without cache code
 
-Create `.cloudflare/ci/actions.ts`. The build and test actions only run commands;
+Create `.agents/ci/actions.ts`. The build and test actions only run commands;
 none of them mention a cache:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
-Create `.cloudflare/ci/workflow.ts`:
+Create `.agents/ci.ts`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 The example's build tool reuses `app/.cache/build` when it exists and prints
 whether it hit the cache:

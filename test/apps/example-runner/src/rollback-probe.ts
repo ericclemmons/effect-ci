@@ -2,7 +2,7 @@ import * as CI from "@effect-ci/ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
-import workflow from "../../../../examples/rollback-compensation/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/rollback-compensation/.agents/ci.ts"
 
 class RollbackProbeError extends Error {
   readonly _tag = "RollbackProbeError"

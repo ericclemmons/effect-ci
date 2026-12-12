@@ -10,22 +10,22 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Each action calls the one it needs. Lint,
+Create `.agents/ci/actions.ts`. Each action calls the one it needs. Lint,
 format, and test each need install; build needs test:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=test "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source 'yield* test()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'yield* test()'")
 
 Checkout, install, lint, and format follow the same shape. See the
-[full actions file](./.cloudflare/ci/actions.ts).
+[full actions file](./.agents/ci/actions.ts).
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Lint, an optional format and build start
+Create `.agents/ci.ts`. Lint, an optional format and build start
 together; build waits only for test, which it yields:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 
@@ -40,11 +40,11 @@ This example's test runs the workflow twice. Its stand-in executor fails the
 test step on the first run. Pass
 `onAttempt` in the run options to keep each attempt, even when execution fails:
 
-[`.cloudflare/ci/tests/immutable-attempts.test.ts`](./.cloudflare/ci/tests/immutable-attempts.test.ts#L26-L28 "source")
+[`.agents/ci/tests/immutable-attempts.test.ts`](./.agents/ci/tests/immutable-attempts.test.ts#L26-L28 "source")
 
 Then start a second attempt from the first, and name the steps to rerun:
 
-[Rerun test](./.cloudflare/ci/tests/immutable-attempts.test.ts#symbol=second "source {3}")
+[Rerun test](./.agents/ci/tests/immutable-attempts.test.ts#symbol=second "source {3}")
 
 The second attempt runs only test and build. It links to the first through
 `previousAttemptId`, and the first attempt's record does not change.

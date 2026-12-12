@@ -19,24 +19,24 @@ prove both are withheld:
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Start with the imports, including the
+Create `.agents/ci.ts`. Start with the imports, including the
 project checks module:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#L1-L3 "source {2}")
+[`.agents/ci.ts`](./.agents/ci.ts#L1-L3 "source {2}")
 
 Check out the source:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=checkout "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
 The check reads each project module as text, then passes the modules and
 expected responses to `ProjectChecks`. Planning declares the dependency but does
 not run project code:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=check "source {5} 'workspace.readFile' 'Dynamic.ProjectChecks'")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=check "source {5} 'workspace.readFile' 'Dynamic.ProjectChecks'")
 
 Run the check:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=default "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source")
 
 ## Run it
 

@@ -1,7 +1,7 @@
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { NonRetryableError } from "cloudflare:workflows"
-import { slow } from "../../../../examples/execution-policy/.cloudflare/ci/actions.ts"
+import { slow } from "../../../../examples/execution-policy/.agents/ci/actions.ts"
 
 class TerminalPolicyError extends NonRetryableError {
   readonly _tag = "TerminalPolicyError"

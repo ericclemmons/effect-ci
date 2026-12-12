@@ -3,7 +3,7 @@ import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { readR2Source } from "../../../../packages/cloudflare/src/r2-source.ts"
-import workflow from "../../../../examples/r2-source/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/r2-source/.agents/ci.ts"
 
 class R2SourceError extends Error {
   readonly _tag = "R2SourceError"

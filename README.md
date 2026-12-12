@@ -31,8 +31,10 @@ pnpx effect-ci list           # package.json scripts and Vite+ tasks become acti
 pnpx effect-ci run build
 ```
 
-To write a workflow, add the SDK (`pnpm add -D effect-ci`) and import it:
-`import * as CI from "effect-ci"`. Once installed, `pnpx effect-ci` runs your project's copy.
+To write a workflow, add the SDK (`pnpm add -D effect-ci`) and default-export a
+`CI.workflow` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
+live anywhere, such as `.agents/ci/actions.ts`. Once installed, `pnpx effect-ci`
+runs your project's copy.
 
 ## Run CI on your own Cloudflare host
 

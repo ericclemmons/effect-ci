@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test .cloudflare/ci/tests/timing-aware-splitting.test.ts",
+    "test": "node --test .agents/ci/tests/timing-aware-splitting.test.ts",
     "dev": "wrangler dev"
   },
   "devDependencies": {

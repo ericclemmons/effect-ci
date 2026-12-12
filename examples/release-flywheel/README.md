@@ -18,25 +18,25 @@ the serving version, which the health gates use to attribute traffic:
 
 ## The portable check and build
 
-`.cloudflare/ci/workflow.ts` runs the same way locally and on Cloudflare. Start
+`.agents/ci.ts` runs the same way locally and on Cloudflare. Start
 with the SDK import and a checkout:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#L1 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L1 "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=checkout "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
 The test is a `CI.check` with `reuse: { scope: "commit" }`. That option lets the
 host skip the command when it finds valid signed evidence for this commit. The
 command runs with an empty environment:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=test "source {4}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source {4}")
 
 The build always runs, even when the test result is reused. It copies the tested
 module to `candidate.mjs`, the bytes that are uploaded:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=build "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts#symbol=default "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source")
 
 ## The trusted hosted Workflow
 

@@ -7,31 +7,31 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Install the package with `apt-get`. The local container runs as root and has no
 `sudo`; the Effect CI host runs as `node`, which may use `sudo` without a password
 like the `ubuntu-latest` runner user. The command adds `sudo` only when it is not
 root. `{ cache: false }` keeps the install from being cached:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installImageMagick "source {4-7}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=installImageMagick "source {4-7}")
 
 Use the installed tool in the next action:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verifyImageMagick "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyImageMagick "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Its `local` export runs the actions in a
+Create `.agents/ci.ts`. Its `local` export runs the actions in a
 Debian-based Node.js container, so apt is available locally:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {10-11}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {10-11}")
 
 ## Run it
 

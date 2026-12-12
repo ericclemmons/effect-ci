@@ -17,14 +17,14 @@ the Sandbox shim. The container stays alive until the runner stops it:
 
 ## Use the tool in an action
 
-Create `.cloudflare/ci/actions.ts`. The portable action only runs the tool; it
+Create `.agents/ci/actions.ts`. The portable action only runs the tool; it
 does not install it:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
-Create `.cloudflare/ci/workflow.ts`:
+Create `.agents/ci.ts`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Select the image in the runner
 

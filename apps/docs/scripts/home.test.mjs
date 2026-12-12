@@ -91,7 +91,7 @@ test("How it beats GitHub Actions follows the replay, and the walkthrough links 
 test("How it works and Why Effect CI show files and terminal output in tabs", () => {
   const text = html => html.replace(/<[^>]*>/g, "")
   const how = homepage.slice(homepage.indexOf('id="how-it-works"'), homepage.indexOf('id="why-effect-ci"'))
-  for (const label of ["package.json", "vite.config.ts", ".cloudflare/ci/workflow.ts"]) assert.ok(how.includes(`data-nb-tab-label="${label}"`), label)
+  for (const label of ["package.json", "vite.config.ts", ".agents/ci.ts"]) assert.ok(how.includes(`data-nb-tab-label="${label}"`), label)
   assert.match(text(how), /CI plan: node-pnpm\/build/)
   const why = homepage.slice(homepage.indexOf('id="why-effect-ci"'))
   const tabs = why.slice(0, why.indexOf("</section>"))

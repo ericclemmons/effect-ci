@@ -5,11 +5,11 @@ import { resolve } from "node:path"
 import { readFileSync } from "node:fs"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
-import { build } from "../examples/node-pnpm/.cloudflare/ci/actions.ts"
+import { build } from "../examples/node-pnpm/.agents/ci/actions.ts"
 
 const cli = (args: string[]) => {
   const result = spawnSync(process.execPath, ["packages/cli/src/effect-ci.ts", "--workflow",
-    "examples/node-pnpm/.cloudflare/ci/workflow.ts", ...args, "--format=json"], { encoding: "utf8" })
+    "examples/node-pnpm/.agents/ci.ts", ...args, "--format=json"], { encoding: "utf8" })
   assert.equal(result.status, 0, result.stderr || result.stdout)
   return JSON.parse(result.stdout)
 }

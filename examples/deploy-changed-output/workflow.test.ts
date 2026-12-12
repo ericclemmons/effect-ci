@@ -13,9 +13,9 @@ test("standalone CLI publishes only changed output, including a shared-only edit
     for (const directory of ["app", "packages"]) {
       cpSync(new URL(`./${directory}`, import.meta.url), join(root, directory), { recursive: true })
     }
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
-    const workflow = join(root, ".cloudflare/ci/workflow.ts")
-    writeFileSync(workflow, readFileSync(new URL("./.cloudflare/ci/workflow.ts", import.meta.url), "utf8")
+    mkdirSync(join(root, ".agents"), { recursive: true })
+    const workflow = join(root, ".agents/ci.ts")
+    writeFileSync(workflow, readFileSync(new URL("./.agents/ci.ts", import.meta.url), "utf8")
       .replace('"@effect-ci/ci"', JSON.stringify(fileURLToPath(new URL("../../packages/ci/src/index.ts", import.meta.url))))
       .replace('"@effect-ci/ci/directory-deployment"', JSON.stringify(fileURLToPath(new URL("../../packages/ci/src/directory-deployment.ts", import.meta.url)))))
     const invoke = (command = "run", success = true) => {

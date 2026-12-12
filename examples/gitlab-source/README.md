@@ -10,10 +10,10 @@ end.
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It checks out the source, confirms that a
+Create `.agents/ci.ts`. It checks out the source, confirms that a
 Git checkout is at the exact full commit SHA it asked for, and reads `VERSION`:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {12-16}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {12-16}")
 
 Nothing here names GitLab. The host's source provider decides where checkout
 comes from.
@@ -41,7 +41,7 @@ and executors:
 
 [`src/worker.ts`](./src/worker.ts "source {13-14}")
 
-The Worker imports [`.cloudflare/ci/standalone.ts`](./.cloudflare/ci/standalone.ts),
+The Worker imports [`.agents/ci/standalone.ts`](./.agents/ci/standalone.ts),
 the same verification written as one action that returns the workspace. It has
 no HTTP route; only native Workflow dispatch starts a run.
 

@@ -13,7 +13,7 @@ const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", impo
 
 const checkout = (branch: string) => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-supersede-"))
-  for (const path of [".cloudflare", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
+  for (const path of [".agents", "a", "b", "check.mjs"]) cpSync(join(example, path), join(directory, path), { recursive: true })
   const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")
   git("config", "user.email", "ci@example.com")

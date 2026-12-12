@@ -16,15 +16,5 @@ export default defineConfig({
       // self-host installs the published CLI in the managed image instead.
       if (hostProfile(process.env).profile === "demo") prepareStandaloneRuntime()
     },
-  }, cloudflare(), {
-    name: "effect-ci-workflow-source",
-    enforce: "post",
-    config(config) {
-      // The CF plugin denies all .cloudflare files. ci/ is authored source,
-      // not generated state. Keep every other deny (especially secrets).
-      const fs = config.server?.fs;
-      if (fs?.deny) fs.deny = fs.deny.map(pattern => pattern === "**/.cloudflare/**"
-        ? "**/.cloudflare/!(ci){,/**}" : pattern);
-    },
-  }],
+  }, cloudflare()],
 })

@@ -16,30 +16,30 @@ declaration. `engines.node` describes compatibility, not the selected runtime.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source first:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Install the declared version. `CI.Toolchain.node` reads the version files from
 the checked-out workspace:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=installNode "source 'CI.Toolchain.node(workspace)'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=installNode "source 'CI.Toolchain.node(workspace)'")
 
 Run commands with that version through `node.exec`. This example checks that the
 running Node.js matches the declared version:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=verifyNode "source 'node.exec('")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyNode "source 'node.exec('")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. The toolchain installs Node.js through Mise,
+Create `.agents/ci.ts`. The toolchain installs Node.js through Mise,
 so the `local` runner uses a container image that includes Mise:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {10-13}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {10-13}")
 
 ## Run it
 

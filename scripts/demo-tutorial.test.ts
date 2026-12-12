@@ -12,6 +12,8 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci|\.wrangler)(?:\/|$)/.test(path) });
   // Install into this copy's own real node_modules. pnpm deliberately refuses
   // a symlinked hoist directory; no app source or install state is inherited.
+  // The published effect-ci this test installs may predate .agents/ci.ts
+  // discovery; every release still discovers the older .cloudflare/ci layout.
   mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
   // The fixture is shared with the hosted showcase, which imports the SDK
   // from the workspace. A standalone tutorial imports the published package.

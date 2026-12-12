@@ -9,9 +9,9 @@ import test from "node:test"
 test("local and hosted CLIs discover a fresh project's authored workflow without linking an SDK into the project", () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-authored-project-"))
   try {
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
+    mkdirSync(join(root, ".agents"), { recursive: true })
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
-    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `
+    writeFileSync(join(root, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
       export const releaseNotes = CI.action("write release notes", () => function* () {
         const source = yield* CI.Source;
@@ -41,9 +41,9 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
 test("hosted planning doesn't execute commands and a failed authored command isn't replayed", () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-authored-failure-"))
   try {
-    mkdirSync(join(root, ".cloudflare/ci"), { recursive: true })
+    mkdirSync(join(root, ".agents"), { recursive: true })
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
-    writeFileSync(join(root, ".cloudflare/ci/workflow.ts"), `
+    writeFileSync(join(root, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
       const fail = CI.action("fail once", () => function* () {
         const source = yield* CI.Source;

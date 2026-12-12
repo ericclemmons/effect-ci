@@ -65,7 +65,7 @@ test("actual local Workflow/SQLite RPC retains bounds, immutable replay and isol
 
 test("recipe owns its configuration, image and fixture without other app implementation imports", async () => {
   const root = new URL("../", import.meta.url);
-  for (const name of ["src/worker.ts", "src/fixture.ts", "cloudflare.config.ts", "vite.config.ts", ".cloudflare/ci/standalone.ts"])
+  for (const name of ["src/worker.ts", "src/fixture.ts", "cloudflare.config.ts", "vite.config.ts", ".agents/ci/standalone.ts"])
     assert.doesNotMatch(await readFile(new URL(name, root), "utf8"), /(?:\.\.\/)+(?:apps|examples)\//);
   assert.doesNotMatch(await readFile(new URL("tsconfig.json", root), "utf8"), /"extends"/);
   assert.match(await readFile(new URL("cloudflare.config.ts", root), "utf8"), /workersDev: false/);

@@ -1,7 +1,7 @@
 import * as CI from "@effect-ci/ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Redacted from "effect/Redacted"
-import workflow from "../../../../examples/secure-secrets/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/secure-secrets/.agents/ci.ts"
 import { demoSecretResolver } from "./demo-secret-resolver.ts"
 
 type Environment = Cloudflare.WorkflowEnvironment & { readonly CI_DEMO_SECRET?: string }

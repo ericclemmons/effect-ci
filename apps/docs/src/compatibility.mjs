@@ -9,8 +9,8 @@ export const products = [
   { id: "effect", label: "Effect CI", headline: "Effect CI on Cloudflare" },
 ]
 
-const effectOrder = ["workflow.ts", "ci.ts", "actions.ts"]
-const sourceDirs = [".github/workflows", ".cloudflare/ci"]
+const effectOrder = ["ci.ts", "actions.ts"]
+const sourceDirs = [".github/workflows", ".agents", ".agents/ci"]
 
 // Workflow sources under examples/, relative to the repository root.
 export function exampleFiles(root) {
@@ -29,7 +29,7 @@ export function implementationFiles(recipe, paths) {
   const rank = name => (effectOrder.indexOf(name) + 1 || effectOrder.length + 1)
   return {
     github: own.filter(path => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && path !== ".github/workflows/effect-on-github.yml"),
-    effect: own.filter(path => /^\.cloudflare\/ci\/[^/]+\.ts$/.test(path) || path === "src/workflow.ts")
+    effect: own.filter(path => /^\.agents\/(?:ci\/)?[^/]+\.ts$/.test(path) || path === "src/workflow.ts")
       .sort((a, b) => rank(a.split("/").at(-1)) - rank(b.split("/").at(-1)) || a.localeCompare(b)),
   }
 }

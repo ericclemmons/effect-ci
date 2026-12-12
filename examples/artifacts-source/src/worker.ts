@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
 import { readArtifactSource } from "@effect-ci/cloudflare/artifacts-source"
-import workflow from "../.cloudflare/ci/workflow.ts"
+import workflow from "../.agents/ci.ts"
 
 export { WorkspaceContainer } from "@effect-ci/cloudflare"
 

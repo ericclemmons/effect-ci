@@ -28,25 +28,25 @@ end.
 
 ## Define the matrix actions
 
-Create `.cloudflare/ci/actions.ts`. Check out the source once. The checks in this
+Create `.agents/ci/actions.ts`. Check out the source once. The checks in this
 example live in `app/`:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Then create one action definition per combination. Action IDs include both
 dimensions because Effect CI memoizes by action ID, not by arguments:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checks "source {3}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checks "source {3}")
 
 Each action runs this example's `app/verify.mjs` with its locale and currency.
 Replace that command with your own check.
 
 ## Run the combinations in parallel
 
-Create `.cloudflare/ci/workflow.ts`. Each combination is independent, so they
+Create `.agents/ci.ts`. Each combination is independent, so they
 all run at once:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5}")
 
 ## Run it
 
@@ -56,7 +56,7 @@ From the repository root after `pnpm install`:
 cd examples/matrix
 effect-ci plan
 effect-ci run --format=text
-node --test .cloudflare/ci/tests/matrix.test.ts
+node --test .agents/ci/tests/matrix.test.ts
 ```
 
 Expected result: four passing combinations and one shared checkout.

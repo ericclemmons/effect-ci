@@ -11,28 +11,28 @@ end.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import and a checkout:
+Create `.agents/ci/actions.ts`. Start with the SDK import and a checkout:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
 Build, then publish the output as a named artifact. The action returns a
 `CI.WorkspaceArtifact`, not a download URL:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source {5-8}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source {5-8}")
 
 Restore the artifact in the action that needs it. `restore` returns a workspace
 that contains the published files:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source 'CI.Artifact.restore(artifact)'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source 'CI.Artifact.restore(artifact)'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. It runs the deploy, which runs the build
+Create `.agents/ci.ts`. It runs the deploy, which runs the build
 first:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 

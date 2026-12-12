@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true, "strict": true, "noEmit": true,
     "skipLibCheck": true, "types": ["@cloudflare/workers-types", "node"]
   },
-  "include": ["src/**/*.ts", ".cloudflare/ci/**/*.ts", "target/worker.ts"]
+  "include": ["src/**/*.ts", ".agents/ci/**/*.ts", "target/worker.ts"]
 }

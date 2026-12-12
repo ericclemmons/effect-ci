@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import * as Cloudflare from "@effect-ci/cloudflare"
-import { benchWorkflow, type Mode } from "../.cloudflare/ci/workflow.ts"
+import { benchWorkflow, type Mode } from "../.agents/ci.ts"
 
 export { WorkspaceContainer } from "@effect-ci/cloudflare"
 

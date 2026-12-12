@@ -3,7 +3,7 @@ import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { readArtifactSource } from "../../../../packages/cloudflare/src/artifacts-source.ts"
-import workflow from "../../../../examples/artifacts-source/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/artifacts-source/.agents/ci.ts"
 
 class ArtifactsSourceError extends Error {
   readonly _tag = "ArtifactsSourceError"

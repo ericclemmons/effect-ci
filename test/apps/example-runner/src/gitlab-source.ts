@@ -3,7 +3,7 @@ import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
-import workflow from "../../../../examples/gitlab-source/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/gitlab-source/.agents/ci.ts"
 import { gitlabRepository, gitlabRevision, isPinnedGitlabSource } from "./gitlab-source-reference.ts"
 
 /** Public clone lab; no GitHub token or other credentials are provided to Git. */

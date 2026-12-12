@@ -1,5 +1,5 @@
---- a/.cloudflare/ci/ci.ts
-+++ b/.cloudflare/ci/ci.ts
+--- a/.agents/ci.ts
++++ b/.agents/ci.ts
 @@ -30,7 +30,14 @@
    "publish local site",
    function* () {

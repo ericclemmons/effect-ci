@@ -219,6 +219,23 @@ reveal more during execution.
 
 ## Project discovery
 
+`effect-ci` looks for `.agents/ci.ts` in the current directory, then in each
+parent. Its default export is the workflow; its other exports are actions you
+can run by name. Put helper modules anywhere you like and import them. No other
+layout is required:
+
+```text
+.agents/
+  ci.ts           # entry: export default CI.workflow(...)
+  ci/actions.ts   # optional helpers, imported by ci.ts
+```
+
+`.agents/ci.mts`, `.js` and `.mjs` work too. Projects on the older layout keep
+working: in a directory without `.agents/ci.*`, `effect-ci` uses
+`.cloudflare/ci/workflow.ts`, then `.cloudflare/ci/ci.ts` (and their `.mts`,
+`.js` and `.mjs` forms). When a directory has both, `.agents/ci.ts` wins. The
+nearest directory with any of these files wins over its parents.
+
 Without a workflow, every `package.json` script is an action. In Vite+ projects,
 tasks under `run.tasks` in `vite.config.ts` are actions too. Install the project's
 dependencies first so the CLI can use its Vite+ config loader. Vite+ owns task
@@ -253,7 +270,7 @@ the lockfile.
 Auto-discovered projects require an action name: `effect-ci run build`.
 Bare `effect-ci run` fails before initialization or execution. `list` and `plan`
 work without a name. The first named local run creates an empty
-`.cloudflare/ci/ci.ts` marker; help, list, and plan do not write it. An authored
+`.agents/ci.ts` marker; help, list, and plan do not write it. An authored
 workflow takes precedence and retains its default workflow. Export actions to
 make them CLI goals; keep private prerequisites unexported.
 

@@ -163,12 +163,12 @@ remote: effect-ci: ✓ my-branch <commit>: checks passed
 
 ## 5. Ship with a human in the loop
 
-Create `.cloudflare/ci/ci.ts`. `CI.all` runs lint and build side by side; deploy
+Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
 waits for both, then asks you. Actions you yield one after another run in order.
 `reuse: true` marks lint as side-effect free, so the host can replay a pass
 (step 6):
 
-[`.cloudflare/ci/ci.ts`](./tutorial/ci.walkthrough.ts "source {19,28,30-34}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {19,28,30-34}")
 
 See the new graph:
 
@@ -337,7 +337,7 @@ failed step and only what depends on it, see
 `rollback` action. When the deploy fails after its retries, or a later step
 fails, Effect CI runs the rollback once and still reports the original failure:
 
-[`.cloudflare/ci/actions.ts`](../rollback-compensation/.cloudflare/ci/actions.ts#symbol=deploy "source {6-7}")
+[`.agents/ci/actions.ts`](../rollback-compensation/.agents/ci/actions.ts#symbol=deploy "source {6-7}")
 
 In [that example](../rollback-compensation), the plan shows which step rolls
 back which:

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
 import { SourceRevisions, readDurableSource } from "../../../../packages/cloudflare/src/durable-source.ts"
-import workflow from "../../../../examples/durable-object-source/.cloudflare/ci/workflow.ts"
+import workflow from "../../../../examples/durable-object-source/.agents/ci.ts"
 
 class DurableSourceError extends Error {
   readonly _tag = "DurableSourceError"

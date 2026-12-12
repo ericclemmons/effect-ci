@@ -11,7 +11,7 @@ Unknown comparisons return `true`, so missing evidence runs the work. Patterns
 are relative to the repository. The host's event normally chooses the comparison;
 an explicit `{ base, head?, mergeBase? }` can override it.
 
-[Skip unchanged inputs](../../examples/conditional-deploy/.cloudflare/ci/if-else.ts#symbol=default "source")
+[Skip unchanged inputs](../../examples/conditional-deploy/.agents/ci/if-else.ts#symbol=default "source")
 
 [Changed-file solution](../../examples/conditional-deploy)
 
@@ -24,7 +24,7 @@ need more than a boolean. Planning returns an unknown comparison. A list of
 list that long may be missing changes. A Git checkout with modified, staged,
 deleted or untracked files is unknown too.
 
-[Inspect the comparison](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=compare "source")
+[Inspect the comparison](../../examples/workspace/.agents/ci/actions.ts#symbol=compare "source")
 
 The optional comparison is a `CI.SourceComparison`, such as `{ base: "main", mergeBase: true }`
 for a pull request's branch-point diff.
@@ -39,7 +39,7 @@ for a pull request's branch-point diff.
 local provider this is the current directory. A hosted provider may restore an
 immutable revision; checkout does not choose a runner or install tools.
 
-[Checkout into a project directory](../../examples/workspace/.cloudflare/ci/actions.ts#symbol=checkout "source")
+[Checkout into a project directory](../../examples/workspace/.agents/ci/actions.ts#symbol=checkout "source")
 
 [Artifacts](../../examples/artifacts-source) ·
 [Durable Objects](../../examples/durable-object-source) ·

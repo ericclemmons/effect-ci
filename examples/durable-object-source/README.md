@@ -12,24 +12,24 @@ end.
 
 ## Write a check against the checked-out files
 
-Create `.cloudflare/ci/actions.ts`. The check reads a file from the checked-out
+Create `.agents/ci/actions.ts`. The check reads a file from the checked-out
 workspace. It does not know where the source came from:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts "source {11}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {11}")
 
-Create `.cloudflare/ci/workflow.ts` to run it:
+Create `.agents/ci.ts` to run it:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 The Worker below runs a standalone variant,
-[`.cloudflare/ci/standalone.ts`](./.cloudflare/ci/standalone.ts). It also checks
+[`.agents/ci/standalone.ts`](./.agents/ci/standalone.ts). It also checks
 the exact restored bytes and that no storage credentials reach the container.
 
 ## Try it
 
 ```sh
 cd examples/durable-object-source
-effect-ci run .cloudflare/ci/standalone.ts
+effect-ci run .agents/ci/standalone.ts
 ```
 
 This command uses local files. The storage-backed version follows.

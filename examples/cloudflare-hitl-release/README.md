@@ -15,10 +15,10 @@ end.
 
 ## Ask for approval in the release action
 
-In `.cloudflare/ci/actions.ts`, the release action builds first, then requests
+In `.agents/ci/actions.ts`, the release action builds first, then requests
 approval before it runs the release command:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=release "source {3-8}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=release "source {3-8}")
 
 The action does not know whether the question goes to Slack or the terminal.
 The host decides. This example prints the release command instead of deploying a
@@ -26,14 +26,14 @@ production service.
 
 The checkout, install, and build actions it depends on are ordinary:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1-L25 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L25 "source")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. Requesting the release runs everything
+Create `.agents/ci.ts`. Requesting the release runs everything
 before it:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it on Cloudflare
 

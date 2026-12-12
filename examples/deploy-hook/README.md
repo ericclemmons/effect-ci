@@ -9,32 +9,32 @@ Worker instead.
 
 ## Define the actions
 
-Create `.cloudflare/ci/actions.ts`. Start with the SDK import:
+Create `.agents/ci/actions.ts`. Start with the SDK import:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#L1 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source and install dependencies:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=checkout "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=install "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
 Build the Worker:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=build "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
 
 Deploy the prebuilt output. The example passes `--dry-run`, so it does not
 publish:
 
-[`.cloudflare/ci/actions.ts`](./.cloudflare/ci/actions.ts#symbol=deploy "source '--dry-run'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source '--dry-run'")
 
 ## Define the workflow
 
-Create `.cloudflare/ci/workflow.ts`. The `requested` condition matches both
+Create `.agents/ci.ts`. The `requested` condition matches both
 `deploy_hook` and GitHub's `deployment` event. The workflow deploys only when it
 matches, so pull requests skip deployment:
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source {5,8}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5,8}")
 
 Receiving and authenticating an HTTP webhook belongs to the hosted service.
 

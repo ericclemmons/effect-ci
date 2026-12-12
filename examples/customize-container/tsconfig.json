@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": [".cloudflare/**/*.ts"]
+  "include": [".agents/**/*.ts"]
 }

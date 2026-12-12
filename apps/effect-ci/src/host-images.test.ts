@@ -8,7 +8,7 @@ import {
 
 const dockerfile = "FROM node:24\nCOPY --from=oven/bun:1.3.5 /usr/local/bin/bun /usr/local/bin/bun\n";
 const image = CIInternal.imageName(dockerfile);
-const required = new CIInternal.ImageRequiredError(".cloudflare/ci/Dockerfile", image, "default");
+const required = new CIInternal.ImageRequiredError(".agents/ci/Dockerfile", image, "default");
 const account = "0db135ec469e2f216fcea26426f29755";
 const digest = `sha256:${"a".repeat(64)}`;
 const built = `registry.cloudflare.com/${account}/effect-ci-bench-ci-images@${digest}`;
@@ -39,7 +39,7 @@ test("a run whose Dockerfile changed builds its image in the run, then runs in i
     resolve: async name => images.get(name), builder: builder(log, images) };
   assert.equal(await inRequiredImage(host, { payload: {} }, steps(log), "examples/customize-container", project(log)), "passed");
   assert.deepEqual(log, ["run default", `${image}: available`,
-    `build ${image} from examples/customize-container/.cloudflare/ci/Dockerfile`, `push ${image}`,
+    `build ${image} from examples/customize-container/.agents/ci/Dockerfile`, `push ${image}`,
     `${image}: prepare`, `${image}: clean up images`, `run ${image} from ${built}`]);
 
   // The next run (another commit with the same Dockerfile) finds it built: no build.
@@ -52,7 +52,7 @@ test("a failed build fails the run and prints the command that retries it", asyn
   const host: ImageHost = { current: () => undefined, resolve: async () => undefined,
     builder: builder([], new Map(), "Command failed: docker build … (exit 1)") };
   await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([])), (error: Error) => {
-    assert.match(error.message, new RegExp(`^Building ${image} from \\.cloudflare/ci/Dockerfile failed: Command failed: docker build`));
+    assert.match(error.message, new RegExp(`^Building ${image} from \\.agents/ci/Dockerfile failed: Command failed: docker build`));
     assert.match(error.message, /\nRetry: effect-ci push$/);
     return true;
   });
@@ -61,24 +61,24 @@ test("a failed build fails the run and prints the command that retries it", asyn
 test("a host that cannot build says what the run needs and what to do", async () => {
   const host: ImageHost = { current: () => undefined, resolve: async () => undefined, builder: undefined };
   await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([])),
-    new RegExp(`^Error: This run needs image ${image} built from \\.cloudflare/ci/Dockerfile, which the host doesn't have\\. ` +
+    new RegExp(`^Error: This run needs image ${image} built from \\.agents/ci/Dockerfile, which the host doesn't have\\. ` +
       "To build it in the run, turn on deploy credentials \\(`pnpx effect-ci@latest setup --deploy-credentials`\\), then retry: `effect-ci push`"));
 });
 
 test("the Dockerfile path stays a plain path inside the checkout", () => {
   const message = (path: string) => `CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${path}), not "default"`;
-  assert.deepEqual(requiredImage(message(".cloudflare/ci/Dockerfile"), "app"), { image, path: "app/.cloudflare/ci/Dockerfile" });
+  assert.deepEqual(requiredImage(message(".agents/ci/Dockerfile"), "app"), { image, path: "app/.agents/ci/Dockerfile" });
   // CLIs up to 0.1.29 name it as a file URL.
-  assert.deepEqual(requiredImage(message("file:///workspace/repository/app/.cloudflare/ci/Dockerfile")),
-    { image, path: "app/.cloudflare/ci/Dockerfile" });
+  assert.deepEqual(requiredImage(message("file:///workspace/repository/app/.agents/ci/Dockerfile")),
+    { image, path: "app/.agents/ci/Dockerfile" });
   for (const path of ["../../etc/passwd", "file:///etc/passwd", "a'; rm -rf /; '", "a b/Dockerfile", "https://x.test/Dockerfile"])
     assert.equal(requiredImage(message(path)), undefined, path);
   assert.equal(requiredImage(new Error("something else")), undefined);
 });
 
 test("the build gets no credentials; only the push step logs in, with its own config", () => {
-  assert.equal(buildCommand({ image, path: "app/.cloudflare/ci/Dockerfile" }),
-    `docker build --platform linux/amd64 --file 'app/.cloudflare/ci/Dockerfile' --tag effect-ci/${image} 'app/.cloudflare/ci'`);
+  assert.equal(buildCommand({ image, path: "app/.agents/ci/Dockerfile" }),
+    `docker build --platform linux/amd64 --file 'app/.agents/ci/Dockerfile' --tag effect-ci/${image} 'app/.agents/ci'`);
   assert.doesNotMatch(buildCommand({ image, path: "Dockerfile" }), /REGISTRY|TOKEN|PASSWORD/);
   assert.match(pushCommand(image), /DOCKER_CONFIG="\$\(mktemp -d\)"[\s\S]*--password-stdin[\s\S]*docker push "\$EFFECT_CI_REGISTRY_REPOSITORY:image-/);
 });

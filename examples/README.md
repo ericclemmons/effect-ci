@@ -153,6 +153,6 @@ Hosted credentials and service setup live in the [host guide](../apps/effect-ci/
 
 The hosted runner discovers project workflows; basic recipes do not need separate
 Workers or deployments. From this repository, run a recipe here with
-`effect-ci run --workflow examples/node-npm/.cloudflare/ci/workflow.ts`.
+`effect-ci run --workflow examples/node-npm/.agents/ci.ts`.
 `effect-ci push` runs the pushed commit on your host, with the same commands. It
 does not upload local edits or import recipes into the host Worker.

@@ -8,8 +8,8 @@ test("Cloudflare dev loads CI source without exposing state, output or credentia
   const root = fileURLToPath(new URL("../", import.meta.url));
   const config = await resolveConfig({ root, configFile: resolve(root, "vite.config.ts") }, "serve");
   const denied = (config as unknown as { fsDenyGlob(path: string): boolean }).fsDenyGlob;
-  assert.equal(denied(resolve(root, "../../.cloudflare/ci/workflow.ts")), false);
+  assert.equal(denied(resolve(root, "../../.agents/ci.ts")), false);
   for (const path of [".cloudflare/state/token", ".cloudflare/output/index.js", ".cloudflare/secret.json",
-    ".cloudflare/ci/.env", ".cloudflare/ci/signing.key", ".env", ".dev.vars", ".git/config", ".wrangler/state/token"])
+    ".cloudflare/ci/workflow.ts", ".cloudflare/ci/signing.key", ".env", ".dev.vars", ".git/config", ".wrangler/state/token"])
     assert.equal(denied(resolve(root, path)), true, path);
 });

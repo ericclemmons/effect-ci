@@ -9,12 +9,12 @@ import { githubCache } from "./github-cache.ts";
 test("automatic cache scopes paths, fingerprints inputs, and saves updates across commits", () => {
   const workspace = mkdtempSync(join(tmpdir(), "effect-ci-cache-"));
   try {
-    mkdirSync(join(workspace, "app/.cloudflare/ci"), { recursive: true });
+    mkdirSync(join(workspace, "app/.agents"), { recursive: true });
     writeFileSync(join(workspace, "app/package.json"), '{"name":"app"}');
     writeFileSync(join(workspace, "app/package-lock.json"), "first lock");
     const options = {
       workspace,
-      workflow: "app/.cloudflare/ci/workflow.ts",
+      workflow: "app/.agents/ci.ts",
       revision: "a".repeat(40),
     };
     const first = githubCache(options);
