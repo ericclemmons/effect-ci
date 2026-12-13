@@ -18,9 +18,19 @@ test("feature links reach the relevant guides and sections", () => {
   ]) assert.equal(links.find(link => link.title === title)?.href, href)
 })
 
+test("About and Feature parity offer a sidebar toggle before the navigation filter", () => {
+  for (const page of [homepage, features]) {
+    const [toggle] = page.match(/<button\b[^>]*aria-label="Toggle sidebar"[^>]*>/) ?? []
+    assert.ok(toggle?.includes('aria-expanded="true"'))
+    assert.ok(toggle.includes('aria-keyshortcuts="Control+B Meta+B"'))
+    const [, target] = toggle.match(/aria-controls="([^"]+)"/)
+    const panel = page.slice(page.indexOf(toggle)).split(`id="${target}"`).at(1)?.split("</aside>").at(0)
+    assert.ok(panel?.includes("data-nb-sidebar-tree"))
+    assert.ok(panel.includes('aria-label="Filter navigation"'))
+  }
+})
+
 test("every linked feature has a built page and section", () => {
-  assert.ok(homepage.includes('data-nb-sidebar-tree'))
-  assert.ok(homepage.includes('aria-label="Filter navigation"'))
   const markdown = readFileSync(resolve(output, "examples/node-npm/index.md"), "utf8")
   assert.ok(markdown.includes("https://github.com/ericclemmons/effect-ci/blob/main/examples/node-npm/.agents/ci/actions.ts#L"))
   assert.ok(markdown.includes("export const install"), "Markdown exports include source snippets")
