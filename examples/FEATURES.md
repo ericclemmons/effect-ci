@@ -1,5 +1,5 @@
 # Features
 
-Pick a task to open its guide, or expand the row to compare GitHub Actions
-and Effect CI side by side. Select a result to see the run behind it.
-See [execution evidence](./COVERAGE.md) for how to read the results.
+Expand a task to compare runnable workflows and see each host’s results.
+Select the title for a walkthrough. See [Why Effect CI](./WHY.md) for how
+actions share work, or [execution evidence](./COVERAGE.md) for all recipes.

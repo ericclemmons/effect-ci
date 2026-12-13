@@ -1,5 +1,5 @@
 // Run every example recipe on the Effect CI host and record one result per recipe
-// for the matrix's Hosted column (apps/docs/.cloudflare/state/hosted.json).
+// for the expanded task's Hosted result (apps/docs/.cloudflare/state/hosted.json).
 //
 // main's full tree is pushed once to the host's Git endpoint, then each
 // recipe runs from examples/<recipe> (the host's project selection).
@@ -39,9 +39,9 @@ async function reusePublished() {
     // A build without credentials publishes `null`; that is no snapshot either.
     const snapshot = response.ok ? await response.json() : null
     if (snapshot) return write(snapshot)
-    console.log(`Hosted: published snapshot unavailable (${response.ok ? "empty" : response.status}); the Hosted column reads "not run"`)
+    console.log(`Hosted: published snapshot unavailable (${response.ok ? "empty" : response.status}); no hosted evidence`)
   } catch (error) {
-    console.log(`Hosted: published snapshot unavailable (${error.message}); the Hosted column reads "not run"`)
+    console.log(`Hosted: published snapshot unavailable (${error.message}); no hosted evidence`)
   }
   await mkdir(dirname(fileURLToPath(hostedPath)), { recursive: true })
   await writeFile(hostedPath, "null")
@@ -50,7 +50,7 @@ async function reusePublished() {
 // Recipes with an Effect CI workflow whose Hosted cell applies (examples/COVERAGE.md).
 function recipes() {
   const hosted = environments.indexOf("Effect CI on Cloudflare")
-  const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), {}, exampleFiles(root))
+  const notApplicable = new Set(compatibility(readFileSync(join(root, "examples/COVERAGE.md"), "utf8"), exampleFiles(root))
     .flatMap(group => group.rows).filter(row => !row.cells[hosted]).map(row => row.recipe))
   return readdirSync(join(root, "examples"), { withFileTypes: true })
   .filter(entry => entry.isDirectory() && !notApplicable.has(entry.name) && existsSync(join(root, "examples", entry.name, ".agents/ci.ts")))
