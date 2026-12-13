@@ -1,4 +1,4 @@
-# Split tests across parallel jobs
+# Run one test suite across several jobs
 
 > How do I split one test suite across jobs without running any test twice?
 

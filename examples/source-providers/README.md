@@ -1,4 +1,4 @@
-# Checkout from local files or Git
+# Switch between local files and a Git commit
 
 Change where source comes from without changing the workflow.
 

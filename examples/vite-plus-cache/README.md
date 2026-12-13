@@ -1,4 +1,4 @@
-# Cache tasks with Vite+
+# Reuse Vite+ build output across runs
 
 Reuse build output without maintaining input and output globs.
 

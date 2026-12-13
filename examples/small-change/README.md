@@ -1,4 +1,4 @@
-# Let authors self-merge safe changes
+# Merge your own PR when it meets team rules
 
 Not every PR needs the same approval policy. Let the GitHub App approve changes
 your team considers safe, so authors and agents can self-merge once all checks pass.

@@ -1,4 +1,4 @@
-# Install runtimes with Mise
+# Run Node.js and Python versions set in Mise
 
 Use the Node and Python versions already declared in `mise.toml`.
 

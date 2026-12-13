@@ -1,4 +1,4 @@
-# Run CI with npm
+# Test and build an npm project
 
 Both workflows use the Node.js and npm on the runner. Neither enforces LTS.
 To pin Node.js, [read the version from your project](../node-version/).

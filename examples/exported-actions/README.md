@@ -1,4 +1,4 @@
-# Run a single check from the CLI
+# Run one check from the terminal
 
 Expose useful goals without exposing every setup step.
 

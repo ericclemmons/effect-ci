@@ -1,4 +1,4 @@
-# Run CI with pnpm
+# Test and build a pnpm project
 
 Install once, lint, test, then build. GitHub's `pnpm/setup` selects Node.js 24.
 Effect CI uses the runner's Node.js and pnpm. Use Node.js 24 and the pnpm

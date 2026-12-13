@@ -1,4 +1,4 @@
-# Cache commands by the files they read
+# Reuse command results when files they read haven’t changed
 
 effect-ci runs each `workspace.exec` command under a tracer
 ([`effect-ci-trace`](../../packages/trace/README.md), built on fspy) and stores

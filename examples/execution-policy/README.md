@@ -1,4 +1,4 @@
-# Set retry and timeout limits
+# Limit how long a build runs and how often it retries
 
 Retry a build without repeating its installation dependency.
 

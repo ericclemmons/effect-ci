@@ -1,4 +1,4 @@
-# Checkout from a Durable Object
+# Reuse a fixed set of files from a Durable Object
 
 Keep immutable CI inputs in SQLite-backed storage and pass only their files to
 the workload.

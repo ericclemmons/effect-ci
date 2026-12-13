@@ -1,4 +1,4 @@
-# Customize a container
+# Give one workflow its own Dockerfile
 
 Give a workflow its own container image: a Dockerfile beside the workflow, here
 adding Bun to the host's Node.js image.

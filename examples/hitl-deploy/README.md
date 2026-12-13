@@ -1,4 +1,4 @@
-# Approve a deployment in GitHub
+# Approve a deploy in GitHub before it ships
 
 Build first, then pause for a human before deploying.
 

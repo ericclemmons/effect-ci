@@ -13,12 +13,14 @@ const links = [...features.matchAll(/<span class="feature-title"[^>]*>\s*<a href
 
 test("feature links reach the relevant guides and sections", () => {
   for (const [title, href] of [
-    ["Check changes before pushing", "/walkthrough/"],
-    ["Recover from a deploy failure after migration", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
+    ["Run shell commands", "/examples/local-container/#define-the-actions"],
+    ["Run package manager scripts", "/examples/zero-config/#start-with-your-package-scripts"],
+    ["Check a React app locally before you push", "/walkthrough/"],
+    ["Undo a D1 migration if deployment fails", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
   ]) assert.equal(links.find(link => link.title === title)?.href, href)
 })
 
-test("About and Feature parity offer a sidebar toggle before the navigation filter", () => {
+test("About and Features offer a sidebar toggle before the navigation filter", () => {
   for (const page of [homepage, features]) {
     const [toggle] = page.match(/<button\b[^>]*aria-label="Toggle sidebar"[^>]*>/) ?? []
     assert.ok(toggle?.includes('aria-expanded="true"'))
@@ -45,13 +47,15 @@ test("every linked feature has a built page and section", () => {
   }
 })
 
-test("feature parity is discoverable under Reference", () => {
+test("Features follows About and links to the five goals", () => {
   const navigation = sidebar()
-  assert.ok(navigation.find(group => group.label === "Reference").items.some(item =>
-    item.label === "Feature parity" && item.link === "/examples/features/"))
-  assert.ok(!navigation.find(group => group.label === "Getting started").items.some(item =>
-    item.link === "/examples/features/"))
-  assert.match(features, /<h1[^>]*>Feature parity<\/h1>/)
+  assert.deepEqual(navigation.slice(0, 2), [{ label: "About", link: "/" }, { label: "Features", link: "/examples/features/" }])
+  assert.match(features, /<h1[^>]*>Features<\/h1>/)
+  for (const goal of ["Set up your toolchain", "Run and test", "Speed up CI", "Control what runs", "Ship safely"]) {
+    const id = goal.toLowerCase().replaceAll(" ", "-")
+    assert.ok(features.includes(`href="#${id}"`), goal)
+    assert.match(features, new RegExp(`<h2[^>]*id="${id}"[^>]*>${goal}</h2>`))
+  }
 })
 
 test("every feature row links a GitHub Actions or Effect CI example", () => {
@@ -61,13 +65,18 @@ test("every feature row links a GitHub Actions or Effect CI example", () => {
   for (const row of rows) {
     const title = row.match(/<span class="feature-title"[^>]*>\s*<a [^>]*>([^<]+)/)?.[1]
     assert.match(row, /data-recipe="[^"]+"/, title)
+    assert.match(row, /class="feature-description"[^>]*>[^<]*\S[^<]*<\/span>/, title)
+    assert.equal(row.match(/class="cell"/g)?.length, 4, title)
+    if (title === "Run package manager scripts") assert.ok(row.includes('data-nb-tab-label="package.json"'))
     assert.ok(!row.includes("No GitHub Actions comparison") || !row.includes("No Effect CI workflow"), `${title} shows no workflow`)
   }
-  const header = "### Group\n\n| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |\n| --- | :---: | :---: | :---: | :---: |\n"
+  const header = "### Run and test\n\n| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |\n| --- | --- | :---: | :---: | :---: | :---: |\n"
   const paths = exampleFiles(root)
   assert.throws(() => compatibility(`${header}| Create and clean up PR preview deployments | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
   assert.throws(() => compatibility(`${header}| [Roll out a Worker with health checks](./health-mediated-release) | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
-  assert.throws(() => compatibility(`${header}| [Run CI with npm](./node-npm) | — | — | — | — |\n`, {}, paths), /no applicable environment/)
-  const extra = compatibility(header, { "../examples/fanout-reuse-bench/README.md": "# Bench", "../examples/turbo-ci/README.md": "# Turbo" }, paths)
+  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | Run tests. | — | — | — | — |\n`, {}, paths), /no applicable environment/)
+  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | ✅ | ✅ | ✅ | ✅ |\n`, {}, paths), /needs a description/)
+  const extra = compatibility(header, { "../examples/fanout-reuse-bench/README.md": "# Bench", "../examples/turbo-ci/README.md": "# Turbo\n\nBuild two apps." }, paths)
+  assert.equal(extra.flatMap(group => group.rows).at(0).description, "Build two apps.")
   assert.deepEqual(extra.flatMap(group => group.rows.map(row => row.recipe)), ["turbo-ci"], "unlisted examples without a workflow get no row")
 })

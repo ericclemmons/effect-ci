@@ -1,4 +1,4 @@
-# Cache dependency downloads
+# Reuse downloaded packages across runs
 
 Avoid downloading packages again without skipping installation.
 

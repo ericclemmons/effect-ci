@@ -1,4 +1,4 @@
-# Choose where CI runs
+# Switch between GitHub and self-hosted runners
 
 Move CI between GitHub-hosted and self-hosted runners without rewriting actions.
 

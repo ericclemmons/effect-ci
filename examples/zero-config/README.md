@@ -1,4 +1,4 @@
-# Discover actions automatically
+# Run package scripts without writing a workflow
 
 Already have package scripts? Run them without writing a workflow.
 

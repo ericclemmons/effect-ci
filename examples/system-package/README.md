@@ -1,4 +1,4 @@
-# Install system tools
+# Add system tools to your CI image
 
 Add an operating-system package, here ImageMagick, to the image your workflow
 runs in. Write it once in a Dockerfile; the Effect CI host and `effect-ci run`

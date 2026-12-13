@@ -1,4 +1,4 @@
-# Supersede checks by inputs
+# Keep unaffected checks running after a push
 
 When a new commit lands while CI runs, cancel only the checks whose inputs it
 changed. The other checks keep running, and their result counts for the new

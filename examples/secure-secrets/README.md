@@ -1,4 +1,4 @@
-# Use secrets without exposing them to containers
+# Keep secrets out of job logs and containers
 
 Declare the credential an action needs without putting its value into plans,
 logs, or command environments.

@@ -1,4 +1,4 @@
-# Share build artifacts between jobs
+# Use one job’s build output in another job
 
 Publish build output when another workload needs to restore it.
 

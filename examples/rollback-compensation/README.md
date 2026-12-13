@@ -1,4 +1,4 @@
-# Roll back after a failed action
+# Undo a deploy if a later check fails
 
 Restore external state when deployment fails, or when a later check fails.
 

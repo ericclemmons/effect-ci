@@ -1,4 +1,4 @@
-# Reuse verified checks for a commit
+# Skip checks that already passed for this commit
 
 Avoid repeating a check that already passed for the exact committed inputs.
 

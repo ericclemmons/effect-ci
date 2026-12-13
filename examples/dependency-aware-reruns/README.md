@@ -1,4 +1,4 @@
-# Rerun only affected checks
+# Rerun a failed check and the jobs that depend on it
 
 Rerun the failed action and its consumers—not every successful check.
 

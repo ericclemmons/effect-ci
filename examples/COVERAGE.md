@@ -2,9 +2,8 @@
 
 ## Recipes by feature
 
-Choose a group by the job you need to solve. Within each group, simpler ingredients
-come before recipes that compose them. The [recipe guide](./README.md)
-provides suggested learning paths and explains the boundaries between similar examples.
+Choose a goal below or [compare the workflows side by side](./FEATURES.md).
+Tasks that use the same example share its run results.
 
 Every row links an example with a runnable GitHub Actions or Effect CI workflow
 (`.github/workflows/*.yml`, `.agents/ci.ts`, `.agents/ci/*.ts` or `src/workflow.ts`); the docs
@@ -23,129 +22,106 @@ path, not verified support. An unlabeled cell is not a claim that a container is
 required. Source ingestion, checks/builds, and deployment must each be classified;
 a DO-backed source ingredient alone does not make the downstream pipeline containerless.
 
-### Author a workflow
+<a id="toolchains-and-container-images"></a>
 
-Start with a conventional pipeline: install with npm or pnpm, pick a Node.js version and cache downloads. Then choose explicit actions or task discovery.
+### Set up your toolchain
 
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Run CI with npm](./node-npm) | ✅ | ✅ | ✅ | ✅ |
-| [Run CI with pnpm](./node-pnpm) | ✅ | ✅ | ✅ | ✅ |
-| [Choose a Node.js version](./node-version) | ✅ | ✅ | ✅ | ✅ |
-| [Cache dependency downloads](./package-manager-cache) | ✅ | ✅ | ✅ | ✅ |
-| [Discover actions automatically](./zero-config) | ✅ | ✅ | ✅ | ✅ |
-| [Run a single check from the CLI](./exported-actions) | ✅ | ✅ | ✅ | ✅ |
-| [Check changes before pushing](./demo) | ✅ | ✅ | ✅ | — |
+| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Run CI with your project’s Node.js version](./node-version) | Read .node-version and check the running Node.js version so CI catches a mismatch. | ✅ | ✅ | ✅ | ✅ |
+| [Run Node.js and Python versions set in Mise](./mise-toolchain) | Pin both runtimes in mise.toml so a mixed project needs only one version file. | ✅ | ✅ | ✅ | ✅ |
+| [Add system tools to your CI image](./system-package) | Install ImageMagick in the image so every job can process images from the start. | ✅ | ✅ | ✅ | ✅ |
+| [Run Python builds on Cloudflare](./cloudflare-toolchain) | Package a Python library with pinned build tools so each build uses the same versions. | ✅ | ✅ | ✅ | ✅ |
+| [Give one workflow its own Dockerfile](./customize-container) | Add Bun to one workflow without changing the tools other workflows use. | ✅ | ✅ | ✅ | 🔜 |
+| [Preinstall tools for every CI run](./custom-runner-image) | Build shared tools into the runner image so jobs start without installing them again. | — | ✅ | — | ✅ |
 
-### Checkout and build artifacts
+<a id="author-a-workflow"></a><a id="checkout-and-build-artifacts"></a><a id="runners-and-execution-tiers"></a>
 
-Change where inputs come from without changing actions; publish outputs separately.
+### Run and test
 
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Checkout from local files or Git](./source-providers) | — | ✅ | — | — |
-| [Checkout from GitLab](./gitlab-source) | — | ✅ | ✅ | ✅ |
-| [Checkout from R2](./r2-source) | — | ✅ | ✅ | ✅ |
-| [Checkout from Cloudflare Artifacts](./artifacts-source) | — | ✅ | ✅ | ✅ |
-| [Checkout from a Durable Object](./durable-object-source) | — | ✅ | ✅ | ✅ |
-| [Share build artifacts between jobs](./portable-artifacts) | ✅ | ✅ | ✅ | ✅ |
+| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Run shell commands](./local-container#define-the-actions) | Use workspace.exec to check that the runner is on Linux before relying on Linux tools. | ✅ | ✅ | ✅ | — |
+| [Run package manager scripts](./zero-config#start-with-your-package-scripts) | Effect CI turns npm, pnpm and Bun scripts into actions automatically. GitHub Actions lists each script as a step. | ✅ | ✅ | ✅ | ✅ |
+| [Run package scripts without writing a workflow](./zero-config) | Choose test and build by name to run them together with one shared install. | ✅ | ✅ | ✅ | ✅ |
+| [Test and build an npm project](./node-npm) | Use the runner’s Node.js and npm to install, lint, test and build without a separate setup step. | ✅ | ✅ | ✅ | ✅ |
+| [Test and build a pnpm project](./node-pnpm) | Install with a frozen lockfile, then lint, test and build without letting CI change the locked versions. | ✅ | ✅ | ✅ | ✅ |
+| [Check a React app locally before you push](./demo) | Catch errors in your working copy before anyone else pulls the change. | ✅ | ✅ | ✅ | — |
+| [Run one check from the terminal](./exported-actions) | Select one check by name to debug it without running the whole workflow. | ✅ | ✅ | ✅ | ✅ |
+| [Run CI locally without installing its tools](./local-container) | Use a Docker container to match the CI environment without changing your machine. | ✅ | ✅ | ✅ | — |
+| [Test every combination of locale and currency](./matrix) | Try each currency in each locale to catch formatting errors specific to one pairing. | ✅ | ✅ | ✅ | ✅ |
+| [Build and run your app’s Docker image in CI](./docker-in-docker) | Build your Dockerfile and start the image to catch problems before shipping it. | — | ✅ | — | 🔜 |
+| [Use one job’s build output in another job](./portable-artifacts) | Save the files a build produces so a later job can use them without rebuilding. | ✅ | ✅ | ✅ | ✅ |
+| [Restore workspace files after a temporary edit](./workspace) | Save a copy before a check edits files so you can return to the original contents. | 🔜 | 🔜 | 🔜 | 🔜 |
+| [Run GitHub checks on Cloudflare](./github-cloudflare-ci) ([deploy service](../apps/effect-ci)) | Keep code and check results on GitHub while Cloudflare runs the build. | — | — | — | ✅ |
+| [Switch between GitHub and self-hosted runners](./runner-selection) | Change where a job runs without rewriting its checks. | ✅ | ✅ | ✅ | — |
+| [Run your GitHub Actions jobs on Blacksmith](./blacksmith) | Select a Blacksmith runner in GitHub Actions and keep the workflow you use locally. | 🔜 | ✅ | 🔜 | — |
+| [Switch between local files and a Git commit](./source-providers) | Reproduce a failure at a specific revision, then try the fix in your working copy. | — | ✅ | — | — |
+| [Run CI on a specific GitLab commit](./gitlab-source) | Check out a public repository by commit ID so later pushes cannot change what you test. | — | ✅ | ✅ | ✅ |
+| [Run CI on files from a private R2 bucket](./r2-source) | Let the host read the files so the job never needs your bucket credentials. | — | ✅ | ✅ | ✅ |
+| [Build a Git commit stored in Cloudflare Artifacts](./artifacts-source) | Read a private repository through the host so the build needs no Git credentials. | — | ✅ | ✅ | ✅ |
+| [Reuse a fixed set of files from a Durable Object](./durable-object-source) | Save a snapshot of the inputs so you can repeat a check against the same files. | — | ✅ | ✅ | ✅ |
+| [Format code in a Cloudflare Worker](./dynamic-worker-checks) | Run the formatter without starting a container for a small code change. | ✅ | ✅ | ✅ | ✅ · containerless |
+| [Test an untrusted HTTP handler in isolation](./dynamic-project-checks) | Send a request to project code without giving it access to the CI host. | — | ✅ | — | ✅ · containerless |
+| [Run all Turborepo tasks in one workspace](./turbo-ci) | Keep your existing CI script and let Turborepo schedule tasks on one machine. | 🔜 | 🔜 | 🔜 | 🔜 |
 
-### Toolchains and container images
+<a id="caching-reruns-and-verification"></a>
 
-Select runtimes and OS tools before adding a custom image. A runner image is not a project image.
+### Speed up CI
 
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Install runtimes with Mise](./mise-toolchain) | ✅ | ✅ | ✅ | ✅ |
-| [Install system tools](./system-package) | ✅ | ✅ | ✅ | ✅ |
-| [Install Python on Cloudflare](./cloudflare-toolchain) | ✅ | ✅ | ✅ | ✅ |
-| [Use a custom runner image](./custom-runner-image) | — | ✅ | — | ✅ |
-| [Build and run Docker in CI](./docker-in-docker) | — | ✅ | — | 🔜 |
-| [Customize a container](./customize-container) | ✅ | ✅ | ✅ | 🔜 |
+| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Reuse downloaded packages across runs](./package-manager-cache) | Keep package downloads between installs so the next run fetches only what it needs. | ✅ | ✅ | ✅ | ✅ |
+| [Install once and run checks in parallel](./snapshot-fanout) | Give each check its own copy of the installed project so checks can start together. | ✅ | ✅ | ✅ | ✅ |
+| [Run parallel checks with dependencies preinstalled](./image-fanout) | Put the lockfile’s packages in a shared image so new containers skip the install. | — | — | — | ✅ |
+| [Run one test suite across several jobs](./test-splitting) | Divide tests among parallel jobs to finish sooner without running any test twice. | ✅ | ✅ | ✅ | ✅ |
+| [Balance parallel jobs using past test times](./timing-aware-splitting) | Spread slow tests across jobs so one job doesn’t hold up the rest. | ✅ | ✅ | ✅ | ✅ |
+| [Run each Turborepo task as a separate CI job](./turbo-distributed) | Build a shared library first, then let independent apps build at the same time. | — | ✅ | ✅ | 🔜 |
+| [Compare Turborepo build times with one or many containers](./turbo-split-bench) | Time the same project with empty caches to see whether splitting tasks pays off. | 🔜 | 🔜 | 🔜 | 🔜 |
+| [Reuse command results when files they read haven’t changed](./traced-cache) | Track file reads automatically so you don’t have to list every input by hand. | — | ✅ | 🔜 | 🔜 |
+| [Reuse Vite+ build output across runs](./vite-plus-cache) | Let Vite+ track inputs and restore matching output without a list of file patterns. | ✅ | ✅ | ✅ | ✅ |
+| [Reuse Turborepo task results across runs](./turborepo-cache) | Keep the task cache between builds so Turbo can skip work it already did. | ✅ | ✅ | ✅ | ✅ |
+| [Choose which folders CI caches or turn caching off](./cache-policy) | Save custom cache paths or disable transfers when copying files costs more than rebuilding. | ✅ | ✅ | ✅ | ✅ |
+| [Skip checks that already passed for this commit](./verification-evidence) | Verify a saved result for the exact inputs so CI can trust a check you already ran. | ✅ | ✅ | ✅ | 🔜 |
+| [Rerun a failed check and the jobs that depend on it](./dependency-aware-reruns) | Retry only the work affected by a failure so unrelated successes still count. | ✅ | ✅ | ✅ | 🔜 |
+| [Keep unaffected checks running after a push](./supersede-by-inputs) | Cancel checks with outdated inputs and use the remaining results for the new commit. | — | ✅ | 🔜 | 🔜 |
+| [Retry failed steps without losing the original run](./immutable-attempts) | Compare the retry with the original failure while reusing steps that passed. | ✅ | ✅ | ✅ | 🔜 |
+| [Resume a Cloudflare build from a saved step](./cloudflare-runner) | Restore the files from a completed step instead of starting the build from scratch. | ✅ | ✅ | ✅ | ✅ |
 
-### Runners and execution tiers
+<a id="control-flow-and-recovery"></a><a id="secrets-and-outbound-authentication"></a>
 
-Choose where the same program runs, from local containers to durable Workflows and isolates.
+### Control what runs
 
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Run CI in a local container](./local-container) | ✅ | ✅ | ✅ | — |
-| [Resume CI steps on Cloudflare](./cloudflare-runner) | ✅ | ✅ | ✅ | ✅ |
-| [Choose where CI runs](./runner-selection) | ✅ | ✅ | ✅ | — |
-| [Run CI on Blacksmith](./blacksmith) | 🔜 | ✅ | 🔜 | — |
-| [Format code without a container](./dynamic-worker-checks) | ✅ | ✅ | ✅ | ✅ · containerless |
-| [Test untrusted code without a container](./dynamic-project-checks) | — | ✅ | — | ✅ · containerless |
+| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Deploy only on pushes to main](./conditional-deploy) | Check the event and branch so a pull request can’t trigger the production deploy. | ✅ | ✅ | ✅ | ✅ |
+| [Choose which events run the whole deploy workflow](./ordered-deploy#condition-the-whole-group) | Apply one event rule to the build and both deploys so they run or skip together. | ✅ | ✅ | ✅ | ✅ |
+| [Skip a deploy when the built files are unchanged](./deploy-changed-output) | Compare the rebuilt files with the last release so a source edit alone won’t trigger a deploy. | ✅ | ✅ | — | 🔜 |
+| [Start CI from a deployment webhook](./deploy-hook) | Let another service start your build and dry-run the deploy through the same workflow. | ✅ | ✅ | ✅ | ✅ |
+| [Report formatting issues without blocking CI](./optional-checks) | Make formatting advisory so a style issue won’t block a change that passes lint. | ✅ | ✅ | ✅ | ✅ |
+| [Retry a flaky test automatically](./retry) | Give a temporary failure another chance without restarting the whole run. | — | ✅ | ✅ | ✅ |
+| [Limit how long a build runs and how often it retries](./execution-policy) | Stop a stalled build and retry failed builds without reinstalling dependencies. | ✅ | ✅ | ✅ | ✅ |
+| [Keep secrets out of job logs and containers](./secure-secrets) | Name the credential a job needs without putting its value in the command or its output. | ✅ | ✅ | ✅ | ✅ |
+| [Call a private API without giving the job a token](./secret-outbound) | Have the host authenticate a request so the job gets the response without the credential. | — | ✅ | — | ✅ |
 
-### Control flow and recovery
+<a id="hosted-ci-notifications-and-approvals"></a><a id="deployment-and-progressive-release"></a>
 
-Add inspectable routing, parallel checks, retry policy, and compensation one at a time.
+### Ship safely
 
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Run a group of actions only when a condition matches](./ordered-deploy#condition-the-whole-group) | ✅ | ✅ | ✅ | ✅ |
-| [Deploy only on matching branches or events](./conditional-deploy) | ✅ | ✅ | ✅ | ✅ |
-| [Deploy only changed build output](./deploy-changed-output) | ✅ | ✅ | — | 🔜 |
-| [Trigger CI from a deployment hook](./deploy-hook) | ✅ | ✅ | ✅ | ✅ |
-| [Run required and optional checks](./optional-checks) | ✅ | ✅ | ✅ | ✅ |
-| [Set retry and timeout limits](./execution-policy) | ✅ | ✅ | ✅ | ✅ |
-| [Retry a flaky test](./retry) | — | ✅ | ✅ | ✅ |
-| [Roll back after a failed action](./rollback-compensation) | ✅ | ✅ | ✅ | ✅ |
-| [Run every combination in a matrix](./matrix) | ✅ | ✅ | ✅ | ✅ |
-| [Split tests across parallel jobs](./test-splitting) | ✅ | ✅ | ✅ | ✅ |
-| [Balance test shards using recorded timings](./timing-aware-splitting) | ✅ | ✅ | ✅ | ✅ |
-| [Run checks in parallel from one workspace](./snapshot-fanout) | ✅ | ✅ | ✅ | ✅ |
-| [Fan out checks from a lockfile image](./image-fanout) | — | — | — | ✅ |
-| [Distribute a native Turbo task graph](./turbo-distributed) | — | ✅ | ✅ | 🔜 |
-| [Self-merge safe changes](./small-change) | — | ✅ | 🔜 | 🔜 |
-
-### Caching, reruns, and verification
-
-Keep download caches, task caches, workspace checkpoints, and signed commit evidence distinct.
-
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Cache commands by the files they read](./traced-cache) | — | ✅ | 🔜 | 🔜 |
-| [Cache tasks with Vite+](./vite-plus-cache) | ✅ | ✅ | ✅ | ✅ |
-| [Cache tasks with Turborepo](./turborepo-cache) | ✅ | ✅ | ✅ | ✅ |
-| [Customize or disable caching](./cache-policy) | ✅ | ✅ | ✅ | ✅ |
-| [Reuse verified checks for a commit](./verification-evidence) | ✅ | ✅ | ✅ | 🔜 |
-| [Rerun only affected checks](./dependency-aware-reruns) | ✅ | ✅ | ✅ | 🔜 |
-| [Cancel only the checks a new push changed](./supersede-by-inputs) | — | ✅ | 🔜 | 🔜 |
-| [Keep rerun history and reuse passed steps](./immutable-attempts) | ✅ | ✅ | ✅ | 🔜 |
-
-### Secrets and outbound authentication
-
-Keep credentials outside workspace containers, including authenticated outbound requests.
-
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Use secrets without exposing them to containers](./secure-secrets) | ✅ | ✅ | ✅ | ✅ |
-| [Call authenticated APIs without exposing credentials](./secret-outbound) | — | ✅ | — | ✅ |
-| [Deploy with Wrangler using short-lived credentials](./oidc-wrangler) | ✅ | — | — | — |
-| [Deploy with cf using short-lived credentials](./oidc-cf) | ✅ | — | — | — |
-
-### Hosted CI, notifications, and approvals
-
-Integration recipes compose the earlier ingredients. Notification channels are not separate build pipelines.
-
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Run GitHub CI on Cloudflare](./github-cloudflare-ci) ([deploy service](../apps/effect-ci)) | — | — | — | ✅ |
-| [Release from verified local checks](./release-flywheel) | — | ✅ | — | ✅ |
-| [Approve a deployment in GitHub](./hitl-deploy) | ✅ | ✅ | ✅ | 🔜 |
-| [Approve a release in Slack](./cloudflare-hitl-release) | — | — | — | ✅ |
-
-### Deployment and progressive release
-
-Start with ordering and migrations, then add a recovery path.
-
-| Recipe | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
-| --- | :---: | :---: | :---: | :---: |
-| [Deploy an app to Cloudflare Workers](./workers-deploy) | ✅ | ✅ | ✅ | 🔜 |
-| [Build and serve a static site without a container](./containerless-site) | — | ✅ | — | — |
-| [Deploy apps in dependency order](./ordered-deploy) | ✅ | ✅ | ✅ | ✅ |
-| [Migrate D1 before deploying a Worker](./d1-migration) | ✅ | ✅ | ✅ | 🔜 |
-| [Recover from a deploy failure after migration](./d1-migration#rollback-is-not-filesystem-rewind) | 🔜 | ✅ | 🔜 | 🔜 |
+| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Test and deploy a Cloudflare Worker](./workers-deploy) | Test and build first, then dry-run the deploy to check the package without publishing it. | ✅ | ✅ | ✅ | 🔜 |
+| [Build and serve a static site in a Worker](./containerless-site) | Build a small interactive site and serve its files without starting a container. | — | ✅ | — | — |
+| [Deploy the backend before the frontend](./ordered-deploy) | Dry-run the API deploy first so you can verify the release order without publishing either app. | ✅ | ✅ | ✅ | ✅ |
+| [Update your D1 database before deploying a Worker](./d1-migration) | Apply the schema change first so the Worker has the tables it needs. | ✅ | ✅ | ✅ | 🔜 |
+| [Deploy with cf without storing a Cloudflare token](./oidc-cf) | Give cf a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
+| [Deploy with Wrangler without storing a Cloudflare token](./oidc-wrangler) | Give Wrangler a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
+| [Merge your own PR when it meets team rules](./small-change) | Let the GitHub App approve qualifying edits so authors can merge once required checks pass. | — | ✅ | 🔜 | 🔜 |
+| [Approve a deploy in GitHub before it ships](./hitl-deploy) | Pause after the build for a GitHub reviewer. The example simulates the deploy. | ✅ | ✅ | ✅ | 🔜 |
+| [Approve or reject a release in Slack](./cloudflare-hitl-release) | Decide in Slack whether to proceed. Only approval prints the release command. | — | — | — | ✅ |
+| [Release the exact code you checked locally](./release-flywheel) | Verify the local test result and approve the tested module before releasing it. | — | ✅ | — | ✅ |
+| [Undo a deploy if a later check fails](./rollback-compensation) | Restore the previous state if a deploy or a later check fails after retries. | ✅ | ✅ | ✅ | ✅ |
+| [Undo a D1 migration if deployment fails](./d1-migration#rollback-is-not-filesystem-rewind) | Reverse the database change explicitly because restoring files won’t undo a migration. | 🔜 | ✅ | 🔜 | 🔜 |
 
 ## Evidence boundaries
 
@@ -154,7 +130,7 @@ Start with ordering and migrations, then add a recovery path.
   in [actual runs](../apps/effect-ci/TRUSTED-REMOTE.md).
 - Image fan-out's Cloudflare cell is the runs recorded in
   [its README](./image-fanout/README.md), driven by its own Worker. The Effect CI
-  host does not run it, so Feature parity shows that cell as not run. Its
+  host does not run it, so Features shows that cell as not run. Its
   `scripts/local.ts` replays the checks with Docker, not the Effect CI runner, so
   its local cell is not applicable.
 - [Artifacts source example](./artifacts-source/README.md)

@@ -1,4 +1,4 @@
-# Checkout from R2
+# Run CI on files from a private R2 bucket
 
 Use files stored in a private bucket as CI input, without giving R2 credentials
 to the workload.

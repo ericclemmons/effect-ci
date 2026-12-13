@@ -1,4 +1,4 @@
-# Deploy apps in dependency order
+# Deploy the backend before the frontend
 
 Deploy the backend before the frontend that needs it.
 

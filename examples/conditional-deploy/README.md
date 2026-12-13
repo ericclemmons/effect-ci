@@ -1,6 +1,7 @@
-# Deploy only when needed
+# Deploy only on pushes to main
 
-Skip work when its inputs did not change. Use ordinary control flow.
+Use the event and branch to decide when to deploy. You can also skip work
+when its inputs did not change.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.

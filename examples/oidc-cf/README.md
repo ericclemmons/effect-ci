@@ -1,4 +1,4 @@
-# Deploy with cf using OIDC
+# Deploy with cf without storing a Cloudflare token
 
 Deploy a Worker with `cf deploy` from GitHub Actions, using a short-lived
 Cloudflare credential from Effect CI. No Cloudflare or Access secret belongs in

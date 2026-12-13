@@ -1,6 +1,5 @@
-# Feature parity
+# Features
 
-Compare feature parity across GitHub Actions and Effect CI environments. Each
-row is a recipe, and each column shows check evidence for one environment.
-Squares link to the check that produced them. See [execution evidence](./COVERAGE.md) for how recipes
-are grouped and verified.
+Pick a task to open its guide, or expand the row to compare GitHub Actions
+and Effect CI side by side. Select a result to see the run behind it.
+See [execution evidence](./COVERAGE.md) for how to read the results.

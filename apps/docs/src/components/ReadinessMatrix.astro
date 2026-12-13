@@ -12,9 +12,17 @@ import { TabItem, Tabs } from "./ui/tabs"
 const readmes = import.meta.glob("../../../../examples/*/README.md", { query: "?raw", import: "default", eager: true })
 // import.meta.glob skips dot-directories, so read implementation sources directly.
 const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
-const sources = Object.fromEntries(exampleFiles(root).map(path => [path, readFileSync(join(root, path), "utf8")]))
+const paths = exampleFiles(root)
+const sources = Object.fromEntries(paths.map(path => {
+  const code = readFileSync(join(root, path), "utf8").trimEnd()
+  // An empty workflow marker selects script discovery. Show the scripts it runs.
+  const manifest = join(root, posix.dirname(path), "../package.json")
+  if (path.endsWith("/.agents/ci.ts") && !code && existsSync(manifest))
+    return [path, { label: "package.json", code: readFileSync(manifest, "utf8").trimEnd() }]
+  return [path, { label: posix.basename(path), code }]
+}))
 const docs = new Set((await getCollection("docs")).map(page => page.id))
-const groups = compatibility(coverage, readmes, Object.keys(sources))
+const groups = compatibility(coverage, readmes, paths)
 function featureHref(link) {
   const [path, fragment] = link.split("#")
   const source = posix.normalize(`examples/${path}`)
@@ -26,11 +34,11 @@ const snapshot = validateSnapshot(readiness)
 // The Hosted column comes from recipe runs on the Effect CI host, not GitHub checks.
 const hostedFile = join(root, "apps/docs/.cloudflare/state/hosted.json")
 const hosted = validateHosted(existsSync(hostedFile) ? JSON.parse(readFileSync(hostedFile, "utf8")) : null)
-const results = groups.map(group => ({ ...group, rows: group.rows.map(row => ({ ...row,
+const results = groups.map(group => ({ ...group, id: group.title.toLowerCase().replaceAll(" ", "-"), rows: group.rows.map(row => ({ ...row,
   results: row.cells.map((applicable, index) => !applicable ? undefined :
     environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
     cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
-  files: implementationFiles(row.recipe, Object.keys(sources)),
+  files: implementationFiles(row.recipe, paths),
 })) }))
 const rows = results.flatMap(group => group.rows)
 // An environment with no checks on this commit was not run, which is not the same as 0% passing.
@@ -40,30 +48,38 @@ const passed = cells.filter(cell => cell.passing).length
 const percent = (count, total) => Math.round(count / total * 100)
 const environmentCoverage = environments.map((_, index) => rows.filter(row => row.results[index]?.passing).length)
 const checkedAt = new Date(snapshot.fetchedAt).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
-const language = (path) => path.endsWith(".yml") ? "yaml" : "ts"
+const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(path) ? "yaml" : "ts"
 // Second header row: Effect CI spans three environments; GitHub Actions has one.
-const environmentLabels = ["", "Local", "GitHub Actions", "Hosted"]
+const environmentLabels = ["Local", "GitHub Actions", "Hosted"]
 const missing = { github: "No GitHub Actions comparison for this recipe.", effect: "No Effect CI workflow for this recipe." }
 ---
-<section class="readiness" aria-label="Feature readiness" data-readiness>
-  <div class="features" aria-label="Feature compatibility on main, grouped by recipe">
+<section id="readiness-title" class="readiness" aria-label="Feature readiness" data-readiness>
+  <nav aria-label="Feature goals">
+    {results.map(group => <a href={`#${group.id}`}>{group.title}</a>)}
+  </nav>
+  <div class="features" aria-label="Feature compatibility on main, grouped by goal">
     <div class="feature-head" aria-hidden="true">
       <span class="head-feature">Feature</span>
-      <span class="head-product" style="grid-column: 2">GitHub Actions</span>
-      <span class="head-product head-span" style="grid-column: 3 / span 3">Effect CI</span>
-      {environments.map((_, index) => environmentLabels[index] && <span class="environment" style={`grid-column: ${index + 2}; grid-row: 2`}>{environmentLabels[index]}</span>)}
+      <span class="head-product">GitHub Actions</span>
+      <span class="head-product head-span">Effect CI</span>
+      {environmentLabels.map(label => <span class="environment">{label}</span>)}
       <a class="overall" href={`${repository}/commit/${snapshot.sha}`} title={`${passed} / ${cells.length} passing on main · ${snapshot.sha.slice(0, 7)} · ${snapshot.total_count} completed checks · ${checkedAt}${hosted ? ` · ${hosted.runs.length} hosted runs of ${hosted.sha.slice(0, 7)}` : ""}`}>
         <progress max={cells.length} value={passed}></progress>
         <span class="environment-percent">{percent(passed, cells.length)}%</span>
         <time hidden datetime={snapshot.fetchedAt}>{checkedAt}</time>
       </a>
-      {environments.map((environment, index) => <span class="environment-percent" style={`grid-column: ${index + 2}; grid-row: 3`}
+      {environments.map((environment, index) => <span class="environment-percent" style="grid-row: 3"
         title={reported[index] ? undefined : environment === "Effect CI on Cloudflare" ? `No recipe runs were collected from the Effect CI host` :
           `No ${environment} checks were reported for ${snapshot.sha.slice(0, 7)}`}>{reported[index] ? `${percent(environmentCoverage[index], rows.length)}%` : "not run"}</span>)}
     </div>
-    {rows.map(row => <details class="feature" data-recipe={row.recipe}>
+    {results.map(group => <>
+      <h2 id={group.id}>{group.title}</h2>
+      {group.rows.map(row => <details class="feature" data-recipe={row.recipe}>
         <summary>
-          <span class="feature-title"><a href={featureHref(row.link)}>{row.title}</a></span>
+          <span class="feature-title">
+            <a href={featureHref(row.link)}>{row.title}</a>
+            <span class="feature-description">{row.description}</span>
+          </span>
           {row.results.map((result, index) => <span class="cell">
             {result ? <a class="square" data-cell data-passing={result.passing || undefined} data-failing={result.failing || undefined}
               href={result.href} title={`${row.title} · ${environments[index]}: ${result.state}`}
@@ -74,9 +90,9 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
           {products.map(product => <div class="implementation" data-product={product.id}>
             <div class="implementation-head">{product.label}</div>
             <Tabs syncKey="effect-ci-files" class="source-tabs">
-              {row.files[product.id].length ? row.files[product.id].map(path => <TabItem label={posix.basename(path)}>
+              {row.files[product.id].length ? row.files[product.id].map(path => sources[`examples/${row.recipe}/${path}`]).map(({ label, code }) => <TabItem label={label}>
                 <div class="source">
-                  <Code code={sources[`examples/${row.recipe}/${path}`].trimEnd()} lang={language(path)} />
+                  <Code code={code} lang={language(label)} />
                 </div>
               </TabItem>) : <TabItem label="None">
                 <p class="missing">{missing[product.id]}</p>
@@ -85,13 +101,16 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
           </div>)}
         </div>
       </details>)}
+    </>)}
   </div>
 </section>
 <style>
   :global(#main-content > div:has([data-readiness])) { max-width: min(100%, 110rem); }
   .readiness { margin-bottom: 2.5rem; }
+  nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: 1rem; font-size: .875rem; }
+  h2 { scroll-margin-top: calc(var(--nb-header-height, 3.5rem) + 7rem); font-size: 1.125rem; font-weight: 600; padding: 1rem .3rem .5rem; border-bottom: 1px solid var(--nb-border); }
   p { margin: .6rem 0; }
-  .head-feature { grid-column: 1; grid-row: 1; }
+  .head-feature { grid-column: 1; grid-row: 1 / 3; }
   .overall { grid-column: 1; grid-row: 3; display: flex; align-items: center; gap: .5rem; max-width: 20rem; text-decoration: none; }
   progress { display: block; flex: 1; height: .375rem; margin: 0; accent-color: #15803d; border: 0; border-radius: .25rem; overflow: hidden; background: var(--nb-border); }
   progress::-webkit-progress-bar { background: var(--nb-border); }
@@ -103,15 +122,18 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
   .features { --cells: repeat(4, minmax(3.2rem, 5.5rem)); font-size: .875rem; }
   .feature-head, summary { display: grid; grid-template-columns: minmax(12rem, 1fr) var(--cells); align-items: center; gap: .25rem; min-width: 36rem; }
   .feature-head { grid-template-rows: auto auto auto; row-gap: .2rem; align-items: end; position: sticky; top: var(--nb-header-height, 3.5rem); z-index: 2; background: var(--nb-background, var(--color-background)); border-bottom: 1px solid var(--nb-border); padding: .5rem .3rem; font-size: .7rem; font-weight: 600; line-height: 1.25; }
-  .head-product { text-align: center; }
-  .head-span { border-bottom: 1px solid var(--nb-border); padding-bottom: .15rem; }
-  .environment { text-align: center; }
+  .head-product { text-align: center; grid-row: 1; }
+  .head-product:not(.head-span) { grid-column: -5; grid-row: 1 / 3; align-self: center; }
+  .head-span { grid-column: -4 / -1; border-bottom: 1px solid var(--nb-border); padding-bottom: .15rem; }
+  .environment { text-align: center; grid-row: 2; }
   .environment-percent { text-align: center; color: var(--nb-muted-foreground); font-weight: 500; }
   .feature { border-bottom: 1px solid var(--nb-border); }
   summary { padding: .45rem .3rem; cursor: pointer; list-style: none; }
   summary::-webkit-details-marker { display: none; }
   summary:hover { background: color-mix(in srgb, var(--nb-border) 35%, transparent); }
-  .feature-title { display: flex; align-items: center; gap: .45rem; }
+  .feature-title { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .45rem; align-items: start; }
+  .feature-title a { justify-self: start; font-weight: 500; }
+  .feature-description { grid-column: 2; color: var(--nb-muted-foreground); font-size: .8125rem; line-height: 1.45; }
   .feature-title::before { content: "▸"; color: var(--nb-muted-foreground); transition: transform .15s; }
   .feature[open] .feature-title::before { transform: rotate(90deg); }
   .cell { display: grid; place-items: center; }
@@ -133,5 +155,12 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
   .source :global(pre .line) { display: inline; }
   .source :global(.nb-code-figure::before) { display: none; }
   .missing { color: var(--nb-muted-foreground); font-style: italic; margin: 0; padding: .75rem; }
-  @media (max-width: 48rem) { .features { overflow-x: auto; } .compare { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 48rem) {
+    .features { --cells: repeat(4, minmax(0, 1fr)); }
+    .feature-head, summary { min-width: 0; grid-template-columns: var(--cells); }
+    .feature-title { grid-column: 1 / -1; }
+    .head-feature { display: none; }
+    .overall { grid-column: 1 / -1; grid-row: 4; }
+    .compare { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

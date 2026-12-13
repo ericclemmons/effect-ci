@@ -1,4 +1,4 @@
-# Retry a flaky test
+# Retry a flaky test automatically
 
 Give a transient failure another chance, with a bounded delay.
 

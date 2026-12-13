@@ -1,4 +1,4 @@
-# Run CI on Blacksmith
+# Run your GitHub Actions jobs on Blacksmith
 
 Use Blacksmith's compute with the same workflow you run locally.
 

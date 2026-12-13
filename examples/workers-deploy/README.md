@@ -1,4 +1,4 @@
-# Deploy an app to Cloudflare Workers
+# Test and deploy a Cloudflare Worker
 
 Test, build, and deploy one Worker. This is the usual continuous-deployment
 pipeline. Other deployment recipes add ordering, triggers, or approvals to it.

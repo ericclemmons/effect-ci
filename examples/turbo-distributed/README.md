@@ -1,4 +1,4 @@
-# Distribute a native Turbo task graph
+# Run each Turborepo task as a separate CI job
 
 Build a shared TypeScript library, a storefront, and an inventory dashboard.
 These are the same app sources, package scripts, lockfile, and Turbo configuration

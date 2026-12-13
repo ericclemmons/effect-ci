@@ -1,4 +1,4 @@
-# Call authenticated APIs without exposing credentials
+# Call a private API without giving the job a token
 
 Let a container request an authenticated operation while the credential stays
 with the host.

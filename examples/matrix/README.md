@@ -1,4 +1,4 @@
-# Run every combination in a matrix
+# Test every combination of locale and currency
 
 > How do I check every combination of two independent configuration axes?
 

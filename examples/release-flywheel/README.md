@@ -1,4 +1,4 @@
-# From a local check to an approved, observed release
+# Release the exact code you checked locally
 
 > Can an agent check a commit locally, reuse only that check on Cloudflare, and release the exact tested module after explicit approval?
 

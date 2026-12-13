@@ -1,4 +1,4 @@
-# Run existing Turbo CI tasks
+# Run all Turborepo tasks in one workspace
 
 Build a shared TypeScript library, a storefront, and an inventory dashboard with
 the project's existing Turbo graph. One Effect CI action runs `npm run ci`.

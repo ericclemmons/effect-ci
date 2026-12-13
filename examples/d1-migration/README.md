@@ -1,4 +1,4 @@
-# Migrate D1 before deploying a Worker
+# Update your D1 database before deploying a Worker
 
 Make database migration a prerequisite of deployment, including when deploy is
 selected directly.
