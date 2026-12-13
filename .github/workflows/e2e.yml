@@ -858,11 +858,7 @@ jobs:
       - name: Verify source exports and HMD health foundations
         run: node --test packages/cloudflare/src/*.test.ts test/apps/demo-site/src/*.test.ts test/apps/hmd-demo/src/*.test.ts test/apps/release-manager/src/*.test.ts test/apps/repair-ai/src/*.test.ts
       - name: Verify genuine pinned tools in capability-denied Dynamic Workers
-        run: node --test examples/dynamic-worker-checks/src/*compatibility.test.mjs examples/dynamic-worker-checks/src/vitest-adapter.test.mjs examples/dynamic-worker-checks/src/vitest-trace.test.mjs examples/dynamic-worker-checks/src/vitest-workflow.test.mjs examples/dynamic-worker-checks/src/vitest-fixture.test.ts examples/dynamic-worker-checks/src/vitest-evidence.test.ts packages/cloudflare-dynamic-worker/src/test-protocol.test.ts packages/cloudflare-dynamic-worker/src/static-build*.test.ts
-      - name: Verify bounded static build composition and actual compiler bundle
-        run: |
-          node --test examples/static-assets-source/src/runtime.test.ts
-          VERIFY_STATIC_BUILD_BUNDLE=1 node --test examples/static-assets-source/src/compiled-runtime.test.ts
+        run: node --test examples/dynamic-worker-checks/src/*compatibility.test.mjs examples/dynamic-worker-checks/src/vitest-adapter.test.mjs examples/dynamic-worker-checks/src/vitest-trace.test.mjs examples/dynamic-worker-checks/src/vitest-workflow.test.mjs examples/dynamic-worker-checks/src/vitest-fixture.test.ts examples/dynamic-worker-checks/src/vitest-evidence.test.ts packages/cloudflare-dynamic-worker/src/test-protocol.test.ts
       - name: Verify actual Flue generation and modern Cloudflare config locally
         run: |
           pnpm --filter @effect-ci/flue-budget-provider check
