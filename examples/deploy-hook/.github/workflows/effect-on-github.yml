@@ -13,4 +13,5 @@ jobs:
     uses: ./.github/workflows/effect-ci.yml
     with:
       workflow: examples/deploy-hook/.agents/ci.ts
+      event: ${{ github.event_name == 'workflow_dispatch' && 'deploy_hook' || github.event_name }}
     secrets: inherit

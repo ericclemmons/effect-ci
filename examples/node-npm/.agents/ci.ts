@@ -1,18 +1,23 @@
 import * as CI from "@effect-ci/ci"
 
-import * as actions from "./ci/actions.ts"
+import { install } from "./ci/actions.ts"
 
 const workflow = CI.workflow("node-npm", function* () {
-  const event = yield* CI.WorkflowEvent
+  const { type, ref } = yield* CI.WorkflowEvent
 
-  if (!["pull_request", "push", "workflow_dispatch"].includes(event.type)) {
-    return
+  if (type === "pull_request" || (type === "push" && ref === "refs/heads/main")) {
+    return yield* run()
   }
 
-  yield* actions.lint()
-  yield* actions.test()
-
-  return yield* actions.build()
+  // A direct `effect-ci run` has no GitHub ref.
+  if (type === "workflow_dispatch" && !ref) return yield* run()
 })
+
+function* run() {
+  const workspace = yield* install()
+  yield* CI.step("lint", workspace.exec("npm run lint"))
+  yield* CI.step("test", workspace.exec("npm test"))
+  return yield* CI.step("build", workspace.exec("npm run build"))
+}
 
 export default workflow

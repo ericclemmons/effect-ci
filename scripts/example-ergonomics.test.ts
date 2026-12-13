@@ -30,14 +30,39 @@ test("root recipe shortcuts execute or plan rather than silently printing help",
   for (const [name, command] of entries) assert.match(String(command), /\beffect-ci\b.*\b(?:run|plan)\b/, name)
 })
 
+for (const recipe of ["customize-container", "ordered-deploy", "workers-deploy", "d1-migration"]) {
+  test(`${recipe} runs the group only for PRs, main pushes and manual runs`, async () => {
+    const { default: workflow } = await import(`../examples/${recipe}/.agents/ci.ts`)
+    for (const [event, runs] of [
+      [{ type: "pull_request" }, true],
+      [{ type: "workflow_dispatch" }, true],
+      [{ type: "push", ref: "refs/heads/main" }, true],
+      [{ type: "push", ref: "refs/heads/topic" }, false],
+      [{ type: "push", ref: "refs/tags/main" }, false],
+      [{ type: "release", ref: "refs/heads/main" }, false],
+    ] as const) {
+      const commands: string[] = []
+      await CI.runPromise(workflow, {
+        output: "silent", event,
+        source: { checkout: Effect.sync(() => CI.Workspace.local(resolve("examples", recipe))) },
+        executor: { execute: request => {
+          commands.push(request.command)
+          return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" })
+        } },
+      })
+      assert.equal(commands.length > 0, runs, JSON.stringify(event))
+    }
+  })
+}
+
 test("the pnpm recipe exposes useful goals, not its internal setup", () => {
   const result = cli(["list"])
   assert.deepEqual(result.targets.map((target: { name: string } | string) => typeof target === "string" ? target : target.name).sort(),
-    ["build", "format", "lint", "test"])
+    ["build", "lint", "test"])
 })
 
-test("actual recipe actions tolerate optional formatting failure but block test/build after required lint failure", async () => {
-  for (const failed of ["format", "lint"]) {
+test("pnpm runs one install and stops at the first failed script", async () => {
+  for (const failed of ["test", "lint"]) {
     const commands: string[] = []
     const run = () => CI.runPromise(CI.workflow("recipe-goals", () => build()), {
       output: "silent",
@@ -47,15 +72,11 @@ test("actual recipe actions tolerate optional formatting failure but block test/
         return Effect.succeed({ exitCode: new RegExp(`(?:run|pnpm) ["']?${failed}["']?$`).test(request.command) ? 1 : 0, stdout: "", stderr: "" })
       } },
     })
-    if (failed === "lint") {
-      await assert.rejects(run())
-      assert.ok(!commands.some(command => /(?:run|pnpm) ["']?(test|build)["']?$/.test(command)))
-    } else {
-      await run()
-      assert.ok(commands.some(command => /(?:run|pnpm) ["']?test["']?$/.test(command)), JSON.stringify(commands))
-      assert.ok(commands.some(command => /(?:run|pnpm) ["']?build["']?$/.test(command)), JSON.stringify(commands))
-    }
-    assert.equal(commands.filter(command => command.includes("install")).length, 1)
+    await assert.rejects(run())
+    assert.deepEqual(commands, [
+      "pnpm install --ignore-workspace --frozen-lockfile", "pnpm lint",
+      ...(failed === "test" ? ["pnpm test"] : []),
+    ])
   }
 })
 
@@ -63,9 +84,9 @@ test("selected recipe goals own validation; callers never need the default workf
   for (const targets of [["test"], ["build"], ["test", "build"]]) {
     const result = cli(["plan", ...targets])
     const nodes = result.plan.nodes as { id: string; dependencies: string[]; optional: boolean }[]
-    for (const id of ["checkout", "install", "lint", "format", "test"])
+    for (const id of ["checkout", "install", "lint", "test"])
       assert.equal(nodes.filter(node => node.id === id).length, 1, `${targets}: ${id}`)
-    assert.ok(nodes.find(node => node.id === "format")!.optional)
+    assert.ok(nodes.every(node => !node.optional))
     assert.ok(nodes.find(node => node.id === "test")!.dependencies.includes("lint"))
     if (targets.includes("build")) assert.ok(nodes.find(node => node.id === "build")!.dependencies.includes("test"))
     else assert.ok(!nodes.some(node => node.id === "build"))

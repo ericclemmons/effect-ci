@@ -20,26 +20,24 @@ Create `.agents/ci/actions.ts`. Start with the SDK import:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-Check out the source first:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
-
-Install the declared version. `CI.Toolchain.node` reads the version files from
-the checked-out workspace:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=installNode "source 'CI.Toolchain.node(workspace)'")
-
-Run commands with that version through `node.exec`. This example checks that the
-running Node.js matches the declared version:
+Check out the source and yield `CI.Toolchain.node(workspace)` to install
+Node.js. `node.exec` uses the installed version. The check fails if the
+running version differs from the file:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyNode "source 'node.exec('")
+
+Only need the version string? `yield* CI.Toolchain.resolveNode(workspace)`
+reads it without installing anything.
 
 ## Define the workflow
 
 Create `.agents/ci.ts`. The toolchain installs Node.js through Mise,
 so the `local` runner uses a container image that includes Mise:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {10-13}")
+GitHub starts the workflow on pull requests and pushes to `main`.
+The local CLI uses `workflow_dispatch` without a ref.
+
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 
@@ -57,4 +55,4 @@ runtime.
 
 GitHub Actions reads the same file through `actions/setup-node`:
 
-[`.github/workflows/github.yml`](./.github/workflows/github.yml#L11-L19 "source")
+[`.github/workflows/github.yml`](./.github/workflows/github.yml "source")

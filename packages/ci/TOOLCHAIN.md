@@ -16,11 +16,20 @@ fails with `ToolchainError`. Mise must already be available on the runner.
 
 ## Node
 
-`CI.Toolchain.node(workspace)` reads `.node-version`, `.nvmrc`, then
-`package.json#devEngines.runtime`. It supplies `install()` and `exec(command)`
-through Mise. Missing or invalid version configuration fails with `ToolchainError`.
+`yield* CI.Toolchain.node(workspace)` installs the selected Node.js through Mise
+and returns a ready `NodeToolchain`. `node.exec(command)` runs in `node.workspace`,
+the result of installation. Keep the handle inside the action. Planning records
+the installation without running it. An installation failure stops the action.
 
-[Install the selected Node version](../../examples/node-version/.agents/ci/actions.ts#symbol=installNode "source")
+[Install and verify the selected Node version](../../examples/node-version/.agents/ci/actions.ts#symbol=verifyNode "source")
+
+For read-only inspection, `yield* CI.Toolchain.resolveNode(workspace)` returns
+the requested version string without invoking Mise. Both calls read
+`.node-version`, `.nvmrc`, then `package.json#devEngines.runtime`. Missing or
+invalid version configuration fails with `ToolchainError`.
+
+**Migration:** remove `yield* node.install`. Use `node.workspace` where you
+previously used its result. Replace version-only lookups with `resolveNode`.
 
 [Node](../../examples/node-version)
 
