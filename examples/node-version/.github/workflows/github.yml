@@ -16,4 +16,4 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: node -e "if (process.version !== 'v22.20.0') process.exit(1)"
+      - run: test "$(node -p process.versions.node)" = "$(cat .node-version)"

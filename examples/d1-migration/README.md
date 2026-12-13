@@ -37,7 +37,7 @@ migrates first. It retries a failed deploy:
 
 ## Define the workflow
 
-Create `.agents/ci.ts`. It deploys on pull requests, pushes, and
+Create `.agents/ci.ts`. It deploys on pull requests, pushes to `main`, and
 manual runs:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")

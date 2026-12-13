@@ -24,7 +24,6 @@ export { SmallChangeReviews, SmallChangeReviewWorkflow } from "./small-change-re
 export { DemoCIWorkflow } from "./demo-workflow.ts";
 export { ShowcaseCIWorkflow } from "./showcase-workflow.ts";
 export { TrustedDemoChecks } from "./trusted-demo-checks.ts";
-export { StaticAssetSourceReader } from "./static-assets-source.ts";
 export { PublicIncidentRepairOperations, PublicIncidentDispatcher, PublicIncidentRepairWorkflow, PublicPipelineReadiness } from "./public-incident-repair.ts";
 export { DemoCandidateRecoveryWorkflow } from "./demo-candidate-recovery.ts";
 export { DemoRoutingDiagnosticWorkflow } from "./demo-routing-diagnostic-workflow.ts";

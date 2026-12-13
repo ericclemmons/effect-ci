@@ -84,4 +84,4 @@ no recipe-specific deployment.
 
 In GitHub Actions, each script needs its own step:
 
-[GitHub Actions comparison](./.github/workflows/github.yml#L11-L24 "source")
+[GitHub Actions comparison](./.github/workflows/github.yml "source")

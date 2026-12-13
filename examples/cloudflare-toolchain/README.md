@@ -27,7 +27,7 @@ Create `.agents/ci.ts`. It builds on manual runs. `CI.image` runs it in the
 Dockerfile's image on an Effect CI host, and the `local` export builds the same
 Dockerfile for `effect-ci run`'s local container:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {14,20}")
+[`.agents/ci.ts`](./.agents/ci.ts "source 'Dockerfile'")
 
 A Cloudflare Worker has no `import.meta.url`, so the Worker runner skips
 `CI.image` and names the same Dockerfile in `wrangler.jsonc`:

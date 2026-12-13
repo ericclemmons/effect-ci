@@ -87,5 +87,4 @@ Workflow without Docker. The [local configuration](./wrangler.jsonc) verifies th
 revision served at `http://localhost:8787`. It is not a deployment config.
 
 This is a bounded JavaScript template build, not npm installation or arbitrary
-Vite support. [Static Assets](../static-assets-source) uses Cloudflare's Assets
-upload API instead of a Dynamic Worker/DO-backed site.
+Vite support.

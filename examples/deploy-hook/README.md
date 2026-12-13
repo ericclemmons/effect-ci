@@ -50,7 +50,8 @@ EFFECT_CI_EVENT=deploy_hook effect-ci run
 ## Run on GitHub
 
 To run the same workflow from GitHub's `deployment` event, call the shared
-Effect CI workflow:
+Effect CI workflow. Manual runs simulate a `deploy_hook` so they exercise
+the same dry run:
 
 [`.github/workflows/effect-on-github.yml`](./.github/workflows/effect-on-github.yml "source")
 

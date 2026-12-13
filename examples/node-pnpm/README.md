@@ -1,10 +1,8 @@
 # Test and build a pnpm project
 
-Run your pnpm scripts as checks. Lint is required,
-formatting is advisory, and both run before test and build.
-
-The snippets on this page come from this example's files, which CI runs end to
-end.
+Install once, lint, test, then build. GitHub's `pnpm/setup` selects Node.js 24.
+Effect CI uses the runner's Node.js and pnpm. Use Node.js 24 and the pnpm
+version below locally, or [pin Node.js in the project](../node-version/).
 
 ## Pin pnpm in package.json
 
@@ -13,60 +11,33 @@ checks call your existing scripts:
 
 [`package.json`](./package.json "source {6}")
 
-## Define the actions
+## Run on pull requests and pushes to main
 
-Create `.agents/ci/actions.ts`. Start with the SDK import:
+`effect-ci run` uses `workflow_dispatch` without a ref locally. The GitHub workflows only
+subscribe to pull requests and pushes to `main`.
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
-Check out the source, then install dependencies once. `--ignore-workspace`
+## Run scripts in order
+
+Each `CI.step` reports a separate command. The default workflow and the
+named CLI targets below share the same commands. `--ignore-workspace`
 keeps pnpm on this example's own lockfile inside the effect-ci monorepo; drop it
 in a standalone project:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source 'pnpm install --ignore-workspace --frozen-lockfile'")
-
-Lint and format each run a package script on the installed workspace:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source")
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=format "source")
-
-Test waits for both checks, which run at once. `CI.optional` keeps a format
-failure from blocking the test:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source 'CI.optional(format())'")
-
-Build runs after test:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
-
-## Define the workflow
-
-Create `.agents/ci.ts`. It builds on pull requests, pushes, and
-manual runs. The named exports make `lint`, `format`, `test`, and `build` public
-CLI targets:
-
-[`.agents/ci.ts`](./.agents/ci.ts "source {16}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
 ## Run it
 
 ```sh
 cd examples/node-pnpm
-effect-ci run test build
+effect-ci run
 ```
 
-Request test, build, or both: their shared install and checks run once. Only
-`lint`, `format`, `test`, and `build` are public CLI targets.
-
-From the repository root, run the same goals with
-`effect-ci run test build --workflow examples/node-pnpm/.agents/ci.ts`.
-`effect-ci push` runs the pushed commit on your host; no recipe-specific deployment is required.
+The named exports also let you stop early: `effect-ci run test` runs through
+test and skips build. See [optional checks](../optional-checks/) for a
+nonblocking format check.
 
 ## Compare with GitHub Actions
 
-GitHub Actions sets up pnpm in every job and marks format as optional with
-`continue-on-error`:
-
-[`.github/workflows/github.yml`](./.github/workflows/github.yml#L11-L44 "source")
+[`.github/workflows/github.yml`](./.github/workflows/github.yml "source")

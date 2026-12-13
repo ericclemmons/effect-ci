@@ -1068,7 +1068,6 @@ export class ToolchainError extends Error {
 export interface NodeToolchain {
   readonly version: string
   readonly workspace: Workspace
-  readonly install: Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
   readonly exec: (
     command: string,
   ) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
@@ -1114,9 +1113,9 @@ const nodeVersion = (packageJson: string | undefined): string | undefined => {
   return runtime?.name === "node" ? runtime.version : undefined
 }
 
-const node = (
+const resolveNode = (
   workspace: Workspace,
-): Effect.Effect<NodeToolchain, ToolchainError, Runtime | CurrentStep> =>
+): Effect.Effect<string, ToolchainError, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     let version: string | undefined
 
@@ -1145,22 +1144,29 @@ const node = (
       ))
     }
 
-    const tool = `node@${version}`
-
-    return {
-      version,
-      workspace,
-      install: workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { cache: false }),
-      exec: (command: string) => workspace.exec(
-        `${miseEnvironment} mise exec ${tool} -- ${command}`,
-        { cache: false },
-      ),
-    }
+    return version
   }).pipe(
     Effect.mapError((error) => error instanceof ToolchainError
       ? error
       : new ToolchainError(workspace.cwd, String(error))),
   )
+
+const node = (
+  workspace: Workspace,
+): Effect.Effect<NodeToolchain, ToolchainError | CommandFailure, Runtime | CurrentStep> =>
+  Effect.gen(function* () {
+    const version = yield* resolveNode(workspace)
+    const tool = `node@${version}`
+    const installed = yield* workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { cache: false })
+    return {
+      version,
+      workspace: installed,
+      exec: (command: string) => installed.exec(
+        `${miseEnvironment} mise exec ${tool} -- ${command}`,
+        { cache: false },
+      ),
+    }
+  })
 
 const mise = (
   workspace: Workspace,
@@ -1212,7 +1218,7 @@ const turbo = (workspace: Workspace) => Effect.gen(function* () {
   }))
 })
 
-export const Toolchain = { node, mise, turbo } as const
+export const Toolchain = { node, resolveNode, mise, turbo } as const
 
 export interface SourceService {
   /** Acquire the repository and immutable revision selected by the initiating event. */

@@ -44,10 +44,11 @@ Export one aggregate deploy action that calls the two deployments in order:
 ## Condition the whole group
 
 Create `.agents/ci.ts`. `CI.when` gates the aggregate deploy action,
-so both deployments and their shared build run only for the listed events. The
+so both deployments and their shared build run only for pull requests,
+pushes to `main`, and manual runs. The
 condition appears in the plan.
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {6-9}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6-12}")
 
 ## Run it
 

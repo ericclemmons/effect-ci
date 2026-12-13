@@ -52,10 +52,10 @@ built workspace:
 
 ## Define the workflow
 
-Create `.agents/ci.ts`. Pull requests, pushes, and manual runs all
+Create `.agents/ci.ts`. Pull requests, pushes to `main`, and manual runs all
 select `deploy`:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {7}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {7-10}")
 
 ## Run it
 

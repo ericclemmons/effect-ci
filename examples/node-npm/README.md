@@ -1,10 +1,7 @@
 # Test and build an npm project
 
-Write checkout, install, lint, test, and build once, then run the same workflow
-locally or in CI. The lockfile selects npm automatically.
-
-The snippets on this page come from this example's files, which CI runs end to
-end.
+Both workflows use the Node.js and npm on the runner. Neither enforces LTS.
+To pin Node.js, [read the version from your project](../node-version/).
 
 ## Start with your npm scripts
 
@@ -13,34 +10,29 @@ runs these scripts by name:
 
 [`package.json`](./package.json#json=scripts "source")
 
-## Define the actions
+## Run the scripts
+
+GitHub starts both workflows on pull requests and pushes to `main`.
+`effect-ci run` uses `workflow_dispatch` without a ref locally. A GitHub
+dispatch with a branch or tag does not match.
+
+[`.agents/ci.ts`](./.agents/ci.ts "source")
+
+`CI.step` names each command so lint, test and build can be cached separately.
+`install` is the local function
+below. To run scripts by name without writing a workflow, use
+[script discovery](../zero-config/).
+
+## Check out and install
 
 Create `.agents/ci/actions.ts`. Start with the SDK import:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-Check out the source:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
-
-Install dependencies with `npm ci`. `{ cache: false }` keeps the install from
+Check out the source and install dependencies with `npm ci`. `{ cache: false }` keeps the install from
 being cached:
 
 [Install action](./.agents/ci/actions.ts#symbol=install "source 'npm ci'")
-
-Each script action calls `install()` first, so Effect CI runs the shared
-installation once. `lint` runs the `lint` script:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source 'npm run lint'")
-
-`test` and `build` are the same, with `npm run test` and `npm run build`.
-
-## Define the workflow
-
-Create `.agents/ci.ts`. It runs lint, test, and build on pull
-requests, pushes, and manual runs:
-
-[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 
@@ -53,7 +45,7 @@ effect-ci run
 
 The same pipeline as plain GitHub Actions YAML:
 
-[`.github/workflows/github.yml`](./.github/workflows/github.yml#L12-L23 "source")
+[`.github/workflows/github.yml`](./.github/workflows/github.yml "source")
 
 ## Hosted runner
 
