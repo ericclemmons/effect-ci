@@ -89,7 +89,6 @@ jobs:
           - vite-plus-cache
           - turborepo-cache
           - package-manager-cache
-          - runner-selection
           - ordered-deploy
           - customize-container
           - execution-policy
@@ -172,7 +171,6 @@ jobs:
           - timing-aware-splitting
           - node-pnpm
           - optional-checks
-          - runner-selection
           - local-container
           - mise-toolchain
           - node-version
@@ -184,7 +182,6 @@ jobs:
           - customize-container
           - deploy-hook
           - portable-artifacts
-          - blacksmith
           - dynamic-project-checks
           - docker-in-docker
           - conditional-deploy
@@ -574,9 +571,6 @@ jobs:
             cache-key: npm-downloads
             cache-key-files: examples/package-manager-cache/app/package-lock.json
             cache-path: examples/package-manager-cache/app/.effect-ci/cache/npm
-          - example: runner-selection
-            workflow: examples/runner-selection/.agents/ci.ts
-            runs-on: '["ubuntu-latest"]'
           - example: ordered-deploy
             workflow: examples/ordered-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'

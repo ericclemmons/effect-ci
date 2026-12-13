@@ -41,7 +41,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 
 | Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | --- | :---: | :---: | :---: | :---: |
-| [Run shell commands](./local-container#define-the-actions) | Use workspace.exec to check that the runner is on Linux before relying on Linux tools. | ✅ | ✅ | ✅ | — |
+| [Run shell commands](./system-package#use-the-tool) | Pipe the version output into grep to verify that ImageMagick is installed. | ✅ | ✅ | ✅ | ✅ |
 | [Run package manager scripts](./zero-config#start-with-your-package-scripts) | Effect CI turns npm, pnpm and Bun scripts into actions automatically. GitHub Actions lists each script as a step. | ✅ | ✅ | ✅ | ✅ |
 | [Run package scripts without writing a workflow](./zero-config) | Choose test and build by name to run them together with one shared install. | ✅ | ✅ | ✅ | ✅ |
 | [Test and build an npm project](./node-npm) | Use the runner’s Node.js and npm to install, lint, test and build without a separate setup step. | ✅ | ✅ | ✅ | ✅ |
@@ -54,8 +54,6 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Use one job’s build output in another job](./portable-artifacts) | Save the files a build produces so a later job can use them without rebuilding. | ✅ | ✅ | ✅ | ✅ |
 | [Restore workspace files after a temporary edit](./workspace) | Save a copy before a check edits files so you can return to the original contents. | 🔜 | 🔜 | 🔜 | 🔜 |
 | [Run GitHub checks on Cloudflare](./github-cloudflare-ci) ([deploy service](../apps/effect-ci)) | Keep code and check results on GitHub while Cloudflare runs the build. | — | — | — | ✅ |
-| [Switch between GitHub and self-hosted runners](./runner-selection) | Change where a job runs without rewriting its checks. | ✅ | ✅ | ✅ | — |
-| [Run your GitHub Actions jobs on Blacksmith](./blacksmith) | Select a Blacksmith runner in GitHub Actions and keep the workflow you use locally. | 🔜 | ✅ | 🔜 | — |
 | [Switch between local files and a Git commit](./source-providers) | Reproduce a failure at a specific revision, then try the fix in your working copy. | — | ✅ | — | — |
 | [Run CI on a specific GitLab commit](./gitlab-source) | Check out a public repository by commit ID so later pushes cannot change what you test. | — | ✅ | ✅ | ✅ |
 | [Run CI on files from a private R2 bucket](./r2-source) | Let the host read the files so the job never needs your bucket credentials. | — | ✅ | ✅ | ✅ |
@@ -100,7 +98,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Start CI from a deployment webhook](./deploy-hook) | Let another service start your build and dry-run the deploy through the same workflow. | ✅ | ✅ | ✅ | ✅ |
 | [Report formatting issues without blocking CI](./optional-checks) | Make formatting advisory so a style issue won’t block a change that passes lint. | ✅ | ✅ | ✅ | ✅ |
 | [Retry a flaky test automatically](./retry) | Give a temporary failure another chance without restarting the whole run. | — | ✅ | ✅ | ✅ |
-| [Limit how long a build runs and how often it retries](./execution-policy) | Stop a stalled build and retry failed builds without reinstalling dependencies. | ✅ | ✅ | ✅ | ✅ |
+| [Retry a failed command](./execution-policy) | Simulate two transient failures and succeed on the third attempt. | ✅ | ✅ | ✅ | ✅ |
 | [Keep secrets out of job logs and containers](./secure-secrets) | Name the credential a job needs without putting its value in the command or its output. | ✅ | ✅ | ✅ | ✅ |
 | [Call a private API without giving the job a token](./secret-outbound) | Have the host authenticate a request so the job gets the response without the credential. | — | ✅ | — | ✅ |
 

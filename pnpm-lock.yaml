@@ -439,8 +439,6 @@ importers:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  examples/blacksmith: {}
-
   examples/cache-policy:
     dependencies:
       '@effect-ci/ci':
@@ -1085,8 +1083,6 @@ importers:
       vite:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  examples/runner-selection: {}
 
   examples/secret-outbound:
     dependencies:

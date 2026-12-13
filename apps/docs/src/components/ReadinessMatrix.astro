@@ -1,5 +1,5 @@
 ---
-import { compatibility, environments, exampleFiles, checkApp, checkNames, implementationFiles, products } from "../compatibility.mjs"
+import { features, environments, exampleFiles, checkApp, checkNames, products } from "../compatibility.mjs"
 import { join, posix } from "node:path"
 import { existsSync, readFileSync } from "node:fs"
 import { getCollection } from "astro:content"
@@ -9,7 +9,6 @@ import { cellResult, hostedResult, validateHosted, validateSnapshot } from "../r
 import readiness from "../../.cloudflare/state/readiness.json"
 import { Code } from "./ui/code"
 import { TabItem, Tabs } from "./ui/tabs"
-const readmes = import.meta.glob("../../../../examples/*/README.md", { query: "?raw", import: "default", eager: true })
 // import.meta.glob skips dot-directories, so read implementation sources directly.
 const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
 const paths = exampleFiles(root)
@@ -22,7 +21,7 @@ const sources = Object.fromEntries(paths.map(path => {
   return [path, { label: posix.basename(path), code }]
 }))
 const docs = new Set((await getCollection("docs")).map(page => page.id))
-const groups = compatibility(coverage, readmes, paths)
+const groups = features(coverage, paths)
 function featureHref(link) {
   const [path, fragment] = link.split("#")
   const source = posix.normalize(`examples/${path}`)
@@ -31,27 +30,17 @@ function featureHref(link) {
   return href(id) + (fragment ? `#${fragment}` : "")
 }
 const snapshot = validateSnapshot(readiness)
-// The Hosted column comes from recipe runs on the Effect CI host, not GitHub checks.
+// Hosted evidence comes from recipe runs on the Effect CI host, not GitHub checks.
 const hostedFile = join(root, "apps/docs/.cloudflare/state/hosted.json")
 const hosted = validateHosted(existsSync(hostedFile) ? JSON.parse(readFileSync(hostedFile, "utf8")) : null)
 const results = groups.map(group => ({ ...group, id: group.title.toLowerCase().replaceAll(" ", "-"), rows: group.rows.map(row => ({ ...row,
   results: row.cells.map((applicable, index) => !applicable ? undefined :
     environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
     cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
-  files: implementationFiles(row.recipe, paths),
 })) }))
-const rows = results.flatMap(group => group.rows)
-// An environment with no checks on this commit was not run, which is not the same as 0% passing.
-const reported = environments.map((_, index) => rows.some(row => row.results[index]?.reported))
-const cells = rows.flatMap(row => row.results.filter((result, index) => result && reported[index]))
-const passed = cells.filter(cell => cell.passing).length
-const percent = (count, total) => Math.round(count / total * 100)
-const environmentCoverage = environments.map((_, index) => rows.filter(row => row.results[index]?.passing).length)
 const checkedAt = new Date(snapshot.fetchedAt).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
 const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(path) ? "yaml" : "ts"
-// Second header row: Effect CI spans three environments; GitHub Actions has one.
-const environmentLabels = ["Local", "GitHub Actions", "Hosted"]
-const missing = { github: "No GitHub Actions comparison for this recipe.", effect: "No Effect CI workflow for this recipe." }
+const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted"]
 ---
 <section id="readiness-title" class="readiness" aria-label="Feature readiness" data-readiness>
   <nav aria-label="Feature goals">
@@ -59,92 +48,65 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
   </nav>
   <div class="features" aria-label="Feature compatibility on main, grouped by goal">
     <div class="feature-head" aria-hidden="true">
-      <span class="head-feature">Feature</span>
-      <span class="head-product">GitHub Actions</span>
-      <span class="head-product head-span">Effect CI</span>
-      {environmentLabels.map(label => <span class="environment">{label}</span>)}
-      <a class="overall" href={`${repository}/commit/${snapshot.sha}`} title={`${passed} / ${cells.length} passing on main · ${snapshot.sha.slice(0, 7)} · ${snapshot.total_count} completed checks · ${checkedAt}${hosted ? ` · ${hosted.runs.length} hosted runs of ${hosted.sha.slice(0, 7)}` : ""}`}>
-        <progress max={cells.length} value={passed}></progress>
-        <span class="environment-percent">{percent(passed, cells.length)}%</span>
-        <time hidden datetime={snapshot.fetchedAt}>{checkedAt}</time>
-      </a>
-      {environments.map((environment, index) => <span class="environment-percent" style="grid-row: 3"
-        title={reported[index] ? undefined : environment === "Effect CI on Cloudflare" ? `No recipe runs were collected from the Effect CI host` :
-          `No ${environment} checks were reported for ${snapshot.sha.slice(0, 7)}`}>{reported[index] ? `${percent(environmentCoverage[index], rows.length)}%` : "not run"}</span>)}
+      {products.map(product => <span class="head-product">{product.label}</span>)}
     </div>
     {results.map(group => <>
       <h2 id={group.id}>{group.title}</h2>
-      {group.rows.map(row => <details class="feature" data-recipe={row.recipe}>
+      {group.rows.map(row => <details class="feature" data-recipe={row.recipe} id={row.recipe}>
         <summary>
           <span class="feature-title">
             <a href={featureHref(row.link)}>{row.title}</a>
-            <span class="feature-description">{row.description}</span>
           </span>
-          {row.results.map((result, index) => <span class="cell">
-            {result ? <a class="square" data-cell data-passing={result.passing || undefined} data-failing={result.failing || undefined}
-              href={result.href} title={`${row.title} · ${environments[index]}: ${result.state}`}
-              aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>{result.passing ? "🟢" : result.failing ? "🔴" : "—"}</a> : <span class="square" data-na aria-label={`${row.title} · ${environments[index]}: not applicable`}>—</span>}
-          </span>)}
+          {products.map(product => <span class="cell"><span class="sr-only">{product.label}: </span>{row.answers[product.id]}</span>)}
         </summary>
         <div class="compare" data-pagefind-ignore>
           {products.map(product => <div class="implementation" data-product={product.id}>
-            <div class="implementation-head">{product.label}</div>
-            <Tabs syncKey="effect-ci-files" class="source-tabs">
-              {row.files[product.id].length ? row.files[product.id].map(path => sources[`examples/${row.recipe}/${path}`]).map(({ label, code }) => <TabItem label={label}>
+            <div class="implementation-head">
+              <strong>{product.label}</strong>
+              {row.results.map((result, index) => (index === 0) === (product.id === "github") && result &&
+                <a href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
+                  {result.passing ? "🟢" : result.failing ? "🔴" : "—"} {environmentLabels[index]}
+                </a>)}
+            </div>
+            <Tabs class="source-tabs">
+              {row.files[product.id].map(path => sources[`examples/${row.recipe}/${path}`]).map(({ label, code }) => <TabItem label={label}>
                 <div class="source">
                   <Code code={code} lang={language(label)} />
                 </div>
-              </TabItem>) : <TabItem label="None">
-                <p class="missing">{missing[product.id]}</p>
-              </TabItem>}
+              </TabItem>)}
             </Tabs>
           </div>)}
         </div>
       </details>)}
     </>)}
   </div>
+  <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{checkedAt}</time>.
+    Hosted: {hosted ? <a href={`${repository}/commit/${hosted.sha}`}>{hosted.sha.slice(0, 7)}</a> : "not collected"}.</p>
 </section>
 <style>
   :global(#main-content > div:has([data-readiness])) { max-width: min(100%, 110rem); }
   .readiness { margin-bottom: 2.5rem; }
   nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: 1rem; font-size: .875rem; }
-  h2 { scroll-margin-top: calc(var(--nb-header-height, 3.5rem) + 7rem); font-size: 1.125rem; font-weight: 600; padding: 1rem .3rem .5rem; border-bottom: 1px solid var(--nb-border); }
+  .features h2 { margin: .5rem 0 0; scroll-margin-top: calc(var(--nb-header-height, 3.5rem) + 7rem); font-size: 1.125rem; font-weight: 600; padding: 1rem .3rem .5rem; border-bottom: 1px solid var(--nb-border); }
   p { margin: .6rem 0; }
-  .head-feature { grid-column: 1; grid-row: 1 / 3; }
-  .overall { grid-column: 1; grid-row: 3; display: flex; align-items: center; gap: .5rem; max-width: 20rem; text-decoration: none; }
-  progress { display: block; flex: 1; height: .375rem; margin: 0; accent-color: #15803d; border: 0; border-radius: .25rem; overflow: hidden; background: var(--nb-border); }
-  progress::-webkit-progress-bar { background: var(--nb-border); }
-  progress::-webkit-progress-value { background: #15803d; }
-  progress::-moz-progress-bar { background: #15803d; }
   a { color: var(--nb-brand); }
-
-
-  .features { --cells: repeat(4, minmax(3.2rem, 5.5rem)); font-size: .875rem; }
-  .feature-head, summary { display: grid; grid-template-columns: minmax(12rem, 1fr) var(--cells); align-items: center; gap: .25rem; min-width: 36rem; }
-  .feature-head { grid-template-rows: auto auto auto; row-gap: .2rem; align-items: end; position: sticky; top: var(--nb-header-height, 3.5rem); z-index: 2; background: var(--nb-background, var(--color-background)); border-bottom: 1px solid var(--nb-border); padding: .5rem .3rem; font-size: .7rem; font-weight: 600; line-height: 1.25; }
-  .head-product { text-align: center; grid-row: 1; }
-  .head-product:not(.head-span) { grid-column: -5; grid-row: 1 / 3; align-self: center; }
-  .head-span { grid-column: -4 / -1; border-bottom: 1px solid var(--nb-border); padding-bottom: .15rem; }
-  .environment { text-align: center; grid-row: 2; }
-  .environment-percent { text-align: center; color: var(--nb-muted-foreground); font-weight: 500; }
-  .feature { border-bottom: 1px solid var(--nb-border); }
-  summary { padding: .45rem .3rem; cursor: pointer; list-style: none; }
+  .features, p { font-size: .875rem; }
+  .feature-head, summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem 1rem; padding: .8rem .5rem; }
+  .feature-head { position: sticky; top: var(--nb-header-height, 3.5rem); z-index: 2; background: var(--nb-background, var(--color-background)); border-bottom: 1px solid var(--nb-border); font-weight: 600; }
+  .feature { border-bottom: 1px solid var(--nb-border); scroll-margin-top: 8rem; }
+  summary { cursor: pointer; list-style: none; }
   summary::-webkit-details-marker { display: none; }
   summary:hover { background: color-mix(in srgb, var(--nb-border) 35%, transparent); }
-  .feature-title { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .45rem; align-items: start; }
+  .feature-title { grid-column: 1 / -1; display: flex; gap: .45rem; }
   .feature-title a { justify-self: start; font-weight: 500; }
-  .feature-description { grid-column: 2; color: var(--nb-muted-foreground); font-size: .8125rem; line-height: 1.45; }
   .feature-title::before { content: "▸"; color: var(--nb-muted-foreground); transition: transform .15s; }
   .feature[open] .feature-title::before { transform: rotate(90deg); }
-  .cell { display: grid; place-items: center; }
-  .square { line-height: 1; display: inline-grid; place-items: center; width: 1.65rem; height: 1.65rem; border-radius: 999px; color: var(--nb-muted-foreground); text-decoration: none; font-size: .9rem; }
-  a.square:not([data-passing]):not([data-failing]) { color: var(--nb-foreground); font-weight: 600; }
-  a.square:hover, a.square:focus-visible { outline: 2px solid var(--nb-foreground); outline-offset: 3px; }
+  .cell { overflow-wrap: anywhere; line-height: 1.5; }
 
   .compare { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0 0 .75rem; background: var(--nb-border); border: 1px solid var(--nb-border); }
   .compare::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 2px 4px rgb(0 0 0 / .05); }
   .implementation { min-width: 0; display: flex; flex-direction: column; background: var(--nb-card); }
-  .implementation-head { padding: .5rem .75rem 0; font-size: .8125rem; font-weight: 500; color: var(--nb-muted-foreground); }
+  .implementation-head { display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem .75rem; font-size: .8125rem; }
   .implementation :global([data-nb-tabs]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .implementation :global([data-nb-tabs-list]) { padding-inline: .25rem; }
   .implementation :global([data-nb-tabs] > .mt-3) { flex: 1; display: flex; flex-direction: column; margin-top: 0; }
@@ -154,13 +116,7 @@ const missing = { github: "No GitHub Actions comparison for this recipe.", effec
   .source :global(pre) { flex: 1; max-height: 32rem; overflow: auto; font-size: .75rem; line-height: 1.5; margin: 0; border: 0; border-radius: 0; }
   .source :global(pre .line) { display: inline; }
   .source :global(.nb-code-figure::before) { display: none; }
-  .missing { color: var(--nb-muted-foreground); font-style: italic; margin: 0; padding: .75rem; }
   @media (max-width: 48rem) {
-    .features { --cells: repeat(4, minmax(0, 1fr)); }
-    .feature-head, summary { min-width: 0; grid-template-columns: var(--cells); }
-    .feature-title { grid-column: 1 / -1; }
-    .head-feature { display: none; }
-    .overall { grid-column: 1 / -1; grid-row: 4; }
     .compare { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

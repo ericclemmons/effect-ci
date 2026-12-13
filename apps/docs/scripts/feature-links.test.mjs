@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
-import { compatibility, exampleFiles } from "../src/compatibility.mjs"
+import { compatibility, exampleFiles, features as comparisons } from "../src/compatibility.mjs"
 import { root, sidebar } from "../src/repository.mjs"
 
 const output = resolve(import.meta.dirname, "../dist")
@@ -13,11 +13,14 @@ const links = [...features.matchAll(/<span class="feature-title"[^>]*>\s*<a href
 
 test("feature links reach the relevant guides and sections", () => {
   for (const [title, href] of [
-    ["Run shell commands", "/examples/local-container/#define-the-actions"],
+    ["Run shell commands", "/examples/system-package/#use-the-tool"],
     ["Run package manager scripts", "/examples/zero-config/#start-with-your-package-scripts"],
-    ["Check a React app locally before you push", "/walkthrough/"],
-    ["Undo a D1 migration if deployment fails", "/examples/d1-migration/#rollback-is-not-filesystem-rewind"],
   ]) assert.equal(links.find(link => link.title === title)?.href, href)
+  const bucket = label => sidebar().find(group => group.label === label).items
+  assert.ok(bucket("Examples").some(item => item.link === "/walkthrough/"))
+  assert.ok(bucket("Why Effect CI").some(item => item.link === "/examples/dependency-aware-reruns/"))
+  assert.ok(bucket("Reference").some(item => item.items?.some(child => child.link === "/examples/workspace/")))
+  assert.doesNotMatch(features, /data-recipe="(demo|runner-selection|blacksmith|dynamic-worker-checks|gitlab-source)"/)
 })
 
 test("About and Features offer a sidebar toggle before the navigation filter", () => {
@@ -39,7 +42,7 @@ test("every linked feature has a built page and section", () => {
   assert.ok(markdown.includes("/examples/node-pnpm/"), "Markdown exports resolve documentation links")
   assert.ok(readFileSync(resolve(output, "llms.txt"), "utf8").includes("/examples/llms.txt"))
   assert.ok(readFileSync(resolve(output, "examples/llms.txt"), "utf8").includes("/examples/node-npm/index.md"))
-  assert.ok(links.length > 50, "Feature table links must be present")
+  assert.ok(links.length > 0, "Feature table links must be present")
   for (const { href, title } of links) {
     const url = new URL(href, "https://docs.example")
     const page = readFileSync(resolve(output, `.${url.pathname}`, "index.html"), "utf8")
@@ -58,25 +61,25 @@ test("Features follows About and links to the five goals", () => {
   }
 })
 
-test("every feature row links a GitHub Actions or Effect CI example", () => {
+test("every feature row compares two runnable workflows", () => {
   const rows = [...features.matchAll(/<details class="feature"[\s\S]*?<\/details>/g)].map(([row]) => row)
-  assert.ok(rows.length > 50, "Feature rows must be present")
+  assert.ok(rows.length > 0, "Feature rows must be present")
   assert.equal(links.length, rows.length, "every row links its example")
   for (const row of rows) {
     const title = row.match(/<span class="feature-title"[^>]*>\s*<a [^>]*>([^<]+)/)?.[1]
     assert.match(row, /data-recipe="[^"]+"/, title)
-    assert.match(row, /class="feature-description"[^>]*>[^<]*\S[^<]*<\/span>/, title)
-    assert.equal(row.match(/class="cell"/g)?.length, 4, title)
+    assert.equal(row.match(/class="cell"/g)?.length, 2, title)
+    assert.match(row, /data-nb-tab-label="github.yml"/, title)
+    assert.match(row, /data-nb-tab-label="(ci.ts|package.json)"/, title)
     if (title === "Run package manager scripts") assert.ok(row.includes('data-nb-tab-label="package.json"'))
-    assert.ok(!row.includes("No GitHub Actions comparison") || !row.includes("No Effect CI workflow"), `${title} shows no workflow`)
   }
   const header = "### Run and test\n\n| Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |\n| --- | --- | :---: | :---: | :---: | :---: |\n"
   const paths = exampleFiles(root)
-  assert.throws(() => compatibility(`${header}| Create and clean up PR preview deployments | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
-  assert.throws(() => compatibility(`${header}| [Roll out a Worker with health checks](./health-mediated-release) | 🔜 | 🔜 | 🔜 | 🔜 |\n`, {}, paths), /links no GitHub Actions or Effect CI example/)
-  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | Run tests. | — | — | — | — |\n`, {}, paths), /no applicable environment/)
-  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | ✅ | ✅ | ✅ | ✅ |\n`, {}, paths), /needs a description/)
-  const extra = compatibility(header, { "../examples/fanout-reuse-bench/README.md": "# Bench", "../examples/turbo-ci/README.md": "# Turbo\n\nBuild two apps." }, paths)
-  assert.equal(extra.flatMap(group => group.rows).at(0).description, "Build two apps.")
-  assert.deepEqual(extra.flatMap(group => group.rows.map(row => row.recipe)), ["turbo-ci"], "unlisted examples without a workflow get no row")
+  assert.throws(() => compatibility(`${header}| Create and clean up PR preview deployments | 🔜 | 🔜 | 🔜 | 🔜 |\n`, paths), /links no GitHub Actions or Effect CI example/)
+  assert.throws(() => compatibility(`${header}| [Roll out a Worker with health checks](./health-mediated-release) | 🔜 | 🔜 | 🔜 | 🔜 |\n`, paths), /links no GitHub Actions or Effect CI example/)
+  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | Run tests. | — | — | — | — |\n`, paths), /no applicable environment/)
+  assert.throws(() => compatibility(`${header}| [Test and build an npm project](./node-npm) | ✅ | ✅ | ✅ | ✅ |\n`, paths), /needs a description/)
+  const coverage = readFileSync(resolve(root, "examples/COVERAGE.md"), "utf8")
+  for (const file of [".github/workflows/github.yml", ".agents/ci.ts"])
+    assert.throws(() => comparisons(coverage, paths.filter(path => path !== `examples/node-npm/${file}`)), /node-npm needs both/)
 })

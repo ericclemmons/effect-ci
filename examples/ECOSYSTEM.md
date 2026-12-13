@@ -12,7 +12,6 @@ Keep the tools you already use. Start with [the walkthrough](./demo/README.md).
 | [GitHub](./GITHUB.md) | Actions, native checks, deployment identity | Choose an entrypoint; keep the same project commands. |
 | [GitLab](./gitlab-source) | Source checkout | Public pinned commits in the fixture; not a GitLab webhook/check integration. |
 | [Cloudflare](./cloudflare-runner) | Remote runner | The host owns compute, identity, and persistent cache policy. |
-| [Blacksmith](./blacksmith) | Runner adapter | Requires provider configuration; see the recipe's evidence. |
 
 ## Caching has separate owners
 

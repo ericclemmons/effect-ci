@@ -5,6 +5,10 @@ import { repository, root, sidebar } from "./src/repository.mjs"
 
 export default defineConfig({
   output: "static",
+  redirects: {
+    "/examples/runner-selection/": "/examples/github-cloudflare-ci/",
+    "/examples/blacksmith/": "/examples/github-cloudflare-ci/",
+  },
   prefetch: { prefetchAll: true, defaultStrategy: "hover" },
   integrations: [nimbus(defineNimbusConfig({
     site: "https://effect-ci-docs.ericclemmons.workers.dev",

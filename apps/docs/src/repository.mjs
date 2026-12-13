@@ -29,6 +29,15 @@ export function sidebar() {
     .map((page) => [page.path.split("/")[1], page]))
   const groups = []
   const byLabel = (a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" })
+  const why = new Set([
+    "zero-config", "exported-actions", "snapshot-fanout", "image-fanout", "timing-aware-splitting",
+    "turbo-distributed", "turbo-split-bench", "traced-cache", "verification-evidence",
+    "dependency-aware-reruns", "supersede-by-inputs", "immutable-attempts", "deploy-changed-output",
+    "effect-replay", "fanout-reuse-bench",
+  ])
+  const reference = new Set(["workspace", "source-providers", "cache-policy", "retry", "secure-secrets", "secret-outbound"])
+  const guides = (include) => [...recipes].filter(([name]) => include(name))
+    .map(([, page]) => ({ label: page.title, link: href(page.id) })).sort(byLabel)
   for (const section of readFileSync(resolve(root, "examples/README.md"), "utf8").split(/^## /m).slice(1)) {
     const [label] = section.split("\n")
     if (!label.startsWith("CI.")) continue
@@ -45,6 +54,10 @@ export function sidebar() {
   return [
     { label: "About", link: "/" },
     { label: "Features", link: href("examples/features") },
+    { label: "Why Effect CI", collapsed: true, items: [
+      { label: "Composition and performance", link: href("examples/why") },
+      ...guides(name => why.has(name)),
+    ] },
     { label: "Getting started", items: [
       { label: "Install", link: href("install") },
       { label: "Walkthrough", link: href("walkthrough") },
@@ -58,12 +71,12 @@ export function sidebar() {
     ] },
     { label: "Examples", collapsed: true, items: [
       { label: "Overview", link: href("examples") },
-      ...[...recipes].filter(([name]) => name !== "demo")
-        .map(([, page]) => ({ label: page.title, link: href(page.id) })).sort(byLabel),
+      ...guides(name => !why.has(name) && !reference.has(name)),
     ] },
     { label: "Reference", collapsed: true, items: [
       { label: "SDK overview", link: href("packages/ci") },
       { label: "CLI", link: href("packages/cli") },
+      { label: "API examples", collapsed: true, items: guides(name => reference.has(name)) },
       ...groups.sort(byLabel),
     ] },
     { label: "Development", collapsed: true, items: [

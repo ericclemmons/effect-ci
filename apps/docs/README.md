@@ -61,14 +61,15 @@ shows. It shows no estimated Effect CI numbers.
 [The next push](./src/components/SupersedeVsGitHub.astro "source")
 
 `/examples/features/` (`examples/FEATURES.md`) is next to About. The comparison
-groups tasks by goal. Add a recipe link, a sentence explaining why to use it
-and four environment cells to `examples/COVERAGE.md`. Unlisted workflows appear
-under Run and test with their README title and opening paragraph.
-A row exists only for an example with a GitHub Actions or Effect CI workflow
-(`.github/workflows/*.yml`, `.agents/ci.ts`, `.agents/ci/*.ts` or `src/workflow.ts`): the build
-fails on a `COVERAGE.md` row without one or without an applicable environment,
-and skips new example directories without one.
-Colors come from a completed GitHub check snapshot for one `main` commit. The
+groups common GitHub Actions tasks by goal. Add a recipe link, a description
+and four environment cells to `examples/COVERAGE.md` for execution evidence.
+For Features, also add the two answers to `comparisons` in `src/compatibility.mjs`,
+using the recipe directory and optional guide fragment as the key. The build
+requires both a standalone GitHub Actions workflow and `.agents/ci.ts`.
+New recipes appear in Examples by default. Put API demonstrations in Reference
+and composition or performance guides in Why Effect CI via `src/repository.mjs`.
+
+Expand a task to see both implementations and the evidence for each host. The
 commit link and UTC capture time identify the evidence. The browser makes no
 GitHub or readiness API requests, and the matrix works without JavaScript.
 
@@ -76,7 +77,7 @@ The Documentation GitHub workflow runs after the main recipe, monorepo, OIDC or
 parallel-recipe workflow completes, including failed runs. It also runs after the
 host redeploy that `publish.yml` dispatches once a release is on npm: the host runs
 the CLI version at its commit, so only that deploy runs the CLI main's push
-released, and its Hosted column is the one that counts. It uses its read-only
+released. It uses its read-only
 GitHub token to paginate and deduplicate checks for that exact commit, excluding
 its own documentation jobs. It waits up to 30 minutes for remaining checks. A
 newer main commit, incomplete results or an API error prevents publication and
@@ -84,27 +85,19 @@ leaves the existing site in place. Completed failures still publish red results.
 The existing Cloudflare authentication action obtains and revokes a short-lived
 OIDC deployment token after the static build passes.
 
-Green ✓ means the mapped check passed; red × means a recorded failure, timeout
+Green means the mapped check passed; red means a recorded failure, timeout
 or required action. Missing, skipped, cancelled and neutral checks show a gray
-em dash (—), because they do not establish success or failure. Not-applicable
-cells also show an em dash and do not count toward progress. The columns are
-GitHub Actions, Effect CI (local), Effect CI on GitHub Actions, and Effect CI on
-Cloudflare. Local Cloudflare runtime checks count as Effect CI (local). The
-Effect CI on Cloudflare (Hosted) column counts only recipe runs on the Effect CI
+em dash (—), because they do not establish success or failure. Inapplicable
+hosts are omitted. Local Cloudflare runtime checks count as Effect CI (local).
+Hosted counts only recipe runs on the Effect CI
 host (`/hosted.json`, below), not GitHub checks. The page does not infer readiness
-from historical coverage ticks. Each column reports evidence for one commit, not
+from historical coverage ticks. Each snapshot reports evidence for one commit, not
 whether a recipe is supported. Checks labeled `GitHub Actions / <recipe>` do not
-establish Cloudflare execution, even when the Effect CI App publishes them. Hosted
-cells count toward the column percentage and the overall progress like the other
-columns; the column header reads "not run" only when the build collected no hosted
-runs at all.
+establish Cloudflare execution, even when the Effect CI App publishes them.
 
 The walkthrough comes from
 `examples/demo/README.md` at `/walkthrough/`; `/examples/demo/` remains a compatibility route.
-Navigation separates Getting started, Guides, Examples, Reference, and Development.
-Guides covers GitHub, self-hosting, the ecosystem, and execution evidence. Examples
-lists all recipes alphabetically, including newly added examples; the walkthrough
-stays under Getting started.
+Getting started and Examples both link to the walkthrough.
 
 Reference contains the SDK overview, CLI, and `CI.*` APIs. API groups come from the
 `CI.*` headings in `examples/README.md`. Each group has a matching page beside the
@@ -130,13 +123,13 @@ Queued or running checks are rejected.
 The docs Worker serves static assets only and has no service bindings or secrets.
 The `Publish documentation` job in `.github/workflows/docs.yml` publishes `main`
 after its checks complete: it collects `/readiness.json`, runs every recipe on the
-Effect CI host for the Hosted column (`/hosted.json`), builds and deploys to the
+Effect CI host for Hosted results (`/hosted.json`), builds and deploys to the
 personal account. It needs the repository variable `EFFECT_CI_REMOTE_URL` and the
 secrets `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (an Access service token
 for the host, which it also pushes with) and `DOCS_CLOUDFLARE_API_TOKEN` (deploys
 `effect-ci-docs`). Other builds reuse the last published snapshots.
 
-The Hosted column comes from the host, not from GitHub checks: main's tree is
+Hosted evidence comes from the host, not from GitHub checks: main's tree is
 pushed once to the host's Git endpoint, and each recipe runs from
 `examples/<recipe>` through the host's project selection. A run that fails, times
 out or cannot start is red; a recipe without a run reads "not run".
