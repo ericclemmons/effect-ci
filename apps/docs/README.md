@@ -60,9 +60,10 @@ shows. It shows no estimated Effect CI numbers.
 
 [The next push](./src/components/SupersedeVsGitHub.astro "source")
 
-`/examples/features/` (`examples/FEATURES.md`) is the Feature parity chart under Reference. This static compatibility
-matrix compares execution environments. Rows and applicability
-come from `examples/COVERAGE.md`; new example directories are included automatically.
+`/examples/features/` (`examples/FEATURES.md`) is next to About. The comparison
+groups tasks by goal. Add a recipe link, a sentence explaining why to use it
+and four environment cells to `examples/COVERAGE.md`. Unlisted workflows appear
+under Run and test with their README title and opening paragraph.
 A row exists only for an example with a GitHub Actions or Effect CI workflow
 (`.github/workflows/*.yml`, `.agents/ci.ts`, `.agents/ci/*.ts` or `src/workflow.ts`): the build
 fails on a `COVERAGE.md` row without one or without an applicable environment,
@@ -105,7 +106,7 @@ Guides covers GitHub, self-hosting, the ecosystem, and execution evidence. Examp
 lists all recipes alphabetically, including newly added examples; the walkthrough
 stays under Getting started.
 
-Reference contains Feature parity, the SDK overview, CLI, and `CI.*` APIs. API groups come from the
+Reference contains the SDK overview, CLI, and `CI.*` APIs. API groups come from the
 `CI.*` headings in `examples/README.md`. Each group has a matching page beside the
 SDK under `packages/ci/`; its title matches the group and its method headings
 become direct links after Overview. APIs without methods link straight to their

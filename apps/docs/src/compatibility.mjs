@@ -49,12 +49,14 @@ export function compatibility(coverage, readmes, paths) {
       groups.push(group)
     }
     if (!group || !line.startsWith("| ") || /^\| (Recipe|---)/.test(line)) continue
-    const [feature, ...cells] = line.split("|").slice(1, -1).map(cell => cell.trim())
+    const [feature, description, ...cells] = line.split("|").slice(1, -1).map(cell => cell.trim())
     const link = feature.match(/\[([^\]]+)\]\(([^)]+)\)/)
     const [, title, target] = link ?? []
     const recipe = target?.match(/^\.\/([^/#)]+)/)?.[1]
-    const row = { title: title ?? feature, recipe, link: target, cells: cells.map(cell => cell !== "—") }
+    const row = { title: title ?? feature, description, recipe, link: target, cells: cells.map(cell => cell !== "—") }
     if (!runnable(recipe)) throw new Error(`examples/COVERAGE.md: "${row.title}" links no GitHub Actions or Effect CI example under examples/`)
+    if (!description || cells.length !== environments.length || cells.some(cell => !cell))
+      throw new Error(`examples/COVERAGE.md: "${row.title}" needs a description and ${environments.length} environment cells`)
     if (!row.cells.some(Boolean)) throw new Error(`examples/COVERAGE.md: "${row.title}" has no applicable environment`)
     group.rows.push(row)
   }
@@ -62,11 +64,17 @@ export function compatibility(coverage, readmes, paths) {
   const extra = Object.entries(readmes)
     .map(([path, body]) => {
       const [, recipe] = path.match(/examples\/([^/]+)\/README\.md$/)
-      return { recipe, link: `./${recipe}`, title: body.match(/^# (.+)/m)?.[1] ?? recipe, cells: environments.map(() => true) }
+      const [, intro] = body.split(/\n\s*\n/)
+      return { recipe, link: `./${recipe}`, title: body.match(/^# (.+)/m)?.[1] ?? recipe,
+        description: intro?.replace(/\s+/g, " "), cells: environments.map(() => true) }
     })
     .filter(row => !listed.has(row.recipe) && runnable(row.recipe))
     .sort((a, b) => a.recipe.localeCompare(b.recipe))
-  if (extra.length) groups.push({ title: "More examples", rows: extra })
+  if (extra.length) {
+    const run = groups.find(group => group.title === "Run and test")
+    if (run) run.rows.push(...extra)
+    else groups.push({ title: "Run and test", rows: extra })
+  }
   return groups
 }
 

@@ -44,6 +44,7 @@ export function sidebar() {
   }
   return [
     { label: "About", link: "/" },
+    { label: "Features", link: href("examples/features") },
     { label: "Getting started", items: [
       { label: "Install", link: href("install") },
       { label: "Walkthrough", link: href("walkthrough") },
@@ -61,7 +62,6 @@ export function sidebar() {
         .map(([, page]) => ({ label: page.title, link: href(page.id) })).sort(byLabel),
     ] },
     { label: "Reference", collapsed: true, items: [
-      { label: "Feature parity", link: href("examples/features") },
       { label: "SDK overview", link: href("packages/ci") },
       { label: "CLI", link: href("packages/cli") },
       ...groups.sort(byLabel),
