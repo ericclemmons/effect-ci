@@ -20,7 +20,7 @@ test("feature links reach the relevant guides and sections", () => {
   ]) assert.equal(links.find(link => link.title === title)?.href, href)
 })
 
-test("About and Feature parity offer a sidebar toggle before the navigation filter", () => {
+test("About and Features offer a sidebar toggle before the navigation filter", () => {
   for (const page of [homepage, features]) {
     const [toggle] = page.match(/<button\b[^>]*aria-label="Toggle sidebar"[^>]*>/) ?? []
     assert.ok(toggle?.includes('aria-expanded="true"'))

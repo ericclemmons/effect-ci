@@ -28,7 +28,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 
 | Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | --- | :---: | :---: | :---: | :---: |
-| [Run CI with your project’s Node.js version](./node-version) | Read the Node.js version from your project so local and hosted builds use the same runtime. | ✅ | ✅ | ✅ | ✅ |
+| [Run CI with your project’s Node.js version](./node-version) | Read .node-version and check the running Node.js version so CI catches a mismatch. | ✅ | ✅ | ✅ | ✅ |
 | [Run Node.js and Python versions set in Mise](./mise-toolchain) | Pin both runtimes in mise.toml so a mixed project needs only one version file. | ✅ | ✅ | ✅ | ✅ |
 | [Add system tools to your CI image](./system-package) | Install ImageMagick in the image so every job can process images from the start. | ✅ | ✅ | ✅ | ✅ |
 | [Run Python builds on Cloudflare](./cloudflare-toolchain) | Package a Python library with pinned build tools so each build uses the same versions. | ✅ | ✅ | ✅ | ✅ |
@@ -42,10 +42,10 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | --- | :---: | :---: | :---: | :---: |
 | [Run shell commands](./local-container#define-the-actions) | Use workspace.exec to check that the runner is on Linux before relying on Linux tools. | ✅ | ✅ | ✅ | — |
-| [Run package manager scripts](./zero-config#start-with-your-package-scripts) | npm, pnpm and Bun scripts become actions automatically. GitHub Actions uses explicit setup and run steps. | ✅ | ✅ | ✅ | ✅ |
+| [Run package manager scripts](./zero-config#start-with-your-package-scripts) | Effect CI turns npm, pnpm and Bun scripts into actions automatically. GitHub Actions lists each script as a step. | ✅ | ✅ | ✅ | ✅ |
 | [Run package scripts without writing a workflow](./zero-config) | Choose test and build by name to run them together with one shared install. | ✅ | ✅ | ✅ | ✅ |
-| [Test and build an npm project](./node-npm) | Install from the lockfile, lint, test and build with the same npm commands locally and in CI. | ✅ | ✅ | ✅ | ✅ |
-| [Test and build a pnpm project](./node-pnpm) | Run your pnpm scripts in order so required checks pass before the build starts. | ✅ | ✅ | ✅ | ✅ |
+| [Test and build an npm project](./node-npm) | Use the runner’s Node.js and npm to install, lint, test and build without a separate setup step. | ✅ | ✅ | ✅ | ✅ |
+| [Test and build a pnpm project](./node-pnpm) | Install with a frozen lockfile, then lint, test and build without letting CI change the locked versions. | ✅ | ✅ | ✅ | ✅ |
 | [Check a React app locally before you push](./demo) | Catch errors in your working copy before anyone else pulls the change. | ✅ | ✅ | ✅ | — |
 | [Run one check from the terminal](./exported-actions) | Select one check by name to debug it without running the whole workflow. | ✅ | ✅ | ✅ | ✅ |
 | [Run CI locally without installing its tools](./local-container) | Use a Docker container to match the CI environment without changing your machine. | ✅ | ✅ | ✅ | — |
@@ -112,7 +112,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | --- | --- | :---: | :---: | :---: | :---: |
 | [Test and deploy a Cloudflare Worker](./workers-deploy) | Test and build first, then dry-run the deploy to check the package without publishing it. | ✅ | ✅ | ✅ | 🔜 |
 | [Build and serve a static site in a Worker](./containerless-site) | Build a small interactive site and serve its files without starting a container. | — | ✅ | — | — |
-| [Deploy the backend before the frontend](./ordered-deploy) | Wait for the API to deploy so the new interface can use it as soon as it ships. | ✅ | ✅ | ✅ | ✅ |
+| [Deploy the backend before the frontend](./ordered-deploy) | Dry-run the API deploy first so you can verify the release order without publishing either app. | ✅ | ✅ | ✅ | ✅ |
 | [Update your D1 database before deploying a Worker](./d1-migration) | Apply the schema change first so the Worker has the tables it needs. | ✅ | ✅ | ✅ | 🔜 |
 | [Deploy with cf without storing a Cloudflare token](./oidc-cf) | Give cf a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
 | [Deploy with Wrangler without storing a Cloudflare token](./oidc-wrangler) | Give Wrangler a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
