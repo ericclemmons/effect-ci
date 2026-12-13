@@ -171,9 +171,6 @@ Start with ordering and migrations, then add a recovery path.
   (`cf workflows instances create`), which provides the `SiteHost` service; it ran
   there without a Container. An Effect CI host has no such service, so its Effect
   CI on Cloudflare cell reads —.
-- [Workers Static Assets publishing](./static-assets-source) is a Cloudflare host
-  proof with a host-held deploy credential, not a recipe, so it has no row. Its
-  workflow sits in `src/ci.ts` so Effect CI hosts do not try to run it.
 - Slack's reviewed release proof is not strict healthy automatic progression.
   Uncertain health needs a decision; rejection or timeout restores the prior allocation.
 - Setup guides are not verified one-click installers. Use each app's documented
