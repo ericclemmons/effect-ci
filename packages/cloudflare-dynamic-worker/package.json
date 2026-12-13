@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "files": ["src/**/*.ts", "!src/**/*.test.ts"],
-  "exports": { ".": "./src/index.ts", "./project": "./src/project-checks.ts", "./tests": "./src/project-tests.ts", "./test-service": "./src/test-service.ts", "./project-service": "./src/project-service.ts", "./local": "./src/local.ts", "./static-build": "./src/static-build.ts" },
+  "exports": { ".": "./src/index.ts", "./project": "./src/project-checks.ts", "./tests": "./src/project-tests.ts", "./test-service": "./src/test-service.ts", "./project-service": "./src/project-service.ts", "./local": "./src/local.ts" },
   "scripts": { "check": "tsc --noEmit" },
   "dependencies": {
     "@cloudflare/worker-bundler": "0.2.4",
