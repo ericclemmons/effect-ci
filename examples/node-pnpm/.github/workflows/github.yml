@@ -9,36 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    name: ${{ matrix.check }}${{ matrix.optional && ' (optional)' || '' }}
-    runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.optional }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - check: lint
-            optional: false
-          - check: format
-            optional: true
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/setup@v3
-        with:
-          runtime: node@24
-          cache: true
-          require-lockfile: true
-      - run: pnpm run ${{ matrix.check }}
-
   pipeline:
-    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/setup@v3
         with:
           runtime: node@24
-          cache: true
           require-lockfile: true
+      - run: pnpm lint
       - run: pnpm test
-      - run: pnpm run build
+      - run: pnpm build

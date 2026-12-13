@@ -1,10 +1,18 @@
 import * as CI from "@effect-ci/ci"
 import * as LocalContainer from "@effect-ci/local-container"
 
-import * as actions from "./ci/actions.ts"
+import { verifyNode } from "./ci/actions.ts"
 
 const workflow = CI.workflow("node-version", function* () {
-  return yield* actions.verifyNode()
+  const { type, ref } = yield* CI.WorkflowEvent
+
+  if (
+    type === "pull_request" ||
+    (type === "push" && ref === "refs/heads/main") ||
+    type === "workflow_dispatch" // effect-ci run
+  ) {
+    return yield* verifyNode()
+  }
 })
 
 export const local = ({ root }: { readonly root: string }) => LocalContainer.makeRunner({

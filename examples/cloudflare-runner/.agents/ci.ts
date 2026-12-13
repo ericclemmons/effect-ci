@@ -3,11 +3,13 @@ import * as CI from "@effect-ci/ci"
 import * as actions from "./ci/actions.ts"
 
 export default CI.workflow("cloudflare-runner", function* () {
-  const event = yield* CI.WorkflowEvent
+  const { type, ref } = yield* CI.WorkflowEvent
 
-  if (event.type !== "workflow_dispatch") {
-    return
+  if (
+    type === "pull_request" ||
+    (type === "push" && ref === "refs/heads/main") ||
+    type === "workflow_dispatch" // effect-ci run
+  ) {
+    return yield* actions.build()
   }
-
-  return yield* actions.build()
 })

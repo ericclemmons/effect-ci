@@ -20,12 +20,8 @@ Create `.agents/ci/actions.ts`. Start with the SDK import:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-Check out the source first:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
-
-Install the declared version. `CI.Toolchain.node` reads the version files from
-the checked-out workspace:
+Check out the source and install Node.js in one action. `CI.Toolchain.node`
+reads the version. `yield* node.install` runs Mise and returns the workspace:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=installNode "source 'CI.Toolchain.node(workspace)'")
 
@@ -39,7 +35,10 @@ running Node.js matches the declared version:
 Create `.agents/ci.ts`. The toolchain installs Node.js through Mise,
 so the `local` runner uses a container image that includes Mise:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {10-13}")
+GitHub starts the workflow on pull requests and pushes to `main`.
+The local CLI uses `workflow_dispatch`.
+
+[`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run it
 
@@ -57,4 +56,4 @@ runtime.
 
 GitHub Actions reads the same file through `actions/setup-node`:
 
-[`.github/workflows/github.yml`](./.github/workflows/github.yml#L11-L19 "source")
+[`.github/workflows/github.yml`](./.github/workflows/github.yml "source")

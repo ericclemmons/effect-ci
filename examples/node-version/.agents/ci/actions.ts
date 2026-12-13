@@ -1,16 +1,12 @@
 import * as CI from "@effect-ci/ci"
 
-export const checkout = CI.action("checkout", function* () {
+export const installNode = CI.action("install node", function* () {
   const source = yield* CI.Source
-
-  return () => source.checkout
-})
-
-export const installNode = CI.action("install node", () => function* () {
-  const workspace = yield* checkout()
-  const node = yield* CI.Toolchain.node(workspace)
-
-  return yield* node.install
+  return function* () {
+    const workspace = yield* source.checkout
+    const node = yield* CI.Toolchain.node(workspace)
+    return yield* node.install
+  }
 })
 
 export const verifyNode = CI.action("verify node", () => function* () {

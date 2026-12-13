@@ -25,7 +25,7 @@ import portableArtifacts from "../../../../examples/portable-artifacts/.agents/c
 
 for (const [name, workflow, expected] of [
   ["npm", nodeNpm, ["checkout", "install", "lint", "test", "build"]],
-  ["pnpm", nodePnpm, ["checkout", "install", "lint", "format", "test", "build"]],
+  ["pnpm", nodePnpm, ["checkout", "install", "lint", "test", "build"]],
   ["optional checks", optionalChecks, ["checkout", "install", "lint", "format"]],
   ["workspace", workspace, ["checkout", "install", "build"]],
   ["python toolchain", pythonToolchain, ["checkout", "build python package"]],
@@ -34,7 +34,7 @@ for (const [name, workflow, expected] of [
   ["Turborepo cache", turborepoCache, ["checkout", "install", "build"]],
   ["custom runner image", customRunnerImage, ["checkout", "verify baked-in python"]],
   ["snapshot fanout", snapshotFanout, ["checkout", "prepare", "left", "right"]],
-  ["Node version", nodeVersion, ["checkout", "install node", "verify node"]],
+  ["Node version", nodeVersion, ["install node", "verify node"]],
   ["Mise toolchain", miseToolchain, ["checkout", "install toolchain", "verify node", "verify python"]],
   ["exported actions", exportedActions, ["checkout", "check"]],
   ["source-only checks", sourceChecks, ["checkout", "format source"]],
@@ -49,10 +49,10 @@ for (const [name, workflow, expected] of [
       ["Vite+ cache", "vite-plus-cache"],
       ["source-only checks", "dynamic-worker-checks"],
     ]).get(name)
-    const result = await CI.runPromise<unknown>(workflow, {
+    const run = (event: CI.WorkflowEventShape) => CI.runPromise<unknown>(workflow, {
       mode: "plan",
       output: "silent",
-      event: { type: "workflow_dispatch" },
+      event,
       ...(sourceRoot ? {
         source: {
           checkout: Effect.sync(() => CI.Workspace.local(resolve(
@@ -62,8 +62,23 @@ for (const [name, workflow, expected] of [
       } : {}),
     })
 
+    const result = await run({ type: "workflow_dispatch" })
     assert.deepEqual(result.plan.nodes.map((node) => node.id).sort(), [...expected].sort())
     assert.ok(result.plan.nodes.every((node) => node.status === "planned"))
+    if (workflow === nodeNpm || workflow === nodePnpm || workflow === nodeVersion ||
+      workflow === workspace || workflow === pythonToolchain) {
+      for (const [event, runs] of [
+        [{ type: "pull_request" }, true],
+        [{ type: "push", ref: "refs/heads/main" }, true],
+        [{ type: "push", ref: "refs/heads/topic" }, false],
+        [{ type: "push", ref: "refs/tags/main" }, false],
+        [{ type: "push" }, false],
+        [{ type: "release" }, false],
+      ] as const) {
+        const { plan } = await run(event)
+        assert.deepEqual(plan.nodes.map(node => node.id).sort(), runs ? [...expected].sort() : [], JSON.stringify(event))
+      }
+    }
   })
 }
 

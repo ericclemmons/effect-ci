@@ -4,16 +4,17 @@ import * as LocalContainer from "@effect-ci/local-container"
 import * as actions from "./ci/actions.ts"
 
 export default CI.workflow("cloudflare-toolchain", function* () {
-  const event = yield* CI.WorkflowEvent
+  const { type, ref } = yield* CI.WorkflowEvent
 
-  if (event.type !== "workflow_dispatch") {
-    return
+  if (
+    type === "pull_request" ||
+    (type === "push" && ref === "refs/heads/main") ||
+    type === "workflow_dispatch" // effect-ci run
+  ) {
+    // A Worker runner has no import.meta.url; wrangler.jsonc names the same Dockerfile.
+    if (import.meta.url) yield* CI.image(new URL("./Dockerfile", import.meta.url))
+    return yield* actions.build()
   }
-
-  // A Worker runner has no import.meta.url; wrangler.jsonc names the same Dockerfile.
-  if (import.meta.url) yield* CI.image(new URL("./Dockerfile", import.meta.url))
-
-  return yield* actions.build()
 })
 
 export const local = ({ root }: { readonly root: string }) =>

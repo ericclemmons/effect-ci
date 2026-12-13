@@ -17,7 +17,7 @@ fails with `ToolchainError`. Mise must already be available on the runner.
 ## Node
 
 `CI.Toolchain.node(workspace)` reads `.node-version`, `.nvmrc`, then
-`package.json#devEngines.runtime`. It supplies `install()` and `exec(command)`
+`package.json#devEngines.runtime`. It supplies `yield* node.install` and `node.exec(command)`
 through Mise. Missing or invalid version configuration fails with `ToolchainError`.
 
 [Install the selected Node version](../../examples/node-version/.agents/ci/actions.ts#symbol=installNode "source")
