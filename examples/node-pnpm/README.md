@@ -13,14 +13,15 @@ checks call your existing scripts:
 
 ## Run on pull requests and pushes to main
 
-`effect-ci run` uses `workflow_dispatch` locally. The GitHub workflows only
+`effect-ci run` uses `workflow_dispatch` without a ref locally. The GitHub workflows only
 subscribe to pull requests and pushes to `main`.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ## Run scripts in order
 
-Check out the source, then install dependencies once. `--ignore-workspace`
+Each `CI.step` reports a separate command. The default workflow and the
+named CLI targets below share the same commands. `--ignore-workspace`
 keeps pnpm on this example's own lockfile inside the effect-ci monorepo; drop it
 in a standalone project:
 

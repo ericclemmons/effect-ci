@@ -34,7 +34,7 @@ for (const [name, workflow, expected] of [
   ["Turborepo cache", turborepoCache, ["checkout", "install", "build"]],
   ["custom runner image", customRunnerImage, ["checkout", "verify baked-in python"]],
   ["snapshot fanout", snapshotFanout, ["checkout", "prepare", "left", "right"]],
-  ["Node version", nodeVersion, ["install node", "verify node"]],
+  ["Node version", nodeVersion, ["verify node"]],
   ["Mise toolchain", miseToolchain, ["checkout", "install toolchain", "verify node", "verify python"]],
   ["exported actions", exportedActions, ["checkout", "check"]],
   ["source-only checks", sourceChecks, ["checkout", "format source"]],
@@ -73,6 +73,7 @@ for (const [name, workflow, expected] of [
         [{ type: "push", ref: "refs/heads/topic" }, false],
         [{ type: "push", ref: "refs/tags/main" }, false],
         [{ type: "push" }, false],
+        [{ type: "workflow_dispatch", ref: "refs/heads/main" }, false],
         [{ type: "release" }, false],
       ] as const) {
         const { plan } = await run(event)

@@ -13,12 +13,13 @@ runs these scripts by name:
 ## Run the scripts
 
 GitHub starts both workflows on pull requests and pushes to `main`.
-`effect-ci run` uses `workflow_dispatch` locally. The GitHub workflows
-do not subscribe to manual dispatch.
+`effect-ci run` uses `workflow_dispatch` without a ref locally. A GitHub
+dispatch with a branch or tag does not match.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-`CI.step` names each command in the run. `install` is the local function
+`CI.step` names each command so lint, test and build can be cached separately.
+`install` is the local function
 below. To run scripts by name without writing a workflow, use
 [script discovery](../zero-config/).
 
@@ -28,11 +29,7 @@ Create `.agents/ci/actions.ts`. Start with the SDK import:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-Check out the source:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
-
-Install dependencies with `npm ci`. `{ cache: false }` keeps the install from
+Check out the source and install dependencies with `npm ci`. `{ cache: false }` keeps the install from
 being cached:
 
 [Install action](./.agents/ci/actions.ts#symbol=install "source 'npm ci'")
