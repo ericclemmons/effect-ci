@@ -1,0 +1,69 @@
+---
+import { Button } from "./ui/button";
+---
+
+<Button
+  variant="ghost"
+  shape="square"
+  icon="ph:sidebar-simple"
+  aria-label="Toggle sidebar"
+  aria-controls="desktop-sidebar"
+  aria-expanded="true"
+  aria-keyshortcuts="Control+B Meta+B"
+  title="Toggle sidebar (⌘B / Ctrl+B)"
+  class="hidden md:inline-flex aria-expanded:bg-accent"
+/>
+
+<script is:inline>
+  (() => {
+    const selector = 'button[aria-controls="desktop-sidebar"]';
+    const key = "docs-sidebar-collapsed";
+
+    function restore() {
+      const button = document.querySelector(selector);
+      if (!button) return;
+      try {
+        button.ariaExpanded = String(localStorage.getItem(key) !== "true");
+      } catch {
+        // Storage may be disabled. The button still works on this page.
+      }
+      button.onclick = () => {
+        const collapse = button.ariaExpanded === "true";
+        if (collapse && document.getElementById("desktop-sidebar")?.contains(document.activeElement)) {
+          button.focus({ preventScroll: true });
+        }
+        button.ariaExpanded = String(!collapse);
+        try {
+          localStorage.setItem(key, String(collapse));
+        } catch {}
+      };
+    }
+
+    // Run before the sidebar is parsed, then before Astro paints each new page.
+    restore();
+    if (window.__docsSidebarToggleBound) return;
+    window.__docsSidebarToggleBound = true;
+    document.addEventListener("astro:after-swap", restore);
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.repeat || event.shiftKey || event.altKey ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b" ||
+          event.target.isContentEditable || document.querySelector("dialog[open]")) return;
+      const button = document.querySelector(selector);
+      if (!button?.offsetWidth) return;
+      event.preventDefault();
+      button.click();
+    });
+  })();
+</script>
+
+<style is:global>
+  @media (min-width: 48rem) {
+    body:has(button[aria-controls="desktop-sidebar"][aria-expanded="false"]) {
+      --nb-content-max: none;
+
+      #desktop-sidebar {
+        display: none;
+      }
+    }
+  }
+</style>
