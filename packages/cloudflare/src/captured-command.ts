@@ -13,18 +13,34 @@ interface Capture {
   readonly bootIdentity?: string
   /** Retain the boot-bound record until its host has durably saved the result. */
   readonly retain?: boolean
+  /** Only names cross argv. The host supplies the values in the command environment. */
+  readonly redactEnv?: readonly string[]
 }
 
 // Only a trusted host opts into this envelope. Never use project-owned result
 // files as an attestation for an untrusted project. A fresh directory belongs to
 // one command in one VM boot; nothing is restored or executed a second time.
+// A replacement DO can recover files without access to the original credentials.
+// Filter both pipes before writing any bytes, including values split across writes.
+const scrub = `const fs = require("node:fs")
+const values = JSON.parse(process.argv[1]).map(name => process.env[name]).filter(Boolean).sort((a,b) => b.length-a.length)
+let text = fs.readFileSync(0, "utf8")
+for (const value of values) text = text.replaceAll(value, "[REDACTED]")
+fs.writeFileSync(1, text)`
+
 const capture = `set -eu
 d=$1; boot=$2; shift 2
+filter() { cat; }
+if [ "$1" = "--redact-env" ]; then
+  names=$2; shift 2
+  command -v node >/dev/null
+  filter() { node -e '${scrub}' "$names"; }
+fi
 mkdir -m 700 -- "$d"
 cat "$boot" >"$d/boot"
 mkfifo "$d/out-pipe" "$d/err-pipe"
-cat "$d/out-pipe" >"$d/stdout" & out=$!
-cat "$d/err-pipe" >"$d/stderr" & err=$!
+filter <"$d/out-pipe" >"$d/stdout" & out=$!
+filter <"$d/err-pipe" >"$d/stderr" & err=$!
 if "$@" >"$d/out-pipe" 2>"$d/err-pipe"; then status=0; else status=$?; fi
 wait "$out"
 wait "$err"
@@ -49,7 +65,8 @@ export async function capturedCommand(input: Capture): Promise<Output & { readon
   let failure: unknown
   // No retry even if launching the command has an uncertain acknowledgement.
   try {
-    const process = await input.exec(["/bin/sh", "-c", capture, "sh", input.directory, boot, ...input.argv])
+    const filter = input.redactEnv?.length ? ["--redact-env", JSON.stringify(input.redactEnv)] : []
+    const process = await input.exec(["/bin/sh", "-c", capture, "sh", input.directory, boot, ...filter, ...input.argv])
     observed = await process.output()
   } catch (error) { failure = error }
   if (!input.running()) throw failure ?? Error("Command container stopped before result readback")

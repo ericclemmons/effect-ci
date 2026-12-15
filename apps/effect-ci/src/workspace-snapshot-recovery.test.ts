@@ -60,12 +60,12 @@ test("a replacement workspace DO retrieves the same command after losing its liv
   let captured!: () => void;
   const ready = new Promise<void>(resolve => { captured = resolve; });
   const held = new Promise<void>(resolve => { release = resolve; });
-  const container = { running: true, async exec(input: string[], options: { cwd?: string } = {}) {
+  const container = { running: true, async exec(input: string[], options: { cwd?: string; env?: Record<string, string> } = {}) {
     const argv = [...input], business = argv[5] === "/proc/sys/kernel/random/boot_id" && argv.length > 6;
     if (argv[5] === "/proc/sys/kernel/random/boot_id") argv[5] = boot;
     if (business) commands++;
     const output = await new Promise<any>((resolve, reject) => {
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
       const out: Buffer[] = [], err: Buffer[] = [];
       child.stdout.on("data", bytes => out.push(bytes)); child.stderr.on("data", bytes => err.push(bytes));
       child.on("error", reject); child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
@@ -110,6 +110,30 @@ test("a replacement workspace DO retrieves the same command after losing its liv
     assert.equal(launchCalls, 1); assert.ok(connections >= 3, 'runner acquires a fresh stub for reconciliation');
     assert.equal(commands, 1);
     release(); await Promise.all(background);
+    const dummy = crypto.randomUUID();
+    const bound = ['printf %s "$DEMO_KEY"; printf %s "$DEMO_KEY" >&2', ...args.slice(1)];
+    const locked = new Enrolled(ctx, {});
+    const oldExec = container.exec.bind(container);
+    let checkedRecoveryFiles = false;
+    container.exec = async (argv, options) => {
+      const child = await oldExec(argv, options);
+      if (argv.includes("--redact-env")) {
+        const directory = stored.get("command-result:bound").directory;
+        const streams = await Promise.all(["stdout", "stderr"].map(file => readFile(join(directory, file), "utf8")));
+        checkedRecoveryFiles = streams.every(text => text === "[REDACTED]");
+        const recovered = await new Enrolled(ctx, {}).recordedCommandResult("bound", bound);
+        assert.ok(recovered.result?.stdout === "[REDACTED]" && recovered.result?.stderr === "[REDACTED]");
+      }
+      return child;
+    };
+    assert.equal(await locked.launchRecordedCommand("bound", bound, { DEMO_KEY: dummy }), true);
+    await Promise.all(background);
+    assert.ok(checkedRecoveryFiles);
+    const retained = stored.get("command-result:bound");
+    assert.ok(retained.result?.stdout === "[REDACTED]" && retained.result?.stderr === "[REDACTED]");
+    assert.ok(!JSON.stringify([...stored]).includes(dummy));
+    assert.equal(await locked.launchRecordedCommand("bound", bound, { DEMO_KEY: crypto.randomUUID() }), true);
+    assert.equal(commands, 2);
     container.running = false;
     assert.deepEqual(await new Enrolled(ctx, {}).recordedCommandResult(id, args), actual,
       'the committed result remains available independently of the original DO or VM');

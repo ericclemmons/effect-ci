@@ -24,6 +24,7 @@ export interface InputEvidenceCheckCacheOptions {
 /** Evidence is keyed by what ran, never by commit, so it survives rebases and squashes. */
 export const inputEvidenceKey = (request: CheckCacheRequest): string => JSON.stringify({
   command: request.command,
+  envNames: request.envNames,
   repository: request.event.source?.kind === "git" ? request.event.source.repository : undefined,
   scope: request.policy.scope,
   stepId: request.stepId,

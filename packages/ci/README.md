@@ -8,7 +8,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
-[CI.secret](./SECRET.md) ·
+[CI.env and CI.secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
@@ -71,7 +71,8 @@ toolchains. It expands a native graph during execution, not ordinary planning.
   revision; a cache restores only its owned paths into the current revision.
 - Retry and timeout policy belongs to the action. The runner applies it locally
   or lowers it to native Workflow steps.
-- `CI.secret` stays redacted and host-owned. `CI.Artifact` transfers a checked
+- [CI.env](./SECRET.md#cienv) passes a host-approved secret to subsequent commands
+  in one step. `CI.secret` reads a redacted value in workflow code. `CI.Artifact` transfers a checked
   output when it must cross to another workload.
 
 GitHub YAML supplies its runner and cache. A Cloudflare host supplies native

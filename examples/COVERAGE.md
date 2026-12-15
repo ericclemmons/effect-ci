@@ -99,7 +99,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Report formatting issues without blocking CI](./optional-checks) | Make formatting advisory so a style issue won’t block a change that passes lint. | ✅ | ✅ | ✅ | ✅ |
 | [Retry a flaky test automatically](./retry) | Give a temporary failure another chance without restarting the whole run. | — | ✅ | ✅ | ✅ |
 | [Retry a failed command](./execution-policy) | Simulate two transient failures and succeed on the third attempt. | ✅ | ✅ | ✅ | ✅ |
-| [Keep secrets out of job logs and containers](./secure-secrets) | Name the credential a job needs without putting its value in the command or its output. | ✅ | ✅ | ✅ | ✅ |
+| [Pass a secret to a command with CI.env](./secure-secrets) | Name the credential a job needs without putting its value in the command or its output. | ✅ | ✅ | ✅ | ✅ |
 | [Call a private API without giving the job a token](./secret-outbound) | Have the host authenticate a request so the job gets the response without the credential. | — | ✅ | — | ✅ |
 
 <a id="hosted-ci-notifications-and-approvals"></a><a id="deployment-and-progressive-release"></a>

@@ -5,7 +5,7 @@ import type { RecordedCommandResult } from "./index.ts"
 import { commandFailure, nativeCommandError, restoreCommandError } from "./command-error.ts"
 import { commandCheckpointError } from "./action-checkpoint-error.ts"
 
-type Request = Pick<CI.CommandExecutionRequest, "command" | "stepId" | "workspace" | "options">
+type Request = Pick<CI.CommandExecutionRequest, "command" | "stepId" | "workspace" | "options"> & { sensitive?: boolean }
 export interface RecordedCommandBackend {
   /** Never repeated after any acknowledgement, including a failed one. */
   launch(): Promise<boolean>
@@ -15,7 +15,8 @@ export interface RecordedCommandBackend {
 
 export async function executeRecordedCommandStep(step: Pick<WorkflowStep, "do">, request: Request,
   name: string, backend: RecordedCommandBackend): Promise<CI.CommandExecutionResult | undefined> {
-  const policy = { retries: { limit: 0, delay: "1 second" as const }, timeout: request.options.timeout ?? "10 minutes" as const }
+  const policy = { retries: { limit: 0, delay: "1 second" as const }, timeout: request.options.timeout ?? "10 minutes" as const,
+    ...(request.sensitive ? { sensitive: "output" as const } : {}) }
   try {
     const supported = await step.do(`${name}:launch`, policy, () => backend.launch())
     if (!supported) return undefined
