@@ -282,23 +282,26 @@ cloudflare, added on first use). --env-file loads host settings from a file.`)
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
-/** `effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]`: land the
- * current branch on the default branch with a `git push` the host gates. Fast-forward
- * by default; `--squash` pushes one new commit with the same files. */
+/** `ci merge [-m <message>] [--into <branch>] [--to <remote>]`: land the current branch on
+ * the default branch as one squashed commit, with a `git push` the host gates. The branch
+ * must be committed and pushed first, so what lands is what the host already has. */
 const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const usage = "Use ci merge [-m <message>] [--into <branch>] [--to <git remote>]"
   const { values } = (() => {
     try {
-      return parseArgs({ args: [...input], options: { format: { type: "string" }, squash: { type: "boolean" },
+      return parseArgs({ args: [...input], options: { format: { type: "string" },
         into: { type: "string" }, to: { type: "string" }, message: { type: "string", short: "m" } }, allowPositionals: false })
     } catch (error) {
-      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. Use effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]`)
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`)
     }
   })()
   if (values.format !== undefined && values.format !== "text" && values.format !== "json")
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge supports --format=text or --format=json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge supports --format=text or --format=json")
   const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
-  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge runs inside a Git repository")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge runs inside a Git repository")
+  if (git(root, "status", "--porcelain"))
+    throw new CliFailure("CI_BRANCH_DIRTY", ExitCode.usage, "You have uncommitted changes. Commit them and git push, then ci merge.")
   const name = values.to ?? "cloudflare"
   const connection = hostConnection(cwd)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
@@ -307,19 +310,19 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
   const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: effect-ci push (or git push) lands it`)
+  if (!current) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out the branch to merge")
+  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: git push lands it`)
   const head = git(root, "rev-parse", "HEAD")
+  if (gitFetch(root, target, `refs/heads/${current}`, env) !== head)
+    throw new CliFailure("CI_BRANCH_OUT_OF_SYNC", ExitCode.usage, `${name} doesn't have ${current} at ${head.slice(0, 7)}. Run git push, then ci merge.`)
   const base = gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
-      `${into} is at ${base.slice(0, 7)}, which ${current ?? "HEAD"} does not contain. Rebase onto it (git pull --rebase ${name} ${into}) and try again.`)
+      `${into} is at ${base.slice(0, 7)}, which ${current} does not contain. Rebase onto it (git pull --rebase ${name} ${into}), git push, and try again.`)
   if (base === head) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Nothing to merge: ${into} is already at ${head.slice(0, 7)}`)
-  let revision = head
-  if (values.squash && base) {
-    const message = values.message ?? `${current ?? head.slice(0, 7)}\n\n${git(root, "log", "--format=* %s", `${base}..${head}`)}`
-    // Same files as HEAD, one commit on top of the branch.
-    revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", base, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
-  }
+  const message = values.message ?? `${current}\n\n${git(root, "log", "--format=* %s", base ? `${base}..${head}` : head)}`
+  // Same files as HEAD, one commit on top of the default branch.
+  const revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, ...(base ? ["-p", base] : []), "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
   await pushThroughHost({ root, target, env, format, connection, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
 }
 
@@ -453,8 +456,8 @@ Usage:
   effect-ci git-credential get      Git's credential helper for the host (effect-ci login installs it)
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
                                     (on the default branch: it moves only once the commit passed)
-  effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]
-                                    Land this branch on the default branch, only once it passed
+  effect-ci merge [-m <message>] [--into <branch>] [--to <git remote>]
+                                    Squash this pushed branch onto the default branch, only once it passed
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets

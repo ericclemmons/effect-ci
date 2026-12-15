@@ -293,9 +293,19 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
  ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
-`effect-ci merge` lands the current branch the same way: a fast-forward, or one
-new commit with `--squash`. Checks that already passed replay from signed
-receipts.
+`effect-ci merge` squashes the current branch into one commit and lands it on
+the default branch the same way. Checks that already passed replay from signed
+receipts. It refuses a branch you haven't committed or pushed, so what lands is
+what the host already has:
+
+```console
+$ effect-ci merge
+Error [CI_BRANCH_DIRTY]: You have uncommitted changes. Commit them and git push, then ci merge.
+
+$ git commit -am "feat: Retitle the page"
+$ effect-ci merge
+Error [CI_BRANCH_OUT_OF_SYNC]: cloudflare doesn't have retitle at e716c89. Run git push, then ci merge.
+```
 
 ### Approvals
 
@@ -378,7 +388,7 @@ the account and the most a project can get.
 | `effect-ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
 | `effect-ci login [url]` | Sign in to your host and make `effect-ci git-credential` Git's helper for it. |
 | `effect-ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
-| `effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]` | Land this branch once it passed. |
+| `effect-ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this pushed branch onto the default branch once it passed. |
 | `effect-ci doctor` | Check host access without starting a run. |
 | `effect-ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `effect-ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
