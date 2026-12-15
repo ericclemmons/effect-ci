@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
 import type { ActionTarget, Condition, Event, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
@@ -274,7 +274,9 @@ export const formatPlan = (plan: WorkflowPlan): string => {
         )
       }
       for (const entry of node.commands) {
-        lines.push(`  $ ${entry.command}`, `    cwd: ${entry.cwd}`)
+        // A command in the directory you ran from needs no cwd line; any other shows its path from here.
+        const cwd = relative(process.cwd(), entry.cwd)
+        lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
       }
     }
   }
