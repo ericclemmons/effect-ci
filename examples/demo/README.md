@@ -6,46 +6,52 @@ accounts. Output is trimmed; `<…>` values vary.
 
 Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
 
-## 1. Get the app
+## 1. Install Effect CI
+
+Install the `ci` and `cf` commands once, globally:
+
+```sh
+pnpm add --global effect-ci
+pnpm add --global cf
+```
+
+`ci` is Effect CI. A global `ci` runs the version a project installed, so every
+project keeps its own release. `cf` is the [Cloudflare CLI](https://www.npmjs.com/package/cf),
+for signing in and deploying.
+
+## 2. Get the app
+
+Each line is one step:
 
 ```sh
 pnpx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare walkthrough
 cd walkthrough
 pnpm install
-git init --initial-branch=main && git add . && git commit -m "feat: Create the app"
+git init --initial-branch=main
+git add .
+git commit -m "feat: Create the app"
 ```
 
 [The template](../vite-react-cloudflare/README.md) is a Vite+ React app, a Worker
-under `/api/`, and `effect-ci` as a dev dependency. It has no CI configuration
-and no lockfile, so `pnpm install` gets the latest `effect-ci`.
+under `/api/`, and `effect-ci` as a dev dependency. It has no CI configuration.
 
-## 2. See your CI before it runs
+## 3. Zero-config tasks
 
-Your `package.json` scripts are already the checks:
+Out of the box, your `package.json` scripts are CI commands. Run them through
+`ci`, so you don't need to remember whether a project uses pnpm, npm or Vite+:
 
-```console frame="terminal"
-$ pnpm effect-ci list
+```console frame="terminal" tab="Human"
+$ ci list
 Workflow: walkthrough
 Run commands:
-  effect-ci run build
-  effect-ci run dev
-  effect-ci run lint
-  effect-ci run preview
-
-$ pnpm effect-ci plan build
-CI plan: walkthrough/build
-
-○ checkout
-○ install depends on checkout
-  $ pnpm install --frozen-lockfile
-○ build depends on install
-  $ pnpm run build
+  ci run build
+  ci run dev
+  ci run lint
+  ci run preview
 ```
 
-Agents get the same answer as JSON:
-
-```console frame="terminal"
-$ AI_AGENT=1 pnpm effect-ci list
+```console frame="terminal" tab="Agent"
+$ ci list
 {
   "schemaVersion": 1,
   "ok": true,
@@ -57,21 +63,44 @@ $ AI_AGENT=1 pnpm effect-ci list
     "lint",
     "preview"
   ],
-  …
+  "commands": [
+    "ci run build",
+    "ci run dev",
+    "ci run lint",
+    "ci run preview"
+  ]
+}
 ```
 
-Draw the same graph as Mermaid, or as Graphviz DOT for `dot -Tsvg`:
+Coding agents get JSON without a flag. `ci` detects them.
 
-```console frame="terminal"
-$ pnpm effect-ci plan build --format=mermaid
+`ci plan` shows what a command will run, in what order, before anything runs.
+`--format` draws the same graph for other tools:
+
+```console frame="terminal" tab="Text"
+$ ci plan build
+CI plan: walkthrough/build
+Environment: development
+
+○ checkout
+○ install depends on checkout
+  $ pnpm install --frozen-lockfile
+○ build depends on install
+  $ pnpm run build
+```
+
+```console frame="terminal" tab="Mermaid"
+$ ci plan build --format=mermaid
 flowchart LR
   step_checkout["checkout"]
   step_install["install"]
   step_build["build"]
   step_checkout --> step_install
   step_install --> step_build
+```
 
-$ pnpm effect-ci plan build --format=dot
+```console frame="terminal" tab="DOT"
+$ ci plan build --format=dot
 digraph "walkthrough/build" {
   "0" [label="checkout"];
   "1" [label="install"];
@@ -81,65 +110,134 @@ digraph "walkthrough/build" {
 }
 ```
 
-> GitHub Actions: you find out what a workflow does by pushing it and reading the log.
+```console frame="terminal" tab="JSON"
+$ ci plan build --format=json
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "plan",
+  "target": "build",
+  "workflow": "walkthrough/build",
+  "plan": { "workflowId": "walkthrough/build", "nodes": [ … ] },
+  "graph": {
+    "nodes": [
+      { "id": "checkout", "kind": "step", "label": "checkout" },
+      { "id": "install", "kind": "step", "label": "install" },
+      { "id": "build", "kind": "step", "label": "build" }
+    ],
+    "edges": [
+      { "from": "checkout", "to": "install", "kind": "dependency" },
+      { "from": "install", "to": "build", "kind": "dependency" }
+    ]
+  }
+}
+```
 
-## 3. Run it twice
+## 4. Automatic caching
+
+Caching is built in. Run the build:
 
 ```console frame="terminal"
-$ pnpm effect-ci run build        # 4.8s
-$ tsc -b
-$ vp build
-✓ built in 193ms
+$ ci run build
+$ tsc -b ⚡ cached
+
+$ vp build ⚡ cached
+…
+vp run: 2/2 cache hit (100%), 2/2 successful, 1.84s saved.
+
+CI execution summary: walkthrough/build
+Environment: development
+
 ✓ checkout
 ✓ install depends on checkout
 ✓ build depends on install
-
-$ pnpm effect-ci run build        # 1.1s
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
-✓ build depends on install
 ```
 
-Nothing to configure: Vite+ traced the files each command read. Open
-`worker/index.ts`, change `"Cloudflare"` to `"Effect Days"`, and run again:
+Vite+ traced the files each command read, so there are no cache keys to write.
+The cache follows file contents, not timestamps. `touch` changes nothing:
 
 ```console frame="terminal"
-$ pnpm effect-ci run build
+$ touch worker/index.ts
+$ ci run build
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
+```
+
+Change the file, and the commands that read it run again:
+
+```console frame="terminal"
+$ echo "// Effect Days" >> worker/index.ts
+$ ci run build
 $ tsc -b ○ cache miss: 'worker/index.ts' modified, executing
 $ vp build ○ cache miss: 'worker/index.ts' modified, executing
 ```
 
-Commit it: `git commit -am "feat: Say Effect Days"`.
-
-Already cache with Turborepo or Vite+ tasks? Effect CI keeps those caches
-between runs on Cloudflare, with no cache keys:
-[Turborepo](../turborepo-cache), [Vite+](../vite-plus-cache).
-
-> GitHub Actions: a fresh VM, `actions/cache` keys you write by hand, and every
-> step runs again. See the [side-by-side replay](../../apps/docs/ABOUT.md) on the homepage.
-
-## 4. Run it on your Cloudflare
-
-Needs a Cloudflare account on the Workers Paid plan. One command deploys your
-own host, behind Cloudflare Access ([self-hosting](../../apps/effect-ci/SELF-HOST.md)):
+Commit it:
 
 ```sh
-pnpm exec cf auth login
-pnpm exec cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-pnpm effect-ci setup --deploy-credentials
-pnpm effect-ci login https://effect-ci.<subdomain>.workers.dev
+git commit -am "feat: Say Effect Days"
 ```
 
-Setup deploys the host from the `effect-ci` that step 1 installed, so the host
-and your CLI run the same release. The `effect-ci-tokens` profile and
-`--deploy-credentials` let step 5 deploy to your account
-([details](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials)).
+> [!TIP]
+> Already cache with Turborepo or Vite+ tasks? Effect CI keeps those caches
+> between runs on Cloudflare, with no cache keys:
+> [Turborepo](../turborepo-cache), [Vite+](../vite-plus-cache).
 
-Push. The run streams back to your terminal:
+## 5. Self-host
+
+Self-host your CI securely, on your own Cloudflare account behind Cloudflare
+Access. It needs the Workers Paid plan:
+
+```sh
+cf auth login
+ci setup
+```
+
+Setup deploys the `effect-ci` release this app installed, so the host and your
+CLI run the same release. It also creates the host's API credentials, including
+a long-lived account token that deploys from `main`
+([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
+
+## 6. Log in
+
+You, or anyone on your team, use CI remotely by logging in to the host:
 
 ```console frame="terminal"
-$ pnpm effect-ci push
-Added Git remote cloudflare → https://effect-ci.<subdomain>.workers.dev/git/walkthrough.git
+$ ci login https://effect-ci.<subdomain>.workers.dev
+git now signs in to https://effect-ci.<subdomain>.workers.dev with effect-ci (credential.https://effect-ci.<subdomain>.workers.dev.helper)
+```
+
+`ci login` makes `ci` Git's credential helper for the host, so plain Git works
+([how](../../packages/cli/README.md#push-to-your-host)). Make the host your
+`origin`:
+
+```sh
+git remote add origin https://effect-ci.<subdomain>.workers.dev/git/walkthrough.git
+```
+
+## 7. Run CI on push
+
+Create `.agents/ci.ts`. `CI.all` runs lint and build side by side, each in the
+installed workspace:
+
+[`.agents/ci.ts`](./tutorial/ci.push.ts "source")
+
+```console frame="terminal"
+$ ci plan
+○ workspace
+  $ pnpm install --frozen-lockfile
+○ build depends on workspace
+  $ pnpm build
+○ lint depends on workspace
+  $ pnpm lint
+```
+
+Commit and push with Git. The run streams back to your terminal:
+
+```console frame="terminal"
+$ git add .
+$ git commit -m "ci: Lint and build"
+$ git push --set-upstream origin main
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (nothing yet)
 remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…
@@ -147,73 +245,153 @@ remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
 ```
 
-No YAML, no runner, no GitHub. The same graph you ran in step 3.
+No YAML and no runner: the host ran the graph you planned.
 
-Your host is now a Git remote. `effect-ci login` made `effect-ci` Git's
-credential helper for it, so plain Git works from any clone
-([how](../../packages/cli/README.md#push-to-your-host)):
+## 8. Protect main on push
 
-```console frame="terminal"
-$ git clone https://effect-ci.<subdomain>.workers.dev/git/walkthrough.git && cd walkthrough
-$ git push origin my-branch
-remote: effect-ci: my-branch <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…
-remote: effect-ci: ✓ my-branch <commit>: checks passed
- * [new branch]      my-branch -> my-branch
+Main moves only to a commit that passed. Add a deliberate type error:
+
+```sh
+echo 'export const port: number = "8787";' >> worker/index.ts
 ```
 
-## 5. Ship with a human in the loop
-
-Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
-waits for both, then asks you. Actions you yield one after another run in order.
-`reuse: true` marks lint as side-effect free, so the host can replay a pass
-(step 6):
-
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {19,28,30-34}")
-
-See the new graph:
+Lint type-checks, so it fails:
 
 ```console frame="terminal"
-$ pnpm effect-ci plan
-○ checkout
-○ install depends on checkout
-○ build depends on install
+$ ci run lint
+$ vp lint ○ cache miss: 'worker/index.ts' modified, executing
+
+  × typescript(TS2322): Type 'string' is not assignable to type 'number'.
+    ╭─[worker/index.ts:14:14]
+ 13 │ // Effect Days
+ 14 │ export const port: number = "8787";
+    ·              ────
+    ╰────
+
+Found 0 warnings and 1 error.
+Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint
+```
+
+Commit it and push anyway. Main rejects the push:
+
+```console frame="terminal"
+$ git commit -am "chore: Break the port"
+$ git push
+remote: effect-ci: ✗ main was not updated: <commit> did not pass
+ ! [remote rejected] main -> main (checks failed (https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…))
+```
+
+Main stays on the last commit that passed. Undo yours:
+
+```sh
+git reset --hard HEAD~1
+```
+
+## 9. Ship with a human in the loop
+
+Add a deploy that waits for lint and build, then asks you:
+
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16,19-22,24}")
+
+Admittedly, this looks pretty clean. `CI.Approval` asks a person before the
+deploy runs. `CI.secret` gives the commands after it
+`process.env.CLOUDFLARE_API_TOKEN`, and keeps the value out of logs.
+
+The approval is its own node in the plan, with an `approved` edge to the deploy:
+
+```console frame="terminal" tab="Text"
+$ ci plan
+○ workspace
+  $ pnpm install --frozen-lockfile
+○ build depends on workspace
   $ pnpm build
-○ lint depends on install
+○ lint depends on workspace
   $ pnpm lint
-○ deploy depends on build, lint
-  approval: Ship it?
+⏸ Ship it? depends on build, lint
+○ deploy if approved
   secrets: CLOUDFLARE_API_TOKEN
-  $ pnpm exec cf deploy
+  $ cf deploy
 ```
 
-`pnpm effect-ci plan --format=mermaid` draws it:
+```console frame="terminal" tab="Mermaid"
+$ ci plan --format=mermaid
+flowchart LR
+  step_workspace["workspace"]
+  step_build["build"]
+  step_lint["lint"]
+  approval_deploy{"Ship it?"}
+  step_deploy["deploy"]
+  step_workspace --> step_build
+  step_workspace --> step_lint
+  step_build --> approval_deploy
+  step_lint --> approval_deploy
+  approval_deploy -- approved --> step_deploy
+```
+
+```console frame="terminal" tab="DOT"
+$ ci plan --format=dot
+digraph "walkthrough" {
+  "0" [label="workspace"];
+  "1" [label="build"];
+  "2" [label="lint"];
+  "3" [label="⏸ Ship it?"];
+  "4" [label="deploy"];
+  "0" -> "1" [label="dependency"];
+  "0" -> "2" [label="dependency"];
+  "1" -> "3" [label="dependency"];
+  "2" -> "3" [label="dependency"];
+  "3" -> "4" [label="approved"];
+}
+```
+
+```console frame="terminal" tab="JSON"
+$ ci plan --format=json
+{
+  …
+  "graph": {
+    "nodes": [
+      { "id": "workspace", "kind": "step", "label": "workspace" },
+      { "id": "build", "kind": "step", "label": "build" },
+      { "id": "lint", "kind": "step", "label": "lint" },
+      { "id": "deploy approval", "kind": "approval", "label": "Ship it?" },
+      { "id": "deploy", "kind": "step", "label": "deploy" }
+    ],
+    "edges": [
+      { "from": "workspace", "to": "build", "kind": "dependency" },
+      { "from": "workspace", "to": "lint", "kind": "dependency" },
+      { "from": "build", "to": "deploy approval", "kind": "dependency" },
+      { "from": "lint", "to": "deploy approval", "kind": "dependency" },
+      { "from": "deploy approval", "to": "deploy", "kind": "approved" }
+    ]
+  }
+}
+```
 
 ```mermaid
 flowchart LR
-  step_checkout["checkout"]
-  step_install["install"]
+  step_workspace["workspace"]
   step_build["build"]
   step_lint["lint"]
+  approval_deploy{"Ship it?"}
   step_deploy["deploy"]
-  step_checkout --> step_install
-  step_install --> step_build
-  step_install --> step_lint
-  step_build --> step_deploy
-  step_lint --> step_deploy
+  step_workspace --> step_build
+  step_workspace --> step_lint
+  step_build --> approval_deploy
+  step_lint --> approval_deploy
+  approval_deploy -- approved --> step_deploy
 ```
 
 Commit and push. The run pauses and asks; answer `y`:
 
 ```console frame="terminal"
-$ git add . && git commit -m "ci: Ship with approval"
-$ pnpm effect-ci push
+$ git add .
+$ git commit -m "ci: Ship with approval"
+$ git push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 404de01 on main (9464444)
 remote: effect-ci: main 404de01: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
-remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…/approvals/…
 Ship it? [approve=y / reject=n / leave waiting=Enter] y
   Approved.
 remote: effect-ci: https://walkthrough.<subdomain>.workers.dev
@@ -224,64 +402,74 @@ remote: effect-ci: ✓ main → 404de01
 
 Open the URL and click **Name from API**.
 
-While it waits, the host snapshots the workspace and frees the container. The
-push keeps following the run. Press Enter to leave it waiting and answer later
-from the **Answer** URL ([how](../../packages/cli/README.md#approvals)). Answer
-`n` and nothing deploys; the push fails with the run. A plain `git push` prints
-the same lines, without the question.
+While it waits, the host snapshots the workspace and frees the container. Press
+Enter to leave it waiting and answer later from the run page
+([how](../../packages/cli/README.md#approvals)). Answer `n` and nothing deploys;
+the push fails with the run.
 
-Locally the terminal asks the same question. A local run can't wait, so Enter
-rejects, the same as `n`:
+## 10. Interactive or agent approvals
 
-```console frame="terminal"
-$ pnpm effect-ci run
-$ vp lint --deny-warnings
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+A local run asks the same question in your terminal. An agent has no terminal,
+so `ci` tells it how to answer:
+
+```console frame="terminal" tab="Human"
+$ ci run
+$ vp lint
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
+…
 Found 0 warnings and 0 errors.
+
 ⏸ Approval requested: Ship it?
   Lint and build passed.
 Ship it? [approve=y / reject=n or Enter] n
 Error [CI_APPROVAL_REJECTED]: deploy was rejected
 ```
 
-Without a terminal (an agent or CI), approve ahead of time with
-`EFFECT_CI_APPROVAL_DEPLOY=true`, or `EFFECT_CI_APPROVAL=approved` for every step.
+```console frame="terminal" tab="Agent"
+$ ci run
+Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
+  Lint and build passed.
+🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
+```
 
-**Answer in Slack.** Slack and Discord are host settings, so `ci.ts` stays the
-same. On a host with Slack connected, `approval.request(…)` becomes a card with
-Approve and Reject buttons ([Approve a release in Slack](../cloudflare-hitl-release)),
-and Slack or Discord can get each run's status
-([setup](../../apps/effect-ci/README.md#discord--slack-notifications-and-hitl)).
-`effect-ci setup` doesn't connect Slack yet.
+A local run can't wait, so Enter rejects, the same as `n`.
 
-> GitHub Actions: approvals need an Environment with required reviewers, set up
-> in repository settings, and you answer in the browser.
+> [!TIP]
+> Answer in Slack or Discord. They are host settings, so `.agents/ci.ts` stays
+> the same: on a host with Slack connected, `approval.request(…)` becomes a card
+> with Approve and Reject buttons ([Approve a release in Slack](../cloudflare-hitl-release),
+> [setup](../../apps/effect-ci/README.md#discord--slack-notifications-and-hitl)).
+> `ci setup` doesn't connect Slack yet.
 
-## 6. Land a branch through protected main
+## 11. Agent-friendly merge queues
 
-Main moves only to a commit that passed. Pushes to it wait in line, and the host
-rebases a commit built on an older main ([how](../../packages/cli/README.md#push-to-your-host)).
-Work on a branch:
+Work on a branch, then land it on main as one commit. Pushes to main wait in
+line, and the host rebases a commit built on an older main:
 
 ```sh
 git switch -c retitle
 ```
 
 In `index.html`, change `<title>walkthrough</title>` to `<title>Effect Days</title>`.
-Only the build reads it, so locally only `vp build` runs again:
+`ci merge` lands only what the host already has, so it refuses uncommitted or
+unpushed work:
 
 ```console frame="terminal"
-$ git commit -am "feat: Retitle the page" && pnpm effect-ci run
-$ vp lint --deny-warnings ◉ cache hit, replaying
-$ tsc -b ◉ cache hit, replaying
-$ vp build ○ cache miss: 'index.html' modified, executing
+$ ci merge
+Error [CI_BRANCH_DIRTY]: You have uncommitted changes. Commit them and git push, then ci merge.
+
+$ git commit -am "feat: Retitle the page"
+$ ci merge
+Error [CI_BRANCH_OUT_OF_SYNC]: origin doesn't have retitle at c67b132. Run git push, then ci merge.
 ```
 
-Land it on main as one commit:
+Push the branch, then merge. Your branch's checks don't need to pass first;
+main's do:
 
 ```console frame="terminal"
-$ pnpm effect-ci merge --squash
+$ git push --set-upstream origin retitle
+$ ci merge
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (404de01)
 remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…
@@ -292,79 +480,64 @@ remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
 ```
 
-Main runs its own checks, but lint already passed on the host for these files in
-step 5. The host signed a receipt for that pass, so this run prints
-`◆ lint … verified by the receipt for host-run:…` instead of running lint. Build
-and deploy run. Any changed input runs the check again
+Main gets one commit, named after the branch, listing its commits. Lint already
+passed on the host for these files, so it replays
 ([receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)).
 To reuse signed passes outside the host, see [Reuse verified checks](../verification-evidence).
-Without `--squash`, merge fast-forwards main to your branch.
 
-> GitHub Actions: branch protection and a merge queue are repository settings,
-> and the merge queue runs every check again on the merge group.
+## 12. Roll back a failed deploy
 
-## 7. When something fails
+A step can carry its own undo. When it fails after its retries, or a later step
+fails, Effect CI runs the rollback once and still reports the original failure.
+This deploy fails after a second:
 
-**Break lint.** Add `debugger;` to the first line of `fetch` in `worker/index.ts`:
-
-```console frame="terminal"
-$ pnpm effect-ci run
-$ vp lint --deny-warnings ○ cache miss: 'worker/index.ts' modified, executing
-  ⚠ eslint(no-debugger): `debugger` statement is not allowed
-   ╭─[worker/index.ts:3:5]
- 2 │   fetch(request: Request) {
- 3 │     debugger;
-   ·     ─────────
-Found 1 warning and 0 errors.
-Error [CI_COMMAND_FAILED]: Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'lint'
-```
-
-`deploy` depends on `lint`, so there is no prompt and no deploy. Commit it and
-push anyway. Main refuses the commit:
+[`.agents/ci.ts`](./tutorial/ci.rollback.ts "source {13}")
 
 ```console frame="terminal"
-$ git commit -am "chore: Leave a debugger" && pnpm effect-ci push
-remote: effect-ci: ✗ main was not updated: <commit> did not pass
- ! [remote rejected] main -> main (checks failed (https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…))
+$ ci plan
+○ workspace
+  $ pnpm install --frozen-lockfile
+○ deploy depends on workspace
+  $ sleep 1 && exit 1
+○ rollback depends on workspace rolls back deploy
+  $ echo "triggered the rollback"
+
+$ ci run
+triggered the rollback
+Error [CI_COMMAND_FAILED]: Command failed (1): sleep 1 && exit 1
 ```
 
-Remove the `debugger`, commit, and push again. Lint's files match its last pass
-again, so the host replays lint from that receipt, as in step 6. To rerun one
-failed step and only what depends on it, see
+To rerun one failed step and only what depends on it, see
 [Rerun only affected checks](../dependency-aware-reruns).
 
-**Roll back a deploy.** A deploy can carry its own undo. Give `CI.action` a
-`rollback` action. When the deploy fails after its retries, or a later step
-fails, Effect CI runs the rollback once and still reports the original failure:
+## 13. Deploy only on change
 
-[`.agents/ci/actions.ts`](../rollback-compensation/.agents/ci/actions.ts#symbol=deploy "source {6-7}")
+Build only when the app changed, and deploy only from main and only when the
+build output changed:
 
-In [that example](../rollback-compensation), the plan shows which step rolls
-back which:
+[`.agents/ci.ts`](./tutorial/ci.changed.ts "source {19,23,25}")
+
+- `source.changed(…)` compares the pushed commits. A push that only touches
+  `README.md` builds nothing.
+- `workspace.changed(…)` compares the build output with the last deploy.
+- `event.ref` is the branch. A branch builds, and only main deploys:
 
 ```console frame="terminal"
-$ effect-ci plan
-○ deploy with retries depends on checkout for compensation
-  $ echo deploy
-○ redeploy previous version depends on checkout for compensation rolls back deploy with retries
-  $ echo rollback
+$ git switch retitle
+$ ci run
+…
+CI execution summary: walkthrough
+Environment: development
+
+✓ workspace
+✓ build depends on workspace
 ```
 
-> GitHub Actions: there is no rollback hook. A step with `if: failure()` runs
-> the rollback, then the job has to fail again to keep the original failure.
-
-## 8. Split the tests
-
-When the test suite grows, give each shard its own action. Shards run in
-parallel, each in its own container on Cloudflare, and a final action checks
-that every test ran once. [Split tests across parallel jobs](../test-splitting)
-deals files out round-robin; [Balance test shards](../timing-aware-splitting)
-uses the last run's timings.
-
-See [how it beats GitHub Actions](../../apps/docs/ABOUT.md#how-it-beats-github-actions) on the homepage.
+> [!NOTE]
+> A local run has no pushed commits or last deploy to compare with, so both
+> checks report a change. On your host, the push supplies the commits. For a
+> local deploy baseline, see [Skip a deploy when the built files are unchanged](../deploy-changed-output).
 
 ## Next
 
-- [Deploy only changed build output](../deploy-changed-output)
-- [GitHub checks on pull requests](../GITHUB.md)
 - [All examples](../README.md)

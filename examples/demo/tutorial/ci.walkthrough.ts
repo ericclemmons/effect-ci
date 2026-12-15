@@ -1,42 +1,30 @@
 import * as CI from "effect-ci";
 
-const checkout = CI.action("checkout", function* () {
-  const source = yield* CI.Source;
-  return () => source.checkout();
+export const lint = CI.step("lint", function* () {
+  const workspace = yield* CI.Workspace;
+
+  yield* workspace.exec("pnpm lint");
 });
 
-const install = CI.action("install", function* () {
-  const workspace = yield* checkout();
-  return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
+export const build = CI.step("build", function* () {
+  const workspace = yield* CI.Workspace;
+
+  return yield* workspace.exec("pnpm build");
 });
 
-const lint = CI.check(
-  "lint",
-  function* () {
-    const workspace = yield* install();
-    return () => workspace.exec("pnpm lint");
-  },
-  { reuse: true },
-);
+export const deploy = CI.step("deploy", function* () {
+  const approval = yield* CI.Approval;
+  const [, workspace] = yield* CI.all([lint, build]);
 
-const build = CI.action("build", function* () {
-  const workspace = yield* install();
-  return () => workspace.exec("pnpm build");
-});
-
-const deploy = CI.action("deploy", function* () {
-  const [, workspace] = yield* CI.all([lint(), build()]);
-  return function* () {
-    const approval = yield* CI.Approval;
-    yield* approval.request({
-      title: "Ship it?",
-      summary: "Lint and build passed.",
-    });
-    yield* CI.secret("CLOUDFLARE_API_TOKEN");
-    return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
-  };
+  yield* approval.request({
+    title: "Ship it?",
+    summary: "Lint and build passed.",
+  });
+  // The commands after this line get process.env.CLOUDFLARE_API_TOKEN.
+  yield* CI.secret("CLOUDFLARE_API_TOKEN");
+  yield* workspace.exec("cf deploy");
 });
 
 export default CI.workflow("walkthrough", function* () {
-  return yield* deploy();
+  yield* deploy;
 });

@@ -16,7 +16,7 @@ git add .
 git commit -m "feat: Create the app"
 ```
 
-Then continue the walkthrough at [step 2](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#2-see-your-ci-before-it-runs).
+Then continue the walkthrough at [step 3](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#3-zero-config-tasks).
 
 ## Run its CI on your own host
 
@@ -25,12 +25,16 @@ push the app to it:
 
 ```sh
 cf auth login
-pnpm effect-ci setup            # deploys the effect-ci release this app installed
-pnpm effect-ci login https://effect-ci.<subdomain>.workers.dev
-pnpm effect-ci push             # lint and build run in a container on your host
+ci setup
+ci login https://effect-ci.<subdomain>.workers.dev
+git remote add origin https://effect-ci.<subdomain>.workers.dev/git/my-app.git
+git push --set-upstream origin main
 ```
 
-To deploy after you approve it, see [step 5](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#5-ship-with-a-human-in-the-loop).
+Setup deploys the `effect-ci` release this app installed. The push runs lint and
+build in a container on your host.
+
+To deploy after you approve it, see [step 9](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#9-ship-with-a-human-in-the-loop).
 To delete the host, see [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
 ## What is in it

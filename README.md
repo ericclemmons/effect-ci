@@ -10,8 +10,8 @@
 | Feature | Try it |
 | --- | --- |
 | ✅ Existing package scripts | [Run without a workflow](./examples/zero-config) |
-| ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#2-see-your-ci-before-it-runs) |
-| ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#4-run-it-on-your-cloudflare) |
+| ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#3-zero-config-tasks) |
+| ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#5-self-host) |
 | ✅ Self-host in your Cloudflare account | [One command, behind Access](./apps/effect-ci/SELF-HOST.md) |
 | ✅ Task caching | [Vite+](./examples/vite-plus-cache) · [Turborepo](./examples/turborepo-cache) |
 | ✅ Signed check reuse | [Reuse verified checks](./examples/verification-evidence) |
