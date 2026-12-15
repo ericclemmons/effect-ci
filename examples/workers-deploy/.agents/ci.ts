@@ -1,15 +1,43 @@
 import * as CI from "@effect-ci/ci"
 
-import * as actions from "./ci/actions.ts"
+const install = CI.action("install", function* () {
+  const source = yield* CI.Source
 
-const workflow = CI.workflow("workers-deploy", function* () {
-  return yield* CI.when(
-    CI.Condition.any(
-      CI.Condition.event("pull_request", "workflow_dispatch"),
-      CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
-    ),
-    actions.deploy(),
-  )
+  return function* () {
+    const workspace = yield* source.checkout()
+
+    return yield* workspace.exec("npm ci")
+  }
 })
 
-export default workflow
+export const test = CI.check("test", function* () {
+  const workspace = yield* install()
+
+  return function* () {
+    yield* workspace.exec("npm test")
+  }
+})
+
+export const build = CI.action("build", function* () {
+  const workspace = yield* install()
+
+  return function* () {
+    return yield* workspace.exec("npm run build")
+  }
+})
+
+const deploy = CI.action("deploy", function* () {
+  return function* (workspace: CI.Workspace) {
+    return yield* workspace.exec("npm run deploy")
+  }
+})
+
+export default CI.workflow("ci", function* ({ event }) {
+  const main = event.type === "push" && event.ref === "refs/heads/main"
+
+  if (event.type === "pull_request" || event.type === "workflow_dispatch" || main) {
+    const [, workspace] = yield* CI.all([test(), build()])
+
+    yield* deploy(workspace)
+  }
+})

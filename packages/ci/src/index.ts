@@ -9,6 +9,7 @@ import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Result from "effect/Result"
 import { coordinate, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 export { makeStepCoordinator, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
@@ -1685,19 +1686,57 @@ export const when = <A, E, R>(
   return conditional
 }
 
+export interface AllOptions {
+  /** How many actions run at once. Default: all of them. `1` runs them in order. */
+  readonly concurrency?: number | "unbounded"
+  /** Interrupt the others at the first failure. Default: every action finishes, and the run reports every failure. */
+  readonly failFast?: boolean
+}
+
 /**
- * `Effect.all`, so workflows need not import `effect`. With `concurrency` the
- * actions run in parallel: siblings in the plan. Without it they run in order.
- * Whatever the workflow yields next runs after all of them.
+ * Runs actions in parallel: siblings in the plan. Whatever the workflow yields
+ * next runs after all of them. Every action finishes and the result fails with
+ * every failure, unless `failFast` is set. The result has the input's shape.
  */
-export const all: typeof Effect.all = Effect.all
+export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | Record<PropertyKey, Effect.Effect<any, any, any>>>(
+  actions: Arg,
+  options: AllOptions = {},
+): Effect.All.Return<Arg, { readonly concurrency: "unbounded" }> => {
+  // A bounded CI.all still forks every branch, so the plan shows siblings; a semaphore limits how many run.
+  const limited = typeof options.concurrency === "number"
+    ? Effect.map(Semaphore.make(options.concurrency), (semaphore) => mapActions(actions, semaphore.withPermits(1)))
+    : Effect.succeed(actions)
+  return Effect.flatMap(limited, (actions) => options.failFast
+    ? Effect.all(actions, { concurrency: "unbounded" })
+    : settle(actions)) as never
+}
+
+const mapActions = <Arg>(actions: Arg, f: (effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>): Arg =>
+  (Symbol.iterator in Object(actions)
+    ? [...actions as Iterable<Effect.Effect<unknown, unknown, unknown>>].map(f)
+    : Object.fromEntries(Object.entries(actions as Record<string, Effect.Effect<unknown, unknown, unknown>>).map(([key, effect]) => [key, f(effect)]))) as Arg
+
+const settle = (actions: unknown) => {
+  const settled = Effect.all(actions as Iterable<Effect.Effect<unknown, unknown, unknown>>, { concurrency: "unbounded", mode: "result" }) as
+    Effect.Effect<ReadonlyArray<Result.Result<unknown, unknown>> | Record<string, Result.Result<unknown, unknown>>, never, unknown>
+  return settled.pipe(Effect.flatMap((results) => {
+    const values = Object.values(results)
+    const errors = values.filter(Result.isFailure).map((result) => result.failure)
+    if (errors.length > 0) return Effect.fail(failedTogether(errors))
+    const unwrap = (result: Result.Result<unknown, unknown>) => (result as Result.Success<unknown, unknown>).success
+    return Effect.succeed(Array.isArray(results)
+      ? results.map(unwrap)
+      : Object.fromEntries(Object.entries(results).map(([key, result]) => [key, unwrap(result)])))
+  }))
+}
 
 /** A failure shared by several branches (a memoized prerequisite) is one failure. */
 const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   const distinct = [...new Set(errors)]
-  return distinct.length === 1 ? distinct[0]! : new AggregateError(
-    distinct, `${distinct.length} actions failed. Inspect the failed action checkpoints.`,
-  )
+  return distinct.length === 1 ? distinct[0]! : new AggregateError(distinct, [
+    `${distinct.length} actions failed:`,
+    ...distinct.map((error) => `  ${error instanceof Error ? error.message : String(error)}`),
+  ].join("\n"))
 }
 
 export const step = <A, Skip extends boolean = false>(

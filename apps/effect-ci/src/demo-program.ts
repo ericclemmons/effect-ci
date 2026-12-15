@@ -51,7 +51,6 @@ const verifyBuild = CI.action(
 const demoSuite = () => CI.all(
   ["syntax", "lint", "check", "typecheck", "test", "build"]
     .map((name) => name === "syntax" ? syntax() : name === "test" ? testSuite() : inferred.actions[name]!()),
-  { concurrency: "unbounded", discard: true },
 );
 export function makeDemoProgram(
   publisher?: {
@@ -133,8 +132,7 @@ export function makeDemoProgram(
       if (selection) {
         // Explicit goals are computation-only. Do not reach the default suite,
         // syntax policy, publisher, candidate creation or release finalizer.
-        yield* CI.all(selection.map((target) => target === "test" ? testSuite() : inferred.actions[target]!()),
-          { concurrency: "unbounded", discard: true });
+        yield* CI.all(selection.map((target) => target === "test" ? testSuite() : inferred.actions[target]!()));
         return;
       }
       yield* demoSuite();

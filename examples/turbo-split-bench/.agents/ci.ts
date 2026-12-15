@@ -98,11 +98,11 @@ export const benchWorkflow = (options: BenchOptions) => {
         const run: Task = options.mode === "split-remote-cache-check"
           // Dependents read the remote cache, never this workspace.
           ? CI.check(`task:${id}`, function* () {
-            yield* CI.all(parents.map(parent => parent()), { concurrency: "unbounded", discard: true })
+            yield* CI.all(parents.map(parent => parent()))
             return () => Effect.asVoid(planned.exec(command, { cache: false }))
           })
           : CI.action(`task:${id}`, function* () {
-            yield* CI.all(parents.map(parent => parent()), { concurrency: "unbounded", discard: true })
+            yield* CI.all(parents.map(parent => parent()))
             return () => planned.exec(command, { cache: false })
           })
         factories.set(id, run)
@@ -111,7 +111,7 @@ export const benchWorkflow = (options: BenchOptions) => {
       const dependencies = new Set([...graph.values()].flat())
       const sinks = [...graph.keys()].filter(id => !dependencies.has(id))
       // Independent tasks run together, as Turbo would schedule them.
-      yield* CI.all(sinks.map(id => factory(id)()), { concurrency: "unbounded", discard: true })
+      yield* CI.all(sinks.map(id => factory(id)()))
       return planned
     })
   })

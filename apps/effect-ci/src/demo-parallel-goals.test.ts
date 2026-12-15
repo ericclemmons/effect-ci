@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as actions from "../../../test/fixtures/demo/.agents/ci/actions.ts";
 
 const workflow = CI.workflow("test-and-build", () =>
-  CI.all([actions.test(), actions.build()], { concurrency: "unbounded" }));
+  CI.all([actions.test(), actions.build()]));
 
 test("deployment preview owns both goals and does not run after a failed test", async () => {
   const calls: string[] = [];

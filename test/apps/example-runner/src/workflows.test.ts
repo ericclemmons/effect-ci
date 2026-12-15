@@ -34,7 +34,7 @@ for (const [name, workflow, expected] of [
   ["Turborepo cache", turborepoCache, ["checkout", "install", "build"]],
   ["custom runner image", customRunnerImage, ["checkout", "verify baked-in python"]],
   ["snapshot fanout", snapshotFanout, ["checkout", "prepare", "left", "right"]],
-  ["Node version", nodeVersion, ["verify node"]],
+  ["Node version", nodeVersion, ["test"]],
   ["Mise toolchain", miseToolchain, ["checkout", "install toolchain", "verify node", "verify python"]],
   ["exported actions", exportedActions, ["checkout", "check"]],
   ["source-only checks", sourceChecks, ["checkout", "format source"]],

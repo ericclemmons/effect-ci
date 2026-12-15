@@ -1,130 +1,180 @@
 # CI.workflow
 
-Use `CI.workflow(id, body)` to select the goals for a run. It returns a workflow
-definition; the CLI or `CI.run` executes it. Actions own their prerequisites;
-the workflow coordinates them.
+`CI.workflow(id, body)` picks what a run does. Actions own their prerequisites;
+the workflow says which goals to reach and in what order. Export it as the
+default from `.agents/ci.ts`.
 
-[Workflow](../../examples/snapshot-fanout/.agents/ci.ts#symbol=workflow "source")
+This workflow tests and builds a Worker in parallel, then deploys the build:
+
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
+
+```console
+$ effect-ci plan
+
+CI plan: ci
+Environment: development
+
+○ install
+  $ npm ci
+○ build depends on install
+  $ npm run build
+○ test depends on install
+  $ npm test
+○ deploy after build, test
+  $ npm run deploy
+```
+
+```mermaid
+flowchart LR
+  step_install["install"]
+  step_build["build"]
+  step_test["test"]
+  step_deploy["deploy"]
+  step_install --> step_build
+  step_install --> step_test
+  step_build -.-> step_deploy
+  step_test -.-> step_deploy
+```
+
+A solid edge is a dependency: `build` yields `install` in its definition. A
+dotted edge is order: `deploy` waits for the `CI.all` before it.
 
 ## Choose work from the event
 
-`CI.workflow` passes `{ event }` to the callback each time the host plans or
-runs the workflow. Check `event.type` and `event.ref` to select work. The host
-decides when to start a run. A step can read the same event with
-`yield* CI.WorkflowEvent`.
+The body gets `{ event }` each time the host plans or runs the workflow. Check
+`event.type` and `event.ref` with plain `if`:
 
-Locally, `effect-ci run` and `effect-ci plan` pass a `workflow_dispatch` event
-whose `source` is the project directory, uncommitted changes included. Under
-GitHub Actions, the CLI passes `GITHUB_EVENT_NAME` and the parsed
-`GITHUB_EVENT_PATH` payload.
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2,4}")
 
-[Test a pull request or a push to main](../../examples/node-version/.agents/ci.ts#symbol=workflow "source")
+| Where it runs | `event.type` | `event.ref` |
+| --- | --- | --- |
+| `effect-ci run` or `effect-ci plan` on your machine | `workflow_dispatch` | none |
+| GitHub Actions | `GITHUB_EVENT_NAME` | `GITHUB_REF` |
+| A hosted schedule | `schedule` | the branch the host's source resolver returns |
 
-## Nightly runs
+Locally, `event.source` is your project directory, uncommitted changes
+included. A step reads the same event with `yield* CI.WorkflowEvent`.
 
-Export a five-field UTC cron string alongside your workflow. The local CLI
-runs immediately. The Cloudflare host registers it with `workflowSchedules`
-from `@effect-ci/cloudflare/schedule` and supplies a `scheduled` source resolver
-to `workflowEntrypoint`. The export alone does not start a timer.
-
-[Nightly checks](../../examples/supersede-by-inputs#test-the-default-branch-every-night)
-
-The host uses [native Workflow schedules](https://developers.cloudflare.com/workflows/build/events-and-parameters/).
-For these runs `event.type` is `schedule`, `event.payload` contains `cron` and
-`scheduledTime` (Unix milliseconds), and `event.revision` pins the checkout.
-
-## optional
-
-`CI.optional(action())` allows an action's recoverable failure to become a warning.
-Required prerequisites still matter. It expects a CI action or step, rather than
-an arbitrary Effect. Use it for optional checks without hiding required failures.
-
-[Optional check](../../examples/optional-checks/.agents/ci.ts#symbol=workflow "source")
-
-## Concurrency
+## Run actions in order
 
 Actions you yield one after another run in that order. The second starts only
-after the first succeeds, and never starts if the first fails. The plan shows
-the order as `after`:
+after the first passes:
 
-```ts
-export default CI.workflow("ci", function* () {
-  yield* lint()
-  return yield* deploy() // ○ deploy depends on build after lint
-})
+[`.agents/ci/in-order.ts`](../../examples/workers-deploy/.agents/ci/in-order.ts "source")
+
+```console
+$ effect-ci --workflow .agents/ci/in-order.ts plan
+
+CI plan: in-order
+Environment: development
+
+○ install
+  $ npm ci
+○ test depends on install
+  $ npm test
+○ build depends on install after test
+  $ npm run build
 ```
 
-To run actions in parallel, use `CI.all([...], { concurrency: "unbounded" })`.
-The plan shows them as siblings, and whatever you yield next runs after all of
-them. `CI.all` is `Effect.all`, so projects that import `effect` can use
-`Effect.all` or `Effect.forEach` the same way:
+## Run actions in parallel
+
+`CI.all([...])` starts every action at once and returns their results in the
+same order. A record works too: `CI.all({ test: test(), build: build() })`
+returns `{ test, build }`. Whatever you yield next waits for all of them, so
+the result can gate a deploy:
+
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {5,7}")
+
+`CI.all` lets every action finish, then fails with every failure. Here `test`
+and `build` both fail, and `deploy` never starts:
+
+```console
+$ effect-ci run
+…
+1 test failed
+build failed
+…
+Error [CI_WORKFLOW_FAILED]: 2 actions failed:
+  Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'test'
+  Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'build'
+```
+
+Two options change this:
+
+```ts
+yield* CI.all(checks, { failFast: true }) // stop the others at the first failure
+yield* CI.all(checks, { concurrency: 2 }) // run at most two at a time
+```
+
+Shared prerequisites run once, however many actions yield them. Here `test`
+and `build` both yield `install`, and `npm ci` runs once. To start a
+definition's prerequisites together, yield them with `CI.all`:
+
+[Prerequisites in parallel](../../test/fixtures/demo/.agents/ci/actions.ts#symbol=test "source {3}")
+
+A matrix is `CI.all` over a list:
 
 [Matrix](../../examples/matrix/.agents/ci.ts "source")
 
-Without `concurrency`, `CI.all` runs its actions in order, like sequential
-`yield*`.
-
-What an action's definition yields is a dependency. Shared prerequisites run
-once, however many actions yield them. Yield independent prerequisites with
-`CI.all` to let them start together:
-
-[Construction](../../test/fixtures/demo/.agents/ci/actions.ts#symbol=test "source")
-
-When one action in `CI.all` fails, the others are interrupted and the workflow
-fails with that error. To let every branch finish and report every failure,
-use `Effect.validate` from `effect`:
-
-```ts
-yield* Effect.validate([lint(), test()], (action) => action, {
-  concurrency: "unbounded",
-  discard: true,
-})
-```
-
-When an action must wait for another, such as a publication gated on the test
-suite, yield that action in its definition. The plan then shows the edge:
-
-[Publication gated on the suite](../../apps/effect-ci/src/demo-program.ts#symbol=demoSuite "source")
-
-Graphs that only exist at execution time (such as the native Turbo task graph)
-are not in the plan. Start those the same way, for example
-`CI.all(actions.map((action) => action()), { concurrency: "unbounded" })`.
-
-Filesystem isolation depends on the runner. Concurrent execution alone does not
-create independent workspaces or a security boundary.
-
-[Isolated fan-out](../../examples/snapshot-fanout) · [Matrix](../../examples/matrix)
+Concurrent actions are not isolated by default. Whether each gets its own
+filesystem depends on the runner.
+[Isolated fan-out](../../examples/snapshot-fanout) shows one that does.
 
 ## when
 
-`CI.when(condition, action())` records an inspectable event/ref condition in the
-plan and skips the action when execution does not match. Ordinary `if` works for
-runtime decisions, including source and output comparisons, but does not put
-both branches in the plan.
+An `if` decides at run time, so the plan shows only the branch that was taken.
+`CI.when(condition, action())` puts the condition in the plan instead:
 
-[Event condition](../../examples/ordered-deploy/.agents/ci.ts#symbol=workflow "source")
+[Deploy on main](../../examples/ordered-deploy/.agents/ci.ts "source {6-12}")
 
-[Conditions](../../examples/conditional-deploy)
+```console
+$ effect-ci plan
+…
+○ deploy depends on deploy backend, deploy frontend
+  if: (event in [pull_request, workflow_dispatch] or event in [push] and ref in [refs/heads/main])
+```
 
-## Inspect a plan
+`CI.Condition` builds the conditions: `event(...)`, `ref(...)`, `all(...)`,
+`any(...)` and `not(...)`.
 
-Use the existing workflow with `effect-ci plan --format=mermaid` or
-`effect-ci plan --format=dot`. No workflow changes or separate planning function
-are required.
+## Nightly runs
 
-[Plan without running](../cli/README.md#plan-without-running)
+Export a five-field UTC cron string next to the workflow:
 
-## Condition
+[`.agents/ci/nightly.ts`](../../examples/workers-deploy/.agents/ci/nightly.ts "source {5}")
 
-`CI.Condition` builds the plan-visible conditions that `CI.when` takes:
-`event(...)`, `ref(...)`, `all(...)`, `any(...)` and `not(...)`.
+On your machine, `effect-ci run` ignores `schedule` and runs now:
 
-[Condition builders](./src/index.ts#symbol=Condition "source")
+```console
+$ effect-ci --workflow .agents/ci/nightly.ts run
+…
+CI execution summary: nightly
+Environment: development
+
+✓ install
+✓ build depends on install
+✓ test depends on install
+```
+
+The export alone starts no timer. The Cloudflare host reads it with
+`workflowSchedules` from `@effect-ci/cloudflare/schedule` and runs the workflow
+on a [native Workflow schedule](https://developers.cloudflare.com/workflows/build/events-and-parameters/).
+Each run gets `event.type === "schedule"` and the revision the host resolves,
+usually the default branch's head:
+
+[Nightly checks on Cloudflare](../../examples/supersede-by-inputs#test-the-default-branch-every-night)
+
+## optional
+
+`CI.optional(action())` turns an action's failure into a warning. Its
+prerequisites are still required, so a failed install still fails the run:
+
+[Optional check](../../examples/optional-checks/.agents/ci.ts#symbol=default "source")
 
 ## runPromise
 
 The CLI runs workflows for you. To run one from your own code, use
-`CI.run(workflow, options)` for an Effect or `CI.runPromise(workflow, options)` for
-a Promise. Both print the plan unless `output: "silent"`.
+`CI.run(workflow, options)` for an Effect or `CI.runPromise(workflow, options)`
+for a Promise. Both print the plan unless `output: "silent"`.
 
 [Run options](./src/index.ts#symbol=RunOptions "source")

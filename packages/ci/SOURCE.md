@@ -17,21 +17,38 @@ an explicit `{ base, head?, mergeBase? }` can override it.
 
 ## changes
 
-`source.changes(comparison?)` returns either known paths and comparison revisions,
-or an unknown result with a reason. Use it when diagnostics or a custom decision
-need more than a boolean. Planning returns an unknown comparison. A list of
-3,000 or more paths is unknown: GitHub caps a comparison at 3,000 files, so a
-list that long may be missing changes. A Git checkout with modified, staged,
-deleted or untracked files is unknown too.
+`source.changes(comparison?)` returns the changed paths and the two revisions
+it compared, or `unknown` with a reason. Use it when a boolean is not enough,
+such as to log what changed. On a branch with one commit after `main`:
 
-[Inspect the comparison](../../examples/workspace/.agents/ci/actions.ts#symbol=compare "source")
+```ts
+const changes = yield* source.changes({ base: "main", mergeBase: true })
+```
 
-The optional comparison is a `CI.SourceComparison`, such as `{ base: "main", mergeBase: true }`
-for a pull request's branch-point diff.
+```json
+{
+  "status": "known",
+  "paths": ["src/main.tsx"],
+  "base": "bc2bd96363f4c182d3a25322114da09e69ef8523",
+  "head": "27528d02fdd8dcb1ee1980df94bea474da7064f1"
+}
+```
 
-[Comparison](./src/source-changes.ts#symbol=SourceComparison "source")
+Without a comparison, it uses the event's: a pull request compares with its
+base, and a push with the previous head. A local run compares with where your
+branch left `origin/HEAD`, your remote's default branch.
 
-[Result contract](./src/source-changes.ts#symbol=SourceChanges "source")
+The result is `unknown` when:
+
+| `reason` | Why |
+| --- | --- |
+| `plan` | `effect-ci plan` reads no history. |
+| `no-baseline` | The event has nothing to compare against, such as a manual run on the host. |
+| `unavailable` | Uncommitted changes in a Git checkout, no `origin/HEAD`, or 3,000 or more paths (GitHub caps a comparison at 3,000 files). |
+
+[`SourceComparison`](./src/source-changes.ts#symbol=SourceComparison "source")
+
+[`SourceChanges`](./src/source-changes.ts#symbol=SourceChanges "source")
 
 ## checkout
 

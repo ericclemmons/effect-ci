@@ -239,7 +239,7 @@ test(
     // Toolchain recipes install the declared runtimes with Mise in the repository image, then use them.
     assert.deepEqual(passed.commands.filter(command => command.cwd === "examples/node-version").map(command => command.command), [
       "MISE_DATA_DIR=.effect-ci/cache/mise/data MISE_CACHE_DIR=.effect-ci/cache/mise/cache mise --yes install node@22.20.0",
-      "MISE_DATA_DIR=.effect-ci/cache/mise/data MISE_CACHE_DIR=.effect-ci/cache/mise/cache mise exec node@22.20.0 -- node -e \"if (process.version !== 'v22.20.0') process.exit(1)\"",
+      "MISE_DATA_DIR=.effect-ci/cache/mise/data MISE_CACHE_DIR=.effect-ci/cache/mise/cache mise exec node@22.20.0 -- node --test",
     ]);
     const mise = passed.commands.filter(command => command.cwd === "examples/mise-toolchain").map(command => command.command);
     assert.equal(mise.length, 3, JSON.stringify(mise));
