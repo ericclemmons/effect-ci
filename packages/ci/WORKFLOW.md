@@ -42,11 +42,14 @@ dotted edge is order: `deploy` waits for the `CI.all` before it.
 ## Choose work from the event
 
 The body gets `{ event }` each time the host plans or runs the workflow. It is a
-`CI.Event`: check `event._tag` and `event.ref` with plain `if`:
+`CI.Event`. `CI.Event.$match` handles every kind, and TypeScript fails when one
+is missing:
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2,4,8}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source")
 
-| `event._tag` | When | Extra fields |
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-8}")
+
+| Kind | When | Extra fields |
 | --- | --- | --- |
 | `Push` | A push to a branch or tag | `before` |
 | `PullRequest` | A pull request opens or updates | `number`, `base`, `action` |
@@ -70,7 +73,12 @@ branch and commit from Git and sets `dirty` when you have uncommitted changes:
 ```
 
 A manual run on GitHub is the same `Dispatch` with `raw.provider: "github"`, so
-one `if` covers both. A step reads the same event with `yield* CI.WorkflowEvent`.
+the `Dispatch` case covers both. For a single check, `CI.Event.$is` narrows
+the event:
+
+[`.agents/ci.ts`](../../examples/hitl-deploy/.agents/ci.ts "source {6}")
+
+A step reads the same event with `yield* CI.WorkflowEvent`.
 
 [`CI.Event`](./src/event.ts#symbol=Event "source")
 
@@ -102,7 +110,7 @@ same order. A record works too: `CI.all({ test: test(), build: build() })`
 returns `{ test, build }`. Whatever you yield next waits for all of them, so
 the result can gate a deploy:
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {9,11}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source {2,4}")
 
 `CI.all` lets every action finish, then fails with every failure. Here `test`
 and `build` both fail, and `deploy` never starts:
@@ -166,7 +174,7 @@ workflow yields `nightly` when the event is a `Schedule`:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=nightly "source")
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {4-6}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {6}")
 
 A workflow can `yield*` another workflow, and every exported workflow runs by
 name. On your machine, `schedule` does nothing; run the nightly work yourself:
