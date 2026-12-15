@@ -9,6 +9,7 @@ import { dirname } from "node:path"
 import * as Context from "effect/Context"
 import type { ActionTarget, Condition, Event, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
+export { uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"

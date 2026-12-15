@@ -40,6 +40,30 @@ export interface TraceRecord {
   readonly outputs: Readonly<Record<string, string>>
   /** Folders the command made. A hit makes them again, empty ones too. */
   readonly folders?: ReadonlyArray<string>
+  /** The command can't run traced (it starts effect-ci or a cached Vite+ task), so it runs
+   * untraced and uncached instead of trying the trace first every time. */
+  readonly untraceable?: true
+}
+
+/** A record for a command that can't run traced. */
+export const untraceableRecord = (command: string): TraceRecord =>
+  ({ version: 1, command, files: {}, dirs: {}, outputs: {}, untraceable: true })
+
+/**
+ * Where an effect-ci started inside a traced command notes that it couldn't cache: the outer
+ * run then reruns the command untraced if it failed.
+ */
+export const nestedMarkerEnvironment = "EFFECT_CI_TRACE_NESTED"
+
+/** Notes, for the traced command this process runs in, that an inner effect-ci couldn't cache. */
+export const markNested = (env: NodeJS.ProcessEnv = process.env): void => {
+  const marker = env[nestedMarkerEnvironment]
+  if (!marker) return
+  try {
+    writeFileSync(marker, "")
+  } catch {
+    // The outer run only loses the hint.
+  }
 }
 
 /** Variables that change what a build produces. Every other variable still reaches the command. */
@@ -202,12 +226,21 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
   return { files: [...files], dirs: [...dirs], lockfiles: lockfilePaths, writes }
 }
 
+/** Why a finished run can't be cached, or undefined when it can. */
+export const uncacheable = (root: string, trace: RawTrace): string | undefined => {
+  if (trace.exitCode !== 0) return "it failed"
+  if (trace.incomplete) return trace.incomplete
+  // A package manager owns installed dependencies, and keeps an up-to-date install fast.
+  if (trace.writes.some(path => isInstalledDependency(inside(root, path) ?? ""))) return "it installs dependencies"
+  return undefined
+}
+
 /**
- * The record for a finished run, or undefined when it can't be cached: it failed, the trace is
- * incomplete, or it read nothing in the checkout (so there is nothing to invalidate it).
+ * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
+ * read nothing in the checkout (so there is nothing to invalidate it).
  */
 export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
-  if (trace.exitCode !== 0 || trace.incomplete) return undefined
+  if (uncacheable(root, trace)) return undefined
   const inputs = tracedInputs(root, cwd, trace)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}

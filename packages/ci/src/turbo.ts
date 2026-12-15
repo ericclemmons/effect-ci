@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
+import { uncached } from "./uncached.ts"
 import { turboBridge, type TurboBridgeRequest, type TurboFile, type TurboPlan, type TurboTask } from "./turbo-bridge.ts"
 
 class TurboError extends Error {
@@ -93,7 +94,7 @@ export const makeTurboToolchain = <Environment>(
     const planFile = ".effect-ci/turbo/plan.json"
     const discover = CI.action(`${prefix}:plan`, function* () {
       yield* prerequisites
-      return () => workspace.exec(command({ operation: "plan", file: planFile, tags }), { cache: false })
+      return () => workspace.exec(command({ operation: "plan", file: planFile, tags }), { [uncached]: true })
     })
     return Effect.gen(function* () {
       const planned = yield* discover()
@@ -106,7 +107,7 @@ export const makeTurboToolchain = <Environment>(
       if (planned.kind !== "remote" || !planned.revision) {
         return yield* CI.action(`${prefix}:run`, function* () {
           yield* discover()
-          return () => planned.exec(command({ operation: "all", file: planFile, tasks: plan.tasks.map(task => task.taskId) }), { cache: false })
+          return () => planned.exec(command({ operation: "all", file: planFile, tasks: plan.tasks.map(task => task.taskId) }), { [uncached]: true })
         })()
       }
       const hashes = Object.fromEntries(plan.tasks.map(task => [task.taskId, task.hash]))
@@ -136,7 +137,7 @@ export const makeTurboToolchain = <Environment>(
           const files = yield* filesFrom(parents.map((parent, index) => ({ task: parent.task, workspace: results[index]! })))
           return () => planned.exec(command({
             operation: "run", file: resultFile(task), task, hashes, files,
-          }), { cache: false })
+          }), { [uncached]: true })
         })
         factories.set(id, run)
         return run
@@ -146,7 +147,7 @@ export const makeTurboToolchain = <Environment>(
       yield* Effect.forEach(sinks, task => Effect.exit(factory(task.taskId)()), { concurrency: "unbounded", discard: true })
       const outputs = yield* Effect.forEach(sinks, task => factory(task.taskId)())
       const files = yield* filesFrom(sinks.map((task, index) => ({ task, workspace: outputs[index]! })))
-      return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { cache: false })
+      return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { [uncached]: true })
     })
   }),
 })

@@ -13,22 +13,17 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", function* () {
   const workspace = yield* checkout();
-  return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
+  return () => workspace.exec("pnpm install --frozen-lockfile");
 }, { timeout: "10 minutes", retries: { limit: 0, delay: "1 second" }, checkpoint: "command" });
 
 export const check = CI.check("check", function* () {
   const workspace = yield* install();
-  // Its demo fixture starts a cached `vp run`, which Vite+ 1.9 and earlier can't run inside a
-  // trace: traced, the whole check would run twice. Uncached until a Vite+ release with
-  // voidzero-dev/vite-task#1045.
-  return () => workspace.exec("pnpm check", { cache: false });
+  return () => workspace.exec("pnpm check");
 });
 
 export const test = CI.check("test", function* () {
   const workspace = yield* install();
-  // These tests prove effect-ci's own caching, and an effect-ci started inside a trace runs
-  // uncached, so they can't run traced.
-  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts", { cache: false });
+  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts");
 }, { timeout: "30 minutes", checkpoint: "command" });
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
@@ -59,8 +54,8 @@ const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function*
   const workspace = (yield* install()).directory(`apps/${app}`);
   return function* () {
     yield* workspace.exec("pnpm build");
-    yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt", { cache: false });
-    return yield* workspace.exec("./node_modules/.bin/cf deploy --prebuilt", { cache: false });
+    yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt");
+    return yield* workspace.exec("./node_modules/.bin/cf deploy --prebuilt");
   };
   // effect-ci pushes five fresh container images; Cloudflare prepares each one
   // before the Worker upload. A deploy normally takes ~8.5 minutes, but one

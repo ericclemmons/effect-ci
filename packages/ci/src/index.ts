@@ -31,6 +31,7 @@ import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
+import { uncached } from "./uncached.ts"
 import { cacheLog, packageScript, untracedHits } from "./vite-plus.ts"
 
 class WorkflowOperationError extends Error {
@@ -82,15 +83,7 @@ export interface ExecOptions {
   /** A read-only command that only describes the step, such as a cache dry run.
    * It runs every time and never makes a reused check count as executed. */
   readonly diagnostic?: boolean
-  /**
-   * With Vite+, `true` (the default) runs the command as a cached Vite+ task, like `run`
-   * caches package.json scripts. A cache hit replays the output and restores the files the
-   * command wrote, without running it. Set `false` for commands whose effect is outside the
-   * workspace, such as deploys, installs and pushes. `effect-ci run --force` runs every command.
-   * Ignored without Vite+, without a package.json and installed node_modules in the workspace,
-   * when the workspace has its own `vite.config.js`, or in a check reused by commit.
-   */
-  readonly cache?: boolean
+  readonly [uncached]?: true
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
 }
@@ -713,17 +706,18 @@ export class Workspace {
       if (scope?.stepId === stepId && scope.bindings.size) {
         return yield* runtime.execute(stepId, workspace, command, { ...options, [boundEnv]: new Map(scope.bindings) })
       }
-      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace &&
+      const cacheable = !options?.[uncached] && !options?.diagnostic && !options?.trace &&
         workspace.kind === "local"
       const tracer = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
       // effect-ci started by a traced command runs its commands uncached instead of failing.
       if (cacheable && Trace.insideTrace(tracer)) {
+        Trace.markNested()
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
         return yield* runtime.execute(stepId, workspace, command, options)
       }
-      // A Vite+ project caches with Vite+, whose own fspy can't run inside ours (vite-plus 1.9 and earlier).
-      if (cacheable && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
+      // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
+      if (cacheable && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command, tracer)
       if (tracer) return yield* traceExec(workspace, command, tracer)
       return yield* runtime.execute(stepId, workspace, command, options)
     })
@@ -916,7 +910,7 @@ const vitePlusRun = (
     const lines = yield* Effect.try({ try: () => cacheLog(body), catch: WorkflowOperationError.from }).pipe(
       // Log which vp ran: a stale global one is the usual cause of an unreadable plan.
       Effect.tapError(() => workspace.exec(`PATH="$PWD/node_modules/.bin:$PATH"; command -v vp; vp --version`,
-        { diagnostic: true, cache: false }).pipe(Effect.ignore)),
+        { diagnostic: true, [uncached]: true }).pipe(Effect.ignore)),
       Effect.mapError(error => new WorkflowOperationError(`${error.message}. effect-ci runs node_modules/.bin/vp, else the global vp, ` +
         "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
@@ -934,7 +928,7 @@ const vitePlusRun = (
     }
   }
   const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run -v${flags} ${shellQuote(name)}`, {
-    ...(trace ? { trace: { tool: "vite-plus", task: name } } : { cache: false }),
+    ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
   })
   if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
@@ -954,7 +948,7 @@ const vitePlusRun = (
  */
 const traceExec = (workspace: Workspace, command: string, tracer: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, { cache: false })
+    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, { [uncached]: true })
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const root = Trace.cacheRoot(workspace.cwd)
@@ -962,8 +956,12 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     const env = inheritedEnvironment()
     const key = Trace.traceKey(root, cwd, command, env)
     const base = join(Trace.cacheDirectory(root), key)
-    const shown = { cache: false, [displayedCommand]: command } as const
+    const shown = { [uncached]: true, [displayedCommand]: command } as const
     const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
+    if (record?.untraceable) {
+      yield* Effect.logInfo(`${command}: not cached: it can't run traced`)
+      return yield* runtime.execute(stepId, workspace, command, shown)
+    }
     const changed = record && Trace.changedInput(root, record)
     if (record && changed === undefined) {
       yield* Effect.logInfo(`${command}: cache hit, replaying`)
@@ -1032,21 +1030,30 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const base = join(Trace.cacheDirectory(root), key)
-    const shown = { cache: false, [displayedCommand]: command } as const
+    const shown = { [uncached]: true, [displayedCommand]: command } as const
     const run = `${base}.run.json`
-    const traced = runtime.execute(stepId, workspace, `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
-    const untraced = runtime.execute(stepId, workspace, command, shown)
+    const nested = `${base}.nested`
+    rmSync(nested, { force: true })
+    const traced = runtime.execute(stepId, workspace,
+      `EFFECT_CI_TRACED=1 ${Trace.nestedMarkerEnvironment}=${shellQuote(nested)} ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    // Runs it again untraced. When the command itself can't run traced, remembers it, so the next run doesn't try.
+    const untraced = (note: Effect.Effect<void>, remember: boolean) => note.pipe(
+      Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
+      Effect.tap(() => Effect.sync(() => { if (remember) Trace.writeRecord(root, key, Trace.untraceableRecord(command)) })),
+      Effect.map(result => ({ result, retried: true })))
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
-          return Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`).pipe(Effect.andThen(untraced), Effect.map(result => ({ result, retried: true })))
+          return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`), false)
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
-          return Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again uncached`)
-            .pipe(Effect.andThen(untraced), Effect.map(result => ({ result, retried: true })))
+          return untraced(Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again untraced`), true)
+        // The command started effect-ci, which can't cache inside a trace, and failed.
+        if (error instanceof CommandError && existsSync(nested))
+          return untraced(Effect.logWarning(`${command}: it started effect-ci, which can't cache inside a traced command, so running it again untraced`), true)
         return Effect.fail(error)
       }),
     )
@@ -1058,19 +1065,24 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       renameSync(`${run}.stdout`, `${base}.stdout`)
       renameSync(`${run}.stderr`, `${base}.stderr`)
       Trace.writeRecord(root, key, next)
-    } else yield* Effect.logInfo(`${command}: not cached${trace.incomplete ? `: ${trace.incomplete}` : ""}`)
+    } else {
+      const reason = Trace.uncacheable(root, trace) ?? "it read nothing in the checkout"
+      yield* Effect.logInfo(`${command}: not cached: ${reason}`)
+    }
     return { result, record: next }
   })
 
 /**
  * In a Vite+ project, runs a package.json script as a cached Vite+ script, so Vite+ expands the
- * `vp run` or `vpr` inside it. Any other command runs as is: Vite+ caches the tasks it starts.
+ * `vp run` or `vpr` inside it. Any other command, such as `cf deploy`, is traced like it is
+ * without Vite+: it replays while the files it read, such as the build output, are unchanged.
  */
-const vitePlusExec = (workspace: Workspace, command: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     if (script) return yield* vitePlusRun(workspace, script, true, { command })
-    return yield* workspace.exec(command, { cache: false })
+    if (tracer) return yield* traceExec(workspace, command, tracer)
+    return yield* workspace.exec(command, { [uncached]: true })
   }).pipe(Effect.catchIf(
     (error): error is CommandFailure => error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError,
     error => Effect.fail(error),
@@ -1178,13 +1190,13 @@ const node = (
   Effect.gen(function* () {
     const version = yield* resolveNode(workspace)
     const tool = `node@${version}`
-    const installed = yield* workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { cache: false })
+    const installed = yield* workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { [uncached]: true })
     return {
       version,
       workspace: installed,
       exec: (command: string) => installed.exec(
         `${miseEnvironment} mise exec ${tool} -- ${command}`,
-        { cache: false },
+        { [uncached]: true },
       ),
     }
   })
@@ -1214,11 +1226,11 @@ const mise = (
       workspace,
       install: (options?: MiseInstallOptions) => workspace.exec(
         `${miseEnvironment} mise --yes${options?.locked ? " --locked" : ""} install`,
-        { cache: false },
+        { [uncached]: true },
       ),
       exec: (command: string) => workspace.exec(
         `${miseEnvironment} mise exec -- ${command}`,
-        { cache: false },
+        { [uncached]: true },
       ),
     }
   }).pipe(
@@ -2901,7 +2913,7 @@ const ready = action("workspace", function* () {
     const workspace = yield* source.checkout()
     const install = yield* installCommand(workspace)
     if (install) {
-      return yield* workspace.exec(install, { cache: false })
+      return yield* workspace.exec(install, { [uncached]: true })
     }
     return workspace
   }
@@ -2953,7 +2965,7 @@ export const fromPackageJson = (manifest: {
   })
   const install = action(privateName("install"), () => function* () {
     const workspace = yield* checkout()
-    return yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { cache: false })
+    return yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { [uncached]: true })
   })
   const actions: Record<string, () => Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
     action(name, () => function* () {
