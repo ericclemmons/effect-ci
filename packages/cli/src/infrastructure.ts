@@ -23,7 +23,7 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
     adopt: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    console.log(`effect-ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
+    console.log(`ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
 container and Access application.
 
@@ -75,6 +75,6 @@ export const setupText = (result: SetupResult): string => {
   }
   return [`Effect CI host ${result.host} is deployed at ${result.url}`,
     `Agent token: ${result.credentialsFile}`, "", "Next:",
-    `  effect-ci login ${result.url}`,
-    `  git push ${result.url}/git/<repo>.git main    # or: effect-ci push`].join("\n")
+    `  ci login ${result.url}`,
+    `  git push ${result.url}/git/<repo>.git main    # or: ci push`].join("\n")
 }
