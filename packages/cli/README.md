@@ -190,6 +190,21 @@ Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (se
 
 [Terminal prompt](src/approvals.ts#symbol=promptApproval "source")
 
+## Local events
+
+`effect-ci run` and `effect-ci plan` supply a `workflow_dispatch` event with
+`event.source.kind === "local"` and `event.source.path` pointing to the project
+root. This includes uncommitted changes. No event file, branch or commit is
+required. A custom runner can supply its own source or event.
+
+Under GitHub Actions, the CLI passes the matching `GITHUB_EVENT_NAME` and the
+parsed `GITHUB_EVENT_PATH` payload (up to 4 MiB) to the workflow. For a PR, read
+the number and activity from `event.payload` after checking its shape. Missing
+or invalid JSON leaves the payload absent. A local dispatch does not grant a
+reviewer’s approval.
+
+[Node workflow](../../examples/node-npm/.agents/ci.ts#symbol=workflow "source")
+
 ## Environment
 
 | Variable | Default | Meaning |

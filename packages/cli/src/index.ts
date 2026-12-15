@@ -725,7 +725,10 @@ const projectRoot = (workflowPath: string): string => {
     : dirname(workflowPath)
 }
 
-const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.RunConfiguration => {
+const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.SourceService = {
+  checkout: Effect.sync(() => CI.Workspace.local(root)),
+  reference: { kind: "local", path: root },
+}): CI.RunConfiguration => {
   const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
@@ -745,7 +748,13 @@ const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.Run
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
   const checkCache = process.env.EFFECT_CI_HOST_WORKSPACE === "1"
-    ? hostTrustedCheckCache() : environmentCheckCache(projectRoot(workflowPath))
+    ? hostTrustedCheckCache() : environmentCheckCache(root)
+
+  const reference: CI.SourceReference | undefined = repository && revision
+    ? { kind: "git", repository: `https://github.com/${repository}.git`, revision }
+    : event === undefined && process.env.EFFECT_CI_HOST_WORKSPACE !== "1"
+    ? source.reference
+    : undefined
 
   return {
     approval,
@@ -753,23 +762,13 @@ const defaultLocalOptions = (workflowPath: string, format: OutputFormat): CI.Run
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
     event: {
       type: event ?? "workflow_dispatch",
+      ...(event && event === process.env.GITHUB_EVENT_NAME && payload !== undefined ? { payload } : {}),
+      ...(reference ? { source: reference } : {}),
       ...(comparison ? { comparison } : {}),
       ...(process.env.GITHUB_REF ? { ref: process.env.GITHUB_REF } : {}),
       ...(revision ? { revision } : {}),
-      ...(repository && revision
-        ? {
-            source: {
-              kind: "git",
-              repository: `https://github.com/${repository}.git`,
-              revision,
-            },
-          }
-        : {}),
     },
-    source: {
-      checkout: Effect.sync(() => CI.Workspace.local(projectRoot(workflowPath))),
-      reference: { kind: "local", path: projectRoot(workflowPath) },
-    },
+    source,
   }
 }
 
@@ -924,14 +923,14 @@ export const main = async (
     if (invocation.command === "run" && program.requiresTarget) requireAction(invocation.targets)
     const workflow = selectedWorkflow(program, invocation.targets)
 
-    const defaults = defaultLocalOptions(workflowPath, format)
+    const root = projectRoot(workflowPath)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
     // project's `local` export, a runner for developer machines, does not apply there.
     const overrides = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? {}
       : typeof program.local === "function"
-      ? program.local({ root: projectRoot(workflowPath), workflowPath })
+      ? program.local({ root, workflowPath })
       : program.local ?? {}
-    const configured: CI.RunConfiguration = { ...defaults, ...overrides }
+    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, overrides.source), ...overrides }
     const isolate = makeLocalProjectChecks()
     const localWorkflow = { ...workflow, effect: workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
