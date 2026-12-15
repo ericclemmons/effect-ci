@@ -1,0 +1,18 @@
+{
+  "name": "effect-ci-design-composition",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo build",
+    "lint": "echo lint",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cli": "workspace:*",
+    "typescript": "catalog:",
+    "effect": "4.2.1",
+    "@types/node": "^26.6.3"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "effect-ci": ["./proposed/effect-ci.ts"],
+      "effect-ci/*": ["./proposed/*.ts"]
+    }
+  },
+  "include": ["proposed/**/*.ts", "shapes/**/*.ts", "today/**/*.ts"]
+}
