@@ -16,4 +16,4 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: test "$(node -p process.versions.node)" = "$(cat .node-version)"
+      - run: node --test

@@ -21,10 +21,13 @@ Create `.agents/ci/actions.ts`. Start with the SDK import:
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
 Check out the source and yield `CI.Toolchain.node(workspace)` to install
-Node.js. `node.exec` uses the installed version. The check fails if the
-running version differs from the file:
+Node.js. `node.exec` runs the tests with the installed version:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyNode "source 'node.exec('")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source 'node.exec('")
+
+The test fails if the running version differs from the file:
+
+[`test/version.test.js`](./test/version.test.js "source")
 
 Only need the version string? `yield* CI.Toolchain.resolveNode(workspace)`
 reads it without installing anything.
@@ -34,8 +37,7 @@ reads it without installing anything.
 Create `.agents/ci.ts`. The toolchain installs Node.js through Mise,
 so the `local` runner uses a container image that includes Mise:
 
-GitHub starts the workflow on pull requests and pushes to `main`.
-The local CLI uses `workflow_dispatch` without a ref.
+It tests every pull request, push to `main` and local run:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 

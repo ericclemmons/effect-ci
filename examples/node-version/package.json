@@ -2,5 +2,8 @@
   "name": "effect-ci-node-version-fixture",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
 }

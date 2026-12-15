@@ -627,9 +627,12 @@ const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unk
   })
   const outcome = await ci.runPromise(workflow, { output: "silent" }).then(
     result => ({ ok: result.value }),
-    (error: unknown) => ({ failed: error instanceof AggregateError
-      ? [error.message, ...error.errors.map(inner => String((inner as Error).message))]
-      : [String((error as Error).message)] }))
+    (error: unknown) => {
+      const message = (value: unknown) => value instanceof Error ? value.message : `not an Error: ${String(value)}`
+      return { failed: error instanceof AggregateError
+        ? [error.message, ...error.errors.map(message)]
+        : [message(error)] }
+    })
   observe("outcome", outcome)
 }
 
