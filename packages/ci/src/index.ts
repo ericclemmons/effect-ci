@@ -9,6 +9,7 @@ import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Effectable from "effect/Effectable"
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
@@ -1269,7 +1270,22 @@ export interface WorkspaceChangeProvider {
   }) => Effect.Effect<boolean | undefined, unknown>
 }
 
-export class Source extends Context.Service<Source, SourceQueries>()(
+type CheckoutOptions = { readonly directory: string }
+type WorkflowSource = SourceQueries & { readonly checkout: (options?: CheckoutOptions) => SourceService["checkout"] }
+
+// Hosts provide a lazy Effect. Keep `yield* source.checkout` working while
+// callers migrate to `yield* source.checkout()`.
+const workflowSource = (queries: SourceQueries): WorkflowSource => ({
+  ...queries,
+  checkout: Object.assign((options?: CheckoutOptions) => options
+    ? Effect.map(queries.checkout, workspace => workspace.directory(options.directory))
+    : queries.checkout, Effectable.Prototype<SourceService["checkout"]>({
+    label: "CI.Source.checkout",
+    evaluate: () => queries.checkout,
+  })),
+})
+
+export class Source extends Context.Service<Source, WorkflowSource>()(
   "@effect-ci/Source",
 ) {}
 
@@ -2710,7 +2726,7 @@ const interpret = <A>(
       Effect.provideService(CurrentStep, "$workflow"),
       Effect.provideService(PolicyBody, false),
       Effect.provideService(Attempt, 1),
-      Effect.provideService(Source, sourceQueries),
+      Effect.provideService(Source, workflowSource(sourceQueries)),
       Effect.provideService(WorkflowEvent, event),
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
@@ -2832,7 +2848,7 @@ export const fromPackageJson = (manifest: {
   const privateName = (name: string): string => names.includes(name) ? privateName(`$${name}`) : name
   const checkout = action(privateName("checkout"), function* () {
     const source = yield* Source
-    return () => source.checkout
+    return () => source.checkout()
   })
   const install = action(privateName("install"), () => function* () {
     const workspace = yield* checkout()
