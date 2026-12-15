@@ -213,6 +213,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
       // One merge queue per repository and protected branch (merge-queue.ts).
       MergeQueueObject: Cloudflare.DurableObject("MergeQueueObject", { storage: "sqlite" }),
+      // One per repository: the alarm for its `export const schedule` (repository-schedule.ts).
+      RepositorySchedule: Cloudflare.DurableObject("RepositorySchedule", { storage: "sqlite" }),
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
