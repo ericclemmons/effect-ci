@@ -257,14 +257,16 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       : node.status === "skipped"
       ? "–"
       : "○"
-    lines.push(`${status} ${node.id}${suffix}`)
+    if (node.approval && plan.mode === "plan") {
+      lines.push(`⏸ ${node.approval.title}${dependencies}${after}`)
+      lines.push(`${status} ${node.id} if approved${rollback}${optional}`)
+    } else {
+      lines.push(`${status} ${node.id}${suffix}`)
+    }
     if (node.condition) {
       lines.push(`  if: ${formatCondition(node.condition)}`)
     }
     if (plan.mode === "plan") {
-      if (node.approval) {
-        lines.push(`  approval: ${node.approval.title}`)
-      }
       if (node.secrets.length > 0) {
         lines.push(`  secrets: ${node.secrets.join(", ")}`)
       }
