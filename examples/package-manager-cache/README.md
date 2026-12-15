@@ -34,7 +34,7 @@ Run the project's script on the installed workspace:
 Create `.agents/ci.ts`. It passes an optional `offline` parameter
 from the event payload to the install:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {13-15}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {12-14}")
 
 ## Persist the cache directory
 
