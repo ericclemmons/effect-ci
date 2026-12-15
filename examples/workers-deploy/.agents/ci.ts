@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
 
 const install = CI.action("install", function* () {
   const source = yield* CI.Source
@@ -38,16 +39,18 @@ export const nightly = CI.workflow("nightly", function* () {
   yield* CI.all([test(), build()])
 })
 
+const release = CI.workflow("release", function* () {
+  const [, workspace] = yield* CI.all([test(), build()])
+
+  yield* deploy(workspace)
+})
+
 export default CI.workflow("ci", function* ({ event }) {
-  const main = CI.Event.is(event, "Push") && event.ref === "refs/heads/main"
-
-  if (CI.Event.is(event, "Schedule")) {
-    yield* nightly
-  }
-
-  if (CI.Event.is(event, "PullRequest", "Dispatch") || main) {
-    const [, workspace] = yield* CI.all([test(), build()])
-
-    yield* deploy(workspace)
-  }
+  yield* CI.Event.$match(event, {
+    Push: ({ ref }) => (ref === "refs/heads/main" ? release : Effect.void),
+    PullRequest: () => release,
+    Dispatch: () => release,
+    Schedule: () => nightly,
+    Other: () => Effect.void,
+  })
 })
