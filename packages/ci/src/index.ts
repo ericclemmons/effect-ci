@@ -10,6 +10,8 @@ import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Effectable from "effect/Effectable"
+import { coordinate, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
+export { makeStepCoordinator, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
@@ -156,6 +158,7 @@ export type ActionConstruction<Args extends ReadonlyArray<unknown>, A> =
 export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
 
 interface StepDefinition<A = unknown> {
+  readonly concurrency?: StepConcurrency
   readonly identity?: object
   readonly id: string
   readonly body: Effect.Effect<A, unknown, Runtime | CurrentStep>
@@ -1702,13 +1705,20 @@ const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   )
 }
 
-export const step = <A>(
+export const step = <A, Skip extends boolean = false>(
   id: string,
   body: StepBody<A>,
-  options: StepOptions = {},
-): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  validateStepOptions(id, options)
-  return runStep({ id, body: bodyToEffect(body), options })
+  options: StepOptions & { readonly concurrency?: StepConcurrency & { readonly skipIfBusy?: Skip } } = {},
+): Effect.Effect<A | (true extends Skip ? undefined : never), unknown, Runtime | CurrentStep> => {
+  const { concurrency, ...policy } = options
+  if (concurrency?.queue === "max" && concurrency.cancelInProgress) {
+    throw new Error("queue: max cannot be combined with cancelInProgress")
+  }
+  if (concurrency?.skipIfBusy && (concurrency.queue || concurrency.cancelInProgress)) {
+    throw new Error("skipIfBusy cannot be combined with queue or cancellation")
+  }
+  validateStepOptions(id, policy)
+  return runStep({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
 }
 
 export const action = <
@@ -1849,7 +1859,14 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     })
 
     // Interrupted (a cancelled or superseded check): stop the command and everything it started.
-    return Effect.sync(() => killTree(child.pid))
+    return Effect.callback<void>(done => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        done(Effect.void)
+      } else {
+        child.once("close", () => done(Effect.void))
+        killTree(child.pid)
+      }
+    })
   }),
 })
 
@@ -1918,6 +1935,7 @@ const makeRuntime = (
   stepResultCache?: StepResultCache,
   workspaceChanges?: WorkspaceChangeProvider,
   force = false,
+  coordinator?: StepCoordinator,
   allowsEnv = false,
 ) =>
   Effect.gen(function* () {
@@ -2102,7 +2120,14 @@ const makeRuntime = (
             )
           : body
 
-        return order.sequence(queued.pipe(Effect.andThen(reusableBody))).pipe(
+        let skipped = false
+        const execution = mode === "execute" && definition.concurrency
+          ? coordinator
+            ? coordinate(coordinator, definition.concurrency, event,
+              reusableBody.pipe(Effect.provideService(PolicyBody, true)), () => { skipped = true })
+            : Effect.fail(new WorkflowPlanError(`Step ${id} needs a shared concurrency coordinator`))
+          : reusableBody
+        return order.sequence(queued.pipe(Effect.andThen(execution))).pipe(
           Effect.provideService(CurrentStep, id),
           Effect.annotateLogs({ "ci.step": id, "ci.attempt": 1 }),
           Effect.tap((value) => Effect.sync(() => {
@@ -2134,6 +2159,8 @@ const makeRuntime = (
           Effect.tap(() => {
             node.status = mode === "plan"
               ? "planned"
+              : skipped
+              ? "skipped"
               : resultReused
               ? "reused"
               : node.verifiedCommands > 0 && node.executedCommands === 0
@@ -2155,7 +2182,7 @@ const makeRuntime = (
             const interrupted = !Cause.hasFails(cause) && !Cause.hasDies(cause)
             const error = Cause.squash(cause)
             const origin = failureOrigins.get(error)
-            node.status = interrupted || (origin && origin !== id) ? "skipped" : "failed"
+            node.status = interrupted || error instanceof StepCanceled || (origin && origin !== id) ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
             const status = emitEvent({
@@ -2545,6 +2572,8 @@ const makeRuntime = (
   })
 
 export interface RunOptions {
+  /** Shared by runs targeting the same repository. Required for concurrency groups. */
+  readonly coordinator?: StepCoordinator
   readonly actionExecutor?: ActionExecutor
   readonly approval?: ApprovalHandler
   readonly ci?: boolean
@@ -2692,6 +2721,7 @@ const interpret = <A>(
       options.stepResultCache,
       options.workspaceChanges,
       options.force,
+      options.coordinator,
       !!options.secrets?.allowEnv?.length,
     )
     const approval: ApprovalService = {

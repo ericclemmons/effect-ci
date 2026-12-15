@@ -29,6 +29,7 @@ import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
 import { runSuperseded, type SupersedeOptions } from "./branch-supersede.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
+export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
   BranchState, artifactsChanges, branchCoordinator, branchSupersede, runSuperseded, supersededExitCode,
   type BranchCoordinatorApi, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,

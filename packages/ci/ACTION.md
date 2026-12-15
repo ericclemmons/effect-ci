@@ -36,6 +36,38 @@ action without making it a reusable target.
 
 [Step](./src/index.ts#symbol=step "source")
 
+## One step at a time across runs
+
+When a host drives several runs for a repository, create one
+`CI.makeStepCoordinator()` for that repository and supply it to every
+`CI.run` as `coordinator`. A fresh coordinator per invocation cannot
+serialize independent runs. Execution fails if a grouped step has no
+coordinator. Planning does not acquire a turn.
+
+[A shared host and named step](../../examples/execution-policy/groups.ts "source")
+
+Set `concurrency.group` to a string or an event callback. Group names ignore
+case. Resolve dependencies before entering the grouped step. The permit
+covers retries and cleanup, not other steps in the workflow.
+
+| When another step owns the group | What happens |
+| --- | --- |
+| Default (`queue: "single"`) | Replace the pending step and keep the owner running. |
+| `queue: "max"` | Up to 100 wait in arrival order; cancel excess arrivals. |
+| `cancelInProgress: true` or an event predicate | Replace the pending step and interrupt the owner. Wait for cleanup before starting. Cannot combine with `max`. |
+| `skipIfBusy: true` | Return `undefined` and record skipped without changing the queue. Use instead of queue or cancellation. |
+
+Use one waiting policy per group. `CI.StepCanceled` fails a replaced,
+canceled or excess run with a `reason`. Interruption is cooperative: a
+command already sent to an external system cannot be undone.
+
+The in-memory coordinator is for one process. For live Workers driving
+`CI.run`, export the SQLite-backed `StepGroup` Durable Object and pass
+`stepCoordinator(namespace, repository)` from `@effect-ci/cloudflare`.
+It checks for changes every second. A lost owner blocks the group; there
+is no automatic takeover. Independent CLI processes and native Workflow
+replays do not share an in-memory coordinator.
+
 ## Runtime context
 
 Inside an action, `yield* CI.Attempt` is the one-based attempt number under a
