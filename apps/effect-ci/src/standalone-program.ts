@@ -317,7 +317,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks. */
   const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
-    // startup, before any project module, and reuses a `reuse: true` check only when
+    // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
     // every commit (its supersede key), so it always names the file.
     const evidence = trusted && !force ? yield* Effect.promise(trusted) : undefined;

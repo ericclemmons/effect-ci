@@ -1,5 +1,5 @@
 // Host-issued check receipts. A host run reports the input evidence Vite+ traced for
-// each `reuse: true` check that passed, and the host signs a receipt with a key only
+// each check that passed, and the host signs a receipt with a key only
 // it holds (Worker secret EFFECT_CI_RECEIPT_KEY), binding repository, check, evidence
 // digest and the run. A later run on this host hands only receipts it signed for its
 // own runs, verified here, to the CLI in its container, which reuses the check when
@@ -78,7 +78,7 @@ const isEvidence = (value: unknown): value is InputEvidence => {
 };
 
 /**
- * Receipts for a host run's own passing `reuse: true` checks. The run's container
+ * Receipts for a host run's own passing checks. The run's container
  * reports one `{ subject, evidence }` line per check that ran and passed (the CLI's
  * EFFECT_CI_HOST_EVIDENCE); the host signs each as `host-run:<run>`. A later run of
  * the same files, on any ref, replays those checks instead of running them, and

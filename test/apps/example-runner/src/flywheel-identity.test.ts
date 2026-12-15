@@ -8,7 +8,7 @@ import { verifyEnrolledCheckEvidence, type HostedCheckIdentity } from "../../../
 
 const revision = "a".repeat(40)
 const request: CI.CheckCacheRequest = { workflowId: "release-flywheel", stepId: "worker-tests", command,
-  policy: { scope: "commit" }, workspace: CI.Workspace.local("/lab"),
+  workspace: CI.Workspace.local("/lab"),
   event: { _tag: "Push", raw: { provider: "github" }, sha: revision, source: { kind: "git", repository, revision } } }
 const read = async (path: string) => readFileSync(new URL(`../../../../examples/release-flywheel/${path}`, import.meta.url), "utf8")
 const runtime = async () => JSON.stringify({ node: "24.22.1", v8: "13.6.233.17-node.40" })

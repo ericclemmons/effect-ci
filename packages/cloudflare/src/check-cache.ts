@@ -26,7 +26,7 @@ export const hostedCheckCache = (options: HostedCheckCacheOptions): CheckCache =
     try {
       const source = request.event.source
       const repository = `https://github.com/${options.reader.repository}`
-      if (request.policy.scope !== "commit" || source?.kind !== "git" ||
+      if (source?.kind !== "git" ||
           source.repository.replace(/\.git$/, "") !== repository || source.revision !== request.event.sha ||
           !/^[0-9a-f]{40}$/.test(source.revision)) return miss("source")
       stage = "identity"

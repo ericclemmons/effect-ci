@@ -16,7 +16,7 @@ export const trustedRunner = (env: NodeJS.ProcessEnv): boolean =>
   env.GITHUB_ACTIONS === "true" && !!env.ACTIONS_ID_TOKEN_REQUEST_URL && !!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN
 
 /**
- * Signed input evidence for `reuse: true` checks, with no project code: set
+ * Signed input evidence for checks, with no project code: set
  * `EFFECT_CI_CHECK_PUBLIC_KEY` to verify, and `EFFECT_CI_CHECK_PRIVATE_KEY` on a
  * trusted runner to also sign passing runs. Each is a PEM or a path to one.
  * Evidence lives in the project's `refs/notes/effect-ci-inputs`.
@@ -45,16 +45,12 @@ export const loadTrustedEvidence = (path: string | undefined): void => {
 }
 
 /** Called by the container entrypoint only: where this host run reports the
- * evidence of its own passing `reuse: true` checks. The host reads the file after
+ * evidence of its own passing checks. The host reads the file after
  * the run passes and signs a receipt for each line (agent `host-run:<run>`). */
 export const recordHostEvidence = (path: string | undefined): void => { hostEvidence = path || undefined }
 
-/** Host runs are the host's own work, not an agent's: their receipts also answer
- * checks that refuse agents' passes (`reuse: { agents: false }`). */
-const hostRun = (agent: string) => agent.startsWith("host-run:")
-
 /**
- * Host-side reuse, inside the host's container: a `reuse: true` check is `verified`
+ * Host-side reuse, inside the host's container: a check is `verified`
  * when the host vouched for evidence of a pass of the same check (a receipt it signed)
  * and this checkout still has every input that evidence names. When the host asked
  * for it, a check that ran and passed reports what it read, for the host to sign.
@@ -66,8 +62,6 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
     const { repo: _, ...check } = subject
     for (const entry of entries) {
       if (canonical(entry.subject) !== canonical(check)) continue
-      // Gates deploys or security: only the host's own runs vouch for it, never an agent.
-      if (request.policy.agents === false && !hostRun(entry.agent)) continue
       const mismatch = inputEvidenceMismatchAt(request.workspace.cwd, entry.evidence)
       if (mismatch === undefined) {
         yield* Effect.logWarning(`${request.stepId}: verified by the receipt for ${entry.agent} (${entry.issuedAt})`)

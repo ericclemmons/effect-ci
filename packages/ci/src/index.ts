@@ -69,28 +69,6 @@ export interface WorkflowStepConfig {
 
 export type StepOptions = WorkflowStepConfig
 
-/**
- * `inputs` (the default): reuse a pass whenever the files and env vars its traced commands
- * read are unchanged, on any commit, so it survives rebases and squashes.
- * `commit`: reuse a pass only for the same commit.
- */
-export type CheckReuseScope = "commit" | "inputs"
-
-export interface CheckReuse {
-  readonly scope?: CheckReuseScope
-  /**
-   * `false`: never reuse a pass an agent reported. A host reuses only its own runs'
-   * receipts and no agent submits evidence, so the host already behaves this way;
-   * existing workflows that set it keep working.
-   */
-  readonly agents?: false
-}
-
-export interface CheckOptions extends StepOptions {
-  /** Allow a trusted runner to reuse this side-effect-free check. `true` reuses by inputs. */
-  readonly reuse?: true | CheckReuse
-}
-
 /** How a tool can report what a command read. Vite+ traces the files a task reads with fspy. */
 export interface CommandTrace {
   readonly tool: "vite-plus"
@@ -126,7 +104,7 @@ const StepEnvironment = Context.Reference<{
   supported: boolean
 } | undefined>("@effect-ci/StepEnvironment", { defaultValue: () => undefined })
 
-type InternalStepOptions = StepOptions & Pick<CheckOptions, "reuse">
+type InternalStepOptions = StepOptions
 
 export interface ActionOptions extends StepOptions {
   /**
@@ -160,6 +138,8 @@ export type ActionConstruction<Args extends ReadonlyArray<unknown>, A> =
 export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
 
 interface StepDefinition<A = unknown> {
+  /** A `CI.check`: side-effect free, so a trusted runner may reuse its pass. */
+  readonly check?: true
   readonly concurrency?: StepConcurrency
   readonly identity?: object
   readonly id: string
@@ -725,11 +705,7 @@ export class Workspace {
       if (scope?.stepId === stepId && scope.bindings.size) {
         return yield* runtime.execute(stepId, workspace, command, { ...options, [boundEnv]: new Map(scope.bindings) })
       }
-      // A check reused by commit is signed for the exact command on a clean checkout. Vite+ would
-      // change the command and, for an ad-hoc task, write a vite.config.js that dirties the checkout.
-      const reuse = runtime.definitions.get(stepId)?.options.reuse
-      const reusedByCommit = typeof reuse === "object" && reuse.scope === "commit"
-      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace && !reusedByCommit &&
+      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace &&
         workspace.kind === "local"
       const tracer = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
@@ -1331,7 +1307,6 @@ export interface CheckCacheRequest {
   readonly envNames?: readonly string[]
   readonly command: string
   readonly event: Event
-  readonly policy: { readonly scope: CheckReuseScope; readonly agents?: false }
   readonly stepId: string
   /** What the command reports about its reads, when a tool traces them. */
   readonly trace?: CommandTrace
@@ -1771,6 +1746,13 @@ export const action = <
   id: string,
   construction: ActionConstruction<Args, NoInfer<A>>,
   options: ActionOptions = {},
+): ((...args: Args) => Effect.Effect<A, unknown, Runtime | CurrentStep>) => makeAction(id, construction, options, false)
+
+const makeAction = <A, Args extends ReadonlyArray<unknown>>(
+  id: string,
+  construction: ActionConstruction<Args, A>,
+  options: ActionOptions,
+  check: boolean,
 ): ((...args: Args) => Effect.Effect<A, unknown, Runtime | CurrentStep>) => {
   const identity = {}
 
@@ -1788,6 +1770,7 @@ export const action = <
       : undefined
     const { rollback: _rollback, ...stepOptions } = options
     const definition: StepDefinition = {
+      ...(check ? { check: true as const } : {}),
       identity,
       id,
       body: bodyToEffect(construction).pipe(
@@ -1808,18 +1791,18 @@ export const action = <
 }
 
 /**
- * A side-effect-free assertion whose success can be reused by a trusted runner.
- * Checks return no workspace revision or domain output: they either succeed or fail.
- * A handler may end with `workspace.exec(...)`; its workspace is discarded, so a
- * runner never commits (snapshots) a check's workspace after the command passes.
+ * A side-effect-free assertion. Checks return no workspace revision or domain output:
+ * they either succeed or fail, so a trusted runner may reuse a pass instead of running
+ * it again. A handler may end with `workspace.exec(...)`; its workspace is discarded, so
+ * a runner never commits (snapshots) a check's workspace after the command passes.
  */
 export const check = <Args extends ReadonlyArray<unknown> = ReadonlyArray<never>>(
   id: string,
   construction: ActionConstruction<Args, void>,
-  options: CheckOptions = {},
+  options: StepOptions = {},
 ): ((...args: Args) => Effect.Effect<void, unknown, Runtime | CurrentStep>) =>
-  action<void, Args>(id, bodyToEffect(construction).pipe(Effect.map((handler) =>
-    (...args: Args) => Effect.asVoid(bodyToEffect(() => handler(...args))))), options as ActionOptions)
+  makeAction<void, Args>(id, bodyToEffect(construction).pipe(Effect.map((handler) =>
+    (...args: Args) => Effect.asVoid(bodyToEffect(() => handler(...args))))), options, true)
 
 export const workflow = <A>(
   id: string,
@@ -2434,12 +2417,12 @@ const makeRuntime = (
           })()
           : Effect.void
 
-        const reuse = definitions.get(stepId)?.options.reuse
-        const policy = reuse && { scope: reuse === true ? "inputs" as const : reuse.scope ?? "inputs",
-          ...(reuse !== true && reuse.agents === false ? { agents: false as const } : {}) }
         const bindings = execOptions?.[boundEnv]
-        const checkCacheRequest = policy && !execOptions?.diagnostic
-          ? { command, event, policy, stepId, workflowId, workspace,
+        // Every check is side-effect free, so every check command may be reused. The adapter decides
+        // what evidence it trusts: the same commit, or the same traced inputs. A traced or replayed
+        // command is keyed by the command the step wrote, not by its wrapper.
+        const checkCacheRequest = definitions.get(stepId)?.check && !execOptions?.diagnostic
+          ? { command: execOptions?.[displayedCommand] ?? command, event, stepId, workflowId, workspace,
             ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),
             ...(execOptions?.trace ? { trace: execOptions.trace } : {}) }
           : undefined

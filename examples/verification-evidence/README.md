@@ -5,12 +5,12 @@ Avoid repeating a check that already passed for the exact committed inputs.
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Mark the check as reusable
+## Write the check
 
-Create `.agents/ci/actions.ts`. Define the check with `CI.check` and allow
-its result to be reused for the same commit:
+Create `.agents/ci/actions.ts`. Define the check with `CI.check`. Every check is
+side-effect free, so a trusted cache may reuse its pass:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {14}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {9-13}")
 
 ## Configure a check cache
 
@@ -48,10 +48,9 @@ receipts. Build-output caching and PR approval are separate decisions.
 
 ## Survive rebases and squashes
 
-Commit evidence stops matching once a PR is rebased or squashed. By default,
-`reuse: true` reuses a check run through Vite+ whenever the files and env vars
-it read are unchanged, on any commit. The check above opts into
-`{ scope: "commit" }` instead.
+Commit evidence stops matching once a PR is rebased or squashed. Input evidence
+reuses a check run through Vite+ (a package.json script) whenever the files and
+env vars it read are unchanged, on any commit.
 
 [Source](./.agents/ci/actions.ts#symbol=inputsLint "source")
 

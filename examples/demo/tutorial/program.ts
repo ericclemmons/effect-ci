@@ -40,7 +40,6 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
         }
       };
     },
-    { reuse: { scope: "commit" } },
   );
   const test = CI.check(
     "test",
@@ -50,7 +49,6 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
         yield* workspace.exec(delivery.testCommand ?? "pnpm test");
       };
     },
-    { reuse: { scope: "commit" } },
   );
   function* validate() {
     yield* lint();
