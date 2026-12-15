@@ -23,6 +23,7 @@ import { commandFailure } from "./command-error.ts"
 import { cacheIdentity } from "./cache-identity.ts"
 import { taskCacheProgram } from "@effect-ci/ci/task-cache"
 import { makeActionExecutor } from "./action-step.ts"
+import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
@@ -1109,6 +1110,7 @@ export interface WorkflowEnvironment {
 }
 
 export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironment = WorkflowEnvironment, Parameters extends WorkflowParameters = WorkflowParameters> {
+  readonly scheduled?: WorkflowSchedule<Environment>
   readonly durableCommands?: boolean
   /** Host-only checkout credential (an Artifacts read token, say), as `RunnerOptions.withCheckoutToken`. */
   readonly checkout?: (environment: Environment, parameters: Parameters) => RunnerOptions["withCheckoutToken"]
@@ -1632,8 +1634,11 @@ export const workflowEntrypoint = <
       throw new Error("WorkspaceContainer is not exported or bound")
     }
 
-    const withCheckoutToken = options.checkout?.(this.env, event.payload)
-    const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
+    const parameters: WorkflowParameters = event.schedule
+      ? await scheduledParameters(event.schedule, step, this.env, options.scheduled)
+      : event.payload
+    const withCheckoutToken = options.checkout?.(this.env, parameters)
+    const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters })
     const runner = makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       binding,
@@ -1641,30 +1646,30 @@ export const workflowEntrypoint = <
       ...(supersede ? { supersede } : {}),
       cache: options.cache ?? { key: "task-cache", keyFiles: [] },
       ...(options.container ? { container: options.container } : {}),
-      repository: event.payload.repository,
+      repository: parameters.repository,
       ...(options.root ? { root: options.root } : {}),
       ...(options.reuseWorkspace === undefined
         ? {}
         : { reuseWorkspace: options.reuseWorkspace }),
       ...(options.workspaceSnapshots ? { workspaceSnapshots: options.workspaceSnapshots } : {}),
-      revision: event.payload.revision,
+      revision: parameters.revision,
       step,
       workspaceId: event.instanceId,
     })
 
     const definition = typeof workflow === "function"
-      ? await workflow(event.payload, step)
+      ? await workflow(parameters, step)
       : workflow
     const runEvent: CI.RunOptions["event"] = {
-      type: event.payload.event?.type ?? "workflow_dispatch",
-      payload: event.payload.event?.payload ?? event.payload,
-      ...(event.payload.event?.ref ? { ref: event.payload.event.ref } : {}),
-      ...(event.payload.event?.comparison ? { comparison: event.payload.event.comparison } : {}),
-      revision: event.payload.revision,
+      type: parameters.event?.type ?? "workflow_dispatch",
+      payload: parameters.event?.payload ?? parameters,
+      ...(parameters.event?.ref ? { ref: parameters.event.ref } : {}),
+      ...(parameters.event?.comparison ? { comparison: parameters.event.comparison } : {}),
+      revision: parameters.revision,
       source: {
         kind: "git",
-        repository: event.payload.repository,
-        revision: event.payload.revision,
+        repository: parameters.repository,
+        revision: parameters.revision,
       },
     }
     await planWorkspaceFanout(runner, step, definition, runEvent)
@@ -1676,7 +1681,7 @@ export const workflowEntrypoint = <
       actionExecutor: runner.actionExecutor,
       ...(options.onAttempt ? { onAttempt: makeHostAttemptHandler(step, options.onAttempt, {
         environment: this.env, exports: this.ctx.exports,
-        instanceId: event.instanceId, parameters: event.payload,
+        instanceId: event.instanceId, parameters,
       }) } : {}),
       output: "silent",
       ...(options.secrets ? { secrets: options.secrets(this.env) } : {}),
@@ -1689,7 +1694,7 @@ export const workflowEntrypoint = <
         : {}),
       ...(options.workspaceChanges ? { workspaceChanges: { changed: request => Effect.suspend(() =>
         options.workspaceChanges!(this.env, { runner, exports: this.ctx.exports,
-          instanceId: event.instanceId, parameters: event.payload }).changed(request)) } } : {}),
+          instanceId: event.instanceId, parameters }).changed(request)) } } : {}),
       workspaceFileSystem: runner.fileSystem,
       workspacePersistence: runner.persistence,
     }), { workflow: definition.id, instance: event.instanceId }, this.env))

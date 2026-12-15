@@ -1,7 +1,7 @@
 // This example on Cloudflare: one Workflow run per pushed commit, each check in its own
 // Container, and one BranchCoordinator per branch that hands a new commit to the run in flight.
 import * as Cloudflare from "@effect-ci/cloudflare"
-import workflow from "../.agents/ci.ts"
+import workflow, { schedule } from "../.agents/ci.ts"
 
 export { BranchCoordinator, GitCheckoutOutbound, WorkspaceContainer } from "@effect-ci/cloudflare"
 
@@ -28,6 +28,21 @@ const container: Cloudflare.WorkspaceContainerOptions = {
 }
 
 export const SupersedeWorkflow = Cloudflare.workflowEntrypoint<unknown, Environment & Cloudflare.WorkflowEnvironment>(workflow, {
+  scheduled: {
+    schedule,
+    source: async environment => {
+      using repo = await environment.ARTIFACTS.get(environment.REPOSITORY)
+      const { remote, defaultBranch } = await repo.info()
+      if (!defaultBranch) {
+        throw new Error("No default branch for nightly checks")
+      }
+      const [head] = await repo.log({ ref: defaultBranch, limit: 1 })
+      if (!head) {
+        throw new Error(`No commit on ${defaultBranch}`)
+      }
+      return { repository: remote, revision: head.hash, ref: `refs/heads/${defaultBranch}` }
+    },
+  },
   cache: false,
   container,
   // A short-lived read token reaches only the runner's Git proxy, never the workspace.

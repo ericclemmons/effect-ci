@@ -45,7 +45,7 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       if (req.method === "PUT") {
         concurrency = body.concurrency
         workflow = { id: "workflow", name: "run", class_name: body.class_name, script_name: body.script_name,
-          created_on: "2026-12-08T00:00:00Z", modified_on: "2026-12-08T00:00:00Z", triggered_on: "2026-12-08T00:00:00Z", instances: {}, schedules: [] }
+          created_on: "2026-12-08T00:00:00Z", modified_on: "2026-12-08T00:00:00Z", triggered_on: "2026-12-08T00:00:00Z", instances: {}, schedules: body.schedules }
       } else if (req.method === "DELETE") workflow = undefined
       if (!workflow && req.method === "GET") {
         res.writeHead(404, { "content-type": "application/json" })
@@ -85,8 +85,9 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       assert.equal(writes.filter(path => path.endsWith("/secrets")).length, 1)
 
       const run = yield* Provider<Workflow>(Workflow.Type)
-      const props = { workflowName: "run", className: "Run", scriptName: "host", concurrency: { limit: 3 } }
+      const props = { workflowName: "run", className: "Run", scriptName: "host", concurrency: { limit: 3 }, schedules: ["0 3 * * *"] }
       const first = yield* run.reconcile(input<Workflow>(props))
+      assert.deepEqual(first.schedules, ["0 3 * * *"])
       assert.deepEqual(first.concurrency, { limit: 3 })
       const conflict = yield* run.reconcile(input<Workflow>(props)).pipe(Effect.flip)
       assert.equal(conflict._tag, "OwnedBySomeoneElse")

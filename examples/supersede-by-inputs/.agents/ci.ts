@@ -1,5 +1,7 @@
 import * as CI from "@effect-ci/ci"
 
+export const schedule = "0 3 * * *"
+
 export const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
 
