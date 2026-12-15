@@ -286,7 +286,7 @@ token, and neither does a host without this setting. You never copy a token.
      const workspace = yield* build();
      return function* () {
        yield* CI.secret("CLOUDFLARE_API_TOKEN"); // granted only on main
-       return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
+       return yield* workspace.exec("pnpm exec cf deploy");
      };
    });
 

@@ -7,6 +7,31 @@ its dependency lineage.
 
 [Run the local example](../../examples/workspace)
 
+## exec
+
+`workspace.exec(command)` runs a command. Locally, every command is cached by
+the files it read. While they are unchanged, the next run restores the files it
+wrote and replays its output. A deploy replays until the build output changes
+(trimmed output; `-v` shows each decision):
+
+```console
+$ effect-ci run deploy -v
+[deploy] cat dist/app.js: cache miss, no previous run
+v1
+$ effect-ci run deploy -v
+[deploy] cat dist/app.js: cache hit, replaying
+v1
+$ echo v2 > dist/app.js
+$ effect-ci run deploy -v
+[deploy] cat dist/app.js: cache miss, 'dist/app.js' changed
+v2
+```
+
+A command that writes `node_modules`, such as an install, always runs: the
+package manager keeps an up-to-date install fast. A command that starts
+effect-ci itself runs untraced after its first traced attempt fails.
+`effect-ci run --force` runs every command.
+
 ## yield* CI.Workspace
 
 `yield* CI.Workspace` in an action's definition returns this run's checkout with
@@ -27,7 +52,7 @@ its dependencies installed. The install runs once per run, in a step named
 The manager comes from `packageManager` in `package.json`, then
 `devEngines.packageManager.name`, then the lockfile, else npm. For another
 install, such as one in a subdirectory, check out with `CI.Source` and run it
-yourself with `workspace.exec(…, { cache: false })`.
+yourself with `workspace.exec(…)`.
 
 ## changed
 

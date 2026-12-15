@@ -26,7 +26,7 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     const workspace = yield* checkout();
     return function* () {
       if (delivery.beforeInstall) yield* delivery.beforeInstall(workspace);
-      return yield* workspace.exec("pnpm install --frozen-lockfile", { cache: false });
+      return yield* workspace.exec("pnpm install --frozen-lockfile");
     };
   });
   const prepared = () => (delivery.install ? install() : checkout());

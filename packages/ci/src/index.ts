@@ -697,6 +697,13 @@ export class Workspace {
     return new Workspace(join(this.cwd, path), this.kind, this.id, this.revision)
   }
 
+  /**
+   * Runs a command. Locally, every command is cached by what it read: a package.json script
+   * through Vite+, anything else, such as `cf deploy`, through effect-ci's tracer. While its
+   * inputs are unchanged, a later run restores the files it wrote and replays its output
+   * instead of running it. A command that writes `node_modules` (an install) always runs.
+   * `effect-ci run --force` runs every command.
+   */
   exec(command: string, options?: ExecOptions): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> {
     const workspace = this
     return Effect.gen(function* () {

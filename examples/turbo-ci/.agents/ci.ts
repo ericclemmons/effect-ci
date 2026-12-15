@@ -9,7 +9,7 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  return yield* workspace.exec("npm ci", { cache: false })
+  return yield* workspace.exec("npm ci")
 })
 
 export const check = CI.action("Turbo CI", () => function* () {

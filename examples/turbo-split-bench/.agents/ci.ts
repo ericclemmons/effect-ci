@@ -42,7 +42,7 @@ export const benchWorkflow = (options: BenchOptions) => {
     const workspace = yield* checkout()
     return () => workspace.exec(
       `node scripts/generate.mjs --out app --packages ${options.packages} --modules ${options.modules} && ` +
-      "cd app && npm install --no-audit --no-fund --loglevel=error", { cache: false })
+      "cd app && npm install --no-audit --no-fund --loglevel=error")
   })
 
   if (options.mode === "single") {
@@ -52,7 +52,7 @@ export const benchWorkflow = (options: BenchOptions) => {
         return () => workspace.directory("app").exec(
           // Only the analysis reaches stdout: hosts keep the first kilobyte of output.
           `${turbo} run ${tasks} --cache=local:rw --cache-dir=.effect-ci/turbo/cache --summarize > turbo.log 2>&1 ` +
-          "|| { tail -c 4000 turbo.log; exit 1; }; node ../scripts/analyze.mjs .turbo/runs/*.json --json", { cache: false })
+          "|| { tail -c 4000 turbo.log; exit 1; }; node ../scripts/analyze.mjs .turbo/runs/*.json --json")
       })()
     })
   }
@@ -78,7 +78,7 @@ export const benchWorkflow = (options: BenchOptions) => {
       return () => workspace.directory("app").exec(
         `${turbo} run ${tasks} --dry=json > .turbo-plan.json && node -e '` +
         `const p=require("./.turbo-plan.json");require("fs").writeFileSync(".turbo-graph.json",` +
-        `JSON.stringify(p.tasks.map(t=>[t.taskId,t.dependencies])))'`, { cache: false })
+        `JSON.stringify(p.tasks.map(t=>[t.taskId,t.dependencies])))'`)
     })
     return yield* Effect.gen(function* () {
       const planned = yield* plan()
@@ -99,11 +99,11 @@ export const benchWorkflow = (options: BenchOptions) => {
           // Dependents read the remote cache, never this workspace.
           ? CI.check(`task:${id}`, function* () {
             yield* CI.all(parents.map(parent => parent()))
-            return () => Effect.asVoid(planned.exec(command, { cache: false }))
+            return () => Effect.asVoid(planned.exec(command))
           })
           : CI.action(`task:${id}`, function* () {
             yield* CI.all(parents.map(parent => parent()))
-            return () => planned.exec(command, { cache: false })
+            return () => planned.exec(command)
           })
         factories.set(id, run)
         return run
