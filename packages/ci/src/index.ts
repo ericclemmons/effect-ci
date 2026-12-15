@@ -654,7 +654,15 @@ export class Approval extends Context.Service<Approval, ApprovalService>()(
 
 export type WorkspaceKind = "local" | "remote"
 
+/**
+ * A directory a step runs commands in. `yield* CI.Workspace` gives a step this run's
+ * checkout with its dependencies installed, once per run, however many steps ask.
+ */
 export class Workspace {
+  static [Symbol.iterator](): ReturnType<Effect.Effect<Workspace, unknown, Runtime | CurrentStep>[typeof Symbol.iterator]> {
+    return ready()[Symbol.iterator]()
+  }
+
   readonly cwd: string
   readonly kind: WorkspaceKind
   readonly id: string | undefined
@@ -2854,12 +2862,49 @@ export const runPromise = <A>(workflowDefinition: Workflow<A>, options?: RunOpti
 export const packageManagerOf = (
   workspace: Workspace,
 ): Effect.Effect<keyof typeof lockedInstall, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
-  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as { readonly packageManager?: string }
-  const declared = manifest.packageManager?.split("@")[0]
+  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as {
+    readonly packageManager?: string
+    readonly devEngines?: { readonly packageManager?: { readonly name?: string } }
+  }
+  const declared = manifest.packageManager?.split("@")[0] ?? manifest.devEngines?.packageManager?.name
   if (declared === "npm" || declared === "pnpm" || declared === "yarn" || declared === "bun") return declared
   for (const [name, file] of [["npm", "package-lock.json"], ["pnpm", "pnpm-lock.yaml"], ["yarn", "yarn.lock"], ["bun", "bun.lock"], ["bun", "bun.lockb"]] as const)
     if (yield* workspace.exists(file)) return name
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
+})
+
+/**
+ * The install a ready workspace runs: the manager's locked install when the project has
+ * a lockfile, else a plain install. No package.json: nothing to install.
+ */
+const installCommand = (workspace: Workspace): Effect.Effect<string | undefined, unknown, Runtime | CurrentStep> =>
+  Effect.gen(function* () {
+    if (!(yield* workspace.exists("package.json"))) return undefined
+    const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
+    for (const file of lockfileNames[manager]) {
+      if (yield* workspace.exists(file)) return lockedInstall[manager]
+    }
+    return `${manager} install`
+  })
+
+const lockfileNames = {
+  npm: ["package-lock.json", "npm-shrinkwrap.json"],
+  pnpm: ["pnpm-lock.yaml"],
+  yarn: ["yarn.lock"],
+  bun: ["bun.lock", "bun.lockb"],
+} as const
+
+// The checkout, installed: what `yield* CI.Workspace` returns.
+const ready = action("workspace", function* () {
+  const source = yield* Source
+  return function* () {
+    const workspace = yield* source.checkout()
+    const install = yield* installCommand(workspace)
+    if (install) {
+      return yield* workspace.exec(install, { cache: false })
+    }
+    return workspace
+  }
 })
 
 /** Each manager's install that fails instead of changing the lockfile. */
