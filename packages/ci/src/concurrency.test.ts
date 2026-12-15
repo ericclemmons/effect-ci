@@ -90,20 +90,20 @@ test("an action's definition orders its prerequisites the same way", async () =>
 test("one workflow selects the right revision for each concurrent run and plan", async () => {
   const revision = CI.step("revision", function* () {
     const event = yield* CI.WorkflowEvent
-    return event.revision
+    return event.sha
   })
   const workflow = CI.workflow("publish", function* ({ event }) {
-    if (event.type === "push" && event.ref === "refs/heads/main") {
+    if (event._tag === "Push" && event.ref === "refs/heads/main") {
       const selected = yield* revision
-      return [event.revision, selected]
+      return [event.sha, selected]
     }
   })
   const runs = await Promise.all(["a", "b"].map(revision => CI.runPromise(workflow, {
-    event: { type: "push", ref: "refs/heads/main", revision }, output: "silent",
+    event: { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main", sha: revision }, output: "silent",
   })))
   assert.deepEqual(runs.map(run => run.value), [["a", "a"], ["b", "b"]])
   const preview = await CI.runPromise(workflow, {
-    mode: "plan", event: { type: "pull_request", ref: "refs/heads/main" }, output: "silent",
+    mode: "plan", event: { _tag: "PullRequest", raw: { provider: "github" }, ref: "refs/heads/main" }, output: "silent",
   })
   assert.deepEqual(preview.plan.nodes, [])
 })

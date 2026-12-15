@@ -7,7 +7,7 @@ interface Parameters {
 }
 
 export default CI.workflow("package-manager-cache", function* ({ event }) {
-  const parameters = (event.payload ?? {}) as Parameters
+  const parameters = (event.raw.payload ?? {}) as Parameters
 
   return yield* actions.verify(
     parameters.offline === undefined ? {} : { offline: parameters.offline },

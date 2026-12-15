@@ -66,7 +66,7 @@ export const runEnvironment = async (
   fetcher: Fetch = fetch,
 ): Promise<Record<string, string>> => {
   // `effect-ci push` and Artifacts push events are pushes to a branch. ci.ts
-  // reads them as `CI.WorkflowEvent` (`CI.Condition.event("push")`, `.ref(...)`).
+  // reads them as `CI.WorkflowEvent` (`CI.Condition.event("Push")`, `.ref(...)`).
   const event: Record<string, string> = run.ref?.startsWith("refs/heads/")
     ? { EFFECT_CI_EVENT: "push", GITHUB_REF: run.ref } : {};
   if (!accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;

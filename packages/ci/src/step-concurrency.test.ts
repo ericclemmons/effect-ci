@@ -27,7 +27,7 @@ const fixture = () => {
     const run = CI.workflow(`flow-${id}`, function* () { return yield* publish })
     const done = CI.runPromise(run, {
       output: "silent", coordinator,
-      event: { type: "push", ref: `refs/heads/${id}` },
+      event: { _tag: "Push", raw: { provider: "github" }, ref: `refs/heads/${id}` },
     }).then(({ value, plan }) => value ?? plan.nodes.at(-1)?.status,
       error => error.reason ?? error._tag ?? error.message)
     await new Promise(resolve => setImmediate(resolve))
@@ -61,7 +61,7 @@ test("cancellation waits for cleanup; no admission happens during planning", { t
   const { start, log } = fixture()
   const a = await start("a", { group: "main" })
   await a.started
-  const b = await start("b", { group: "main", cancelInProgress: event => event.type === "push" })
+  const b = await start("b", { group: "main", cancelInProgress: event => event._tag === "Push" })
   assert.equal(await a.done, "canceled")
   await b.started
   assert.deepEqual(log, ["start a", "end a", "start b"])

@@ -22,8 +22,8 @@ export function demoWorkspaceResultCache(runner: Runner, runId: string, authorit
     return result.value as A;
   };
   return runnerWorkspaceResultCache({ runId,
-    identify: async request => hostVersion && request.workflowId === enrollment.workflowId && request.stepId === "build" && request.event.revision
-      ? enrollment.identity(request.event.revision, hostVersion) : undefined,
+    identify: async request => hostVersion && request.workflowId === enrollment.workflowId && request.stepId === "build" && request.event.sha
+      ? enrollment.identity(request.event.sha, hostVersion) : undefined,
     authority: {
       stepResult: identity => checkpoint("build:workspace-result-lookup", async () => await authority.stepResult(identity) ?? null).then(value => value ?? undefined),
       recordStepResult: claim => checkpoint("build:workspace-result-record", async () => {

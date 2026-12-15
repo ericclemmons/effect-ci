@@ -41,19 +41,38 @@ dotted edge is order: `deploy` waits for the `CI.all` before it.
 
 ## Choose work from the event
 
-The body gets `{ event }` each time the host plans or runs the workflow. Check
-`event.type` and `event.ref` with plain `if`:
+The body gets `{ event }` each time the host plans or runs the workflow. It is a
+`CI.Event`: check `event._tag` and `event.ref` with plain `if`:
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2,4}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2,4,8}")
 
-| Where it runs | `event.type` | `event.ref` |
+| `event._tag` | When | Extra fields |
 | --- | --- | --- |
-| `effect-ci run` or `effect-ci plan` on your machine | `workflow_dispatch` | none |
-| GitHub Actions | `GITHUB_EVENT_NAME` | `GITHUB_REF` |
-| A hosted schedule | `schedule` | the branch the host's source resolver returns |
+| `Push` | A push to a branch or tag | `before` |
+| `PullRequest` | A pull request opens or updates | `number`, `base`, `action` |
+| `Dispatch` | `effect-ci run` on your machine, or a manual run on the host | |
+| `Schedule` | A [nightly run](#nightly-runs) | `cron`, `scheduledTime` |
+| `Other` | Any other provider event, such as `release` | `name` |
 
-Locally, `event.source` is your project directory, uncommitted changes
-included. A step reads the same event with `yield* CI.WorkflowEvent`.
+Every event has `ref` (the branch or tag), `sha` (the commit), `source`,
+`comparison` and `raw`, the provider's own event. A local run reads the
+branch and commit from Git and sets `dirty` when you have uncommitted changes:
+
+```json
+{
+  "_tag": "Dispatch",
+  "ref": "refs/heads/feature",
+  "sha": "27528d02fdd8dcb1ee1980df94bea474da7064f1",
+  "dirty": true,
+  "source": { "kind": "local", "path": "/Users/you/my-app" },
+  "raw": { "provider": "local" }
+}
+```
+
+A manual run on GitHub is the same `Dispatch` with `raw.provider: "github"`, so
+one `if` covers both. A step reads the same event with `yield* CI.WorkflowEvent`.
+
+[`CI.Event`](./src/event.ts#symbol=Event "source")
 
 ## Run actions in order
 
@@ -83,7 +102,7 @@ same order. A record works too: `CI.all({ test: test(), build: build() })`
 returns `{ test, build }`. Whatever you yield next waits for all of them, so
 the result can gate a deploy:
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {5,7}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {9,11}")
 
 `CI.all` lets every action finish, then fails with every failure. Here `test`
 and `build` both fail, and `deploy` never starts:
@@ -131,22 +150,36 @@ An `if` decides at run time, so the plan shows only the branch that was taken.
 $ effect-ci plan
 …
 ○ deploy depends on deploy backend, deploy frontend
-  if: (event in [pull_request, workflow_dispatch] or event in [push] and ref in [refs/heads/main])
+  if: (event in [PullRequest, Dispatch] or event in [Push] and ref in [refs/heads/main])
 ```
 
 `CI.Condition` builds the conditions: `event(...)`, `ref(...)`, `all(...)`,
-`any(...)` and `not(...)`.
+`any(...)` and `not(...)`. `event(...)` takes tags, such as `"Push"`, or the
+name of an `Other` event, such as `"release"`.
 
 ## Nightly runs
 
-Export a five-field UTC cron string next to the workflow:
+Export a five-field UTC cron string and the workflow to run on it. The default
+workflow yields `nightly` when the event is a `Schedule`:
 
-[`.agents/ci/nightly.ts`](../../examples/workers-deploy/.agents/ci/nightly.ts "source {5}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=schedule "source")
 
-On your machine, `effect-ci run` ignores `schedule` and runs now:
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=nightly "source")
+
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {4-6}")
+
+A workflow can `yield*` another workflow, and every exported workflow runs by
+name. On your machine, `schedule` does nothing; run the nightly work yourself:
 
 ```console
-$ effect-ci --workflow .agents/ci/nightly.ts run
+$ effect-ci list
+Workflow: ci
+Run commands:
+  effect-ci run  (whole workflow)
+  effect-ci run build
+  effect-ci run nightly
+  effect-ci run test
+$ effect-ci run nightly
 …
 CI execution summary: nightly
 Environment: development
@@ -159,7 +192,7 @@ Environment: development
 The export alone starts no timer. The Cloudflare host reads it with
 `workflowSchedules` from `@effect-ci/cloudflare/schedule` and runs the workflow
 on a [native Workflow schedule](https://developers.cloudflare.com/workflows/build/events-and-parameters/).
-Each run gets `event.type === "schedule"` and the revision the host resolves,
+Each run gets `event._tag === "Schedule"` and the revision the host resolves,
 usually the default branch's head:
 
 [Nightly checks on Cloudflare](../../examples/supersede-by-inputs#test-the-default-branch-every-night)

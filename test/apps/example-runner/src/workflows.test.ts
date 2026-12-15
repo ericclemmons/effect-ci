@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { resolve } from "node:path"
 import { readFileSync } from "node:fs"
@@ -49,7 +50,7 @@ for (const [name, workflow, expected] of [
       ["Vite+ cache", "vite-plus-cache"],
       ["source-only checks", "dynamic-worker-checks"],
     ]).get(name)
-    const run = (event: CI.WorkflowEventShape) => CI.runPromise<unknown>(workflow, {
+    const run = (event: CI.Event) => CI.runPromise<unknown>(workflow, {
       mode: "plan",
       output: "silent",
       event,
@@ -62,21 +63,20 @@ for (const [name, workflow, expected] of [
       } : {}),
     })
 
-    // The CLI marks a direct `effect-ci run` with a local source.
-    const result = await run({ type: "workflow_dispatch", source: { kind: "local", path: resolve("examples") } })
+    // A direct `effect-ci run` is a local Dispatch.
+    const result = await run({ _tag: "Dispatch", raw: { provider: "local" }, source: { kind: "local", path: resolve("examples") } })
     assert.deepEqual(result.plan.nodes.map((node) => node.id).sort(), [...expected].sort())
     assert.ok(result.plan.nodes.every((node) => node.status === "planned"))
     if (workflow === nodeNpm || workflow === nodePnpm || workflow === nodeVersion ||
       workflow === workspace || workflow === pythonToolchain) {
       for (const [event, runs] of [
-        [{ type: "pull_request" }, true],
-        [{ type: "push", ref: "refs/heads/main" }, true],
-        [{ type: "push", ref: "refs/heads/topic" }, false],
-        [{ type: "push", ref: "refs/tags/main" }, false],
-        [{ type: "push" }, false],
-        [{ type: "workflow_dispatch", ref: "refs/heads/main" }, false],
-        [{ type: "release" }, false],
-        ...(workflow === nodeNpm ? [[{ type: "workflow_dispatch" }, false]] as const : []),
+        [{ _tag: "PullRequest", raw: { provider: "github" } }, true],
+        [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" }, true],
+        [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/topic" }, false],
+        [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/tags/main" }, false],
+        [{ _tag: "Push", raw: { provider: "github" } }, false],
+        [{ _tag: "Dispatch", raw: { provider: "github" }, ref: "refs/heads/main" }, true],
+        [{ _tag: "Other", name: "release", raw: { provider: "github" } }, false],
       ] as const) {
         const { plan } = await run(event)
         assert.deepEqual(plan.nodes.map(node => node.id).sort(), runs ? [...expected].sort() : [], JSON.stringify(event))
@@ -130,7 +130,7 @@ for (const event of ["deploy_hook", "deployment", "pull_request"] as const) {
       ci: true,
       mode: event === "pull_request" ? "execute" : "plan",
       output: "silent",
-      event: { type: event },
+      event: CIInternal.eventFromName(event, { provider: "github" }),
       source: {
         checkout: Effect.sync(() => CI.Workspace.local(resolve("examples/deploy-hook"))),
       },

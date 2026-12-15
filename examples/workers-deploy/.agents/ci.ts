@@ -32,10 +32,20 @@ const deploy = CI.action("deploy", function* () {
   }
 })
 
-export default CI.workflow("ci", function* ({ event }) {
-  const main = event.type === "push" && event.ref === "refs/heads/main"
+export const schedule = "0 3 * * *"
 
-  if (event.type === "pull_request" || event.type === "workflow_dispatch" || main) {
+export const nightly = CI.workflow("nightly", function* () {
+  yield* CI.all([test(), build()])
+})
+
+export default CI.workflow("ci", function* ({ event }) {
+  const main = event._tag === "Push" && event.ref === "refs/heads/main"
+
+  if (event._tag === "Schedule") {
+    yield* nightly
+  }
+
+  if (event._tag === "PullRequest" || event._tag === "Dispatch" || main) {
     const [, workspace] = yield* CI.all([test(), build()])
 
     yield* deploy(workspace)

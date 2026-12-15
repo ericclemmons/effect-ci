@@ -57,7 +57,7 @@ export const demoCheckCache = (
           }),
         );
         identity = await (suite ? testIdentity : syntaxIdentity)(
-          request.event.revision!,
+          request.event.sha!,
           result.stdout,
         );
       } catch {

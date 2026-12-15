@@ -33,7 +33,7 @@ test("step receipt binds the immutable output handle as well as source, policy a
 
 test("only an eligible Git identity reaches the authority; unavailable artifacts miss and a rebuild may record a fresh result", async () => {
   const request: CI.StepResultCacheRequest = { workflowId: identity.workflowId, stepId: identity.stepId,
-    event: { type: "push", revision: identity.revision, source: { kind: "git", repository: identity.repository, revision: identity.revision } } }
+    event: { _tag: "Push", raw: { provider: "github" }, sha: identity.revision, source: { kind: "git", repository: identity.repository, revision: identity.revision } } }
   let reads = 0, writes = 0, restores = 0
   const cache = runnerWorkspaceResultCache({ runId: "consumer", identify: async () => identity,
     authority: { stepResult: async () => { reads++; return result }, recordStepResult: async value => {
@@ -42,7 +42,7 @@ test("only an eligible Git identity reaches the authority; unavailable artifacts
     restore: async () => { restores++; throw Error("snapshot expired") },
     capture: async value => value instanceof CI.Workspace ? { ...result, snapshot: { id: "fresh-build", size: 2 } } : undefined,
   })
-  for (const event of [{ type: "workflow_dispatch" as const }, { ...request.event, revision: "e".repeat(40) },
+  for (const event of [{ _tag: "Dispatch" as const, raw: { provider: "github" as const } }, { ...request.event, sha: "e".repeat(40) },
     { ...request.event, source: { kind: "git" as const, repository: "https://github.com/other/repo", revision: identity.revision } }])
     assert.equal(await Effect.runPromise(cache.lookup({ ...request, event })), undefined)
   assert.equal(reads, 0)

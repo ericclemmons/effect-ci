@@ -29,7 +29,7 @@ const { progressSteps } = await import(`data:text/javascript;base64,${Buffer.fro
 test("native install uses the recovery-aware single-command boundary with its original deadline and zero retries", async () => {
   const outerActions: string[] = [];
   const result = await CI.runPromise(workflow, {
-    output: "silent", event: { type: "pull_request" },
+    output: "silent", event: { _tag: "PullRequest", raw: { provider: "github" } },
     source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { handlesStepOptions: true, execute: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
     actionExecutor: { execute: request => {
@@ -57,7 +57,7 @@ test("monorepo parent keeps its segmented bar for validation and actual main dep
     const seen = new Set<string>();
     const runningFrames: string[] = [];
     const result = await CI.runPromise(workflow, {
-      output: "silent", event: { type: trigger === "github" ? "push" : "workflow_dispatch", ref },
+      output: "silent", event: trigger === "github" ? CI.Event.Push({ ref, raw: { provider: "github" } }) : CI.Event.Dispatch({ ref, raw: { provider: "cloudflare" } }),
       source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
       executor: { execute: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
       onEvent: event => {
@@ -86,7 +86,7 @@ test("failed monorepo validation retains the bar without claiming a successful d
   });
   const commands: string[] = [];
   await assert.rejects(CI.runPromise(workflow, {
-    output: "silent", event: { type: "push", ref: "refs/heads/main" },
+    output: "silent", event: { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" },
     source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { execute: input => {
       commands.push(input.command);

@@ -16,7 +16,7 @@ const claim: RunnerCheckClaim = { identity, runId: "remote-1", completedAt: "202
   exitCode: 0, stdoutDigest: "e".repeat(64), stderrDigest: "f".repeat(64) }
 const request: CI.CheckCacheRequest = { workflowId: identity.workflowId, stepId: identity.stepId,
   command: identity.command, policy: { scope: "commit" }, workspace: CI.Workspace.local("/fixture"),
-  event: { type: "push", revision: identity.revision,
+  event: { _tag: "Push", raw: { provider: "github" }, sha: identity.revision,
     source: { kind: "git", repository: identity.repository, revision: identity.revision } } }
 const result = { exitCode: 0, stdout: "tests passed", stderr: "" }
 
@@ -87,11 +87,11 @@ test("real CI remote verification is reused by SCM; actions and changed commits 
   const events: CI.RuntimeEvent[][] = []
   for (const [runId, revision] of [["remote-1", identity.revision], ["scm-1", identity.revision], ["squashed", "e".repeat(40)]] as const) {
     const runEvents: CI.RuntimeEvent[] = []; events.push(runEvents)
-    await CI.runPromise(workflow, { output: "silent", event: { ...request.event, revision,
+    await CI.runPromise(workflow, { output: "silent", event: { ...request.event, sha: revision,
       source: { kind: "git", repository: identity.repository, revision } },
       executor: { execute: input => Effect.sync(() => { if (input.stepId === "test") executions++; else builds++; return result }) },
       checkCache: runnerCheckCache({ runId, repository: identity.repository, authority,
-        identify: async input => ({ ...identity, revision: input.event.revision! }) }),
+        identify: async input => ({ ...identity, revision: input.event.sha! }) }),
       onEvent: event => { runEvents.push(event) },
     })
   }
@@ -106,7 +106,7 @@ test("real CI remote verification is reused by SCM; actions and changed commits 
 test("no proof is minted for failed, missing, changed or unidentified execution", async () => {
   let writes = 0
   for (const scenario of ["failed", "missing-result", "changed-inputs", "no-identity", "foreign-event", "store-down"] as const) {
-    const input = scenario === "foreign-event" ? { ...request, event: { ...request.event, revision: "e".repeat(40) } } : { ...request }
+    const input = scenario === "foreign-event" ? { ...request, event: { ...request.event, sha: "e".repeat(40) } } : { ...request }
     const cache = runnerCheckCache({ runId: "remote", repository: identity.repository,
       identify: async (_request, phase) => scenario === "no-identity" ? undefined :
         { ...identity, ...(scenario === "changed-inputs" && phase === "after" ? { sourceDigest: "e".repeat(64) } : {}) },

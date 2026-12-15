@@ -6,23 +6,23 @@ import * as Effect from "effect/Effect"
 import workflow, { production } from "../../ci.ts"
 import ifElse from "../if-else.ts"
 
-for (const type of ["pull_request", "push", "release"] as const) {
+for (const name of ["pull_request", "push", "release"] as const) {
   for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/tags/v1"] as const) {
     assert.equal(
-      CIInternal.matchesCondition(production, { type, ref }),
-      type === "push" && ref === "refs/heads/main",
+      CIInternal.matchesCondition(production, CIInternal.eventFromName(name, { provider: "github", ref })),
+      name === "push" && ref === "refs/heads/main",
     )
   }
 }
 
 const planned = await CI.runPromise(workflow, {
-  event: { type: "pull_request", ref: "refs/pull/1/merge" },
+  event: CI.Event.PullRequest({ ref: "refs/pull/1/merge", raw: { provider: "github" } }),
   mode: "plan",
   output: "silent",
 })
 
 assert.deepEqual(planned.plan.nodes.find((node) => node.id === "deploy")?.condition, production)
-assert.match(CIInternal.formatPlan(planned.plan), /if: event in \[push\] and ref in \[refs\/heads\/main\]/)
+assert.match(CIInternal.formatPlan(planned.plan), /if: event in \[Push\] and ref in \[refs\/heads\/main\]/)
 
 let executions = 0
 const executor: CI.CommandExecutor = {
@@ -34,7 +34,7 @@ const executor: CI.CommandExecutor = {
 }
 
 const skipped = await CI.runPromise(workflow, {
-  event: { type: "pull_request", ref: "refs/pull/1/merge" },
+  event: CI.Event.PullRequest({ ref: "refs/pull/1/merge", raw: { provider: "github" } }),
   executor,
   output: "silent",
 })
@@ -43,7 +43,7 @@ assert.equal(executions, 0)
 assert.equal(skipped.plan.nodes.find((node) => node.id === "deploy")?.status, "skipped")
 
 await CI.runPromise(workflow, {
-  event: { type: "push", ref: "refs/heads/main" },
+  event: CI.Event.Push({ ref: "refs/heads/main", raw: { provider: "github" } }),
   executor,
   output: "silent",
 })

@@ -6,7 +6,7 @@
    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
 -  return yield* deploy();
 +  return yield* CI.when(
-+    CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
++    CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
 +    deploy(),
 +  );
  });

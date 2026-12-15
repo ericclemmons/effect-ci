@@ -51,7 +51,12 @@ Pull requests, pushes to `main` and local runs test and build in parallel.
 `deploy` gets the workspace from the result of `CI.all`, so it runs only after
 both pass:
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {5-7}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {8-12}")
+
+Every night, the `Schedule` event yields the exported `nightly` workflow, which
+tests and builds without deploying. Run it yourself with `effect-ci run nightly`:
+
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=nightly "source")
 
 ## Run it
 

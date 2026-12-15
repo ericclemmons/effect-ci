@@ -76,10 +76,12 @@ class CliFailure extends Error {
   }
 }
 
-const actionTargets = (actions: Program["actions"]): Readonly<Record<string, ActionTarget>> =>
+/** Exported actions and exported workflows, each runnable by its export name. */
+const actionTargets = (actions: Program["actions"]): Readonly<Record<string, ActionTarget | CI.Workflow<unknown>>> =>
   Object.fromEntries(
     Object.entries(actions ?? {}).filter(
-      (entry): entry is [string, ActionTarget] => CIInternal.isAction(entry[1]),
+      (entry): entry is [string, ActionTarget | CI.Workflow<unknown>] =>
+        CIInternal.isAction(entry[1]) || (entry[0] !== "default" && CIInternal.isWorkflow(entry[1])),
     ),
   )
 
@@ -706,11 +708,24 @@ const projectRoot = (workflowPath: string): string => {
   return agents > 0 ? directories.slice(0, agents).join(sep) || sep : dirname(workflowPath)
 }
 
+/** The branch, commit and uncommitted changes of a local checkout. Outside Git, none. */
+const localCheckout = (root: string): { readonly ref?: string; readonly sha?: string; readonly dirty?: boolean } => {
+  const git = (...args: ReadonlyArray<string>) => {
+    try {
+      return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+    } catch { return undefined }
+  }
+  const sha = git("rev-parse", "--verify", "HEAD")
+  if (!sha) return {}
+  const ref = git("symbolic-ref", "-q", "HEAD")
+  return { ...(ref ? { ref } : {}), sha, dirty: git("status", "--porcelain") !== "" }
+}
+
 const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.SourceService = {
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
-  const event = (process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME) as CI.WorkflowEventName | undefined
+  const event = process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME
   const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
   let payload: unknown
@@ -731,6 +746,9 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
   const checkCache = process.env.EFFECT_CI_HOST_WORKSPACE === "1"
     ? hostTrustedCheckCache() : environmentCheckCache(root)
 
+  const provider: CI.EventProvider = process.env.GITHUB_ACTIONS === "true" ? "github"
+    : process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? "cloudflare" : "local"
+
   const reference: CI.SourceReference | undefined = repository && revision
     ? { kind: "git", repository: `https://github.com/${repository}.git`, revision }
     : event === undefined && process.env.EFFECT_CI_HOST_WORKSPACE !== "1"
@@ -741,14 +759,17 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
     approval,
     ...(checkCache ? { checkCache } : {}),
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
-    event: {
-      type: event ?? "workflow_dispatch",
+    // A plain local run has no provider event name: it is a Dispatch with raw: { provider: "local" }.
+    event: CIInternal.eventFromName(event ?? "workflow_dispatch", {
+      ...(event ? {} : { unnamed: true }),
+      provider,
+      ...(provider === "local" ? localCheckout(root) : {}),
       ...(event && event === process.env.GITHUB_EVENT_NAME && payload !== undefined ? { payload } : {}),
       ...(reference ? { source: reference } : {}),
       ...(comparison ? { comparison } : {}),
       ...(process.env.GITHUB_REF ? { ref: process.env.GITHUB_REF } : {}),
-      ...(revision ? { revision } : {}),
-    },
+      ...(revision ? { sha: revision } : {}),
+    }),
     source,
   }
 }
@@ -835,9 +856,12 @@ const selectedWorkflow = (
     )
     return action
   })
+  // An exported workflow selected alone runs as itself, under its own id.
+  if (actions.length === 1 && CIInternal.isWorkflow(actions[0])) return actions[0]
+  const goal = (target: ActionTarget | CI.Workflow<unknown>) => CIInternal.isWorkflow(target) ? target.effect : target()
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
     // Selected targets are independent goals.
-    actions.length === 1 ? actions[0]! : () => Effect.forEach(actions, (action) => action(), { concurrency: "unbounded", discard: true }))
+    actions.length === 1 ? actions[0] as ActionTarget : () => Effect.forEach(actions, goal, { concurrency: "unbounded", discard: true }))
 }
 
 const list = (program: Program, format: OutputFormat): void => {

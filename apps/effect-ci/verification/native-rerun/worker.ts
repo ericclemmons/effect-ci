@@ -131,7 +131,7 @@ export class RerunProof extends WorkflowEntrypoint {
                 boundary: "Command receipt exists; unpublished filesystem was deliberately destroyed, not restored" });
             }
           },
-          event: { type: "push", revision, source: { kind: "git", repository, revision } },
+          event: CI.Event.Push({ sha: revision, raw: { provider: "cloudflare" }, source: { kind: "git", repository, revision } }),
           ...(previous ? { rerun: { steps: selected, previous: { ...previous.attempt,
             outputs: Object.fromEntries(Object.entries(previous.attempt.outputs).map(([name, value]) => [name, rebind(value)])) } } } : {}),
         });

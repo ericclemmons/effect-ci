@@ -41,9 +41,10 @@ const executor: CI.CommandExecutor = {
 const run = (checkCache: CI.CheckCache, checkout = repository) => CI.runPromise(workflow, {
   checkCache,
   event: {
-    type: "push",
+    _tag: "Push",
+    raw: { provider: "github" },
     ref: "refs/heads/main",
-    revision,
+    sha: revision,
     source: { kind: "git", repository: "https://example.test/repository.git", revision },
   },
   executor,
@@ -82,9 +83,10 @@ const changedRevision = git("rev-parse", "HEAD")
 await CI.runPromise(workflow, {
   checkCache: verifier,
   event: {
-    type: "push",
+    _tag: "Push",
+    raw: { provider: "github" },
     ref: "refs/heads/main",
-    revision: changedRevision,
+    sha: changedRevision,
     source: {
       kind: "git",
       repository: "https://example.test/repository.git",

@@ -9,7 +9,7 @@ import { verifyEnrolledCheckEvidence, type HostedCheckIdentity } from "../../../
 const revision = "a".repeat(40)
 const request: CI.CheckCacheRequest = { workflowId: "release-flywheel", stepId: "worker-tests", command,
   policy: { scope: "commit" }, workspace: CI.Workspace.local("/lab"),
-  event: { type: "push", revision, source: { kind: "git", repository, revision } } }
+  event: { _tag: "Push", raw: { provider: "github" }, sha: revision, source: { kind: "git", repository, revision } } }
 const read = async (path: string) => readFileSync(new URL(`../../../../examples/release-flywheel/${path}`, import.meta.url), "utf8")
 const runtime = async () => JSON.stringify({ node: "24.22.1", v8: "13.6.233.17-node.40" })
 
@@ -44,7 +44,7 @@ test("recorded native journey retains a valid exact-input signature, four health
   assert.equal(record.journeyComplete, true)
   assert.equal(record.assertionResult, "passed")
   const sourceRevision = record.local.revision
-  const liveIdentity = await identifyFlywheel({ ...request, event: { type: "push", revision: sourceRevision,
+  const liveIdentity = await identifyFlywheel({ ...request, event: { _tag: "Push", raw: { provider: "github" }, sha: sourceRevision,
     source: { kind: "git", repository, revision: sourceRevision } } }, read,
     async () => JSON.stringify(record.local.toolchain), trust.sourceDigest)
   assert.ok(liveIdentity)

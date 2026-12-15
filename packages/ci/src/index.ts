@@ -22,12 +22,13 @@ import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  actionFactories, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  actionFactories, workflowDefinitions, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
   TraceBinary, VitePlusAvailable, WorkflowPlanError,
 } from "./internal.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
+import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { cacheLog, packageScript, untracedHits } from "./vite-plus.ts"
@@ -42,6 +43,7 @@ class WorkflowOperationError extends Error {
 const isTaggedError = (error: unknown): error is Error & { readonly _tag: string } =>
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export { SourceComparison, SourceChanges } from "./source-changes.ts"
+export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export type { CommandDiagnostics } from "./command-diagnostics.ts"
@@ -142,7 +144,7 @@ type Body<A, Args extends ReadonlyArray<unknown>> =
       | Effect.Effect<A, any, any>
       | Promise<A>)
 
-export type WorkflowBody<A> = Body<A, [context: { readonly event: WorkflowEventShape }]> | StepBody<A>
+export type WorkflowBody<A> = Body<A, [context: { readonly event: Event }]> | StepBody<A>
 
 type StepBody<A> = Body<A, []>
 
@@ -1327,7 +1329,7 @@ export interface CheckCacheRequest {
   /** Sorted names only. A rotation is not a change to the check's inputs. */
   readonly envNames?: readonly string[]
   readonly command: string
-  readonly event: WorkflowEventShape
+  readonly event: Event
   readonly policy: { readonly scope: CheckReuseScope; readonly agents?: false }
   readonly stepId: string
   /** What the command reports about its reads, when a tool traces them. */
@@ -1345,7 +1347,7 @@ export interface CheckCache {
 }
 
 export interface StepResultCacheRequest {
-  readonly event: WorkflowEventShape
+  readonly event: Event
   readonly stepId: string
   readonly workflowId: string
 }
@@ -1453,6 +1455,8 @@ const makeLocalWorkspacePersistence = () => {
 export interface Workflow<A> {
   readonly id: string
   readonly effect: Effect.Effect<A, unknown, Runtime | CurrentStep | WorkflowEvent | Approval>
+  /** `yield* other` runs another workflow's goals inside this one. */
+  readonly [Symbol.iterator]: Effect.Effect<A, unknown, Runtime | CurrentStep | WorkflowEvent | Approval>[typeof Symbol.iterator]
 }
 
 /** Runner-owned reusable workspace cache policy. */
@@ -1461,18 +1465,6 @@ export interface WorkspaceCachePolicy {
   readonly keyFiles: ReadonlyArray<string>
   readonly paths: ReadonlyArray<string>
 }
-
-export type WorkflowEventName =
-  | "deploy_hook"
-  | "deployment"
-  | "deployment_status"
-  | "merge_group"
-  | "observability_issue"
-  | "pull_request"
-  | "push"
-  | "release"
-  | "schedule"
-  | "workflow_dispatch"
 
 export type SourceReference =
   | {
@@ -1502,33 +1494,21 @@ export type SourceReference =
       readonly key: string
     }
 
-export interface WorkflowEventShape {
-  readonly type: WorkflowEventName
-  readonly payload?: unknown
-  /** Event adapter's affected-files comparison, not a cache/attestation identity. */
-  readonly comparison?: SourceComparison
-  /** Source selected by the event adapter. Non-source events may omit it. */
-  readonly source?: SourceReference
-  /** A normalized source ref such as `refs/heads/main` or `refs/tags/v1.0.0`. */
-  readonly ref?: string
-  /** The immutable source revision, normally a commit SHA. */
-  readonly revision?: string
-}
-
-export class WorkflowEvent extends Context.Service<WorkflowEvent, WorkflowEventShape>()(
+export class WorkflowEvent extends Context.Service<WorkflowEvent, Event>()(
   "@effect-ci/WorkflowEvent",
 ) {}
 
 /** A serializable predicate that can be rendered in a plan before it runs. */
 export type Condition =
-  | { readonly _tag: "event"; readonly oneOf: ReadonlyArray<WorkflowEventName> }
+  | { readonly _tag: "event"; readonly oneOf: ReadonlyArray<EventTag | (string & {})> }
   | { readonly _tag: "ref"; readonly oneOf: ReadonlyArray<string> }
   | { readonly _tag: "all"; readonly conditions: ReadonlyArray<Condition> }
   | { readonly _tag: "any"; readonly conditions: ReadonlyArray<Condition> }
   | { readonly _tag: "not"; readonly condition: Condition }
 
 export const Condition = {
-  event: (...oneOf: ReadonlyArray<WorkflowEventName>): Condition => ({
+  /** Matches event tags, such as `"Push"`, or the name of an `Other` event, such as `"deploy_hook"`. */
+  event: (...oneOf: ReadonlyArray<EventTag | (string & {})>): Condition => ({
     _tag: "event",
     oneOf,
   }),
@@ -1815,13 +1795,15 @@ export const check = <Args extends ReadonlyArray<unknown> = ReadonlyArray<never>
 export const workflow = <A>(
   id: string,
   body: WorkflowBody<A>,
-): Workflow<A> => ({
-  id,
+): Workflow<A> => {
   // A factory passed directly as the goal must still receive zero action arguments.
-  effect: Effect.isEffect(body) || isAction(body)
+  const effect: Workflow<A>["effect"] = Effect.isEffect(body) || isAction(body)
     ? bodyToEffect(body as StepBody<A>)
-    : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event }))),
-})
+    : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event })))
+  const definition: Workflow<A> = { id, effect, [Symbol.iterator]: () => effect[Symbol.iterator]() }
+  workflowDefinitions.add(definition)
+  return definition
+}
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
@@ -1955,7 +1937,7 @@ const makeRuntime = (
   mode: WorkflowPlan["mode"],
   output: "inherit" | "silent",
   emitEvent: (event: RuntimeEvent) => Effect.Effect<void>,
-  event: WorkflowEventShape,
+  event: Event,
   approvalHandler: ApprovalHandler | undefined,
   commandExecutor: CommandExecutor = makeLocalCommandExecutor(output),
   workspaceFileSystem: WorkspaceFileSystem = localWorkspaceFileSystem,
@@ -2613,7 +2595,7 @@ export interface RunOptions {
   readonly ci?: boolean
   readonly executor?: CommandExecutor
   readonly env?: string
-  readonly event?: WorkflowEventShape
+  readonly event?: Event
   readonly mode?: WorkflowPlan["mode"]
   readonly onAttempt?: WorkflowAttemptHandler
   /** Required event persistence/reporting. Failure remains authoritative. */
@@ -2709,7 +2691,7 @@ const interpret = <A>(
   const local = options.workspacePersistence ? undefined : makeLocalWorkspacePersistence()
   return Effect.gen(function* () {
     const environment = options.env ?? "development"
-    const event: WorkflowEventShape = options.event ?? { type: "workflow_dispatch" }
+    const event: Event = options.event ?? Event.Dispatch({ raw: { provider: "local" } })
     const emitEvent = makeEventEmitter(options.onEvent, options.observers)
     const startedAt = new Date().toISOString()
     const previous = options.rerun?.previous

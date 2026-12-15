@@ -78,6 +78,6 @@ export const deploy = CI.action<void>("deploy", function* () {
 export default CI.workflow("monorepo", function* () {
   yield* validate();
   yield* CI.when(CI.Condition.all(
-    CI.Condition.event("push"), CI.Condition.ref("refs/heads/main"),
+    CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"),
   ), deploy());
 });

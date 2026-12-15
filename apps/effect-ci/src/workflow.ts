@@ -16,7 +16,7 @@ const release = CI.action("release", () => function* () {
 
 export default CI.workflow("hosted-ci", function* () {
   const event = yield* CI.WorkflowEvent
-  const target = (event.payload as { readonly target?: unknown } | undefined)?.target
+  const target = (event.raw.payload as { readonly target?: unknown } | undefined)?.target
 
   if (target === "release") {
     return yield* release()

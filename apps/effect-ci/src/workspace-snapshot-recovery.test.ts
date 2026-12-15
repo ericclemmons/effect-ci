@@ -419,7 +419,7 @@ test("a native source comparison cannot claim mutation ownership and block the s
   });
   try {
     await runWorkflow(program, { output: "silent", source: runner.source, executor: runner.executor,
-      workspacePersistence: runner.persistence, event: { type: "push", revision: head, comparison: { base, head } } });
+      workspacePersistence: runner.persistence, event: { _tag: "Push", raw: { provider: "github" }, sha: head, comparison: { base, head } } });
   } catch (error) { throw Error(failure ?? (error as Error).message); }
   assert.deepEqual(commands, ["npm run build"], "The source read must not use the mutation command adapter");
   assert.equal(f.counts().captures, 1, "Only completed build output is published, not query reads");
@@ -437,7 +437,7 @@ test("a source query cannot discard another action's uncheckpointed native outpu
   });
   const program = workflow("dirty-source", function* () { return yield* (yield* Source).changes(); });
   const result = await runWorkflow(program, { output: "silent", source: runner.source, executor: runner.executor,
-    event: { type: "push", revision: head, comparison: { base, head } } });
+    event: { _tag: "Push", raw: { provider: "github" }, sha: head, comparison: { base, head } } });
   assert.deepEqual(result.value, { status: "unknown", reason: "unavailable" });
   assert.deepEqual(f.counts(), before, "A failed read cannot restart, command or capture the dirty workspace");
   assert.ok(f.contents(await f.commit())?.includes("node_modules/.bin/vpr"));

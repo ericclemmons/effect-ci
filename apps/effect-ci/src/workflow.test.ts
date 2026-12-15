@@ -7,7 +7,7 @@ import workflow from "./workflow.ts"
 const plan = (target?: string) => CI.runPromise(workflow, {
   mode: "plan",
   output: "silent",
-  event: { type: "workflow_dispatch", payload: { target } },
+  event: CI.Event.Dispatch({ raw: { provider: "cloudflare", payload: { target } } }),
 })
 
 test("default hosted runs build without requesting approval", async () => {

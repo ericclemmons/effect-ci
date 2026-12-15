@@ -99,7 +99,7 @@ export function runnerCheckCache(options: {
     const source = request.event.source
     return request.policy.scope === "commit" && source?.kind === "git" &&
       source.repository.replace(/\.git$/, "") === options.repository && identity.repository === options.repository &&
-      source.revision === request.event.revision && identity.revision === source.revision &&
+      source.revision === request.event.sha && identity.revision === source.revision &&
       identity.workflowId === request.workflowId && identity.stepId === request.stepId && identity.command === request.command
   }
   return {

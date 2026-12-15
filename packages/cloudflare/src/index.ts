@@ -1108,8 +1108,17 @@ export const planWorkspaceFanout = async <A>(
 export interface WorkflowParameters {
   readonly repository: string
   readonly revision: string
-  /** Normalized triggering event; source identity always comes from repository/revision. */
-  readonly event?: Pick<CI.WorkflowEventShape, "type" | "ref" | "payload" | "comparison">
+  /**
+   * The provider's triggering event, by its name (such as GitHub's `push`); the
+   * run sees it as a `CI.Event`. Source identity always comes from repository/revision.
+   */
+  readonly event?: {
+    readonly type: string
+    readonly provider?: CI.EventProvider
+    readonly ref?: string
+    readonly payload?: unknown
+    readonly comparison?: CI.SourceComparison
+  }
 }
 
 export interface WorkflowEnvironment {
@@ -1674,18 +1683,18 @@ export const workflowEntrypoint = <
     const definition = typeof workflow === "function"
       ? await workflow(parameters, step)
       : workflow
-    const runEvent: CI.RunOptions["event"] = {
-      type: parameters.event?.type ?? "workflow_dispatch",
+    const runEvent = CIInternal.eventFromName(parameters.event?.type ?? "workflow_dispatch", {
+      provider: parameters.event?.provider ?? "cloudflare",
       payload: parameters.event?.payload ?? parameters,
       ...(parameters.event?.ref ? { ref: parameters.event.ref } : {}),
       ...(parameters.event?.comparison ? { comparison: parameters.event.comparison } : {}),
-      revision: parameters.revision,
+      sha: parameters.revision,
       source: {
         kind: "git",
         repository: parameters.repository,
         revision: parameters.revision,
       },
-    }
+    })
     await planWorkspaceFanout(runner, step, definition, runEvent)
     const result = await Effect.runPromise(withWobsLogging(CI.run(definition, {
       ci: true,

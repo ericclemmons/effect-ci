@@ -19,7 +19,7 @@ export const checkFingerprint = (request: CheckCacheRequest): string => JSON.str
   command: request.command,
   envNames: request.envNames,
   source: request.event.source,
-  revision: request.event.revision,
+  revision: request.event.sha,
   scope: request.policy.scope,
   stepId: request.stepId,
   workflowId: request.workflowId,
@@ -65,7 +65,7 @@ export const gitNotesCheckCache = (
   options: GitNotesCheckCacheOptions,
 ): CheckCache => ({
   lookup: (request) => Effect.sync(() => {
-    const revision = request.event.revision
+    const revision = request.event.sha
     if (!revision || !matchesCleanRevision(request.workspace.cwd, revision)) return false
 
     const fingerprint = checkFingerprint(request)
@@ -79,7 +79,7 @@ export const gitNotesCheckCache = (
     )
   }),
   record: (request) => Effect.sync(() => {
-    const revision = request.event.revision
+    const revision = request.event.sha
     if (!revision || !options.privateKey || !matchesCleanRevision(request.workspace.cwd, revision)) return
 
     const fingerprint = checkFingerprint(request)

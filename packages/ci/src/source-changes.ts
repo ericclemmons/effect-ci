@@ -2,7 +2,7 @@ import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type { CommandExecutor, SourceService, WorkflowEventShape } from "./index.ts"
+import type { CommandExecutor, Event, SourceService } from "./index.ts"
 import { pathPatterns, pathsMatch } from "./paths.ts"
 
 /** Explicit committed comparison. Use mergeBase for a PR's branch-point diff. */
@@ -76,7 +76,7 @@ export function parseGitSourceChanges(result: { readonly stdout: string; readonl
 export function makeSourceQueries(source: SourceService, options: {
   readonly executor: CommandExecutor
   readonly workflowId: string
-  readonly event: WorkflowEventShape
+  readonly event: Event
   readonly mode: "plan" | "execute"
 }): SourceQueries {
   // One comparison per run, however many actions ask for it.
@@ -90,12 +90,12 @@ export function makeSourceQueries(source: SourceService, options: {
       // source or inspect the developer's filesystem to choose one silently.
       if (options.mode === "plan") return { status: "unknown", reason: "plan" } as const
       const selected = comparison ?? options.event.comparison ??
-        (source.reference?.kind === "local" && !options.event.revision
+        (source.reference?.kind === "local" && options.event.raw.provider === "local"
           ? { base: "refs/remotes/origin/HEAD", mergeBase: true } : undefined)
       if (source.changes) return normalize(yield* source.changes(selected))
       if (!selected) return { status: "unknown", reason: "no-baseline" } as const
       if (source.reference && source.reference.kind !== "git" && source.reference.kind !== "local") return unavailable
-      const command = gitSourceChangesCommand(selected, options.event.revision)
+      const command = gitSourceChangesCommand(selected, options.event.sha)
       if (!command) return unavailable
       const workspace = yield* source.checkout
       const result = yield* options.executor.execute({ workspace, command, workflowId: options.workflowId,
