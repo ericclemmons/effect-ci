@@ -1,28 +1,14 @@
-# CI.secret
-
-Use `CI.secret(name)` to declare a secret requirement without putting its value
-in the workflow plan. Execution returns an Effect `Redacted<string>`; missing
-values fail with `SecretError`.
-
-[Declare and resolve a secret](../../examples/secure-secrets/.agents/ci/actions.ts#symbol=authenticate "source")
-
-Planning records the name and uses an empty redacted placeholder. The default
-local resolver reads the process environment; a host can supply its own resolver.
-Redaction does not prevent a caller from deliberately revealing a value or
-putting it in a shell command. Keep credential use in trusted host capabilities
-when workloads should not receive the credential.
-
-[Redaction](../../examples/secure-secrets) ·
-[Host-authenticated requests](../../examples/secret-outbound)
+# CI.env and CI.secret
 
 ## CI.env
 
-`yield* CI.env("DEMO_KEY")` uses the same resolver but returns no value. It
-passes `DEMO_KEY` to subsequent workspace commands in this step or action
-body, including toolchain commands. Each attempt starts fresh. Nested actions
-and other steps do not inherit the grant. Plans list the name, never the value.
+Use `CI.env` to pass a secret to commands. Only the second `exec` sees `DEMO_KEY`:
 
-[Pass a secret to a command](../../examples/secure-secrets/need-22.ts "source")
+[Before and after CI.env](../../examples/secure-secrets/need-22.ts#L6-L8 "source")
+
+`CI.env` returns no value. Subsequent workspace and toolchain commands in this
+step or action receive the variable. Each attempt starts fresh. Nested actions
+and other steps do not inherit the grant. Plans list the name, never the value.
 
 Locally, supply the key to the CLI and list its name in `EFFECT_CI_ENV`.
 Listed names are withheld from child processes even before the first lookup.
@@ -34,6 +20,20 @@ Only grant access to trusted commands. The runner scrubs literal bound values
 of any length from stdout, stderr and failure diagnostics. Local bound commands
 report output at exit so split writes cannot reveal the value. Files and
 transformed values are outside this protection.
+
+[Run the example](../../examples/secure-secrets)
+
+## CI.secret
+
+In the less common case where workflow code needs the value, use `CI.secret(name)`.
+It uses the same resolver as `CI.env` but returns an Effect `Redacted<string>`
+without passing the secret to commands. Planning uses an empty redacted
+placeholder. A missing value fails with `SecretError`.
+
+[Read a secret in an action](../../examples/secure-secrets/.agents/ci/actions.ts#symbol=authenticate "source")
+
+Keep the value in a [trusted host capability](../../examples/secret-outbound)
+when the workload should never receive it.
 
 ## scrubSecrets
 
