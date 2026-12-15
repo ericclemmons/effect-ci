@@ -30,7 +30,7 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
       else return yield* skip()
     })
     const run = await CI.runPromise(workflow, { output: "silent",
-      event: { type: "push", comparison: { base: since, head: git("rev-parse", "HEAD") } },
+      event: { _tag: "Push", raw: { provider: "github" }, comparison: { base: since, head: git("rev-parse", "HEAD") } },
       source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } })
     assert.equal(run.value, "deployed")
     assert.ok(run.plan.nodes.some(node => node.id === "deploy"))
@@ -42,7 +42,7 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
       else return yield* skip()
     })
     const skipped = await CI.runPromise(other, { output: "silent",
-      event: { type: "push", comparison: { base: since, head: git("rev-parse", "HEAD") } },
+      event: { _tag: "Push", raw: { provider: "github" }, comparison: { base: since, head: git("rev-parse", "HEAD") } },
       source: { checkout: Effect.sync(() => CI.Workspace.local(root)) } })
     assert.equal(skipped.value, "unchanged")
     assert.deepEqual(skipped.plan.nodes.map(node => node.id), ["no-deploy"])
@@ -55,7 +55,7 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     } })
     assert.equal(local.value, "unchanged")
     const stale = await CI.runPromise(workflow, { output: "silent",
-      event: { type: "push", comparison: { base: since, head: since } },
+      event: { _tag: "Push", raw: { provider: "github" }, comparison: { base: since, head: since } },
       source: { checkout: Effect.sync(() => CI.Workspace.local(root)) },
     })
     assert.equal(stale.value, "deployed", "stale event metadata cannot skip changes in the actual checkout")

@@ -393,7 +393,7 @@ text otherwise.
 
 `effect-ci` finds `.agents/ci.ts` (or `.mts`, `.js`, `.mjs`) in the current
 directory or the nearest parent. Its default export is the workflow; its other
-exports are actions you can run by name.
+exported actions and workflows run by name, such as `effect-ci run nightly`.
 
 | Variable | Meaning |
 | --- | --- |

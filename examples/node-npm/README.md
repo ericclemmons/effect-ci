@@ -13,8 +13,8 @@ runs these scripts by name:
 ## Run the scripts
 
 GitHub starts both workflows on pull requests and pushes to `main`.
-`effect-ci run` uses `workflow_dispatch` without a ref locally. A GitHub
-dispatch with a branch or tag does not match.
+`effect-ci run` is a `Dispatch`, as is a manual run on GitHub, so both run
+the scripts.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 

@@ -75,8 +75,9 @@ for (const suite of [false, true])
           policy: { scope: "commit" },
           workspace: CI.Workspace.remote("fixture", "/workspace/repository/test/fixtures/demo"),
           event: {
-            type: "workflow_dispatch",
-            revision,
+            _tag: "Dispatch",
+            raw: { provider: "github" },
+            sha: revision,
             source: {
               kind: "git",
               repository: "https://github.com/ericclemmons/effect-ci.git",

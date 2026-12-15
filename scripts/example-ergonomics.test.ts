@@ -34,12 +34,12 @@ for (const recipe of ["customize-container", "ordered-deploy", "workers-deploy",
   test(`${recipe} runs the group only for PRs, main pushes and manual runs`, async () => {
     const { default: workflow } = await import(`../examples/${recipe}/.agents/ci.ts`)
     for (const [event, runs] of [
-      [{ type: "pull_request" }, true],
-      [{ type: "workflow_dispatch" }, true],
-      [{ type: "push", ref: "refs/heads/main" }, true],
-      [{ type: "push", ref: "refs/heads/topic" }, false],
-      [{ type: "push", ref: "refs/tags/main" }, false],
-      [{ type: "release", ref: "refs/heads/main" }, false],
+      [{ _tag: "PullRequest", raw: { provider: "github" } }, true],
+      [{ _tag: "Dispatch", raw: { provider: "github" } }, true],
+      [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" }, true],
+      [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/topic" }, false],
+      [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/tags/main" }, false],
+      [{ _tag: "Other", name: "release", raw: { provider: "github" }, ref: "refs/heads/main" }, false],
     ] as const) {
       const commands: string[] = []
       await CI.runPromise(workflow, {

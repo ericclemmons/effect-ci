@@ -22,12 +22,12 @@ export function showcaseCheckCache(runner: Runner, runId: string, authority: Run
   return runnerCheckCache({ runId, repository: showcaseRepository,
     identify: async (request, phase) => {
       if (!hostVersion || request.workflowId !== "demo" || request.stepId !== "test" || request.command !== showcaseTestCommand ||
-        request.workspace.kind !== "remote" || request.workspace.cwd !== showcaseRoot || !request.event.revision) return;
+        request.workspace.kind !== "remote" || request.workspace.cwd !== showcaseRoot || !request.event.sha) return;
       const result = await Effect.runPromise(runner.executor.execute({ workflowId: request.workflowId, stepId: request.stepId,
         commandIndex: phase === "before" ? 0 : 2, command: showcaseInspectCommand,
         workspace: request.workspace, options: {}, onOutput: () => {},
       }));
-      return showcaseCheckIdentity(request.event.revision, hostVersion, result.stdout);
+      return showcaseCheckIdentity(request.event.sha, hostVersion, result.stdout);
     },
     authority: {
       lookup: identity => checkpoint("test:runner-receipt-lookup", () => authority.lookup(identity)),

@@ -2,12 +2,11 @@ import * as CI from "@effect-ci/ci"
 
 import { install } from "./ci/actions.ts"
 
-const workflow = CI.workflow("node-npm", function* () {
-  const { type, ref, source } = yield* CI.WorkflowEvent
+export default CI.workflow("node-npm", function* ({ event }) {
+  const main = event._tag === "Push" && event.ref === "refs/heads/main"
 
-  const local = type === "workflow_dispatch" && !ref && source?.kind === "local"
-  if (type === "pull_request" || (type === "push" && ref === "refs/heads/main") || local) {
-    return yield* run()
+  if (event._tag === "PullRequest" || event._tag === "Dispatch" || main) {
+    yield* run()
   }
 })
 
@@ -18,4 +17,3 @@ function* run() {
   return yield* CI.step("build", workspace.exec("npm run build"))
 }
 
-export default workflow

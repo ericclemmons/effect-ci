@@ -141,8 +141,8 @@ export class ReplayWorkflow extends WorkflowEntrypoint<Environment, ReplayParame
       return (await repo.info()).remote
     })
     const binding = (this.ctx.exports as unknown as { WorkspaceContainer: DurableObjectNamespace }).WorkspaceContainer
-    const runEvent = { type: "workflow_dispatch", payload: {}, revision: parameters.revision,
-      source: { kind: "git", repository: remote, revision: parameters.revision } } as const
+    const runEvent = CI.Event.Dispatch({ sha: parameters.revision, raw: { provider: "artifacts" },
+      source: { kind: "git", repository: remote, revision: parameters.revision } })
     const withCheckoutToken = async (checkout: (token: string) => Promise<void>) => {
       using repo = await this.env.ARTIFACTS.get(this.env.REPLAY_REPOSITORY)
       const token = await repo.createToken("read", 600)

@@ -18,8 +18,8 @@ export async function identifyFlywheel(request: CheckCacheRequest,
   read: (path: string) => Promise<string | undefined>, runtime: () => Promise<string>, eligibleSourceDigest: string): Promise<HostedCheckIdentity | undefined> {
   if (request.workflowId !== policy.workflow || request.stepId !== policy.check || request.command !== command ||
       request.policy.scope !== "commit" || request.event.source?.kind !== "git" ||
-      request.event.source.repository !== repository || request.event.source.revision !== request.event.revision ||
-      !/^[0-9a-f]{40}$/.test(request.event.revision ?? "")) return undefined
+      request.event.source.repository !== repository || request.event.source.revision !== request.event.sha ||
+      !/^[0-9a-f]{40}$/.test(request.event.sha ?? "")) return undefined
   const contents: Array<readonly [string, string]> = []
   for (const file of files) {
     const text = await read(file)
@@ -31,7 +31,7 @@ export async function identifyFlywheel(request: CheckCacheRequest,
   const version = JSON.parse(await runtime()) as { node?: unknown; v8?: unknown }
   if (typeof version.node !== "string" || !/^24\.\d+\.\d+$/.test(version.node) ||
       typeof version.v8 !== "string" || version.v8.length > 100) return undefined
-  return { kind: "check", repository, revision: request.event.revision!, workflowId: policy.workflow,
+  return { kind: "check", repository, revision: request.event.sha!, workflowId: policy.workflow,
     stepId: policy.check, command, policyDigest: await policyDigest(),
     sourceDigest,
     toolchainDigest: await digest(JSON.stringify({ node: version.node, v8: version.v8 })) }

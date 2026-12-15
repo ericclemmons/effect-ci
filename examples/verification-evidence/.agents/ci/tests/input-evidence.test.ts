@@ -41,9 +41,10 @@ const run = async (checkout: string, checkCache: CI.CheckCache) => {
   const result = await Effect.runPromise(CI.run(workflow, {
     checkCache,
     event: {
-      type: "push",
+      _tag: "Push",
+      raw: { provider: "github" },
       ref: "refs/heads/main",
-      revision,
+      sha: revision,
       source: { kind: "git", repository: "https://example.test/repository.git", revision },
     },
     output: "silent",

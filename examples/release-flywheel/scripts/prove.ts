@@ -21,7 +21,7 @@ const revision = process.env.FLYWHEEL_REVISION ?? git("rev-parse", "HEAD")
 assert.match(revision, /^[a-f0-9]{40}$/)
 const key = () => createPrivateKey(readFileSync(resolve(root, ".effect-ci/cache/flywheel-private.pem")))
 const serializeSignature = (bytes: Uint8Array) => sign(null, bytes, key()).toString("base64url")
-const event: CI.WorkflowEventShape = { type: "workflow_dispatch", revision, source: { kind: "git", repository, revision } }
+const event = CI.Event.Dispatch({ sha: revision, raw: { provider: "cloudflare" }, source: { kind: "git", repository, revision } })
 const save = (name: string, value: unknown) => writeFileSync(resolve(output, `${name}.json`), JSON.stringify(value, null, 2) + "\n")
 const read = (name: string) => JSON.parse(readFileSync(resolve(output, `${name}.json`), "utf8"))
 const cf = (...args: string[]) => JSON.parse(execFileSync(process.execPath,

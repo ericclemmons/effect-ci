@@ -7,7 +7,8 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import * as Context from "effect/Context"
-import type { ActionTarget, Condition, WorkflowEventShape, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+import type { ActionTarget, Condition, Event, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+export { eventFromName } from "./event.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -184,17 +185,12 @@ export const VitePlusAvailable = Context.Reference<(workspace: Workspace) => boo
 
 export const matchesCondition = (
   condition: Condition,
-  event: WorkflowEventShape,
+  event: Event,
 ): boolean => {
-  const payloadRef = event.payload && typeof event.payload === "object" &&
-      "ref" in event.payload && typeof event.payload.ref === "string"
-    ? event.payload.ref
-    : undefined
-  const ref = event.ref ?? payloadRef
-
+  const ref = event.ref
   switch (condition._tag) {
     case "event":
-      return condition.oneOf.includes(event.type)
+      return condition.oneOf.includes(event._tag) || (event._tag === "Other" && condition.oneOf.includes(event.name))
     case "ref":
       return ref !== undefined && condition.oneOf.includes(ref)
     case "all":
@@ -205,6 +201,12 @@ export const matchesCondition = (
       return !matchesCondition(condition.condition, event)
   }
 }
+
+/** Workflows built by CI.workflow, which the CLI runs by their export name. */
+export const workflowDefinitions = new WeakSet<object>()
+
+export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
+  typeof value === "object" && value !== null && workflowDefinitions.has(value)
 
 /** Identifies action factories exported as direct CLI targets. */
 export const isAction = (value: unknown): value is ActionTarget =>

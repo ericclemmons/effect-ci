@@ -3,14 +3,12 @@ import * as LocalContainer from "@effect-ci/local-container"
 
 import * as actions from "./ci/actions.ts"
 
-export default CI.workflow("cloudflare-toolchain", function* () {
-  const { type, ref } = yield* CI.WorkflowEvent
+export default CI.workflow("cloudflare-toolchain", function* ({ event }) {
+  const main = event._tag === "Push" && event.ref === "refs/heads/main"
 
-  if (type === "pull_request" || (type === "push" && ref === "refs/heads/main")) {
-    return yield* build()
+  if (event._tag === "PullRequest" || event._tag === "Dispatch" || main) {
+    yield* build()
   }
-
-  if (type === "workflow_dispatch" && !ref) return yield* build()
 })
 
 function* build() {

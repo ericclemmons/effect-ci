@@ -13,7 +13,7 @@ checks call your existing scripts:
 
 ## Run on pull requests and pushes to main
 
-`effect-ci run` uses `workflow_dispatch` without a ref locally. The GitHub workflows only
+`effect-ci run` is a `Dispatch`, so it runs everything. The GitHub workflows only
 subscribe to pull requests and pushes to `main`.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")

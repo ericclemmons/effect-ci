@@ -113,7 +113,7 @@ export function runnerWorkspaceResultCache(options: {
       pending.delete(request)
       const computed = await options.identify(request), source = request.event.source
       if (!computed || source?.kind !== "git" || source.repository.replace(/\.git$/, "") !== computed.repository ||
-          source.revision !== computed.revision || request.event.revision !== computed.revision ||
+          source.revision !== computed.revision || request.event.sha !== computed.revision ||
           request.workflowId !== computed.workflowId || request.stepId !== computed.stepId) return
       const identity = Object.freeze({ ...computed })
       await runnerStepFingerprint(identity)

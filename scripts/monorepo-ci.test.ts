@@ -6,7 +6,7 @@ import * as CI from "@effect-ci/ci";
 import workflow, { platformApps } from "../.agents/ci.ts";
 
 async function capture(definition: CI.Workflow<unknown>, failure?: string,
-  event: CI.WorkflowEventShape = { type: "pull_request", ref: "refs/heads/main" }) {
+  event: CI.Event = { _tag: "PullRequest", raw: { provider: "github" }, ref: "refs/heads/main" }) {
   const commands: { cwd: string; command: string }[] = [];
   const run = CI.runPromise(definition, {
     output: "silent",
@@ -30,7 +30,7 @@ test("ordinary root CI tests/builds the tutorial without deployment or approval"
 });
 
 test("normal main push performs CD for platform apps, never tutorial, repair or verification fixtures", async () => {
-  const { commands, run } = await capture(workflow, undefined, { type: "push", ref: "refs/heads/main" });
+  const { commands, run } = await capture(workflow, undefined, { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
   await run;
   const deployments = commands.filter(c => c.command.includes("cf deploy"));
   assert.deepEqual(deployments.map(c => c.cwd), platformApps.map(app => `/repo/apps/${app}`));
@@ -48,7 +48,7 @@ test("platform deployments get the full Workflows step budget for slow image pre
   const budgets = new Map<string, unknown>();
   await CI.runPromise(workflow, {
     output: "silent",
-    event: { type: "push", ref: "refs/heads/main" },
+    event: { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" },
     source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { execute: input => {
       if (input.command === "./node_modules/.bin/cf deploy --prebuilt") budgets.set(input.stepId, input.options?.timeout);
@@ -63,7 +63,7 @@ test("platform deployments get the full Workflows step budget for slow image pre
 
 test("failed trigger registration prevents rollout and every later app", async () => {
   const { commands, run } = await capture(workflow,
-    "./node_modules/.bin/cf workers triggers deploy --prebuilt", { type: "push", ref: "refs/heads/main" });
+    "./node_modules/.bin/cf workers triggers deploy --prebuilt", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
   await assert.rejects(run, /Command failed/);
   assert.ok(commands.some(c => c.command.includes("triggers deploy")));
   assert.ok(commands.every(c => !c.command.includes("cf deploy")));
@@ -71,14 +71,14 @@ test("failed trigger registration prevents rollout and every later app", async (
 });
 
 test("failed validation prevents every platform deployment", async () => {
-  const { commands, run } = await capture(workflow, "pnpm check", { type: "push", ref: "refs/heads/main" });
+  const { commands, run } = await capture(workflow, "pnpm check", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
   await assert.rejects(run, /Command failed/);
   assert.ok(commands.every(c => !c.command.includes("cf deploy")));
 });
 
 test("a failed app build stops CD before that deployment and every later target", async () => {
   const { commands, run } = await capture(workflow,
-    "pnpm build", { type: "push", ref: "refs/heads/main" });
+    "pnpm build", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
   await assert.rejects(run, error => {
     assert.ok(error instanceof AggregateError);
     assert.equal(error.errors.length, 2, "both independent build validations retain their failures");
@@ -95,10 +95,10 @@ test("a failed app build stops CD before that deployment and every later target"
 
 test("feature pushes and manual runs validate without automatic production deployment", async () => {
   for (const event of [
-    { type: "push", ref: "refs/heads/feature/demo" },
-    { type: "workflow_dispatch", ref: "refs/heads/main" },
-    { type: "push" },
-  ] satisfies CI.WorkflowEventShape[]) {
+    { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/feature/demo" },
+    { _tag: "Dispatch", raw: { provider: "github" }, ref: "refs/heads/main" },
+    { _tag: "Push", raw: { provider: "github" } },
+  ] satisfies CI.Event[]) {
     const { commands, run } = await capture(workflow, undefined, event);
     await run;
     assert.ok(commands.every(c => !c.command.includes("cf deploy")));

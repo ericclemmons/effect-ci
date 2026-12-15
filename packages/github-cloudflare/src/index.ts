@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as GitHub from "@effect-ci/github"
 import * as Effect from "effect/Effect"
@@ -546,17 +547,17 @@ export const workflowEntrypoint = <A>(
         throw Error("Invalid deployment finalization check name")
       const rerun = await options.rerun?.(this.env, { runner, exports: this.ctx.exports,
         instanceId: event.instanceId, parameters: event.payload, step })
-      const runEvent: CI.RunOptions["event"] = {
-        type: github ? "push" : "workflow_dispatch",
+      const runEvent = CIInternal.eventFromName(github ? "push" : "workflow_dispatch", {
+        provider: github ? "github" : "cloudflare",
         payload: event.payload,
         ...(event.payload.ref ? { ref: event.payload.ref } : {}),
-        revision: event.payload.revision,
+        sha: event.payload.revision,
         source: {
           kind: "git",
           repository: event.payload.repository,
           revision: event.payload.revision,
         },
-      }
+      })
       await Cloudflare.planWorkspaceFanout(runner, step, definition, runEvent)
       const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(definition, {
         ...(rerun ? { rerun } : {}),

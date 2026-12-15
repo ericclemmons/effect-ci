@@ -49,7 +49,7 @@ const harness = (note: string | undefined, expected: HostedCheckIdentity | undef
 const request: CI.CheckCacheRequest = {
   command: identity.command, workflowId: identity.workflowId, stepId: identity.stepId,
   policy: { scope: "commit" }, workspace: CI.Workspace.local("/lab"),
-  event: { type: "push", revision,
+  event: { _tag: "Push", raw: { provider: "github" }, sha: revision,
     source: { kind: "git", repository: identity.repository, revision } },
 }
 
@@ -83,8 +83,8 @@ test("missing, invalid, unknown/revoked trust and changed inputs are ordinary mi
 })
 
 test("foreign/event-mismatched/non-Git identities fail before note retrieval", async () => {
-  for (const event of [{ ...request.event, revision: "e".repeat(40) },
-    { type: "workflow_dispatch" as const },
+  for (const event of [{ ...request.event, sha: "e".repeat(40) },
+    { _tag: "Dispatch" as const, raw: { provider: "github" as const } },
     { ...request.event, source: { kind: "git" as const, repository: "https://github.com/foreign/repo", revision } }]) {
     const h = harness(await sign())
     assert.equal(await Effect.runPromise(h.cache.lookup({ ...request, event })), false)

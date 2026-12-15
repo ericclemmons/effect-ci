@@ -50,7 +50,7 @@
  * those valid results and `SourceComparison` exactly `{ base: string, head?:
  * string, mergeBase?: boolean }`. The provider is asked for the explicit
  * comparison, else the event's, else `origin/HEAD`'s merge-base when the
- * source is local and the event names no revision, else for none; checkout and
+ * source is local and the run is local, else for none; checkout and
  * reference pass through.
  *
  * The model reads only the plan: the pattern strings and the changed paths the
@@ -103,7 +103,8 @@ interface Plan {
   readonly query?: "changes" | "source"
   /** Law 8: the explicit comparison, the event, the provider's reference and workspace. */
   readonly explicit?: CI.SourceComparison
-  readonly event?: { readonly comparison?: CI.SourceComparison; readonly revision?: string }
+  /** `provider` defaults to a local run unless the event names a commit (`sha`). */
+  readonly event?: { readonly comparison?: CI.SourceComparison; readonly sha?: string; readonly provider?: "local" | "github" }
   readonly reference?: CI.SourceReference
   readonly workspace?: { readonly root: string }
 }
@@ -148,7 +149,8 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
     const result = await ci.runPromise(workflow, {
       output: "silent",
       ...(plan.comparison.kind === "plan" ? { mode: "plan" as const } : {}),
-      ...(event ? { event: { type: "push" as const, ...event } as never } : {}),
+      ...(event ? { event: (({ provider, ...fields }: { readonly comparison?: unknown; readonly sha?: string; readonly provider?: "local" | "github" }) =>
+        ({ _tag: "Push", raw: { provider: provider ?? (fields.sha ? "github" : "local") }, ...fields }))(event) as never } : {}),
       source: {
         checkout: Effect.suspend(() => { checkouts++; return plan.workspace ? Effect.succeed(plan.workspace as never) : Effect.die("changed() must not check out source") }),
         ...(reference ? { reference } : {}),
@@ -781,12 +783,15 @@ const REFERENCES: Record<string, CI.SourceReference | undefined> = {
   artifact: { kind: "artifact", digest: "sha256:abc", name: "source" },
 }
 const selections = ["none", "explicit", "explicit with head"].flatMap(explicit => ["none", "event"].flatMap(event =>
-  [false, true].flatMap(revision => Object.keys(REFERENCES).map(reference => ({ explicit, event, revision, reference })))))
+  [false, true].flatMap(revision => [true, false].flatMap(local =>
+    Object.keys(REFERENCES).map(reference => ({ explicit, event, revision, local, reference }))))))
 const resolveSelection = (h: typeof selections[number]): Plan => ({
   patterns: "**", query: "source", comparison: { kind: "provider-result", result: { status: "unknown", reason: "unavailable" } },
   ...(h.explicit === "none" ? {} : { explicit: h.explicit === "explicit" ? { base: "x" } : { base: "x", head: "y", mergeBase: true } }),
-  ...(h.event === "none" && !h.revision ? {} : { event: {
-    ...(h.event === "event" ? { comparison: { base: "e", head: "h" } } : {}), ...(h.revision ? { revision: "r".repeat(40) } : {}) } }),
+  // No event at all is the default run event: a local Dispatch.
+  ...(h.event === "none" && !h.revision && h.local ? {} : { event: {
+    ...(h.event === "event" ? { comparison: { base: "e", head: "h" } } : {}), ...(h.revision ? { sha: "r".repeat(40) } : {}),
+    provider: h.local ? "local" as const : "github" as const } }),
   ...(REFERENCES[h.reference] ? { reference: REFERENCES[h.reference]! } : {}),
   workspace: { root: `/workspace/${h.reference}` },
 })
@@ -794,17 +799,17 @@ const resolveSelection = (h: typeof selections[number]): Plan => ({
 oracleProperty({
   id: "source-changes/selection",
   law: {
-    statement: "For every call of changes(comparison?), the provider is asked for the explicit comparison if one is given, else the event's comparison, else { base: \"refs/remotes/origin/HEAD\", mergeBase: true } when the source is local and the event names no revision, else for none; source.checkout returns the provider's workspace and source.reference is the provider's reference.",
-    authority: "packages/ci/SOURCE.md § changed: \"The host's event normally chooses the comparison; an explicit { base, head?, mergeBase? } can override it.\" packages/ci/README.md: \"local runs use the remote default branch\". SOURCE.md § checkout. No default when the event names a revision: " + DECISION + ".",
+    statement: "For every call of changes(comparison?), the provider is asked for the explicit comparison if one is given, else the event's comparison, else { base: \"refs/remotes/origin/HEAD\", mergeBase: true } when the source is local and the event comes from a local run (raw.provider \"local\"), whatever commit it names, else for none; source.checkout returns the provider's workspace and source.reference is the provider's reference.",
+    authority: "packages/ci/SOURCE.md § changed: \"The host's event normally chooses the comparison; an explicit { base, head?, mergeBase? } can override it.\" packages/ci/README.md: \"local runs use the remote default branch\". SOURCE.md § checkout. A local run names its HEAD commit and is still local; any other provider gets no default: the events design (option C) Eric Clemmons approved on 2026-12-15, /Users/eric/.agents/state/effect-ci/artifacts/events-and-workflows.md § 1.",
     limits: "Only a provider with its own changes() is driven; the Git query that runs without one is the Git oracle's.",
   },
   owns: ["src/source-changes.ts#makeSourceQueries"],
   histories: { enumerated: selections, states: ["explicit", "event", "local default", "none"] },
-  label: h => `${h.explicit} / ${h.event} / ${h.revision ? "revision" : "no revision"} / ${h.reference}`,
+  label: h => `${h.explicit} / ${h.event} / ${h.revision ? "sha" : "no sha"} / ${h.local ? "local run" : "github"} / ${h.reference}`,
   resolve: resolveSelection,
   model: plan => ({
     asked: plan.explicit ?? plan.event?.comparison ??
-      (plan.reference?.kind === "local" && !plan.event?.revision ? LOCAL_DEFAULT : null),
+      (plan.reference?.kind === "local" && (plan.event?.provider ?? (plan.event?.sha ? "github" : "local")) === "local" ? LOCAL_DEFAULT : null),
     reference: plan.reference ?? null,
     workspace: plan.workspace,
   }),
@@ -819,6 +824,12 @@ oracleProperty({
     return differs("asked", law, trace.some(o => o.checkpoint === "asked") ? seen("asked") : answerOf(trace), owed.asked) ?? differs("reference", law, seen("reference"), owed.reference) ??
       differs("workspace", law, seen("workspace"), owed.workspace) ?? pass
   },
-  calibrations: [{ name: "event ignored", law: "the provider is asked for the selected comparison", history: { enumerated: "none / event / no revision / none" },
-    corrupt: trace => trace.map(o => o.checkpoint === "asked" ? { ...o, value: null } : o) }],
+  calibrations: [{ name: "event ignored", law: "the provider is asked for the selected comparison", history: { enumerated: "none / event / no sha / local run / none" },
+    corrupt: trace => trace.map(o => o.checkpoint === "asked" ? { ...o, value: null } : o) },
+  { name: "a local run that names its commit loses the local default", law: "the provider is asked for the selected comparison",
+    history: { enumerated: "none / none / sha / local run / local" },
+    corrupt: trace => trace.map(o => o.checkpoint === "asked" ? { ...o, value: null } : o) },
+  { name: "a GitHub run gets the local default", law: "the provider is asked for the selected comparison",
+    history: { enumerated: "none / none / no sha / github / local" },
+    corrupt: trace => trace.map(o => o.checkpoint === "asked" ? { ...o, value: LOCAL_DEFAULT } : o) }],
 })

@@ -56,7 +56,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
       },
     })
     const result = await CI.runPromise(workflow, {
-      event: { type: "workflow_dispatch", revision, source: { kind: "git", repository, revision } },
+      event: CI.Event.Dispatch({ sha: revision, raw: { provider: "cloudflare" }, source: { kind: "git", repository, revision } }),
       source: runner.source, workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence,
       // Keep source preparation and host identity measurements as native steps;
       // none of these actions has a retry policy requiring a native action body.

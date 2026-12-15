@@ -29,7 +29,7 @@ export function demoRunnerCheckCache(runner: Runner, runId: string, authority: R
         command: demoRunnerInspectCommand(suite),
         workspace: request.workspace, options: {}, onOutput: () => {},
       }));
-      const identity = await (suite ? testIdentity : syntaxIdentity)(request.event.revision!, result.stdout);
+      const identity = await (suite ? testIdentity : syntaxIdentity)(request.event.sha!, result.stdout);
       return { ...identity, policyDigest: await demoRunnerPolicyDigest(suite) };
     },
     authority: {

@@ -7,8 +7,8 @@ const workflow = CI.workflow("customize-container", function* () {
 
   return yield* CI.when(
     CI.Condition.any(
-      CI.Condition.event("pull_request", "workflow_dispatch"),
-      CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
+      CI.Condition.event("PullRequest", "Dispatch"),
+      CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
     ),
     actions.runWithBun(),
   )

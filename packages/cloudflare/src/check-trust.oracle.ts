@@ -441,7 +441,7 @@ oracleProperty({
     const request = {
       command: COMMANDS[h.request.command], workflowId: WORKFLOWS[h.request.workflow], stepId: STEPS[h.request.step],
       policy: h.scope === "commit" ? { scope: "commit" } : {}, workspace: { root: "/lab" },
-      event: { type: "push", revision: REVISIONS[h.eventRevision], ...(h.source === "git" ? { source: { kind: "git",
+      event: { _tag: "Push", raw: { provider: "github" }, sha: REVISIONS[h.eventRevision], ...(h.source === "git" ? { source: { kind: "git",
         repository: REPOS[h.sourceRepository] + (h.dotGit ? ".git" : ""), revision: REVISIONS[h.sourceRevision] } } : {}) },
     } as unknown as CI.CheckCacheRequest
     try { observe("hit", await Effect.runPromise(adapter.lookup(request))) } catch (error) { observe("hit", `throws: ${String(error)}`) }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { WorkflowStep } from "cloudflare:workers"
 import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { scheduledParameters, workflowSchedules } from "./schedule.ts"
 
 test("a scheduled instance pins the default branch once; the next tick sees its new head", async () => {
@@ -28,25 +29,25 @@ test("a scheduled instance pins the default branch once; the next tick sees its 
   const tick = at("03:00"), step = instance()
   const workflow = CI.workflow("nightly", function* () {
     const event = yield* CI.WorkflowEvent
-    return [event.type, event.revision, event.ref, event.payload]
+    return [event._tag, event.sha, event.ref, event._tag === "Schedule" ? { cron: event.cron, scheduledTime: event.scheduledTime } : undefined]
   })
   for (const time of ["02:59", "03:01"]) {
     await assert.rejects(scheduledParameters(at(time), instance(), {}, config), /Unexpected/)
   }
   const run = async (clock: typeof tick, checkpoint: WorkflowStep) => {
     const { revision, event } = await scheduledParameters(clock, checkpoint, {}, config)
-    const result = await CI.runPromise(workflow, { output: "silent", event: { ...event, revision } })
+    const result = await CI.runPromise(workflow, { output: "silent", event: CIInternal.eventFromName(event.type, { provider: "cloudflare", ref: event.ref, payload: event.payload, sha: revision }) })
     return result.value
   }
-  const today = ["schedule", first, "refs/heads/main", tick]
+  const today = ["Schedule", first, "refs/heads/main", tick]
   assert.deepEqual(await run(tick, step), today)
   head = next
   assert.deepEqual(await run(tick, step), today)
   const tomorrow = { cron, scheduledTime: tick.scheduledTime + 86_400_000 }
-  assert.deepEqual(await run(tomorrow, instance()), ["schedule", next, "refs/heads/main", tomorrow])
+  assert.deepEqual(await run(tomorrow, instance()), ["Schedule", next, "refs/heads/main", tomorrow])
   await assert.rejects(scheduledParameters(tick, instance(), {}, undefined), /not configured/)
   assert.throws(() => workflowSchedules({ schedule: "0 0 3 * * *" }))
   assert.throws(() => workflowSchedules({ schedule: "0 99 * * *" }))
   const local = await CI.runPromise(workflow, { output: "silent" })
-  assert.equal(local.value?.at(0), "workflow_dispatch")
+  assert.equal(local.value?.at(0), "Dispatch")
 })

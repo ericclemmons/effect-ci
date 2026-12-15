@@ -41,8 +41,13 @@ test("local plans and runs see the selected checkout without an event file", () 
   const workflow = join(root, ".agents", "ci.ts")
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
   const ci = new URL("../../ci/src/index.ts", import.meta.url)
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
   try {
     mkdirSync(join(root, ".agents"), { recursive: true })
+    git("init", "--quiet"); git("config", "user.email", "fixture@example.invalid"); git("config", "user.name", "Local fixture")
+    writeFileSync(join(root, "README.md"), "site")
+    git("add", "."); git("commit", "--quiet", "-m", "site"); git("checkout", "--quiet", "-b", "topic")
+    const head = git("rev-parse", "HEAD")
     writeFileSync(join(root, "draft.txt"), "uncommitted")
     writeFileSync(workflow, `import * as CI from ${JSON.stringify(ci.href)}
       export const check = CI.step("check", function* () {
@@ -55,8 +60,10 @@ test("local plans and runs see the selected checkout without an event file", () 
       })
       export default CI.workflow("manual", function* () {
         const event = yield* CI.WorkflowEvent
-        if (event.type === "workflow_dispatch" && event.source?.kind === "local" &&
-            event.source.path === ${JSON.stringify(root)} && !event.revision && !event.ref) {
+        // A local run is a Dispatch on the checked-out branch and commit, with uncommitted changes.
+        if (event._tag === "Dispatch" && event.raw.provider === "local" && event.source?.kind === "local" &&
+            event.source.path === ${JSON.stringify(root)} && event.ref === "refs/heads/topic" &&
+            event.sha === ${JSON.stringify(head)} && event.dirty === true) {
           yield* check
         }
       })`)
@@ -86,7 +93,7 @@ test("the CLI uses GitHub event metadata for a normal source.changed call", () =
       const unchanged=CI.action<string>('unchanged',()=>function*(){return 'unchanged'});
       export default CI.workflow('affected',function*(){const source=yield*CI.Source;
         const event = yield* CI.WorkflowEvent;
-        if (event.type === "pull_request" && event.payload?.number !== 37) {
+        if (event._tag === "PullRequest" && event.number !== 37) {
           throw new Error("missing PR number")
         }
         if(yield*source.changed('website/**'))return yield*deploy();else return yield*unchanged();});`)

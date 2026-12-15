@@ -127,7 +127,7 @@ test("real source changes select only affected work and restore owned filesystem
     const workflow = CI.workflow(currentIdentity.workflowId, () => bundle());
     const result = await CI.runPromise(workflow, {
       output: "silent", ci: true,
-      event: { type: "push", revision, source: { kind: "git", repository: remote, revision } },
+      event: { _tag: "Push", raw: { provider: "github" }, sha: revision, source: { kind: "git", repository: remote, revision } },
       ...(previous ? { rerun: { previous: previous.attempt, steps: selected } } : {}),
       executor: { execute: ({ workspace, stepId, command }) => Effect.sync(() => {
         assert.ok(["node task.mjs leaf", "node task.mjs bundle"].includes(command));

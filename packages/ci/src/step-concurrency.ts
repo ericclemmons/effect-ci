@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect"
-import type { WorkflowEventShape } from "./index.ts"
+import type { Event } from "./index.ts"
 
 export interface StepConcurrency {
-  readonly group: string | ((event: WorkflowEventShape) => string)
-  readonly cancelInProgress?: boolean | ((event: WorkflowEventShape) => boolean)
+  readonly group: string | ((event: Event) => string)
+  readonly cancelInProgress?: boolean | ((event: Event) => boolean)
   readonly queue?: "single" | "max"
   readonly skipIfBusy?: boolean
 }
@@ -104,7 +104,7 @@ export class StepCanceled extends Error {
 }
 
 export const coordinate = <A, E, R>(
-  coordinator: StepCoordinator, policy: StepConcurrency, event: WorkflowEventShape,
+  coordinator: StepCoordinator, policy: StepConcurrency, event: Event,
   body: Effect.Effect<A, E, R>, skip: () => void,
 ) => Effect.suspend(() => {
   const group = (typeof policy.group === "function" ? policy.group(event) : policy.group).toLowerCase()

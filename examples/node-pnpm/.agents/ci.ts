@@ -2,15 +2,12 @@ import * as CI from "@effect-ci/ci"
 
 import { commands } from "./ci/actions.ts"
 
-const workflow = CI.workflow("node-pnpm", function* () {
-  const { type, ref } = yield* CI.WorkflowEvent
+export default CI.workflow("node-pnpm", function* ({ event }) {
+  const main = event._tag === "Push" && event.ref === "refs/heads/main"
 
-  if (type === "pull_request" || (type === "push" && ref === "refs/heads/main")) {
-    return yield* run()
+  if (event._tag === "PullRequest" || event._tag === "Dispatch" || main) {
+    yield* run()
   }
-
-  // A direct `effect-ci run` has no GitHub ref.
-  if (type === "workflow_dispatch" && !ref) return yield* run()
 })
 
 function* run() {
@@ -22,5 +19,4 @@ function* run() {
   return yield* CI.step("build", workspace.exec(commands.build))
 }
 
-export default workflow
 export { lint, test, build } from "./ci/actions.ts"
