@@ -22,7 +22,7 @@ import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  actionFactories, workflowDefinitions, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  actionFactories, stepDefinitions, workflowDefinitions, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
   TraceBinary, VitePlusAvailable, WorkflowPlanError,
 } from "./internal.ts"
@@ -1761,7 +1761,9 @@ export const step = <A>(
 ): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
   const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
-  return runStep({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
+  const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
+  stepDefinitions.add(effect)
+  return effect
 }
 
 export const action = <

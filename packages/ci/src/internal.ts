@@ -7,6 +7,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
 import type { ActionTarget, Condition, Event, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 
@@ -18,6 +19,8 @@ export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Action factories `CI.action` created; `isAction` recognizes them. */
 export const actionFactories = new WeakSet<Function>()
+/** Steps `CI.step` created; `isStep` recognizes them. */
+export const stepDefinitions = new WeakSet<object>()
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -207,6 +210,10 @@ export const workflowDefinitions = new WeakSet<object>()
 
 export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
   typeof value === "object" && value !== null && workflowDefinitions.has(value)
+
+/** Identifies steps exported as direct CLI targets. */
+export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown, any> =>
+  typeof value === "object" && value !== null && stepDefinitions.has(value)
 
 /** Identifies action factories exported as direct CLI targets. */
 export const isAction = (value: unknown): value is ActionTarget =>
