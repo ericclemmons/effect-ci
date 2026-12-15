@@ -7,7 +7,7 @@ import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import { defaultRunContainers, imageBuildProgram, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, pushedBranch, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -27,6 +27,9 @@ export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
+export { RepositorySchedule } from "./repository-schedule-object.ts";
+import { scheduleAlarm, type RepositorySchedule } from "./repository-schedule-object.ts";
+import { armRepositorySchedule } from "./repository-schedule.ts";
 import { mergeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
 import type { CheckReceipts } from "./check-receipts-store.ts";
 
@@ -161,11 +164,22 @@ const artifactsRemote = async (binding: Artifacts, repo: string) => {
  * `effect-ci push` already started is not started again. */
 export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unknown> {
   override async run(event: Readonly<WorkflowEvent<unknown>>, step: WorkflowStep) {
-    return step.do("start run", async () => {
+    const result = await step.do("start run", async () => {
       const result = await dispatchArtifactsPush(event.payload, this.env, effectCIWorkflow(this.ctx), runIndex(this.ctx.exports));
       console.info("[artifacts-push]", result);
       return result;
     });
+    // A push that moves the default branch re-reads `export const schedule` (repository-schedule.ts).
+    const push = pushedBranch(event.payload, this.env);
+    if (push) {
+      await step.do("arm schedule", async () => {
+        const schedules = (this.ctx.exports as unknown as { readonly RepositorySchedule: DurableObjectNamespace<RepositorySchedule> }).RepositorySchedule;
+        const armed = await armRepositorySchedule(this.env, scheduleAlarm(schedules), push);
+        console.info("[schedule] armed", { repo: push.repo, ...armed });
+        return armed;
+      });
+    }
+    return result;
   }
 }
 
@@ -246,7 +260,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       // The project's own steps: its plan (`project workflow`) and each check it forks.
       : run.stepId !== "checkout"
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
-          { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}) }),
+          { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
+            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},

@@ -547,9 +547,10 @@ export const workflowEntrypoint = <A>(
         throw Error("Invalid deployment finalization check name")
       const rerun = await options.rerun?.(this.env, { runner, exports: this.ctx.exports,
         instanceId: event.instanceId, parameters: event.payload, step })
-      const runEvent = CIInternal.eventFromName(github ? "push" : "workflow_dispatch", {
+      const schedule = event.payload.trigger === "remote" ? event.payload.schedule : undefined
+      const runEvent = CIInternal.eventFromName(github ? "push" : schedule ? "schedule" : "workflow_dispatch", {
         provider: github ? "github" : "cloudflare",
-        payload: event.payload,
+        payload: schedule ?? event.payload,
         ...(event.payload.ref ? { ref: event.payload.ref } : {}),
         sha: event.payload.revision,
         source: {

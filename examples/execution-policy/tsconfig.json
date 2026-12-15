@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": [".agents/**/*.ts"]
+  "include": [".agents/**/*.ts", "groups.ts"]
 }

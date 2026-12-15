@@ -59,6 +59,8 @@ export interface RemoteWorkflowParameters {
   readonly verbose?: 1 | 2
   /** The caller's `--force`, for hosts that run the project's CLI. */
   readonly force?: true
+  /** Set only by the host when a repository's `export const schedule` fires: the run is a `Schedule` event. */
+  readonly schedule?: { readonly cron: string; readonly scheduledTime: number }
 }
 
 export type WorkflowParameters = GitHubWorkflowParameters | RemoteWorkflowParameters

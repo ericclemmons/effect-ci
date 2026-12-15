@@ -62,13 +62,15 @@ const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEn
  * an issuer, a fresh deploy token. Called by the trusted Workflow only. */
 export const runEnvironment = async (
   environment: DeployCredentialsEnvironment,
-  run: { readonly instanceId: string; readonly ref?: string },
+  run: { readonly instanceId: string; readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number } },
   fetcher: Fetch = fetch,
 ): Promise<Record<string, string>> => {
-  // `effect-ci push` and Artifacts push events are pushes to a branch. ci.ts
-  // reads them as `CI.WorkflowEvent` (`CI.Condition.event("Push")`, `.ref(...)`).
-  const event: Record<string, string> = run.ref?.startsWith("refs/heads/")
-    ? { EFFECT_CI_EVENT: "push", GITHUB_REF: run.ref } : {};
+  // `effect-ci push` and Artifacts push events are pushes to a branch, and a
+  // repository's `export const schedule` firing is a Schedule. ci.ts reads them
+  // as `CI.WorkflowEvent` (`CI.Condition.event("Push")`, `.ref(...)`).
+  const event: Record<string, string> = run.schedule && run.ref?.startsWith("refs/heads/")
+    ? { EFFECT_CI_EVENT: "schedule", GITHUB_REF: run.ref, EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) }
+    : run.ref?.startsWith("refs/heads/") ? { EFFECT_CI_EVENT: "push", GITHUB_REF: run.ref } : {};
   if (!accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
   const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
   if (!environment.CLOUDFLARE_TOKEN_ISSUER)

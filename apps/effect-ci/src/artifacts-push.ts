@@ -61,6 +61,14 @@ const pushedEvent = (body: unknown): PushedEvent | undefined => {
   return event as PushedEvent;
 };
 
+/** The repository, branch ref and commit a push event moved, when it is a push to a branch in this host's namespace. */
+export const pushedBranch = (body: unknown, environment: ArtifactsEnvironment) => {
+  let event: PushedEvent | undefined;
+  try { event = pushedEvent(body); } catch { return undefined; }
+  if (!event || event.source.namespace !== environment.EFFECT_CI_ARTIFACTS_NAMESPACE || !event.payload.ref.startsWith("refs/heads/")) return undefined;
+  return { repo: event.source.repoName, ref: event.payload.ref, after: event.payload.after };
+};
+
 /** Same commit, same run: redelivered events and pushes to several branches
  * reuse one Workflow instance. `effect-ci push` derives the same ID, so a CLI
  * start and the push event's dispatch never run the same commit twice. */

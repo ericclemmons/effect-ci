@@ -189,11 +189,26 @@ Environment: development
 ✓ test depends on install
 ```
 
-The export alone starts no timer. The Cloudflare host reads it with
-`workflowSchedules` from `@effect-ci/cloudflare/schedule` and runs the workflow
-on a [native Workflow schedule](https://developers.cloudflare.com/workflows/build/events-and-parameters/).
-Each run gets `event._tag === "Schedule"` and the revision the host resolves,
-usually the default branch's head:
+On the [Effect CI host](../../apps/effect-ci/README.md), the export is the
+whole setup. Each push to the default branch re-reads `.agents/ci.ts` as text,
+without running it, and arms one alarm per repository. Removing the export
+disarms it. The value must be a string literal. At each tick, the host runs the
+default branch's head, and the workflow gets this event:
+
+```json
+{
+  "_tag": "Schedule",
+  "ref": "refs/heads/main",
+  "sha": "27528d02fdd8dcb1ee1980df94bea474da7064f1",
+  "cron": "0 3 * * *",
+  "scheduledTime": 1797390000000,
+  "raw": { "provider": "cloudflare", "name": "schedule", "payload": { "cron": "0 3 * * *", "scheduledTime": 1797390000000 } }
+}
+```
+
+A retried alarm doesn't start a second run for the same tick. A Worker you
+build yourself maps the export to a native Workflow schedule with
+`workflowSchedules` from `@effect-ci/cloudflare/schedule`:
 
 [Nightly checks on Cloudflare](../../examples/supersede-by-inputs#test-the-default-branch-every-night)
 

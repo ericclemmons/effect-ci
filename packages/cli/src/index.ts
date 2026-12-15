@@ -708,6 +708,11 @@ const projectRoot = (workflowPath: string): string => {
   return agents > 0 ? directories.slice(0, agents).join(sep) || sep : dirname(workflowPath)
 }
 
+/** The host's own event fields, such as a Schedule's cron and scheduledTime. Malformed JSON carries none. */
+const hostEventPayload = (text: string): unknown => {
+  try { return JSON.parse(text) } catch { return undefined }
+}
+
 /** The branch, commit and uncommitted changes of a local checkout. Outside Git, none. */
 const localCheckout = (root: string): { readonly ref?: string; readonly sha?: string; readonly dirty?: boolean } => {
   const git = (...args: ReadonlyArray<string>) => {
@@ -764,7 +769,8 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
       ...(event ? {} : { unnamed: true }),
       provider,
       ...(provider === "local" ? localCheckout(root) : {}),
-      ...(event && event === process.env.GITHUB_EVENT_NAME && payload !== undefined ? { payload } : {}),
+      ...(event && event === process.env.GITHUB_EVENT_NAME && payload !== undefined ? { payload }
+        : event && process.env.EFFECT_CI_EVENT_PAYLOAD ? { payload: hostEventPayload(process.env.EFFECT_CI_EVENT_PAYLOAD) } : {}),
       ...(reference ? { source: reference } : {}),
       ...(comparison ? { comparison } : {}),
       ...(process.env.GITHUB_REF ? { ref: process.env.GITHUB_REF } : {}),
