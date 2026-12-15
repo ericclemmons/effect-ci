@@ -62,7 +62,8 @@ for (const [name, workflow, expected] of [
       } : {}),
     })
 
-    const result = await run({ type: "workflow_dispatch" })
+    // The CLI marks a direct `effect-ci run` with a local source.
+    const result = await run({ type: "workflow_dispatch", source: { kind: "local", path: resolve("examples") } })
     assert.deepEqual(result.plan.nodes.map((node) => node.id).sort(), [...expected].sort())
     assert.ok(result.plan.nodes.every((node) => node.status === "planned"))
     if (workflow === nodeNpm || workflow === nodePnpm || workflow === nodeVersion ||
@@ -75,6 +76,7 @@ for (const [name, workflow, expected] of [
         [{ type: "push" }, false],
         [{ type: "workflow_dispatch", ref: "refs/heads/main" }, false],
         [{ type: "release" }, false],
+        ...(workflow === nodeNpm ? [[{ type: "workflow_dispatch" }, false]] as const : []),
       ] as const) {
         const { plan } = await run(event)
         assert.deepEqual(plan.nodes.map(node => node.id).sort(), runs ? [...expected].sort() : [], JSON.stringify(event))
