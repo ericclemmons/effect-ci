@@ -70,6 +70,7 @@ export const makeActionExecutor = (
     const services = yield* Effect.context<any>()
     const result = yield* Effect.tryPromise({
       try: () => step.do(`action:${JSON.stringify(request.stepId)}`, {
+        ...(request.sensitive ? { sensitive: "output" } : {}),
         retries: request.options.retries ?? { limit: 0, delay: 0, backoff: "constant" },
         ...(request.options.timeout === undefined ? {} : { timeout: request.options.timeout }),
       } as WorkflowStepConfig, async (context) => {

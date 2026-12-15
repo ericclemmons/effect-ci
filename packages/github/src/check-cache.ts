@@ -17,6 +17,7 @@ export interface GitNotesCheckCacheOptions {
 
 export const checkFingerprint = (request: CheckCacheRequest): string => JSON.stringify({
   command: request.command,
+  envNames: request.envNames,
   source: request.event.source,
   revision: request.event.revision,
   scope: request.policy.scope,

@@ -23,6 +23,8 @@ Fixture: [redacted]
 
 Later commands in the step also receive the key. Other steps, nested actions
 and retries start without it. The runner redacts the value from command output.
+On Cloudflare, [reusable checks and durable recording](../../packages/ci/SECRET.md#cloudflare-caching-and-durable-recording)
+keep working. Rotating a value alone does not invalidate a cached pass.
 
 ## Compare with GitHub Actions
 

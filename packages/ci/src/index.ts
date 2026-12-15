@@ -446,6 +446,7 @@ export interface ActionExecutionResult {
 /** Runner boundary for a policy-bearing leaf body, after dependencies resolve. */
 export interface ActionExecutor {
   readonly execute: (request: {
+    readonly sensitive?: boolean
     readonly stepId: string
     readonly options: WorkflowStepConfig
     readonly run: (attempt: number) => Effect.Effect<ActionExecutionResult, unknown, any>
@@ -1307,6 +1308,8 @@ export interface CommandExecutor {
 }
 
 export interface CheckCacheRequest {
+  /** Sorted names only. A rotation is not a change to the check's inputs. */
+  readonly envNames?: readonly string[]
   readonly command: string
   readonly event: WorkflowEventShape
   readonly policy: { readonly scope: CheckReuseScope; readonly agents?: false }
@@ -1894,6 +1897,7 @@ const makeRuntime = (
   stepResultCache?: StepResultCache,
   workspaceChanges?: WorkspaceChangeProvider,
   force = false,
+  allowsEnv = false,
 ) =>
   Effect.gen(function* () {
     const definitions = new Map<string, StepDefinition>()
@@ -2025,6 +2029,7 @@ const makeRuntime = (
             const started = emitEvent({ type: "step.status", workflowId, stepId: id,
               status: "running", optional: optionalSteps.has(id), timestamp: new Date().toISOString() })
             return started.pipe(Effect.andThen(actionExecutor.execute({
+              ...(allowsEnv ? { sensitive: true } : {}),
               stepId: id,
               options: definition.options,
               run: (attempt) => Effect.sync(() => {
@@ -2342,8 +2347,9 @@ const makeRuntime = (
         const policy = reuse && { scope: reuse === true ? "inputs" as const : reuse.scope ?? "inputs",
           ...(reuse !== true && reuse.agents === false ? { agents: false as const } : {}) }
         const bindings = execOptions?.[boundEnv]
-        const checkCacheRequest = policy && !execOptions?.diagnostic && !bindings
+        const checkCacheRequest = policy && !execOptions?.diagnostic
           ? { command, event, policy, stepId, workflowId, workspace,
+            ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),
             ...(execOptions?.trace ? { trace: execOptions.trace } : {}) }
           : undefined
         const verified = checkCache && checkCacheRequest && !force
@@ -2665,6 +2671,7 @@ const interpret = <A>(
       options.stepResultCache,
       options.workspaceChanges,
       options.force,
+      !!options.secrets?.allowEnv?.length,
     )
     const approval: ApprovalService = {
       request: (request) => Effect.gen(function* () {

@@ -18,11 +18,17 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
       import {makeRunner,WorkspaceContainer} from './index.ts';
       export default {async fetch(request){
         const input=await request.json();let calls=0;
+        const checkpoints=[],records=new Map(),pending=[];
         const runner=makeRunner({workspaceId:'fixture',repository:'https://github.com/acme/project.git',revision:'a'.repeat(40),
+          durableCommands:input.durable,
           binding:{getByName(){
             if(input.mode==='env')return Object.assign(Object.create(WorkspaceContainer.prototype),{
+              ctx:{storage:{get:key=>records.get(key),put:(key,value)=>records.set(key,value)},
+                blockConcurrencyWhile:body=>body(),waitUntil:promise=>pending.push(promise)},
+              supportsRecordedCommand:()=>true,
               materialize:async()=>{},markMutation:async()=>{},configureOutbound:async()=>{},processEnvironment:async()=>({}),
               container:()=>({exec:async(_,options)=>({output:async()=>{
+                if(!options)return {exitCode:0};
                 calls++;
                 const key=options.env.DEMO_KEY;
                 const bytes=new TextEncoder().encode(key??'absent');
@@ -33,18 +39,30 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
             if(input.mode==='exit')return {exitCode:7,stdout:'test context',stderr:'assertion failed'};
             throw Error('private-provider-cause TOKEN=must-not-leak');
           }};}},
-          step:{do:async(name,config,body)=>{try{return await body({attempt:1});}catch(error){if(input.serialized)throw Error(error.message);throw error;}}}});
+          step:{do:async(name,config,body)=>{try{
+            const result=await body({attempt:1});
+            await Promise.all(pending);
+            checkpoints.push({name,sensitive:config.sensitive,result});
+            return result;
+          }catch(error){if(input.serialized)throw Error(error.message);throw error;}}}});
         if(input.mode==='env'){
           const streams=[];
           const workflow=CI.workflow('host',function*(){
             const w=CI.Workspace.remote('fixture','/workspace');
-            yield* CI.step('test',function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')});
+            yield* CI.check('test',()=>function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')},{reuse:true})();
             yield* CI.step('other',function*(){yield* w.exec('node check.mjs')});
           });
-          await CI.runPromise(workflow,{executor:runner.executor,workspacePersistence:runner.persistence,output:'silent',
-            secrets:{allowEnv:['DEMO_KEY'],resolve:()=>Effect.succeed(Redacted.make('abc'))},
+          const cache=new Map();let hits=0;
+          for(let i=0;i<2;i++)await CI.runPromise(workflow,{executor:runner.executor,workspacePersistence:runner.persistence,output:'silent',
+            checkCache:{
+              lookup:req=>Effect.sync(()=>{if(!cache.has(JSON.stringify(req)))return false;hits++;return true}),
+              record:(req,result)=>Effect.sync(()=>{cache.set(JSON.stringify(req),result)})
+            },
+            secrets:{allowEnv:['DEMO_KEY'],resolve:()=>Effect.succeed(Redacted.make('z!Q'))},
             onEvent:event=>{if(event.type==='step.output')streams.push(event.text)}});
-          return Response.json({calls,streams});
+          const safe=!JSON.stringify([checkpoints,...cache,...records]).includes('z!Q');
+          return Response.json({calls,hits,streams,safe,sensitive:checkpoints.filter(c=>c.sensitive==='output').length,
+            cached:[...cache.values()].every(r=>r.stdout==='[REDACTED]'&&r.stderr==='[REDACTED]')});
         }
         const execute=()=>runner.executor.execute({command:'node --test',stepId:'test',
           workspace:CI.Workspace.remote('fixture','/workspace'),options:{},onOutput:()=>{}});
@@ -69,9 +87,13 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
     return JSON.parse(text)
   }
   try {
-    const bound = await call({ mode: "env" })
-    assert.equal(bound.calls, 2)
-    assert.ok(JSON.stringify(bound.streams) === JSON.stringify(["[REDACTED]", "[REDACTED]", "absent", "absent"]))
+    for (const durable of [false, true]) {
+      const bound = await call({ mode: "env", durable })
+      assert.equal(bound.hits, 1)
+      assert.equal(bound.sensitive, durable ? 2 : 1)
+      assert.ok(bound.safe && bound.cached)
+      assert.ok(JSON.stringify(bound.streams) === JSON.stringify(["[REDACTED]", "[REDACTED]", "absent", "absent", "absent", "absent"]))
+    }
     for (const serialized of [false, true]) {
       const failure = await call({ serialized })
       assert.equal(failure.calls, 1, "unknown outcomes must not replay the command")

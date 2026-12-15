@@ -89,7 +89,10 @@ interface CommittedWorkspace {
   readonly revisionId?: string
 }
 
-type RecordedCommandArgs = Parameters<WorkspaceContainer["execute"]>
+// Never serialize process environments into the recorded command identity.
+type RecordedCommandArgs = [command: string, cwd: string, stepId: string,
+  revision?: ContainerSnapshotValue | undefined, paths?: ReadonlyArray<string> | undefined,
+  root?: string | undefined, options?: WorkspaceContainerOptions | undefined]
 interface RecordedCommand {
   readonly digest: string
   readonly directory: string
@@ -102,7 +105,7 @@ export type RecordedCommandResult = { readonly state: "pending" } |
 
 interface WorkspaceContainerStub {
   readonly taskCachePaths: (cwd: string, root?: string, options?: WorkspaceContainerOptions) => Promise<ReadonlyArray<string>>
-  readonly launchRecordedCommand: (id: string, args: RecordedCommandArgs) => Promise<boolean>
+  readonly launchRecordedCommand: (id: string, args: RecordedCommandArgs, bindings?: Record<string, string>) => Promise<boolean>
   readonly recordedCommandResult: (id: string, args: RecordedCommandArgs) => Promise<RecordedCommandResult>
   readonly inspectOutput: (snapshot: ContainerSnapshotValue, cwd: string, patterns: ReadonlyArray<string>, options?: WorkspaceContainerOptions) => Promise<OutputManifest>
   readonly sourceChanges: (comparison: CI.SourceComparison, cwd: string, options?: WorkspaceContainerOptions) => Promise<CI.SourceChanges>
@@ -212,7 +215,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   private recording: { key: string; digest: string; directory: string } | undefined
 
   /** Host enrollment only. The first prototype supports trusted command-only
-   * compute, without cache restoration, credentials or post-command effects. */
+   * compute, without cache restoration or post-command effects. */
   protected supportsRecordedCommand(_args: RecordedCommandArgs): boolean { return false }
 
   private async commandRecordKey(id: string, args: RecordedCommandArgs) {
@@ -224,7 +227,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** Launch at most once. A committed launch marker is NEVER permission to
    * launch again, including when launch acknowledgement or this DO is lost. */
-  async launchRecordedCommand(id: string, args: RecordedCommandArgs): Promise<boolean> {
+  async launchRecordedCommand(id: string, args: RecordedCommandArgs, bindings?: Record<string, string>): Promise<boolean> {
     if (!this.supportsRecordedCommand(args) || (args[4]?.length ?? 0) > 0) return false
     const { key, digest } = await this.commandRecordKey(id, args)
     let launch = false
@@ -242,7 +245,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     })
     if (launch) {
       this.recording = { key, ...descriptor }
-      const work = this.execute(...args).then(async result => {
+      const [command, cwd, stepId, revision, paths, root, options] = args
+      const work = this.execute(command, cwd, stepId, revision, paths, root, options, undefined, bindings).then(async result => {
         await this.ctx.storage.put(key, { ...descriptor, result })
         // The durable result survives cleanup and a replacement DO. A cleanup
         // failure cannot authorize replay or erase the completed command.
@@ -530,6 +534,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         digest: this.recording.digest, directory: this.recording.directory, started: true,
       } satisfies RecordedCommand)
       const output = await capturedCommand({ argv,
+        ...(bindings ? { redactEnv: Object.keys(bindings) } : {}),
         directory: this.recording?.directory ?? `/tmp/effect-ci-command-${crypto.randomUUID()}`,
         ...(this.recording ? { retain: true } : {}),
         running: () => this.container().running,
@@ -1370,7 +1375,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     },
     executor: {
       handlesStepOptions: true,
-      supportsEnv: !options.durableCommands,
+      supportsEnv: true,
       execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
@@ -1383,6 +1388,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           }
 
           changed.add(stepId)
+          const bound = bindings && Object.fromEntries(Array.from(bindings, ([key, value]) => [key, Redacted.value(value)]))
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
           const supersede = (options.supersede?.check ? options.supersede.check(stepId, command) : checks.has(stepId))
@@ -1390,15 +1396,15 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           if (options.durableCommands && !supersede && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
-            const id = JSON.stringify([stepId, sequence])
+            const id = JSON.stringify(bound ? [stepId, sequence, Object.keys(bound).sort()] : [stepId, sequence])
             const args: RecordedCommandArgs = [command, workspace.cwd, stepId,
               input, cachePolicy?.paths, targetDirectory, options.container]
             const recorded = await executeRecordedCommandStep(options.step,
-              { command, stepId, workspace, options: stepOptions }, `command:${id}`, {
+              { command, stepId, workspace, options: stepOptions, sensitive: !!bound }, `command:${id}`, {
                 launch: async () => {
                   const container = await containerFor(stepId, workspace)
                   await forkFrom(stepId, container, input)
-                  return container.launchRecordedCommand(id, args)
+                  return container.launchRecordedCommand(id, args, bound)
                 },
                 result: async () => (await containerFor(stepId, workspace)).recordedCommandResult(id, args),
               })
@@ -1414,7 +1420,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             text, workspace.cwd, stepId,
             input,
             cachePolicy?.paths, targetDirectory, options.container, environment,
-            bindings && Object.fromEntries(Array.from(bindings, ([key, value]) => [key, Redacted.value(value)])),
+            bound,
           )
           const execute = async () => {
             try {
@@ -1431,7 +1437,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             }
           }
           const result = activeBodies.has(stepId) ? await execute() : await executeCommand(
-            { command, ...(commandIndex === undefined ? {} : { commandIndex }), stepId, workspace, options: stepOptions },
+            { command, ...(commandIndex === undefined ? {} : { commandIndex }), stepId, workspace, options: stepOptions, sensitive: !!bound },
             execute,
           )
           if (result.exitCode !== 0) throw commandFailure({ stepId, command, workspace }, result)

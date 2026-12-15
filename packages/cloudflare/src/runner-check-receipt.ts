@@ -88,6 +88,13 @@ export function runnerCheckCache(options: {
   readonly now?: () => Date
 }): CheckCache {
   const pending = new WeakMap<CheckCacheRequest, HostedCheckIdentity>()
+  const identify = async (request: CheckCacheRequest, phase: "before" | "after") => {
+    const identity = await options.identify(request, phase)
+    if (!identity || !request.envNames?.length) return identity
+    // Bind the signed policy to the grant, not to a particular credential version.
+    const policyDigest = await runnerReceiptDigest(encoder.encode(JSON.stringify(["CI.env", identity.policyDigest, request.envNames])))
+    return { ...identity, policyDigest }
+  }
   const matches = (request: CheckCacheRequest, identity: HostedCheckIdentity) => {
     const source = request.event.source
     return request.policy.scope === "commit" && source?.kind === "git" &&
@@ -99,7 +106,7 @@ export function runnerCheckCache(options: {
     lookup: request => Effect.promise(async () => {
       pending.delete(request)
       try {
-        const computed = await options.identify(request, "before")
+        const computed = await identify(request, "before")
         if (!computed || !matches(request, computed)) return false
         const identity = Object.freeze({ ...computed })
         hostedCheckBytes(identity)
@@ -111,7 +118,7 @@ export function runnerCheckCache(options: {
       const before = pending.get(request)
       pending.delete(request)
       if (!before || !result || result.exitCode !== 0) return
-      const after = await options.identify(request, "after")
+      const after = await identify(request, "after")
       if (!after || !matches(request, after) || await runnerCheckFingerprint(before) !== await runnerCheckFingerprint(after)) return
       await options.authority.record({ identity: before, runId: options.runId,
         completedAt: (options.now?.() ?? new Date()).toISOString(), exitCode: 0,

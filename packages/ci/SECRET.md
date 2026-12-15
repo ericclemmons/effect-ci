@@ -19,8 +19,7 @@ and other steps do not inherit the grant. Plans list the name, never the value.
 Locally, supply the key to the CLI and list its name in `EFFECT_CI_ENV`.
 Listed names are withheld from child processes even before the first lookup.
 Custom resolvers must list permitted names in `allowEnv`; the executor must
-support isolated bindings. Cloudflare supports them without durable command
-recording. Missing permissions or values fail with `SecretError`.
+support isolated bindings. Missing permissions or values fail with `SecretError`.
 
 Only grant access to trusted commands. The runner scrubs literal bound values
 of any length from stdout, stderr and failure diagnostics. Local bound commands
@@ -28,6 +27,18 @@ report output at exit so split writes cannot reveal the value. Files and
 transformed values are outside this protection.
 
 [Run the example](../../examples/secure-secrets)
+
+### Cloudflare caching and durable recording
+
+`CI.env` keeps reusable checks and durable command recording enabled. The
+runner includes the sorted variable names in signed check identities, never
+their values. Rotating a key does not invalidate a pass. Use a regular step
+instead of a reusable check when the command tests the credential itself.
+
+The runner scrubs both streams before caching or checkpointing. Enrolled
+containers that capture command output use Node.js to redact it before
+writing recovery files. Workflows also marks the step `sensitive: "output"`
+so [completion events hide the entire result](https://developers.cloudflare.com/workflows/build/subscribe-to-instance-events/#sensitive-outputs).
 
 ## CI.secret
 
