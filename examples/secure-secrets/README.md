@@ -43,6 +43,19 @@ an authenticated operation without receiving the credential.
 
 ## Compare with GitHub Actions
 
+For a command that needs the credential itself, use `CI.env` instead of
+`CI.secret`. Only subsequent commands in this step receive the key.
+
+[Need 22: pass a secret to a command](./need-22.ts "source")
+
+[Check for the key without printing it](./check.mjs "source")
+
+With a dummy `DEMO_KEY` already exported, run from this example:
+
+```sh
+EFFECT_CI_ENV=DEMO_KEY effect-ci --workflow need-22.ts run
+```
+
 GitHub Actions passes the secret into the step's environment, where the command
 can read it:
 

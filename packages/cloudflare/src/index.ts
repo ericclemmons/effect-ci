@@ -12,6 +12,7 @@ import {
   type WorkflowStep,
 } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
+import * as Redacted from "effect/Redacted"
 import { cleanCheckoutCommand } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { capturedCommand, readCapturedCommand } from "./captured-command.ts"
@@ -135,6 +136,7 @@ interface WorkspaceContainerStub {
     cacheRoot?: string,
     options?: WorkspaceContainerOptions,
     processEnvironment?: Record<string, string>,
+    bindings?: Record<string, string>,
   ) => Promise<ContainerExecutionResult>
   readonly exists: (
     path: string,
@@ -510,13 +512,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     options: WorkspaceContainerOptions = {},
     businessCommand = false,
     providedEnvironment?: Record<string, string>,
+    bindings?: Record<string, string>,
   ): Promise<ContainerExecutionResult> {
     await this.configureOutbound()
     const hostEnvironment = await this.processEnvironment(command, cwd)
-    const environment = providedEnvironment && Object.keys(providedEnvironment).length ? { ...hostEnvironment, ...providedEnvironment } : hostEnvironment
+    const environment = bindings || (providedEnvironment && Object.keys(providedEnvironment).length)
+      ? { ...hostEnvironment, ...providedEnvironment, ...bindings } : hostEnvironment
     const secrets = [...this.secretValues(), ...Object.entries(providedEnvironment ?? {})
       .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value ? [value] : [])]
-      .filter(value => value.length >= 4).sort((a, b) => b.length - a.length)
+      .filter(value => value.length >= 4).concat(Object.values(bindings ?? {}).filter(Boolean)).sort((a, b) => b.length - a.length)
     const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, "[REDACTED]"), text)
     const argv = [...this.processCommand(command, cwd, options)]
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
@@ -831,6 +835,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     cacheRoot = cwd,
     options: WorkspaceContainerOptions = {},
     processEnvironment?: Record<string, string>,
+    bindings?: Record<string, string>,
   ): Promise<ContainerExecutionResult> {
     await this.materialize(stepId, revision, options)
     await this.markMutation(stepId, revision?.id)
@@ -855,7 +860,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     const result = await this.run(containerShell(command, options), cwd, options, true,
-      { ...CIInternal.packageCacheEnvironment, ...processEnvironment })
+      { ...CIInternal.packageCacheEnvironment, ...processEnvironment }, bindings)
 
     for (const [index, path] of paths.entries()) {
       const exists = await this.run(["test", "-e", path])
@@ -1365,7 +1370,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     },
     executor: {
       handlesStepOptions: true,
-      execute: ({ command, commandIndex, onOutput, options: stepOptions, stepId, workspace }) => Effect.tryPromise({
+      supportsEnv: !options.durableCommands,
+      execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -1408,6 +1414,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             text, workspace.cwd, stepId,
             input,
             cachePolicy?.paths, targetDirectory, options.container, environment,
+            bindings && Object.fromEntries(Array.from(bindings, ([key, value]) => [key, Redacted.value(value)])),
           )
           const execute = async () => {
             try {

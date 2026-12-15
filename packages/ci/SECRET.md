@@ -15,6 +15,26 @@ when workloads should not receive the credential.
 [Redaction](../../examples/secure-secrets) ·
 [Host-authenticated requests](../../examples/secret-outbound)
 
+## CI.env
+
+`yield* CI.env("DEMO_KEY")` uses the same resolver but returns no value. It
+passes `DEMO_KEY` to subsequent workspace commands in this step or action
+body, including toolchain commands. Each attempt starts fresh. Nested actions
+and other steps do not inherit the grant. Plans list the name, never the value.
+
+[Pass a secret to a command](../../examples/secure-secrets/need-22.ts "source")
+
+Locally, supply the key to the CLI and list its name in `EFFECT_CI_ENV`.
+Listed names are withheld from child processes even before the first lookup.
+Custom resolvers must list permitted names in `allowEnv`; the executor must
+support isolated bindings. Cloudflare supports them without durable command
+recording. Missing permissions or values fail with `SecretError`.
+
+Only grant access to trusted commands. The runner scrubs literal bound values
+of any length from stdout, stderr and failure diagnostics. Local bound commands
+report output at exit so split writes cannot reveal the value. Files and
+transformed values are outside this protection.
+
 ## scrubSecrets
 
 `CI.scrubSecrets(text)` replaces every resolved secret value (4 characters or

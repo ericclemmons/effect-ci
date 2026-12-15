@@ -71,7 +71,8 @@ toolchains. It expands a native graph during execution, not ordinary planning.
   revision; a cache restores only its owned paths into the current revision.
 - Retry and timeout policy belongs to the action. The runner applies it locally
   or lowers it to native Workflow steps.
-- `CI.secret` stays redacted and host-owned. `CI.Artifact` transfers a checked
+- `CI.secret` stays redacted and host-owned. [CI.env](./SECRET.md#cienv) grants
+  commands in one step access to a host-approved secret. `CI.Artifact` transfers a checked
   output when it must cross to another workload.
 
 GitHub YAML supplies its runner and cache. A Cloudflare host supplies native
