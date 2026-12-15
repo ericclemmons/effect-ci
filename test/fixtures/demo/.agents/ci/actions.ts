@@ -3,7 +3,7 @@ import { syntaxLocalCommand } from "@effect-ci/cloudflare/node-syntax-check";
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source;
-  return () => source.checkout;
+  return () => source.checkout();
 });
 
 const install = CI.action("install", function* () {

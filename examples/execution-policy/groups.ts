@@ -2,7 +2,7 @@ import * as CI from "@effect-ci/ci"
 
 export const test = CI.step("test", function* () {
   const source = yield* CI.Source
-  const workspace = yield* source.checkout
+  const workspace = yield* source.checkout()
   yield* workspace.exec("node --test")
 }, {
   concurrency: {

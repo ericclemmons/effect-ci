@@ -108,7 +108,7 @@ export const jobWorkflow = (job: Job) => {
   const checkout = CI.action("checkout", function* () {
     const source = yield* CI.Source
     return function* () {
-      return yield* source.checkout
+      return yield* source.checkout()
     }
   })
   return CI.workflow(job.name, function* () {
@@ -132,7 +132,7 @@ export const selectJobs = (only?: ReadonlyArray<string>): ReadonlyArray<Job> => 
 export default CI.workflow("effect check.yml", function* () {
   for (const job of jobs) {
     yield* CI.check(job.name, function* () {
-      const workspace = yield* (yield* CI.Source).checkout
+      const workspace = yield* (yield* CI.Source).checkout()
       return () => Effect.asVoid(workspace.exec(command(job, installSteps), { cache: false }))
     }, { timeout })()
   }

@@ -3,7 +3,7 @@ import * as CI from "@effect-ci/ci"
 export const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout
+  return () => source.checkout()
 })
 
 // Makes out/ and out/logs/, then writes out/greeting.txt from src/greeting.txt.

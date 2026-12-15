@@ -132,7 +132,7 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
 export function imageBuildProgram(required: RequiredImage) {
   const checkout = CI.action("checkout", () => function* () {
     const source = yield* CI.Source;
-    return yield* source.checkout;
+    return yield* source.checkout();
   });
   const build = CI.action(`build ${required.image}`, () => function* () {
     const repository = yield* checkout();
@@ -264,7 +264,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     () =>
       function* () {
         const source = yield* CI.Source;
-        const workspace = yield* source.checkout;
+        const workspace = yield* source.checkout();
         return workspace;
       },
   );
@@ -291,15 +291,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // A push without an authored workflow runs the project's usual CI scripts.
   // `effect-ci run <script>` leaves an empty .agents/ci.ts discovery marker, which
   // is easy to commit; it authors nothing, so it still means "the usual scripts".
-  // The .cloudflare/ci files are the older layout; as in the CLI, the first file found decides.
   const goalsOf = (workspace: CI.Workspace) => Effect.gen(function* () {
     if (targets.length || workflow) return targets;
-    for (const path of [".agents/ci.ts", ".cloudflare/ci/workflow.ts", ".cloudflare/ci/ci.ts"]) {
-      const text = yield* workspace.readFile(path);
-      if (typeof text !== "string") continue;
-      if (text.trim() !== "") return targets;
-      break;
-    }
+    const text = yield* workspace.readFile(".agents/ci.ts");
+    if (typeof text === "string" && text.trim() !== "") return targets;
     const manifest = yield* workspace.readFile("package.json");
     const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
     return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");

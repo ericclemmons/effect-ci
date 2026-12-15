@@ -47,7 +47,7 @@ test("local plans and runs see the selected checkout without an event file", () 
     writeFileSync(workflow, `import * as CI from ${JSON.stringify(ci.href)}
       export const check = CI.step("check", function* () {
         const source = yield* CI.Source
-        const workspace = yield* source.checkout
+        const workspace = yield* source.checkout()
         const draft = yield* workspace.readFile("draft.txt")
         if (draft !== "uncommitted") {
           throw new Error("wrong checkout")

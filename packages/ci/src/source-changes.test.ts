@@ -237,14 +237,13 @@ test("checkout effects defer work and execute again when reused", async () => {
     assert.equal(checkouts, before)
     const first = yield* checkout
     const second = yield* checkout
-    const legacy = yield* service.checkout
     const app = yield* service.checkout({ directory: "app" })
-    return [first.cwd, second.cwd, legacy.cwd, app.cwd]
+    return [first.cwd, second.cwd, app.cwd]
   })
   assert.equal(checkouts, 0)
   const result = await CI.runPromise(workflow, { output: "silent", source })
-  assert.deepEqual(result.value, ["/checkout-1", "/checkout-2", "/checkout-3", "/checkout-4/app"])
-  assert.equal(checkouts, 4)
+  assert.deepEqual(result.value, ["/checkout-1", "/checkout-2", "/checkout-3/app"])
+  assert.equal(checkouts, 3)
   const unavailable = { _tag: "RevisionUnavailable" } as const
   await assert.rejects(CI.runPromise(workflow, {
     output: "silent", source: { checkout: Effect.fail(unavailable) },

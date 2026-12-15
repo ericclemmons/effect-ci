@@ -7,7 +7,7 @@ class WorkflowError extends Error {
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout
+  return () => source.checkout()
 })
 const verify = CI.check("verify GitLab source", function* () {
   const source = yield* CI.Source

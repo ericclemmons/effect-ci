@@ -444,7 +444,7 @@ in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
 A host deploy (Docker required) builds every `CI.image` named in the project's
-`.agents/` source files (or the older `.cloudflare/ci/*.ts`). When a run needs an image the host lacks, such as a pull
+`.agents/` source files. When a run needs an image the host lacks, such as a pull
 request's changed Dockerfile, the run builds it itself, so that pull request
 runs in its own image:
 

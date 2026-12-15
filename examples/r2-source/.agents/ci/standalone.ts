@@ -7,7 +7,7 @@ class StandaloneError extends Error {
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source;
-  return () => source.checkout;
+  return () => source.checkout();
 });
 // Returning the workspace automatically commits and releases this consumer's
 // container too; no manual artifact publication or always-running verifier VM.

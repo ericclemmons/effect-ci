@@ -44,8 +44,8 @@ command diagnostics. Cloudflare action boundaries preserve recognized command
 and checkpoint errors, and native retry decisions still receive the original
 failure before it crosses back into Effect.
 
-Zero-argument Effect service operations are Effect values, such as
-`yield* source.checkout`.
+Zero-argument host service operations are Effect values, such as
+`SourceService.checkout`.
 Providers put side effects inside `Effect.sync`, `Effect.tryPromise`, or
 `Effect.suspend` so constructing a service does no work and running an operation
 again executes it again. Parameterized methods and CI action functions remain

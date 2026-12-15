@@ -70,7 +70,7 @@ test("an OIDC-enrolled project runs here; doctor checks the host with refreshed 
     assert.equal(paths.length, before, "an enrolled project's run never contacts the host")
     const remote = await run(["run", "build", "--remote"])
     assert.equal(remote.code, 2, remote.output)
-    assert.match(JSON.parse(remote.output).error.message, /effect-ci push/)
+    assert.match(JSON.parse(remote.output).error.message, /^Unknown option '--remote'/)
     assert.equal(paths.length, before)
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()))

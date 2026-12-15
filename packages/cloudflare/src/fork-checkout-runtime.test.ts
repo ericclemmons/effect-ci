@@ -20,7 +20,7 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
       import * as Effect from 'effect/Effect';
       import {makeRunner} from './index.ts';
       const workflow=(shape)=>{
-        const checkout=CI.action('checkout',function*(){const source=yield* CI.Source;return function*(){return yield* source.checkout}});
+        const checkout=CI.action('checkout',function*(){const source=yield* CI.Source;return function*(){return yield* source.checkout()}});
         const install=CI.action('install',function*(){const ws=yield* checkout();return ()=>ws.exec('pnpm install --offline --frozen-lockfile',{cache:false})});
         return CI.workflow('fanout',function*(){
           for(const name of ['left','right','third'])

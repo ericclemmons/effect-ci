@@ -44,9 +44,6 @@ immutable revision; checkout does not choose a runner or install tools.
 checkout. It uses the same relative paths as `workspace.directory("app")`
 and does not limit which files are fetched.
 
-Existing workflows can still yield `source.checkout` directly. Host adapters
-continue to provide an Effect as `RunOptions.source.checkout`.
-
 [Checkout into a project directory](../../examples/workspace/.agents/ci/actions.ts#symbol=checkout "source")
 
 [Artifacts](../../examples/artifacts-source) ·

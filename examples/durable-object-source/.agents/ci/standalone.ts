@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 class StandaloneError extends Error {
   readonly _tag = "StandaloneError"
 }
-const checkout = CI.action("checkout", function* () { const source = yield* CI.Source; return () => source.checkout; });
+const checkout = CI.action("checkout", function* () { const source = yield* CI.Source; return () => source.checkout(); });
 const verify = CI.action("verify restored DO bytes", () => function* () {
   const workspace = yield* checkout();
   if ((yield* workspace.readFile("source.txt")) !== "source from durable object\n") return yield* Effect.fail(new StandaloneError("Restored bytes mismatch"));

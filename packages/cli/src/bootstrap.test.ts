@@ -110,15 +110,12 @@ test("unknown targets and packages with no actions fail before writing", () => f
   assert.equal(existsSync(join(root, ".agents")), false)
 }))
 
-test("an existing workflow wins and is never overwritten", () => {
-  for (const workflow of [".agents/ci.ts", ".cloudflare/ci/workflow.ts"]) fixture(root => {
-    mkdirSync(join(root, workflow, ".."), { recursive: true })
-    writeFileSync(join(root, workflow), "existing workflow")
-    assert.equal(initializeJavaScriptProject(["run"], root), undefined)
-    assert.equal(readFileSync(join(root, workflow), "utf8"), "existing workflow")
-    if (workflow !== ".agents/ci.ts") assert.equal(existsSync(join(root, ".agents")), false)
-  })
-})
+test("an existing workflow wins and is never overwritten", () => fixture(root => {
+  mkdirSync(join(root, ".agents"), { recursive: true })
+  writeFileSync(join(root, ".agents/ci.ts"), "existing workflow")
+  assert.equal(initializeJavaScriptProject(["run"], root), undefined)
+  assert.equal(readFileSync(join(root, ".agents/ci.ts"), "utf8"), "existing workflow")
+}))
 
 test("symlinked configuration directories cannot redirect initialization", () => fixture(root => {
   const outside = mkdtempSync(join(tmpdir(), "ci-bootstrap-outside-"))

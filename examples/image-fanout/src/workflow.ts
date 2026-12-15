@@ -17,7 +17,7 @@ export const imageFanout = (shape: Shape) => {
   const checkout = CI.action("checkout", function* () {
     const source = yield* CI.Source
     return function* () {
-      return yield* source.checkout
+      return yield* source.checkout()
     }
   })
   const installed = CI.action("install", function* () {

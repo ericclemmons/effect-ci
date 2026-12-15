@@ -12,14 +12,12 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci|\.wrangler)(?:\/|$)/.test(path) });
   // Install into this copy's own real node_modules. pnpm deliberately refuses
   // a symlinked hoist directory; no app source or install state is inherited.
-  // The published effect-ci this test installs may predate .agents/ci.ts
-  // discovery; every release still discovers the older .cloudflare/ci layout.
-  mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
+  mkdirSync(join(root, ".agents"), { recursive: true });
   // The fixture is shared with the hosted showcase, which imports the SDK
   // from the workspace. A standalone tutorial imports the published package.
-  for (const file of ["workflow.ts", "program.ts"])
-    writeFileSync(join(root, ".cloudflare/ci", file), readFileSync(join(root, "tutorial", file), "utf8")
-      .replaceAll('"@effect-ci/ci', '"effect-ci'));
+  for (const [file, target] of [["workflow.ts", "ci.ts"], ["program.ts", "program.ts"]])
+    writeFileSync(join(root, ".agents", target), readFileSync(join(root, "tutorial", file), "utf8")
+      .replaceAll('"@effect-ci/ci', '"effect-ci').replace('"../../.effect-ci/', '"../.effect-ci/'));
   // This is a NEW independent Git repository, not the checkout which launched
   // the test. An inherited GITHUB_SHA would correctly make its local diff
   // unknown/stale and run lint. Do not import the parent's source identity,

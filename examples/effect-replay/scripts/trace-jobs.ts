@@ -15,7 +15,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import zlib from "node:zlib"
-import { jobs, usesDocker, type Job } from "../.cloudflare/ci/workflow.ts"
+import { jobs, usesDocker, type Job } from "../.agents/ci.ts"
 
 const here = path.dirname(path.dirname(new URL(import.meta.url).pathname))
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {

@@ -3,7 +3,7 @@ import { NonRetryableError } from "cloudflare:workflows"
 import * as CI from "@effect-ci/ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
-import { jobWorkflow, selectJobs, usesDocker } from "../.cloudflare/ci/workflow.ts"
+import { jobWorkflow, selectJobs, usesDocker } from "../.agents/ci.ts"
 
 export { GitCheckoutOutbound } from "@effect-ci/cloudflare"
 
@@ -101,7 +101,7 @@ const imageWorkflow = (image: string) => {
   const checkout = CI.action("checkout", function* () {
     const source = yield* CI.Source
     return function* () {
-      return yield* source.checkout
+      return yield* source.checkout()
     }
   })
   const build = CI.action("build image", function* () {

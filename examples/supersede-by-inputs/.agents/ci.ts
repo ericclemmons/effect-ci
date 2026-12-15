@@ -5,7 +5,7 @@ export const schedule = "0 3 * * *"
 export const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout
+  return () => source.checkout()
 })
 
 // Reads only a/. Nothing declares that: effect-ci traces the files it reads.

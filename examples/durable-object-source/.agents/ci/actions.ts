@@ -7,7 +7,7 @@ class ActionsError extends Error {
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout
+  return () => source.checkout()
 })
 
 export const verify = CI.check("verify Durable Object source", () => function* () {
