@@ -275,7 +275,7 @@ jobs:
           cat "$output"
           test "$status" -eq 2
           grep --fixed-strings '"code": "CI_UNKNOWN_TARGET"' "$output"
-      - name: Reject the removed --remote flag with a hint
+      - name: Reject an unknown flag as a usage error
         run: |
           output="$RUNNER_TEMP/effect-ci-remote.json"
           if pnpm --silent effect-ci --workflow examples/exported-actions/.agents/ci.ts --remote --format=json >"$output"; then
@@ -287,7 +287,7 @@ jobs:
           cat "$output"
           test "$status" -eq 2
           grep --fixed-strings '"code": "CI_USAGE_ERROR"' "$output"
-          grep --fixed-strings 'effect-ci push' "$output"
+          grep --fixed-strings "Unknown option '--remote'" "$output"
 
   dependency-aware-reruns:
     name: dependency-aware rerun selection
