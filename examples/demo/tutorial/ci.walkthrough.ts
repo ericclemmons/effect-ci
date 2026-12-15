@@ -10,14 +10,10 @@ const install = CI.action("install", function* () {
   return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
 });
 
-const lint = CI.check(
-  "lint",
-  function* () {
-    const workspace = yield* install();
-    return () => workspace.exec("pnpm lint");
-  },
-  { reuse: true },
-);
+const lint = CI.check("lint", function* () {
+  const workspace = yield* install();
+  return () => workspace.exec("pnpm lint");
+});
 
 const build = CI.action("build", function* () {
   const workspace = yield* install();

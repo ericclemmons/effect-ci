@@ -28,7 +28,6 @@ const testSuite = CI.check(
       yield* workspace.exec(testCommand);
     };
   },
-  { reuse: { scope: "commit" } },
 );
 const syntax = CI.check(
   "syntax",
@@ -37,7 +36,6 @@ const syntax = CI.check(
       const workspace = yield* inferred.checkout();
       yield* workspace.exec(syntaxCommand);
     },
-  { reuse: { scope: "commit" } },
 );
 const verifyBuild = CI.action(
   "verify build",

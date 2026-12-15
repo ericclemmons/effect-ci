@@ -77,7 +77,7 @@ restoration. Neither storage policy nor provider credentials belong in portable
 
 ## Checks, conditions and recovery
 
-`CI.check` may opt into trusted reuse. Missing or invalid evidence means execute;
+A trusted runner may reuse a `CI.check` pass. Missing or invalid evidence means execute;
 an ordinary cache hit is not a signed attestation. Builds and deployments do not
 become reusable checks just because their prerequisites were verified.
 

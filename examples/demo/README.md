@@ -165,10 +165,9 @@ remote: effect-ci: ✓ my-branch <commit>: checks passed
 
 Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
 waits for both, then asks you. Actions you yield one after another run in order.
-`reuse: true` marks lint as side-effect free, so the host can replay a pass
-(step 6):
+Lint is a `CI.check`, side-effect free, so the host can replay a pass (step 6):
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {19,28,30-34}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {13,24,26-30}")
 
 See the new graph:
 
