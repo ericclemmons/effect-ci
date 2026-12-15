@@ -18,6 +18,8 @@
     "test:oracles": "vitest run --config vitest.oracle.config.ts"
   },
   "dependencies": {
+    "@babel/parser": "8.0.7",
+    "@babel/traverse": "8.0.7",
     "@effect-ci/ci": "workspace:*",
     "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
     "@vercel/detect-agent": "1.2.5",

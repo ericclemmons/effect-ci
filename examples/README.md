@@ -67,11 +67,11 @@ Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
 - [Give one workflow its own Dockerfile](./customize-container)
 - [Run Python builds on Cloudflare](./cloudflare-toolchain)
 
-## CI.secret
+## CI.env and CI.secret
 
 [API](../packages/ci/SECRET.md)
 
-- [Keep secrets out of job logs and containers](./secure-secrets)
+- [Pass a secret to a command with CI.env](./secure-secrets)
 
 ## CI.Source
 

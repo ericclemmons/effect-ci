@@ -199,9 +199,18 @@ Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (se
 | `EFFECT_CI_REMOTE_PROFILE` | `~/.config/effect-ci/remotes.json` | Private remote profiles. |
 | `EFFECT_CI_NO_LOCAL` | | `1` keeps a global `effect-ci` instead of the project's installed one (same as `--no-local`). |
 | `EFFECT_CI_REVISION` | `GITHUB_SHA` | Commit a local run reports as its source revision. |
+| `EFFECT_CI_ENV` | None | Comma-separated names the local host reserves for [CI.env](../ci/SECRET.md#cienv). Supply their values separately in the CLI environment. |
 | `EFFECT_CI_BASE_REVISION` | the event's base | Commit a local run compares against for `source.changes()`, for example `HEAD~1`. |
 
 ## Plan visualizations
+
+`effect-ci plan` points out `CI.step(...)` definitions inside a workflow
+callback in the selected file. Define the step once at module scope and
+yield it by name. The hint goes to stderr so the graph or JSON on stdout
+stays usable. It checks direct SDK imports (including aliases), not calls
+hidden in other modules. The hint does not prevent a run.
+
+[A workflow with a named check](../../examples/exported-actions/.agents/ci.ts "source")
 
 Plan the existing workflow without changing its definition or executing commands:
 

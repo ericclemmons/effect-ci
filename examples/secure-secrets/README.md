@@ -1,19 +1,41 @@
-# Keep secrets out of job logs and containers
+# Pass a secret to a command with CI.env
 
-Declare the credential an action needs without putting its value into plans,
-logs, or command environments.
+Use `CI.env` just before the first command that needs the secret. Here, both
+commands run in the same step. Only the second sees `DEMO_KEY`.
 
-The runner resolves a redacted value. Consume it through a trusted host-side
-capability—not by interpolating it into a shell command.
+[Need 22: before and after CI.env](./need-22.ts#L6-L8 "source")
 
-The snippets on this page come from this example's files and its host, which CI
-runs end to end.
+The host must allow the name. Run with the public dummy value:
 
-## Declare the secret in an action
+```sh
+cd examples/secure-secrets
+DEMO_KEY=demo-only EFFECT_CI_ENV=DEMO_KEY effect-ci --workflow need-22.ts run --format=text
+```
 
-In `.agents/ci/actions.ts`, ask for the secret by name with `CI.secret`. The
-action returns an Effect `Redacted<string>`, so its value stays out of plans and
-logs:
+The second [check](./check.mjs) also writes the fixed dummy text. The CLI
+replaces it before showing the output:
+
+```text
+DEMO_KEY absent
+DEMO_KEY present
+Fixture: [redacted]
+```
+
+Later commands in the step also receive the key. Other steps, nested actions
+and retries start without it. The runner redacts the value from command output.
+On Cloudflare, [reusable checks and durable recording](../../packages/ci/SECRET.md#cloudflare-caching-and-durable-recording)
+keep working. Rotating a value alone does not invalidate a cached pass.
+
+## Compare with GitHub Actions
+
+GitHub Actions uses `env:` to pass a secret to a step:
+
+[`.github/workflows/github.yml`](./.github/workflows/github.yml#L17-L20 "source")
+
+## Less common: read a secret in workflow code with CI.secret
+
+Use `CI.secret` when workflow code needs a redacted value and commands should
+not receive it. This action returns an Effect `Redacted<string>`:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source 'CI.secret(\"GITHUB_TOKEN\")'")
 
@@ -21,12 +43,9 @@ The workflow runs that action:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-## Try it
-
-With an inert test value in `GITHUB_TOKEN`:
+From the same directory, with an inert test value in `GITHUB_TOKEN`:
 
 ```sh
-cd examples/secure-secrets
 effect-ci run
 ```
 
@@ -40,10 +59,3 @@ Worker memory:
 
 [Outbound authentication](../secret-outbound) shows how a workload can request
 an authenticated operation without receiving the credential.
-
-## Compare with GitHub Actions
-
-GitHub Actions passes the secret into the step's environment, where the command
-can read it:
-
-[`.github/workflows/github.yml`](./.github/workflows/github.yml#L17-L20 "source")

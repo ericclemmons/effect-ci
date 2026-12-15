@@ -1,19 +1,56 @@
-# CI.secret
+# CI.env and CI.secret
 
-Use `CI.secret(name)` to declare a secret requirement without putting its value
-in the workflow plan. Execution returns an Effect `Redacted<string>`; missing
-values fail with `SecretError`.
+## CI.env
 
-[Declare and resolve a secret](../../examples/secure-secrets/.agents/ci/actions.ts#symbol=authenticate "source")
+Use `CI.env` to pass a secret to commands. Only the second `exec` sees `DEMO_KEY`:
 
-Planning records the name and uses an empty redacted placeholder. The default
-local resolver reads the process environment; a host can supply its own resolver.
-Redaction does not prevent a caller from deliberately revealing a value or
-putting it in a shell command. Keep credential use in trusted host capabilities
-when workloads should not receive the credential.
+[Before and after CI.env](../../examples/secure-secrets/need-22.ts#L6-L8 "source")
 
-[Redaction](../../examples/secure-secrets) ·
-[Host-authenticated requests](../../examples/secret-outbound)
+```text
+DEMO_KEY absent
+DEMO_KEY present
+Fixture: [redacted]
+```
+
+`CI.env` returns no value. Subsequent workspace and toolchain commands in this
+step or action receive the variable. Each attempt starts fresh. Nested actions
+and other steps do not inherit the grant. Plans list the name, never the value.
+
+Locally, supply the key to the CLI and list its name in `EFFECT_CI_ENV`.
+Listed names are withheld from child processes even before the first lookup.
+Custom resolvers must list permitted names in `allowEnv`; the executor must
+support isolated bindings. Missing permissions or values fail with `SecretError`.
+
+Only grant access to trusted commands. The runner scrubs literal bound values
+of any length from stdout, stderr and failure diagnostics. Local bound commands
+report output at exit so split writes cannot reveal the value. Files and
+transformed values are outside this protection.
+
+[Run the example](../../examples/secure-secrets)
+
+### Cloudflare caching and durable recording
+
+`CI.env` keeps reusable checks and durable command recording enabled. The
+runner includes the sorted variable names in signed check identities, never
+their values. Rotating a key does not invalidate a pass. Use a regular step
+instead of a reusable check when the command tests the credential itself.
+
+The runner scrubs both streams before caching or checkpointing. Enrolled
+containers that capture command output use Node.js to redact it before
+writing recovery files. Workflows also marks the step `sensitive: "output"`
+so [completion events hide the entire result](https://developers.cloudflare.com/workflows/build/subscribe-to-instance-events/#sensitive-outputs).
+
+## CI.secret
+
+In the less common case where workflow code needs the value, use `CI.secret(name)`.
+It uses the same resolver as `CI.env` but returns an Effect `Redacted<string>`
+without passing the secret to commands. Planning uses an empty redacted
+placeholder. A missing value fails with `SecretError`.
+
+[Read a secret in an action](../../examples/secure-secrets/.agents/ci/actions.ts#symbol=authenticate "source")
+
+Keep the value in a [trusted host capability](../../examples/secret-outbound)
+when the workload should never receive it.
 
 ## scrubSecrets
 

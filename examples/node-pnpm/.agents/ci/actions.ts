@@ -10,7 +10,7 @@ export const commands = {
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout
+  return () => source.checkout()
 })
 
 const install = CI.action("install", () => function* () {
