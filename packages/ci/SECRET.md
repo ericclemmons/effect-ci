@@ -6,6 +6,12 @@ Use `CI.env` to pass a secret to commands. Only the second `exec` sees `DEMO_KEY
 
 [Before and after CI.env](../../examples/secure-secrets/need-22.ts#L6-L8 "source")
 
+```text
+DEMO_KEY absent
+DEMO_KEY present
+Fixture: [redacted]
+```
+
 `CI.env` returns no value. Subsequent workspace and toolchain commands in this
 step or action receive the variable. Each attempt starts fresh. Nested actions
 and other steps do not inherit the grant. Plans list the name, never the value.

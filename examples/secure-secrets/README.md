@@ -5,18 +5,20 @@ commands run in the same step. Only the second sees `DEMO_KEY`.
 
 [Need 22: before and after CI.env](./need-22.ts#L6-L8 "source")
 
-The host must allow the name. With a dummy `DEMO_KEY` already exported, run:
+The host must allow the name. Run with the public dummy value:
 
 ```sh
 cd examples/secure-secrets
-EFFECT_CI_ENV=DEMO_KEY effect-ci --workflow need-22.ts run --format=text
+DEMO_KEY=demo-only EFFECT_CI_ENV=DEMO_KEY effect-ci --workflow need-22.ts run --format=text
 ```
 
-The [check](./check.mjs) reports only whether the key is present:
+The second [check](./check.mjs) also writes the fixed dummy text. The CLI
+replaces it before showing the output:
 
 ```text
 DEMO_KEY absent
 DEMO_KEY present
+Fixture: [redacted]
 ```
 
 Later commands in the step also receive the key. Other steps, nested actions
