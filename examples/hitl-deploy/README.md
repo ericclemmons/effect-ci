@@ -32,7 +32,7 @@ message:
 
 Create `.agents/ci.ts`. It deploys only on manual runs:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {8-10}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5-7}")
 
 ## Run it on GitHub with an environment
 

@@ -123,15 +123,17 @@ export interface ActionOptions extends StepOptions {
   readonly rollback?: ActionTarget
 }
 
-export type WorkflowBody<A> =
+type Body<A, Args extends ReadonlyArray<unknown>> =
   | Effect.Effect<A, any, any>
-  | (() =>
+  | ((...args: Args) =>
       | A
       | Generator<any, A, any>
       | Effect.Effect<A, any, any>
       | Promise<A>)
 
-type StepBody<A> = WorkflowBody<A>
+export type WorkflowBody<A> = Body<A, [context: { readonly event: WorkflowEventShape }]> | StepBody<A>
+
+type StepBody<A> = Body<A, []>
 
 export type ActionHandler<Args extends ReadonlyArray<unknown>, A> = (...args: Args) =>
   | Generator<any, A, any>
@@ -139,7 +141,7 @@ export type ActionHandler<Args extends ReadonlyArray<unknown>, A> = (...args: Ar
   | Promise<A>
 
 export type ActionConstruction<Args extends ReadonlyArray<unknown>, A> =
-  WorkflowBody<ActionHandler<Args, A>>
+  StepBody<ActionHandler<Args, A>>
 
 /** An action factory that can be exposed as a zero-argument CLI target. */
 export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
@@ -1722,7 +1724,10 @@ export const workflow = <A>(
   body: WorkflowBody<A>,
 ): Workflow<A> => ({
   id,
-  effect: bodyToEffect(body),
+  // A factory passed directly as the goal must still receive zero action arguments.
+  effect: Effect.isEffect(body) || isAction(body)
+    ? bodyToEffect(body as StepBody<A>)
+    : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event }))),
 })
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({

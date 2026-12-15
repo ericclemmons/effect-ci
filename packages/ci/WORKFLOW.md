@@ -6,6 +6,15 @@ the workflow coordinates them.
 
 [Workflow](../../examples/snapshot-fanout/.agents/ci.ts#symbol=workflow "source")
 
+## Choose work from the event
+
+`CI.workflow` passes `{ event }` to the callback each time the host plans or
+runs the workflow. Check `event.type` and `event.ref` to select work. The host
+decides when to start a run. A step can read the same event with
+`yield* CI.WorkflowEvent`; callbacks that take no arguments still work.
+
+[Test a pull request or a push to main](../../examples/node-version/.agents/ci.ts#symbol=workflow "source")
+
 ## optional
 
 `CI.optional(action())` allows an action's recoverable failure to become a warning.
