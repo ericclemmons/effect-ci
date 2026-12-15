@@ -94,7 +94,7 @@ const authored = (label) => {
 };
 authoredWorkflow("ci.exec.ts");
 authored("First exec build");
-if (/cache hit/.test(authored("Repeated exec build")))
+if (/⚡ cached/.test(authored("Repeated exec build")))
   throw new Error("A command outside a package script reported a Vite+ cache hit");
 
 // Running it as the build script caches it again.
