@@ -229,6 +229,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
     `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,
     `Environment: ${plan.environment}`,
+    "",
   ]
 
   for (const node of plan.nodes) {
@@ -254,7 +255,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       : node.status === "skipped"
       ? "–"
       : "○"
-    lines.push("", `${status} ${node.id}${suffix}`)
+    lines.push(`${status} ${node.id}${suffix}`)
     if (node.condition) {
       lines.push(`  if: ${formatCondition(node.condition)}`)
     }

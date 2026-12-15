@@ -9,7 +9,7 @@ class CheckpointRecoveryProbeError extends Error {
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout
+  return () => source.checkout()
 })
 const recover = CI.action("recoverable workspace", function* () {
   const workspace = yield* checkout()

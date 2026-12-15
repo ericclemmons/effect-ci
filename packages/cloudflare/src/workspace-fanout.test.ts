@@ -11,7 +11,7 @@ const plan = async <A>(workflow: CI.Workflow<A>) => (await Effect.runPromise(CI.
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout
+  return () => source.checkout()
 })
 const install = CI.action("install", function* () {
   const workspace = yield* checkout()

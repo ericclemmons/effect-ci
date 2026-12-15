@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { directArtifactsRepo, gitFetch, gitPush, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
+import { gitFetch, gitPush, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
@@ -203,18 +203,16 @@ const checkHostAccess = async ({ remoteUrl, accessOnly, workload, requestHeaders
     throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "This host has not enabled workload identity authentication")
 }
 
-/** The host's Git remote for this project, set up on first use: `cloudflare` by default.
- * An older remote that pointed at the host's Artifacts storage moves to the host. */
+/** The host's Git remote for this project, set up on first use: `cloudflare` by default. */
 const pushTarget = (root: string, name: string, connection: ReturnType<typeof remoteConnection>, log: (line: string) => void) => {
   const origin = new URL(connection.remoteUrl).origin
   const existing = hostRemote(root, name, origin)
   if (existing) return existing
-  const direct = directArtifactsRepo(root, name)
-  if (!direct && hasGitRemote(root, name))
+  if (hasGitRemote(root, name))
     throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Git remote "${name}" is not this host's Git URL (${origin}/git/<repo>.git)`)
-  const repo = direct ?? (basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project")
+  const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
   const target = useHostRemote(root, name, origin, repo)
-  log(`${direct ? "Moved" : "Added"} Git remote ${name} → ${target.remote}`)
+  log(`Added Git remote ${name} → ${target.remote}`)
   return target
 }
 
@@ -355,20 +353,12 @@ const printStepLog = (log: StepLog) => {
   process.stderr.write(`${log.step === undefined ? "" : `[${log.step}] `}${log.message}\n`)
 }
 
-/** `run` always runs where it is invoked; only `effect-ci push` runs a commit on the host. */
-const removedFlags = new Map([
-  ["remote", "`effect-ci push` runs the commit on your host"],
-  ["local", "`effect-ci run` always runs where you invoke it"],
-  ["rerun-from", "`effect-ci push` runs the commit on your host"],
-  ["env-file", "`effect-ci run` uses this shell's environment; pass host settings to `effect-ci push --env-file <path>`"],
-])
-
-const rejectRemovedFlags = (args: ReadonlyArray<string>, command?: string): void => {
+/** Host settings only matter to the commands that talk to the host. */
+const rejectEnvFile = (args: ReadonlyArray<string>): void => {
   for (const argument of args) {
     if (argument === "--") return
-    const name = /^--([a-z-]+)(?:=|$)/.exec(argument)?.[1]
-    const hint = name === "remote" && command === "doctor" ? "`effect-ci doctor` checks host access" : name && removedFlags.get(name)
-    if (hint) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `--${name} was removed: ${hint}`)
+    if (argument === "--env-file" || argument.startsWith("--env-file="))
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--env-file only applies to push, merge, doctor and oidc")
   }
 }
 
@@ -380,7 +370,7 @@ const parseInvocation = (
 
   const early = args.find(argument => argument.startsWith("--format="))?.slice("--format=".length)
   if (early === "text" || early === "json") onFormat?.(early)
-  rejectRemovedFlags(args, args.find(argument => !argument.startsWith("-")))
+  rejectEnvFile(args)
   try {
     parsed = parseArgs({
       args: [...args],
@@ -495,7 +485,7 @@ Examples:
   AI_AGENT=demo effect-ci list       Preview automatic agent-friendly JSON
 
 Without an explicit path, effect-ci discovers .agents/ci.ts from the current directory
-or one of its parents; .cloudflare/ci/workflow.ts and .cloudflare/ci/ci.ts still work.
+or one of its parents.
 An empty .agents/ci.ts is a marker for package.json scripts and Vite+ tasks, which
 require an explicit action name. Help never initializes a project; a named run can
 create the empty marker.
@@ -508,13 +498,7 @@ Detection uses @vercel/detect-agent, including AI_AGENT and tool-specific signal
 No agent flag is needed. An explicit --format always wins.`
 
 const entryExtensions = ["ts", "mts", "js", "mjs"] as const
-// .agents/ci.ts is the entry. The older .cloudflare/ci/{workflow,ci}.* layout is
-// still found, after .agents/ci.*, so existing projects keep working.
-const workflowCandidates = [
-  ...entryExtensions.map((extension) => join(".agents", `ci.${extension}`)),
-  ...["workflow", "ci"].flatMap((name) =>
-    entryExtensions.map((extension) => join(".cloudflare", "ci", `${name}.${extension}`))),
-]
+const workflowCandidates = entryExtensions.map((extension) => join(".agents", `ci.${extension}`))
 const findWorkflow = (cwd: string): string | undefined => {
   let directory = resolve(cwd)
 
@@ -719,10 +703,7 @@ const projectRoot = (workflowPath: string): string => {
   // belong to the directory that holds .agents.
   const directories = dirname(workflowPath).split(sep)
   const agents = directories.lastIndexOf(".agents")
-  if (agents > 0) return directories.slice(0, agents).join(sep) || sep
-  return basename(dirname(workflowPath)) === "ci" && basename(dirname(dirname(workflowPath))) === ".cloudflare"
-    ? resolve(dirname(workflowPath), "../..")
-    : dirname(workflowPath)
+  return agents > 0 ? directories.slice(0, agents).join(sep) || sep : dirname(workflowPath)
 }
 
 const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.SourceService = {
@@ -1031,11 +1012,10 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    // Host settings only matter to the commands that talk to the host.
     if (!["push", "merge", "doctor", "oidc", "login", "setup"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
-      rejectRemovedFlags(args, command)
+      rejectEnvFile(args)
     }
     const remaining: string[] = []
     for (let index = 0; index < args.length; index++) {

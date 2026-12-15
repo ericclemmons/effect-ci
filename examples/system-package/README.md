@@ -47,7 +47,6 @@ CI execution summary: system-package
 Environment: local-container
 
 ✓ checkout
-
 ✓ verify imagemagick depends on checkout
 ```
 

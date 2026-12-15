@@ -13,7 +13,7 @@ test("need 22: only commands after CI.env in this step get the key", async (t) =
   process.env.DEMO_KEY = value
   process.env.EFFECT_CI_ENV = name
   const workflow = CI.workflow("need-22", function* () {
-    const w = yield* (yield* CI.Source).checkout
+    const w = yield* (yield* CI.Source).checkout()
     yield* CI.step("test", function* () {
       yield* w.exec('test -z "${DEMO_KEY+x}"')
       yield* CI.env(name)
@@ -44,7 +44,7 @@ test("a retry starts isolated and a split write stays redacted in failure diagno
   process.env.RETRY_KEY = "retry-canary"
   let attempts = 0
   const action = CI.action("retry", () => function* () {
-    const w = yield* (yield* CI.Source).checkout
+    const w = yield* (yield* CI.Source).checkout()
     yield* w.exec('test -z "${RETRY_KEY+x}"')
     attempts++
     yield* CI.env("RETRY_KEY")
@@ -65,7 +65,7 @@ test("CI.secret keeps its variable from commands and scrubs its value from their
   const probe = CI.action<void>("probe", () => function* () {
     yield* CI.secret("SCRUB_TEST_TOKEN")
     const source = yield* CI.Source
-    const workspace = yield* source.checkout
+    const workspace = yield* source.checkout()
     yield* workspace.exec(`printf '%s|%s' "\${SCRUB_TEST_TOKEN-unset}" "$SCRUB_TEST_PLAIN" > '${out}'`)
     yield* workspace.exec(`printf 'leak:%s' "$SCRUB_TEST_COPY"; printf 'err:%s' "$SCRUB_TEST_COPY" >&2; exit 3`)
   })

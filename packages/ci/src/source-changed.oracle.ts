@@ -141,7 +141,7 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
   const workflow = ci.workflow("changed-oracle", function* () {
     const source = yield* ci.Source
     if (plan.query === "source")
-      return { reference: source.reference ?? null, workspace: yield* source.checkout, report: yield* source.changes(plan.explicit) }
+      return { reference: source.reference ?? null, workspace: yield* source.checkout(), report: yield* source.changes(plan.explicit) }
     return plan.query === "changes" ? yield* source.changes() : yield* source.changed(plan.patterns)
   })
   try {

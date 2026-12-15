@@ -8,7 +8,7 @@ class WorkflowError extends Error {
 
 const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout
+  return () => source.checkout()
 })
 const check = CI.action<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("isolated project behavior", () => function* () {
   const workspace = yield* checkout()

@@ -790,3 +790,10 @@ body:not(:has([data-mobile-sidebar])) [data-menu-btn] {
 		--nb-header-height: 6rem;
 	}
 }
+
+/* Graphviz plans rendered at build time (repository.mjs): follow the theme's text color. */
+figure.graphviz { margin: 1rem 0; overflow-x: auto; }
+figure.graphviz svg { max-width: 100%; height: auto; }
+figure.graphviz text { fill: currentColor; }
+figure.graphviz :is(.node, .edge) :is(path, polygon, ellipse) { stroke: currentColor; }
+figure.graphviz .edge polygon { fill: currentColor; }

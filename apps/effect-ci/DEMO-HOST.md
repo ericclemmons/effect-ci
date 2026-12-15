@@ -162,7 +162,7 @@ project modules into the host Worker. Projects with their own package-manager
 identity install in that directory. Workspace members without one install through
 the nearest ancestor workspace, then execute in the selected project. Projects
 without a package.json skip the JavaScript install step. See
-[run here, push to the host](../../packages/cli/README.md#run-here-push-to-the-host).
+[push to the host](../../packages/cli/README.md#push-to-your-host).
 
 ## Store credentials
 

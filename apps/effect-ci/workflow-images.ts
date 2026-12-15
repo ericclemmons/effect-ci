@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { dockerfileImageName } from "@effect-ci/ci/internal"
 
@@ -15,8 +15,8 @@ const call = /\bCI\.image\(\s*new URL\(\s*(["'`])([^"'`\n]{1,300})\1\s*,\s*impor
 
 /** Every Dockerfile a project's workflows ask for with
  * `CI.image(new URL("<path>", import.meta.url))`, found in each source file
- * under `.agents/` (the entry `.agents/ci.ts` and its helpers) or in the older
- * `.cloudflare/ci/*.ts` below `directory`. Each path resolves from the file
+ * under `.agents/` (the entry `.agents/ci.ts` and its helpers) below `directory`.
+ * Each path resolves from the file
  * that names it, as `import.meta.url` does in the run, and stays in its project. */
 export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> => {
   const images = new Map<string, WorkflowImage>()
@@ -24,18 +24,15 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || skipped.has(entry.name)) continue
       const path = join(dir, entry.name)
-      if (entry.name === ".agents") scan(dir, path, true)
-      else if (entry.name === ".cloudflare") {
-        const ci = join(path, "ci")
-        if (existsSync(ci) && statSync(ci).isDirectory()) scan(dir, ci, false)
-      } else visit(path)
+      if (entry.name === ".agents") scan(dir, path)
+      else visit(path)
     }
   }
-  const scan = (project: string, dir: string, recursive: boolean) => {
+  const scan = (project: string, dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const file = join(dir, entry.name)
       if (entry.isDirectory()) {
-        if (recursive && !skipped.has(entry.name)) scan(project, file, true)
+        if (!skipped.has(entry.name)) scan(project, file)
         continue
       }
       if (!/\.[cm]?[jt]sx?$/.test(entry.name)) continue

@@ -5,9 +5,9 @@ have looked like on Effect CI? This case study replays real commits, the ones it
 contributors and agents actually pushed, and compares them with the GitHub Actions
 runs those same commits already had.
 
-There is no fork and no zero-config: Effect's `Check` workflow is translated into a
-`.cloudflare/ci` workflow, and each replayed commit is the upstream commit plus
-those files, pushed to Cloudflare Artifacts.
+There is no fork and no zero-config: Effect's `Check` workflow is translated into an
+`.agents/ci.ts` workflow, and each replayed commit is the upstream commit plus a
+`.cloudflare/ci/` Dockerfile and run script, pushed to Cloudflare Artifacts.
 
 ## The GitHub baseline
 
@@ -172,7 +172,7 @@ node scripts/replay.ts pilot --speed 10 --dry-run       # the pilot's schedule (
 
 It refuses any account but `*.ericclemmons.workers.dev`.
 
-[`.cloudflare/ci/workflow.ts`](./.cloudflare/ci/workflow.ts "source") is `check.yml`:
+[`.agents/ci.ts`](./.agents/ci.ts "source") is `check.yml`:
 each GitHub job or matrix entry is a `CI.check` with its own `standard-4` Container
 (4 vCPU, 12 GiB), started from the lockfile's image. There is no shared install and no
 snapshot. Each job:
@@ -444,7 +444,7 @@ nearly every push.
 
 1. **Trace each job once (measured locally).**
    [`scripts/trace-jobs.ts`](./scripts/trace-jobs.ts "source") runs each of the 21 jobs of
-   [`workflow.ts`](./.cloudflare/ci/workflow.ts "source") once, at
+   [`.agents/ci.ts`](./.agents/ci.ts "source") once, at
    [`e9c5f235`](https://github.com/Effect-TS/effect/commit/e9c5f23545b6f5e583fd238e789525a6d5659ed3).
    That `main` commit is the base of 26 pilot pushes (PRs 11756 and 11748).
    - The jobs run in a linux/arm64 Container built from [`trace/Dockerfile`](./trace/Dockerfile "source").

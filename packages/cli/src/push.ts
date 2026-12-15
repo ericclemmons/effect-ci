@@ -12,7 +12,6 @@ export interface HostRemote {
 }
 
 const hostGitPath = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
-const artifactsRemote = /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[a-z0-9][a-z0-9_-]{0,62}\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git$/
 
 export const hasGitRemote = (root: string, name: string): boolean => {
   try { execFileSync("git", ["remote", "get-url", name], { cwd: root, stdio: "ignore" }); return true }
@@ -35,14 +34,10 @@ export const hostRemote = (root: string, name: string, hostOrigin: string): Host
   } catch { return undefined }
 }
 
-/** The repository name of an older remote that pointed at the host's Artifacts storage directly. */
-export const directArtifactsRepo = (root: string, name: string): string | undefined =>
-  artifactsRemote.exec(remoteUrl(root, name) ?? "")?.[1]
-
-/** Point `name` at the host's Git URL for `repo`, adding the remote if needed. */
+/** Add `name` as the host's Git URL for `repo`. */
 export const useHostRemote = (root: string, name: string, hostOrigin: string, repo: string): HostRemote => {
   const remote = `${hostOrigin}/git/${repo}.git`
-  execFileSync("git", hasGitRemote(root, name) ? ["remote", "set-url", name, remote] : ["remote", "add", name, remote], { cwd: root })
+  execFileSync("git", ["remote", "add", name, remote], { cwd: root })
   return { remote, repo }
 }
 

@@ -113,13 +113,13 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
   const named = (path: string) => `yield* CI.image(new URL(${JSON.stringify(path)}, import.meta.url))`;
   try {
     const dockerfile = "FROM node:24\nRUN apt-get install docker.io\n";
-    // a uses .agents/ci.ts with a helper directory; b keeps the older .cloudflare/ci layout.
+    // a keeps its Dockerfile in a helper directory; b keeps it beside ci.ts.
     mkdirSync(join(root, "a/.agents/ci"), { recursive: true });
     writeFileSync(join(root, "a/.agents/ci/Dockerfile"), dockerfile);
     writeFileSync(join(root, "a/.agents/ci.ts"), named("./ci/Dockerfile"));
-    mkdirSync(join(root, "b/.cloudflare/ci"), { recursive: true });
-    writeFileSync(join(root, "b/.cloudflare/ci/Dockerfile"), dockerfile);
-    writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("./Dockerfile"));
+    mkdirSync(join(root, "b/.agents"), { recursive: true });
+    writeFileSync(join(root, "b/.agents/Dockerfile"), dockerfile);
+    writeFileSync(join(root, "b/.agents/ci.ts"), named("./Dockerfile"));
     mkdirSync(join(root, "node_modules/x/.agents"), { recursive: true });
     writeFileSync(join(root, "node_modules/x/.agents/ci.ts"), named("./missing"));
     // Identical Dockerfiles are one image, named as the run names it; paths resolve from the workflow file.
@@ -131,9 +131,9 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
     writeFileSync(join(root, "a/.agents/ci/build.ts"), named("./Dockerfil"));
     assert.throws(() => workflowImages(root), /a\/\.agents\/ci\/build\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
     rmSync(join(root, "a/.agents/ci/build.ts"));
-    writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("./Dockerfil"));
-    assert.throws(() => workflowImages(root), /b\/\.cloudflare\/ci\/workflow\.ts: CI\.image/);
-    writeFileSync(join(root, "b/.cloudflare/ci/workflow.ts"), named("../../../a/.agents/ci/Dockerfile"));
+    writeFileSync(join(root, "b/.agents/ci.ts"), named("./Dockerfil"));
+    assert.throws(() => workflowImages(root), /b\/\.agents\/ci\.ts: CI\.image/);
+    writeFileSync(join(root, "b/.agents/ci.ts"), named("../../a/.agents/ci/Dockerfile"));
     assert.throws(() => workflowImages(root), /inside the project/);
 
     // In the run: a typo fails everywhere; otherwise a no-op locally, passes in its
@@ -224,21 +224,21 @@ test("standalone selects authored goals in root and nested workspaces without ru
       import * as CI from "@effect-ci/ci";
       const setup = CI.action("shared setup", () => function* () {
         const source = yield* CI.Source;
-        yield* (yield* source.checkout).exec("printf setup >> setup.txt");
+        yield* (yield* source.checkout()).exec("printf setup >> setup.txt");
       });
       export const notes = CI.action("conference notes", () => function* () {
         yield* setup();
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout).exec("printf authored > notes.txt");
+        return yield* (yield* source.checkout()).exec("printf authored > notes.txt");
       });
       export const build = CI.action("build", () => function* () {
         yield* setup();
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout).exec("printf built > build.txt");
+        return yield* (yield* source.checkout()).exec("printf built > build.txt");
       });
       const all = CI.action("default suite", () => function* () {
         const source = yield* CI.Source;
-        return yield* (yield* source.checkout).exec("printf default > default.txt");
+        return yield* (yield* source.checkout()).exec("printf default > default.txt");
       });
       export default CI.workflow("my conference workflow", () => all());
     `);
@@ -291,7 +291,8 @@ test("standalone selects authored goals in root and nested workspaces without ru
   } finally { rmSync(repository, { recursive: true, force: true }); }
 });
 
-for (const marker of [".agents/ci.ts", ".cloudflare/ci/ci.ts"]) test(`standalone treats a committed empty ${marker} marker as the usual CI scripts`, async () => {
+test("standalone treats a committed empty .agents/ci.ts marker as the usual CI scripts", async () => {
+  const marker = ".agents/ci.ts";
   const project = mkdtempSync(join(tmpdir(), "effect-ci-marker-"));
   try {
     mkdirSync(join(project, marker, ".."), { recursive: true });

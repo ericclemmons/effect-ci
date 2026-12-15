@@ -11,7 +11,12 @@ the workflow coordinates them.
 `CI.workflow` passes `{ event }` to the callback each time the host plans or
 runs the workflow. Check `event.type` and `event.ref` to select work. The host
 decides when to start a run. A step can read the same event with
-`yield* CI.WorkflowEvent`; callbacks that take no arguments still work.
+`yield* CI.WorkflowEvent`.
+
+Locally, `effect-ci run` and `effect-ci plan` pass a `workflow_dispatch` event
+whose `source` is the project directory, uncommitted changes included. Under
+GitHub Actions, the CLI passes `GITHUB_EVENT_NAME` and the parsed
+`GITHUB_EVENT_PATH` payload.
 
 [Test a pull request or a push to main](../../examples/node-version/.agents/ci.ts#symbol=workflow "source")
 
@@ -107,7 +112,7 @@ Use the existing workflow with `effect-ci plan --format=mermaid` or
 `effect-ci plan --format=dot`. No workflow changes or separate planning function
 are required.
 
-[Plan visualizations](../cli/README.md#plan-visualizations)
+[Plan without running](../cli/README.md#plan-without-running)
 
 ## Condition
 

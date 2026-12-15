@@ -9,7 +9,7 @@ class ActionsError extends Error {
 export const checkout = CI.action("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout
+  return () => source.checkout()
 })
 
 export const format = CI.check("format source", () => function* () {

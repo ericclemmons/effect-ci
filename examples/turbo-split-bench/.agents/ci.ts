@@ -34,7 +34,7 @@ export const benchWorkflow = (options: BenchOptions) => {
   const checkout = CI.action("checkout", function* () {
     const source = yield* CI.Source
     return function* () {
-      return yield* source.checkout
+      return yield* source.checkout()
     }
   })
   // Generation is deterministic (seeded), so every mode builds the same files.

@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-test("run's removed remote flags fail with a one-line hint and never reach the host", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "effect-ci-removed-flags-"));
+test("run's unknown flags and --env-file fail as usage errors and never reach the host", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "effect-ci-run-flags-"));
   const server = createServer();
   let requests = 0;
   try {
@@ -31,23 +31,26 @@ test("run's removed remote flags fail with a one-line hint and never reach the h
       child.on("error", reject); child.on("close", code => resolve({ code, output }));
     });
     const workflow = ["--workflow", join(directory, "ci.ts")];
-    const previous = "11111111-1111-4111-8111-111111111111";
+    const envFile = "--env-file only applies to push, merge, doctor and oidc";
     for (const [args, message] of [
-      [["run", "test", "--remote"], "--remote was removed: `effect-ci push` runs the commit on your host"],
-      [["run", "--remote", ...workflow], "--remote was removed: `effect-ci push` runs the commit on your host"],
-      [["plan", "--remote"], "--remote was removed: `effect-ci push` runs the commit on your host"],
-      [["run", "build", "--local", ...workflow], "--local was removed: `effect-ci run` always runs where you invoke it"],
-      [["run", "test", "--rerun-from", previous, ...workflow], "--rerun-from was removed: `effect-ci push` runs the commit on your host"],
-      [["--env-file", ".env.production", "run", "build"], "--env-file was removed: `effect-ci run` uses this shell's environment; pass host settings to `effect-ci push --env-file <path>`"],
-      [["run", "build", "--env-file=.env.production", ...workflow], "--env-file was removed: `effect-ci run` uses this shell's environment; pass host settings to `effect-ci push --env-file <path>`"],
-      [["doctor", "--remote"], "--remote was removed: `effect-ci doctor` checks host access"],
+      [["run", "test", "--remote"], /^Unknown option '--remote'/],
+      [["plan", "--remote"], /^Unknown option '--remote'/],
+      [["run", "build", "--local", ...workflow], /^Unknown option '--local'/],
+      [["--env-file", ".env.production", "run", "build"], envFile],
+      [["run", "build", "--env-file=.env.production", ...workflow], envFile],
     ] as const) {
       const text = await run([...args, "--format=text"]);
       assert.equal(text.code, 2, text.output);
-      assert.equal(text.output, `Error [CI_USAGE_ERROR]: ${message}\n`);
       const json = await run([...args, "--format=json"]);
       assert.equal(json.code, 2, json.output);
-      assert.deepEqual(JSON.parse(json.output).error, { code: "CI_USAGE_ERROR", message });
+      const { error } = JSON.parse(json.output);
+      assert.equal(error.code, "CI_USAGE_ERROR");
+      if (typeof message === "string") {
+        assert.equal(text.output, `Error [CI_USAGE_ERROR]: ${message}\n`);
+        assert.equal(error.message, message);
+      } else {
+        assert.match(error.message, message);
+      }
     }
     assert.equal(requests, 0);
   } finally {

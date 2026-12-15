@@ -9,7 +9,6 @@ import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Effectable from "effect/Effectable"
 import { coordinate, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 export { makeStepCoordinator, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
@@ -1274,18 +1273,13 @@ export interface WorkspaceChangeProvider {
 }
 
 type CheckoutOptions = { readonly directory: string }
-type WorkflowSource = SourceQueries & { readonly checkout: (options?: CheckoutOptions) => SourceService["checkout"] }
+type WorkflowSource = Omit<SourceQueries, "checkout"> & { readonly checkout: (options?: CheckoutOptions) => SourceService["checkout"] }
 
-// Hosts provide a lazy Effect. Keep `yield* source.checkout` working while
-// callers migrate to `yield* source.checkout()`.
 const workflowSource = (queries: SourceQueries): WorkflowSource => ({
   ...queries,
-  checkout: Object.assign((options?: CheckoutOptions) => options
+  checkout: (options?: CheckoutOptions) => options
     ? Effect.map(queries.checkout, workspace => workspace.directory(options.directory))
-    : queries.checkout, Effectable.Prototype<SourceService["checkout"]>({
-    label: "CI.Source.checkout",
-    evaluate: () => queries.checkout,
-  })),
+    : queries.checkout,
 })
 
 export class Source extends Context.Service<Source, WorkflowSource>()(

@@ -41,9 +41,7 @@ CI execution summary: customize-container
 Environment: development
 
 ✓ checkout
-
 ✓ bun version depends on checkout
-
 ✓ run with bun depends on bun version
 ```
 
