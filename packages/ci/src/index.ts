@@ -1057,10 +1057,10 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
           return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`), false)
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
-          return untraced(Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again untraced`), true)
+          return untraced(Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again uncached`), true)
         // The command started effect-ci, which can't cache inside a trace, and failed.
         if (error instanceof CommandError && existsSync(nested))
-          return untraced(Effect.logWarning(`${command}: it started effect-ci, which can't cache inside a traced command, so running it again untraced`), true)
+          return untraced(Effect.logWarning(`${command}: it started effect-ci, which can't cache inside a traced command, so running it again uncached`), true)
         return Effect.fail(error)
       }),
     )

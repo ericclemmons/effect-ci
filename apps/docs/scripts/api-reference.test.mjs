@@ -104,6 +104,7 @@ const internalEnvironment = {
   EFFECT_CI_SECRET_NAME: "placeholder in a comment for EFFECT_CI_SECRET_<NAME>",
   EFFECT_CI_SHA: "set by the repository's GitHub workflows for packages/github/run.run.ts",
   EFFECT_CI_TRACED: "marks commands already under the file tracer",
+  EFFECT_CI_TRACE_NESTED: "where an effect-ci inside a traced command notes that it could not cache",
   EFFECT_CI_TRUSTED_EVIDENCE: "set by the host for trusted check evidence",
   EFFECT_CI_VITE_TASKS: "output marker the CLI parses from its Vite+ probe, not a variable",
   EFFECT_CI_WORKFLOW: "set by the repository's GitHub workflows for packages/github/run.run.ts",
