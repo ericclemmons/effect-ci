@@ -96,7 +96,7 @@ test("How it works and Why Effect CI show files and terminal output in tabs", ()
   const why = homepage.slice(homepage.indexOf('id="why-effect-ci"'))
   const tabs = why.slice(0, why.indexOf("</section>"))
   assert.equal([...tabs.matchAll(/data-nb-tab-label="/g)].length, 5)
-  assert.match(text(tabs), /cache hit, replaying/)
+  assert.match(text(tabs), /⚡ cached/)
   assert.match(text(tabs), /These files already passed in/)
   for (const [, href] of tabs.matchAll(/href="(\/[^"]+)"/g)) {
     const url = new URL(href, "https://docs.example")
