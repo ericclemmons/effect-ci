@@ -15,6 +15,19 @@ decides when to start a run. A step can read the same event with
 
 [Test a pull request or a push to main](../../examples/node-version/.agents/ci.ts#symbol=workflow "source")
 
+## Nightly runs
+
+Export a five-field UTC cron string alongside your workflow. The local CLI
+runs immediately. The Cloudflare host registers it with `workflowSchedules`
+from `@effect-ci/cloudflare/schedule` and supplies a `scheduled` source resolver
+to `workflowEntrypoint`. The export alone does not start a timer.
+
+[Nightly checks](../../examples/supersede-by-inputs#test-the-default-branch-every-night)
+
+The host uses [native Workflow schedules](https://developers.cloudflare.com/workflows/build/events-and-parameters/).
+For these runs `event.type` is `schedule`, `event.payload` contains `cron` and
+`scheduledTime` (Unix milliseconds), and `event.revision` pins the checkout.
+
 ## optional
 
 `CI.optional(action())` allows an action's recoverable failure to become a warning.

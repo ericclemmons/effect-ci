@@ -10,6 +10,20 @@ one.
 
 ## The workflow
 
+### Test the default branch every night
+
+[Nightly schedule](./.agents/ci.ts#symbol=schedule "source")
+
+`effect-ci run` runs both checks immediately. To also run them at 03:00 UTC,
+deploy this example with `NIGHTLY=1` after pushing its default branch.
+The [host](./alchemy.run.ts) registers the export with Cloudflare Workflows.
+Omitting `NIGHTLY` preserves any existing schedules; set `schedules: []`
+explicitly to remove them.
+
+The [Worker](./src/worker.ts) resolves the default branch when the scheduled
+instance starts. Replays reuse that instance’s commit even if the branch moves.
+The next scheduled instance checks the new head.
+
 Two checks. `check-a` reads `a/`, `check-b` reads `b/`:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=checkA "source")

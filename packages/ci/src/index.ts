@@ -1476,6 +1476,7 @@ export type WorkflowEventName =
   | "pull_request"
   | "push"
   | "release"
+  | "schedule"
   | "workflow_dispatch"
 
 export type SourceReference =

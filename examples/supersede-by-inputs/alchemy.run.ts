@@ -5,6 +5,8 @@
 import * as Alchemy from "alchemy"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Providers from "@effect-ci/alchemy-cloudflare"
+import { workflowSchedules } from "@effect-ci/cloudflare/schedule"
+import { schedule } from "./.agents/ci.ts"
 import { prepareDeployment } from "@effect-ci/app/infrastructure"
 import { localState } from "alchemy/State/LocalState"
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
@@ -21,7 +23,10 @@ export default Alchemy.Stack("SupersedeByInputs", {
   state: localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
 }, Effect.gen(function* () {
   const workspace = Cloudflare.Container("workspace", { schedulingPolicy: "durable_object" })
-  const workflow = yield* Providers.Workflow("Supersede", { workflowName: name, className: "SupersedeWorkflow", scriptName: name, concurrency: { limit: 4 } })
+  const workflow = yield* Providers.Workflow("Supersede", {
+    workflowName: name, className: "SupersedeWorkflow", scriptName: name, concurrency: { limit: 4 },
+    ...(process.env.NIGHTLY === "1" ? { schedules: workflowSchedules({ schedule }) } : {}),
+  })
   const worker = yield* Cloudflare.Worker("Worker", {
     name, workersDev: true,
     entrypoints: { GitCheckoutOutbound: {} },
