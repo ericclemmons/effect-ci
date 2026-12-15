@@ -1,18 +1,18 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -21,6 +21,11 @@
-   return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
+@@ -11,6 +11,11 @@
  });
+ export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
  
 +export const lint = CI.check("lint", function* () {
-+  const workspace = yield* install();
++  const workspace = yield* CI.Workspace;
 +  return () => workspace.exec("pnpm exec vp lint --deny-warnings");
 +});
 +
  export const build = CI.action("build", function* () {
-   const workspace = yield* install();
+   const workspace = yield* CI.Workspace;
    return () => workspace.exec("pnpm build");
-@@ -50,7 +55,7 @@
+@@ -40,7 +45,7 @@
      changes.paths.every((path) => path.endsWith(".md"))
    )
      return;

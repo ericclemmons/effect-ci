@@ -7,6 +7,28 @@ its dependency lineage.
 
 [Run the local example](../../examples/workspace)
 
+## yield* CI.Workspace
+
+`yield* CI.Workspace` in an action's definition returns this run's checkout with
+its dependencies installed. The install runs once per run, in a step named
+`workspace`, however many actions ask:
+
+[Build on the installed workspace](../../examples/hitl-deploy/.agents/ci/actions.ts#symbol=build "source")
+
+| Project | Install |
+| --- | --- |
+| `package-lock.json` or `npm-shrinkwrap.json` | `npm ci` |
+| `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` |
+| `yarn.lock` | `yarn install --immutable` |
+| `bun.lock` or `bun.lockb` | `bun install --frozen-lockfile` |
+| `package.json` without a lockfile | `<manager> install` |
+| No `package.json` | none |
+
+The manager comes from `packageManager` in `package.json`, then
+`devEngines.packageManager.name`, then the lockfile, else npm. For another
+install, such as one in a subdirectory, check out with `CI.Source` and run it
+yourself with `workspace.exec(…, { cache: false })`.
+
 ## changed
 
 `workspace.changed(patterns)` compares deployable bytes with the host-selected

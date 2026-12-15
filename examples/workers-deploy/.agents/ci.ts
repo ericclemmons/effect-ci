@@ -1,18 +1,8 @@
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
-const install = CI.action("install", function* () {
-  const source = yield* CI.Source
-
-  return function* () {
-    const workspace = yield* source.checkout()
-
-    return yield* workspace.exec("npm ci")
-  }
-})
-
 export const test = CI.check("test", function* () {
-  const workspace = yield* install()
+  const workspace = yield* CI.Workspace
 
   return function* () {
     yield* workspace.exec("npm test")
@@ -20,7 +10,7 @@ export const test = CI.check("test", function* () {
 })
 
 export const build = CI.action("build", function* () {
-  const workspace = yield* install()
+  const workspace = yield* CI.Workspace
 
   return function* () {
     return yield* workspace.exec("npm run build")

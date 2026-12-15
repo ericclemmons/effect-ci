@@ -54,7 +54,9 @@ add Effect CI to [an existing app](./zero-config).
 
 ## Package managers
 
-Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
+`yield* CI.Workspace` checks out and runs the locked install (`npm ci`,
+`pnpm install --frozen-lockfile`, …) once per run. For a custom install, run it
+yourself with `workspace.exec(…, { cache: false })`.
 
 - [Test and build a pnpm project](./node-pnpm)
 - [Test and build an npm project](./node-npm)

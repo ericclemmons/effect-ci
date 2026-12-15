@@ -17,8 +17,9 @@ run on Linux:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyContainer "source")
 
-It also defines `checkout`, `install`, and `test`, as in the
-[npm example](../node-npm). See the [full actions file](./.agents/ci/actions.ts).
+It also defines `test`. Both run on `CI.Workspace`: this run's checkout with
+dependencies installed, once per run. See the
+[full actions file](./.agents/ci/actions.ts).
 
 ## Select the container in the workflow
 

@@ -14,11 +14,11 @@ $ effect-ci plan
 CI plan: ci
 Environment: development
 
-○ install
+○ workspace
   $ npm ci
-○ build depends on install
+○ build depends on workspace
   $ npm run build
-○ test depends on install
+○ test depends on workspace
   $ npm test
 ○ deploy after build, test
   $ npm run deploy
@@ -26,17 +26,17 @@ Environment: development
 
 ```mermaid
 flowchart LR
-  step_install["install"]
+  step_workspace["workspace"]
   step_build["build"]
   step_test["test"]
   step_deploy["deploy"]
-  step_install --> step_build
-  step_install --> step_test
+  step_workspace --> step_build
+  step_workspace --> step_test
   step_build -.-> step_deploy
   step_test -.-> step_deploy
 ```
 
-A solid edge is a dependency: `build` yields `install` in its definition. A
+A solid edge is a dependency: `build` yields `CI.Workspace` in its definition. A
 dotted edge is order: `deploy` waits for the `CI.all` before it.
 
 ## Choose work from the event
@@ -95,11 +95,11 @@ $ effect-ci --workflow .agents/ci/in-order.ts plan
 CI plan: in-order
 Environment: development
 
-○ install
+○ workspace
   $ npm ci
-○ test depends on install
+○ test depends on workspace
   $ npm test
-○ build depends on install after test
+○ build depends on workspace after test
   $ npm run build
 ```
 
@@ -134,7 +134,7 @@ yield* CI.all(checks, { concurrency: 2 }) // run at most two at a time
 ```
 
 Shared prerequisites run once, however many actions yield them. Here `test`
-and `build` both yield `install`, and `npm ci` runs once. To start a
+and `build` both yield `CI.Workspace`, and `npm ci` runs once. To start a
 definition's prerequisites together, yield them with `CI.all`:
 
 [Prerequisites in parallel](../../test/fixtures/demo/.agents/ci/actions.ts#symbol=test "source {3}")
@@ -192,9 +192,9 @@ $ effect-ci run nightly
 CI execution summary: nightly
 Environment: development
 
-✓ install
-✓ build depends on install
-✓ test depends on install
+✓ workspace
+✓ build depends on workspace
+✓ test depends on workspace
 ```
 
 On the [Effect CI host](../../apps/effect-ci/README.md), the export is the

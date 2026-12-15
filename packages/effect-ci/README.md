@@ -9,21 +9,16 @@ pnpx effect-ci run build
 pnpm add -D effect-ci           # for the SDK, when you write a workflow
 ```
 
-Authored workflows import the SDK from this package:
+Authored workflows import the SDK from this package. `CI.Workspace` is the
+checkout with dependencies installed, once per run:
 
 ```ts
 // .agents/ci.ts
 import * as CI from "effect-ci"
 
-export const checkout = CI.action("checkout", function* () {
-  const source = yield* CI.Source
-  return () => source.checkout()
-})
-
-export const build = CI.action("build", () => function* () {
-  const workspace = yield* checkout()
-  const installed = yield* workspace.exec("pnpm install --frozen-lockfile", { cache: false })
-  return yield* installed.exec("pnpm build")
+export const build = CI.action("build", function* () {
+  const workspace = yield* CI.Workspace
+  return () => workspace.exec("pnpm build")
 })
 
 export default CI.workflow("app", function* () {

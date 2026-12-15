@@ -1,9 +1,9 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -12,7 +12,7 @@
+@@ -2,7 +2,7 @@
  
  export const build = CI.action("build", function* () {
-   const workspace = yield* install();
+   const workspace = yield* CI.Workspace;
 -  return () => workspace.exec("pnpm exec tsc -b && pnpm exec vp build");
 +  return () => workspace.exec("pnpm build");
  });

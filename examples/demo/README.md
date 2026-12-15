@@ -167,17 +167,17 @@ Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
 waits for both, then asks you. Actions you yield one after another run in order.
 Lint is a `CI.check`, side-effect free, so the host can replay a pass (step 6):
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {13,24,26-30}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {3,14,16-20}")
 
 See the new graph:
 
 ```console frame="terminal"
 $ pnpm effect-ci plan
-○ checkout
-○ install depends on checkout
-○ build depends on install
+○ workspace
+  $ pnpm install --frozen-lockfile
+○ build depends on workspace
   $ pnpm build
-○ lint depends on install
+○ lint depends on workspace
   $ pnpm lint
 ○ deploy depends on build, lint
   approval: Ship it?
@@ -189,14 +189,12 @@ $ pnpm effect-ci plan
 
 ```mermaid
 flowchart LR
-  step_checkout["checkout"]
-  step_install["install"]
+  step_workspace["workspace"]
   step_build["build"]
   step_lint["lint"]
   step_deploy["deploy"]
-  step_checkout --> step_install
-  step_install --> step_build
-  step_install --> step_lint
+  step_workspace --> step_build
+  step_workspace --> step_lint
   step_build --> step_deploy
   step_lint --> step_deploy
 ```
