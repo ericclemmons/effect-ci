@@ -35,6 +35,43 @@ test("unavailable or mismatched event history cannot select an incomplete diff",
   ] as const) assert.equal(githubSourceComparison(type, payload, revision), undefined)
 })
 
+test("local plans and runs see the selected checkout without an event file", () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-manual-"))
+  const root = join(directory, "site")
+  const workflow = join(root, ".agents", "ci.ts")
+  const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+  const ci = new URL("../../ci/src/index.ts", import.meta.url)
+  try {
+    mkdirSync(join(root, ".agents"), { recursive: true })
+    writeFileSync(join(root, "draft.txt"), "uncommitted")
+    writeFileSync(workflow, `import * as CI from ${JSON.stringify(ci.href)}
+      export const check = CI.step("check", function* () {
+        const source = yield* CI.Source
+        const workspace = yield* source.checkout
+        const draft = yield* workspace.readFile("draft.txt")
+        if (draft !== "uncommitted") {
+          throw new Error("wrong checkout")
+        }
+      })
+      export default CI.workflow("manual", function* () {
+        const event = yield* CI.WorkflowEvent
+        if (event.type === "workflow_dispatch" && event.source?.kind === "local" &&
+            event.source.path === ${JSON.stringify(root)} && !event.revision && !event.ref) {
+          yield* check
+        }
+      })`)
+    for (const command of ["plan", "run"]) {
+      const result = spawnSync(process.execPath, [bin, command, "--workflow", workflow, "--format=json"], {
+        cwd: directory, encoding: "utf8", env: { PATH: process.env.PATH, HOME: directory },
+      })
+      assert.equal(result.status, 0, result.stderr || result.stdout)
+      assert.deepEqual(JSON.parse(result.stdout).plan.nodes.map((node: { id: string }) => node.id), ["check"])
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("the CLI uses GitHub event metadata for a normal source.changed call", () => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-cli-changes-")), root = join(directory, "repo")
   mkdirSync(root)
@@ -48,6 +85,10 @@ test("the CLI uses GitHub event metadata for a normal source.changed call", () =
       const deploy=CI.action<string>('deploy',()=>function*(){return 'deployed'});
       const unchanged=CI.action<string>('unchanged',()=>function*(){return 'unchanged'});
       export default CI.workflow('affected',function*(){const source=yield*CI.Source;
+        const event = yield* CI.WorkflowEvent;
+        if (event.type === "pull_request" && event.payload?.number !== 37) {
+          throw new Error("missing PR number")
+        }
         if(yield*source.changed('website/**'))return yield*deploy();else return yield*unchanged();});`)
     mkdirSync(join(root, "website"))
     writeFileSync(join(root, "website/index.html"), "baseline")
@@ -68,7 +109,7 @@ test("the CLI uses GitHub event metadata for a normal source.changed call", () =
       assert.deepEqual(output.plan.nodes.map((node: { id: string }) => node.id), [expected])
     }
     run("push", { before: baseline, after: revision }, "unchanged")
-    run("pull_request", { pull_request: { base: { sha: baseline }, head: { sha: revision } } }, "unchanged")
+    run("pull_request", { number: 37, pull_request: { base: { sha: baseline }, head: { sha: revision } } }, "unchanged")
     run("merge_group", { merge_group: { base_sha: baseline, head_sha: revision } }, "unchanged")
     // No comparison is not an empty comparison: a missing push baseline runs.
     run("push", { before: "0".repeat(40), after: revision }, "deploy")
