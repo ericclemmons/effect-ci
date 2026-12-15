@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
-import { runnerCheckCache, runnerCheckFingerprint, signRunnerCheckReceipt, verifyRunnerCheckReceipt,
+import * as Redacted from "effect/Redacted"
+import { runnerCheckCache, runnerCheckFingerprint, runnerReceiptDigest, signRunnerCheckReceipt, verifyRunnerCheckReceipt,
   type RunnerCheckClaim } from "./runner-check-receipt.ts"
 import type { HostedCheckIdentity } from "./check-evidence.ts"
 
@@ -18,6 +19,40 @@ const request: CI.CheckCacheRequest = { workflowId: identity.workflowId, stepId:
   event: { type: "push", revision: identity.revision,
     source: { kind: "git", repository: identity.repository, revision: identity.revision } } }
 const result = { exitCode: 0, stdout: "tests passed", stderr: "" }
+
+test("CI.env reuses a signed check across rotations and records only scrubbed output", async () => {
+  const receipts = new Map<string, string>()
+  const stored: RunnerCheckClaim[] = []
+  const events: CI.RuntimeEvent[] = []
+  const values = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+  for (const [index, value] of values.entries()) {
+    const name = index === 2 ? "OTHER_KEY" : "DEMO_KEY"
+    const check = CI.check("test", () => function* () {
+      yield* CI.env(name)
+      yield* CI.Workspace.local(process.cwd()).exec(`printf %s "\${DEMO_KEY:-$OTHER_KEY}"`)
+    }, { reuse: { scope: "commit" } })
+    await CI.runPromise(CI.workflow("demo", () => check()), {
+      event: request.event, output: "silent", onEvent: event => { events.push(event) },
+      secrets: { allowEnv: [name], resolve: () => Effect.succeed(Redacted.make(value)) },
+      checkCache: runnerCheckCache({
+        runId: `run-${index}`, repository: identity.repository,
+        identify: async input => ({ ...identity, command: input.command }),
+        authority: {
+          lookup: async expected => verifyRunnerCheckReceipt(receipts.get(await runnerCheckFingerprint(expected)), expected, keys),
+          record: async input => {
+            stored.push(input)
+            receipts.set(await runnerCheckFingerprint(input.identity), JSON.stringify(await signRunnerCheckReceipt("trusted-host", pair.privateKey, input)))
+          },
+        },
+      }),
+    })
+  }
+  assert.deepEqual(stored.map(entry => entry.runId), ["run-0", "run-2"])
+  assert.equal(events.filter(event => event.type === "step.status" && event.status === "verified").length, 1)
+  const scrubbed = await runnerReceiptDigest(new TextEncoder().encode("[redacted]"))
+  assert.ok(stored.every(entry => entry.stdoutDigest === scrubbed))
+  assert.ok(values.every(value => !JSON.stringify([events, ...receipts]).includes(value)))
+})
 
 test("runner signs execution, output digests and exact inputs; embedded trust and tampering fail", async () => {
   const receipt = await signRunnerCheckReceipt("trusted-host", pair.privateKey, claim)

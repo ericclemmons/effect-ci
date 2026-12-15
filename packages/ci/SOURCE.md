@@ -35,9 +35,17 @@ for a pull request's branch-point diff.
 
 ## checkout
 
-`source.checkout` returns a workspace for the selected source. With the default
-local provider this is the current directory. A hosted provider may restore an
+`yield* source.checkout()` gets the workspace for the selected source. Calling
+`checkout()` creates no files: the provider runs when you yield the Effect.
+The local CLI uses the project directory. A hosted provider may restore an
 immutable revision; checkout does not choose a runner or install tools.
+
+`source.checkout({ directory: "app" })` starts the workspace in `app` after
+checkout. It uses the same relative paths as `workspace.directory("app")`
+and does not limit which files are fetched.
+
+Existing workflows can still yield `source.checkout` directly. Host adapters
+continue to provide an Effect as `RunOptions.source.checkout`.
 
 [Checkout into a project directory](../../examples/workspace/.agents/ci/actions.ts#symbol=checkout "source")
 

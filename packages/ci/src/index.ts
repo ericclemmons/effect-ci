@@ -9,6 +9,7 @@ import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Effectable from "effect/Effectable"
 import { coordinate, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 export { makeStepCoordinator, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
@@ -96,6 +97,7 @@ export interface CommandTrace {
 }
 
 export interface ExecOptions {
+  readonly [boundEnv]?: CommandBindings
   readonly trace?: CommandTrace
   /** A read-only command that only describes the step, such as a cache dry run.
    * It runs every time and never makes a reused check count as executed. */
@@ -114,6 +116,13 @@ export interface ExecOptions {
 }
 
 const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
+const boundEnv: unique symbol = Symbol("effect-ci/boundEnv")
+type CommandBindings = ReadonlyMap<string, Redacted.Redacted<string>>
+const StepEnvironment = Context.Reference<{
+  stepId: string
+  bindings: Map<string, Redacted.Redacted<string>>
+  supported: boolean
+} | undefined>("@effect-ci/StepEnvironment", { defaultValue: () => undefined })
 
 type InternalStepOptions = StepOptions & Pick<CheckOptions, "reuse">
 
@@ -125,15 +134,17 @@ export interface ActionOptions extends StepOptions {
   readonly rollback?: ActionTarget
 }
 
-export type WorkflowBody<A> =
+type Body<A, Args extends ReadonlyArray<unknown>> =
   | Effect.Effect<A, any, any>
-  | (() =>
+  | ((...args: Args) =>
       | A
       | Generator<any, A, any>
       | Effect.Effect<A, any, any>
       | Promise<A>)
 
-type StepBody<A> = WorkflowBody<A>
+export type WorkflowBody<A> = Body<A, [context: { readonly event: WorkflowEventShape }]> | StepBody<A>
+
+type StepBody<A> = Body<A, []>
 
 export type ActionHandler<Args extends ReadonlyArray<unknown>, A> = (...args: Args) =>
   | Generator<any, A, any>
@@ -141,7 +152,7 @@ export type ActionHandler<Args extends ReadonlyArray<unknown>, A> = (...args: Ar
   | Promise<A>
 
 export type ActionConstruction<Args extends ReadonlyArray<unknown>, A> =
-  WorkflowBody<ActionHandler<Args, A>>
+  StepBody<ActionHandler<Args, A>>
 
 /** An action factory that can be exposed as a zero-argument CLI target. */
 export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
@@ -441,6 +452,7 @@ export interface ActionExecutionResult {
 /** Runner boundary for a policy-bearing leaf body, after dependencies resolve. */
 export interface ActionExecutor {
   readonly execute: (request: {
+    readonly sensitive?: boolean
     readonly stepId: string
     readonly options: WorkflowStepConfig
     readonly run: (attempt: number) => Effect.Effect<ActionExecutionResult, unknown, any>
@@ -562,6 +574,8 @@ export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
 })
 
 export interface SecretResolver {
+  /** Names this host also permits commands to receive. Default: none. */
+  readonly allowEnv?: readonly string[]
   readonly resolve: (
     name: string,
   ) => Effect.Effect<Redacted.Redacted<string>, SecretError>
@@ -611,6 +625,19 @@ export const secret = (
     })))
   })
 }
+
+/** Bind a host-approved secret to subsequent commands in this step attempt. */
+export const env = (name: string) => Effect.gen(function* () {
+  const scope = yield* StepEnvironment
+  if (!scope || scope.stepId !== (yield* CurrentStep) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
+    name === "EFFECT_CI_EVENT_FD" || name === "EFFECT_CI_ENV") {
+    return yield* Effect.fail(new SecretError(name, "CI.env requires a valid variable name inside a step or action body"))
+  }
+  if ((yield* Runtime).mode === "execute" && (!scope.supported || !(yield* SecretStore).allowEnv?.includes(name))) {
+    return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
+  }
+  scope.bindings.set(name, yield* secret(name))
+})
 
 export class RollbackError extends Error {
   readonly _tag = "RollbackError"
@@ -691,6 +718,10 @@ export class Workspace {
     return Effect.gen(function* () {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
+      const scope = yield* StepEnvironment
+      if (scope?.stepId === stepId && scope.bindings.size) {
+        return yield* runtime.execute(stepId, workspace, command, { ...options, [boundEnv]: new Map(scope.bindings) })
+      }
       // A check reused by commit is signed for the exact command on a clean checkout. Vite+ would
       // change the command and, for an ad-hoc task, write a vite.config.js that dirties the checkout.
       const reuse = runtime.definitions.get(stepId)?.options.reuse
@@ -890,7 +921,7 @@ const vitePlusRun = (
     // A workspace.exec command is local, and its plan shows only the command itself.
     const body = adHoc ? yield* Effect.tryPromise(async () => (await promisify(execFile)("sh", ["-c", dryRun], {
       cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
-      env: (({ EFFECT_CI_EVENT_FD: _eventPipe, ...env }) => env)(process.env),
+      env: inheritedEnvironment(),
     })).stdout)
       : yield* workspace.exec(`mkdir -p node_modules && ${dryRun} > ${file}`, { diagnostic: true })
         .pipe(Effect.andThen(workspace.readFile(file)))
@@ -941,7 +972,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     const stepId = yield* CurrentStep
     const root = Trace.cacheRoot(workspace.cwd)
     const cwd = realpathSync(workspace.cwd)
-    const { EFFECT_CI_EVENT_FD: _eventPipe, ...env } = process.env
+    const env = inheritedEnvironment()
     const key = Trace.traceKey(root, cwd, command, env)
     const base = join(Trace.cacheDirectory(root), key)
     const shown = { cache: false, [displayedCommand]: command } as const
@@ -1242,7 +1273,22 @@ export interface WorkspaceChangeProvider {
   }) => Effect.Effect<boolean | undefined, unknown>
 }
 
-export class Source extends Context.Service<Source, SourceQueries>()(
+type CheckoutOptions = { readonly directory: string }
+type WorkflowSource = SourceQueries & { readonly checkout: (options?: CheckoutOptions) => SourceService["checkout"] }
+
+// Hosts provide a lazy Effect. Keep `yield* source.checkout` working while
+// callers migrate to `yield* source.checkout()`.
+const workflowSource = (queries: SourceQueries): WorkflowSource => ({
+  ...queries,
+  checkout: Object.assign((options?: CheckoutOptions) => options
+    ? Effect.map(queries.checkout, workspace => workspace.directory(options.directory))
+    : queries.checkout, Effectable.Prototype<SourceService["checkout"]>({
+    label: "CI.Source.checkout",
+    evaluate: () => queries.checkout,
+  })),
+})
+
+export class Source extends Context.Service<Source, WorkflowSource>()(
   "@effect-ci/Source",
 ) {}
 
@@ -1252,6 +1298,7 @@ const localSource: SourceService = {
 }
 
 export interface CommandExecutionRequest {
+  readonly bindings?: CommandBindings
   readonly command: string
   /** Position in the action, including commands reused by a check-cache layer. */
   readonly commandIndex?: number
@@ -1269,6 +1316,8 @@ export interface CommandExecutionResult {
 }
 
 export interface CommandExecutor {
+  /** Opt in only when bindings are isolated and scrubbed before reporting or storage. */
+  readonly supportsEnv?: boolean
   /**
    * The executor maps retry and timeout options to its native runtime. When
    * omitted, Effect applies the policy around the complete action body.
@@ -1280,6 +1329,8 @@ export interface CommandExecutor {
 }
 
 export interface CheckCacheRequest {
+  /** Sorted names only. A rotation is not a change to the check's inputs. */
+  readonly envNames?: readonly string[]
   readonly command: string
   readonly event: WorkflowEventShape
   readonly policy: { readonly scope: CheckReuseScope; readonly agents?: false }
@@ -1732,20 +1783,30 @@ export const workflow = <A>(
   body: WorkflowBody<A>,
 ): Workflow<A> => ({
   id,
-  effect: bodyToEffect(body),
+  // A factory passed directly as the goal must still receive zero action arguments.
+  effect: Effect.isEffect(body) || isAction(body)
+    ? bodyToEffect(body as StepBody<A>)
+    : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event }))),
 })
 
+const inheritedEnvironment = (): NodeJS.ProcessEnv => {
+  const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
+  for (const name of markedSecrets.names) delete inherited[name]
+  return inherited
+}
+
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
-  execute: ({ command, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  supportsEnv: true,
+  execute: ({ bindings, command, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     // This descriptor belongs to the current runtime/reporter process pair.
     // Business commands have only stdin/stdout/stderr, not that event pipe.
     // Nested SDK/CLI processes must not write into a stale descriptor or
     // impersonate this workflow's events. The parent's emitter stays required.
-    // Variables CI.secret marked stay with this process; commands never inherit them.
-    const { EFFECT_CI_EVENT_FD: _eventPipe, ...inherited } = process.env
-    const commandEnvironment = Object.fromEntries(Object.entries(inherited).filter(([name]) => !markedSecrets.names.has(name))) as NodeJS.ProcessEnv
+    // Only explicit bindings can restore a marked name.
+    const commandEnvironment = inheritedEnvironment()
+    for (const [name, value] of bindings ?? []) commandEnvironment[name] = Redacted.value(value)
     const colorDepth = output === "inherit"
       && process.env.FORCE_COLOR === undefined
       && process.env.NO_COLOR === undefined
@@ -1764,22 +1825,28 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
       stdio: ["inherit", "pipe", "pipe"],
     })
 
-    const forward = (stream: "stdout" | "stderr", chunk: Buffer) => {
-      const text = scrubSecrets(chunk.toString())
+    const forward = (stream: "stdout" | "stderr", chunk: string) => {
+      const text = bindings ? chunk : scrubSecrets(chunk)
       if (stream === "stdout") {
         stdout.push(text)
       } else {
         stderr.push(text)
       }
-      onOutput(stream, text)
+      if (!bindings) onOutput(stream, text)
     }
 
-    child.stdout?.on("data", (chunk: Buffer) => forward("stdout", chunk))
-    child.stderr?.on("data", (chunk: Buffer) => forward("stderr", chunk))
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => forward("stdout", chunk))
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => forward("stderr", chunk))
 
     child.once("error", () => resume(Effect.fail(new CommandError(stepId, command, workspace.cwd, 1))))
     child.once("close", (code) => {
-      const stdoutText = scrubSecrets(stdout.join("")), stderrText = scrubSecrets(stderr.join(""))
+      // Buffer bound streams until exit: a write boundary may split a credential.
+      const values = Array.from(bindings?.values() ?? [], value => Redacted.value(value))
+        .filter(Boolean).sort((a, b) => b.length - a.length)
+      const redact = (text: string) => scrubSecrets(values.reduce((out, value) => out.replaceAll(value, "[redacted]"), text))
+      const stdoutText = redact(stdout.join("")), stderrText = redact(stderr.join(""))
+      if (bindings && stdoutText) onOutput("stdout", stdoutText)
+      if (bindings && stderrText) onOutput("stderr", stderrText)
       // Agent failures need diagnostics from this attempt, not a second execution.
       // Keep only the tail of each stream in the error envelope (32K characters).
       const limit = 32 * 1024
@@ -1869,6 +1936,7 @@ const makeRuntime = (
   workspaceChanges?: WorkspaceChangeProvider,
   force = false,
   coordinator?: StepCoordinator,
+  allowsEnv = false,
 ) =>
   Effect.gen(function* () {
     const definitions = new Map<string, StepDefinition>()
@@ -1990,13 +2058,17 @@ const makeRuntime = (
         const commit = (value: unknown) => mode === "execute" && value instanceof Workspace
           ? workspacePersistence.commit({ stepId: id, workflowId, workspace: value })
           : Effect.succeed(value)
-        const body = prepared.pipe(Effect.flatMap((leaf) => {
+        const body = prepared.pipe(Effect.flatMap((effect) => {
+          const leaf = Effect.suspend(() => Effect.provideService(effect, StepEnvironment, {
+            stepId: id, bindings: new Map(), supported: commandExecutor.supportsEnv === true,
+          }))
           if (mode === "execute" && actionExecutor && definition.options.checkpoint !== "command" &&
             (definition.options.retries !== undefined || definition.options.timeout !== undefined)) {
             node.status = "running"
             const started = emitEvent({ type: "step.status", workflowId, stepId: id,
               status: "running", optional: optionalSteps.has(id), timestamp: new Date().toISOString() })
             return started.pipe(Effect.andThen(actionExecutor.execute({
+              ...(allowsEnv ? { sensitive: true } : {}),
               stepId: id,
               options: definition.options,
               run: (attempt) => Effect.sync(() => {
@@ -2322,8 +2394,10 @@ const makeRuntime = (
         const reuse = definitions.get(stepId)?.options.reuse
         const policy = reuse && { scope: reuse === true ? "inputs" as const : reuse.scope ?? "inputs",
           ...(reuse !== true && reuse.agents === false ? { agents: false as const } : {}) }
+        const bindings = execOptions?.[boundEnv]
         const checkCacheRequest = policy && !execOptions?.diagnostic
           ? { command, event, policy, stepId, workflowId, workspace,
+            ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),
             ...(execOptions?.trace ? { trace: execOptions.trace } : {}) }
           : undefined
         const verified = checkCache && checkCacheRequest && !force
@@ -2341,6 +2415,7 @@ const makeRuntime = (
             if (!execOptions?.diagnostic) node.executedCommands++
             const definitionOptions = definitions.get(stepId)?.options
             return commandExecutor.execute({
+              ...(bindings ? { bindings } : {}),
               command,
               commandIndex,
               onOutput: (stream, text) => {
@@ -2647,6 +2722,7 @@ const interpret = <A>(
       options.workspaceChanges,
       options.force,
       options.coordinator,
+      !!options.secrets?.allowEnv?.length,
     )
     const approval: ApprovalService = {
       request: (request) => Effect.gen(function* () {
@@ -2657,6 +2733,8 @@ const interpret = <A>(
       }),
     }
     const secrets: SecretResolver = options.secrets ?? {
+      allowEnv: options.executor || typeof process === "undefined" ? [] :
+        process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
       resolve: (name) => {
         const value = typeof process === "undefined" ? undefined : process.env[name]
         return value === undefined
@@ -2664,6 +2742,7 @@ const interpret = <A>(
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }
+    for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)
     const result = yield* runtime.root(workflowDefinition.effect.pipe(
       // `Effect.validate` lets concurrent actions finish and fails with every error.
       // A failure shared by several branches is one failure.
@@ -2677,7 +2756,7 @@ const interpret = <A>(
       Effect.provideService(CurrentStep, "$workflow"),
       Effect.provideService(PolicyBody, false),
       Effect.provideService(Attempt, 1),
-      Effect.provideService(Source, sourceQueries),
+      Effect.provideService(Source, workflowSource(sourceQueries)),
       Effect.provideService(WorkflowEvent, event),
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
@@ -2799,7 +2878,7 @@ export const fromPackageJson = (manifest: {
   const privateName = (name: string): string => names.includes(name) ? privateName(`$${name}`) : name
   const checkout = action(privateName("checkout"), function* () {
     const source = yield* Source
-    return () => source.checkout
+    return () => source.checkout()
   })
   const install = action(privateName("install"), () => function* () {
     const workspace = yield* checkout()

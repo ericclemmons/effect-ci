@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import * as Effect from "effect/Effect"
@@ -17,6 +18,34 @@ const run = (args: ReadonlyArray<string>, cwd: string = repository) =>
     cwd,
     encoding: "utf8",
   })
+
+test("plan points to inline step definitions, even on a branch that did not run", () => {
+  const root = mkdtempSync(join(repository, "packages/cli/plan-"))
+  try {
+    writeFileSync(join(root, "ci.ts"), `import * as C from "@effect-ci/ci"
+import { workflow as define, step as task } from "@effect-ci/ci"
+export const test = C.step("test", function* () {})
+export default define("ci", function* () {
+  const fake = (C: { step(): void }) => C.step()
+  yield* test
+  if (false) {
+    yield* task("build", function* () {})
+    yield* C.step("publish", function* () {})
+  }
+})`)
+    const plan = run(["plan", "--workflow", "ci.ts", "--format=json"], root)
+    assert.equal(plan.status, 0, plan.stderr)
+    assert.deepEqual(JSON.parse(plan.stdout).plan.nodes.map((node: CI.PlanNode) => node.id), ["test"])
+    assert.match(plan.stderr, /ci.ts:8:.*CI.step/)
+    assert.match(plan.stderr, /ci.ts:9:.*CI.step/)
+    assert.equal(plan.stderr.trim().split("\n").length, 2)
+    const execution = run(["run", "--workflow", "ci.ts", "--format=json"], root)
+    assert.equal(execution.status, 0, execution.stderr)
+    assert.equal(execution.stderr, "")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test("bare effect-ci shows help, Mermaid usage and project targets just like --help", () => {
   const bare = run([], example)

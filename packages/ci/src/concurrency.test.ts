@@ -87,6 +87,27 @@ test("an action's definition orders its prerequisites the same way", async () =>
   assert.deepEqual(edges(run.plan).build, { dependencies: ["checkout"], after: ["lint"] })
 })
 
+test("one workflow selects the right revision for each concurrent run and plan", async () => {
+  const revision = CI.step("revision", function* () {
+    const event = yield* CI.WorkflowEvent
+    return event.revision
+  })
+  const workflow = CI.workflow("publish", function* ({ event }) {
+    if (event.type === "push" && event.ref === "refs/heads/main") {
+      const selected = yield* revision
+      return [event.revision, selected]
+    }
+  })
+  const runs = await Promise.all(["a", "b"].map(revision => CI.runPromise(workflow, {
+    event: { type: "push", ref: "refs/heads/main", revision }, output: "silent",
+  })))
+  assert.deepEqual(runs.map(run => run.value), [["a", "a"], ["b", "b"]])
+  const preview = await CI.runPromise(workflow, {
+    mode: "plan", event: { type: "pull_request", ref: "refs/heads/main" }, output: "silent",
+  })
+  assert.deepEqual(preview.plan.nodes, [])
+})
+
 test("actions see the services the runner provides on the workflow", async () => {
   // The CLI provides its runner services (Vite+ detection, log level, step logger)
   // on `workflow.effect`; every action, including concurrent ones, must see them.
