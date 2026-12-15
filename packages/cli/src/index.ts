@@ -921,6 +921,13 @@ export const main = async (
       return ExitCode.success
     }
 
+    if (invocation.command === "plan" && existsSync(workflowPath)) {
+      const { inlineSteps } = await import("./inline-steps.ts")
+      for (const location of inlineSteps(workflowPath)) {
+        console.error(`${location} Move CI.step outside the workflow callback and yield the named step instead.`)
+      }
+    }
+
     if (invocation.command === "run" && program.requiresTarget) requireAction(invocation.targets)
     const workflow = selectedWorkflow(program, invocation.targets)
 

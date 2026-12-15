@@ -24,7 +24,7 @@ first:
 Create `.agents/ci.ts`. Only named `CI.action` exports from the
 workflow file become CLI targets. This one exports `check` and not `checkout`:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {7}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5-7}")
 
 ## Run it
 
