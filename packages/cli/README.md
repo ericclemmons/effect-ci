@@ -28,22 +28,19 @@ Run the checks you want. Effect CI installs once, then runs them side by side:
 ```console
 $ effect-ci run lint build
 Lockfile is up to date, resolution step is skipped
-$ vp lint --deny-warnings
 $ tsc -b
+$ vp lint
 $ vp build
 Found 0 warnings and 0 errors.
 …
-✓ built in 188ms
+✓ built in 179ms
 
 CI execution summary: walkthrough/lint+build
 Environment: development
 
 ✓ checkout
-
 ✓ install depends on checkout
-
 ✓ build depends on install
-
 ✓ lint depends on install
 ```
 
@@ -53,8 +50,9 @@ without input or output lists:
 
 ```console
 $ effect-ci run lint build
+$ vp lint ◉ cache hit, replaying
 $ tsc -b ◉ cache hit, replaying
-$ vp lint --deny-warnings ◉ cache hit, replaying
+$ vp build ◉ cache hit, replaying
 …
 ```
 
@@ -84,15 +82,13 @@ $ vp lint --deny-warnings ◉ cache hit, replaying
 
 ```console
 $ effect-ci run lint
-$ vp lint --deny-warnings ◉ cache hit, replaying
+$ vp lint ◉ cache hit, replaying
 …
 CI execution summary: walkthrough/lint
 Environment: development
 
 ✓ checkout
-
 ✓ install depends on checkout
-
 ✓ lint depends on install
 ```
 
@@ -119,21 +115,18 @@ CI plan: walkthrough/lint+build
 Environment: development
 
 ○ checkout
-
 ○ install depends on checkout
   $ pnpm install --frozen-lockfile
     cwd: …/my-app
-
 ○ build depends on install
   $ pnpm run build
     cwd: …/my-app
-
 ○ lint depends on install
   $ pnpm run lint
     cwd: …/my-app
 ```
 
-`--format=mermaid` prints a Mermaid flowchart:
+`--format=mermaid` prints a Mermaid flowchart, which GitHub and this site render:
 
 ```console
 $ effect-ci plan lint build --format=mermaid
@@ -158,10 +151,22 @@ flowchart LR
   step_install --> step_lint
 ```
 
-`--format=dot` prints Graphviz DOT. Render it with `dot -Tsvg plan.dot > plan.svg`:
+`--format=dot` prints Graphviz DOT, which `dot -Tsvg` renders:
 
 ```console
 $ effect-ci plan lint build --format=dot
+digraph "walkthrough/lint+build" {
+  "0" [label="checkout"];
+  "1" [label="install"];
+  "2" [label="build"];
+  "3" [label="lint"];
+  "0" -> "1" [label="dependency"];
+  "1" -> "2" [label="dependency"];
+  "1" -> "3" [label="dependency"];
+}
+```
+
+```dot
 digraph "walkthrough/lint+build" {
   "0" [label="checkout"];
   "1" [label="install"];

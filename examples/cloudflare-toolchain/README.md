@@ -47,7 +47,6 @@ CI execution summary: cloudflare-toolchain
 Environment: local-container
 
 ✓ checkout
-
 ✓ build python package depends on checkout
 ```
 

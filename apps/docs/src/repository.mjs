@@ -2,6 +2,7 @@ import { globSync, readFileSync } from "node:fs"
 import { basename, dirname, extname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse } from "@babel/parser"
+import { instance as graphviz } from "@viz-js/viz"
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url))
 export const repository = "https://github.com/ericclemmons/effect-ci"
@@ -176,6 +177,13 @@ export function alert(blockquote) {
   paragraph.children.splice(0, 1, label, ...(rest || paragraph.children.length > 1 ? [{ type: "text", value: ` ${rest}` }] : []))
 }
 
+// ```dot fences render as SVG at build time, as ```mermaid fences render in the browser.
+const viz = await graphviz()
+export function dotSvg(source) {
+  const svg = viz.renderString(source, { format: "svg", graphAttributes: { bgcolor: "transparent" } })
+  return svg.slice(svg.indexOf("<svg"))
+}
+
 export function repositoryMarkdown() {
   const docs = new Map(pages().map((page) => [page.path, page.id]))
   return (tree, file) => {
@@ -206,6 +214,9 @@ export function repositoryMarkdown() {
         if (child.type === "blockquote") alert(child)
         if (child.type === "link" || child.type === "image") child.url = rewrite(child.url, child.type === "image")
         if (child.type === "html") child.value = child.value.replace(/\b(src|href)="([^"]+)"/g, (_, attribute, url) => `${attribute}="${rewrite(url, attribute === "src")}"`)
+        if (child.type === "code" && child.lang === "dot") {
+          return [{ type: "html", value: `<figure class="graphviz">${dotSvg(child.value)}</figure>` }]
+        }
         if (child.type === "code" && child.lang === "mermaid") {
           const escaped = child.value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
           return [{ type: "html", value: `<pre class="mermaid">${escaped}</pre>` }]
