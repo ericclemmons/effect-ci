@@ -5,7 +5,7 @@ import remarkParse from "remark-parse"
 import remarkStringify from "remark-stringify"
 import remarkGfm from "remark-gfm"
 import type { Loader } from "astro/loaders"
-import { dependencies, pages, repository, repositoryMarkdown, root } from "./repository.mjs"
+import { alertCallouts, dependencies, pages, repository, repositoryMarkdown, root } from "./repository.mjs"
 
 export function readmes(): Loader {
   return {
@@ -18,6 +18,8 @@ export function readmes(): Loader {
         watched = new Set(documents.flatMap(dependencies))
         watcher?.add([...watched])
         const processor = unified().use(remarkParse).use(remarkGfm).use(repositoryMarkdown).use(remarkStringify)
+        // Markdown exports keep "> **Tip:** …"; the HTML page draws it as a callout.
+        const html = unified().use(remarkParse).use(remarkGfm).use(alertCallouts).use(remarkStringify)
         for (const page of documents) {
           const data = await parseData({ id: page.id, data: {
             title: page.id === "install" ? "Install" : page.title,
@@ -30,7 +32,7 @@ export function readmes(): Loader {
           const filePath = resolve(root, page.path)
           body = String(await processor.process({ value: body, path: filePath }))
           store.set({ id: page.id, data, body, filePath: relative(fileURLToPath(config.root), filePath),
-            rendered: await renderMarkdown(body, { fileURL: pathToFileURL(filePath) }) })
+            rendered: await renderMarkdown(String(await html.process(body)), { fileURL: pathToFileURL(filePath) }) })
         }
         logger.info(`Loaded ${documents.length} collocated documents`)
       }

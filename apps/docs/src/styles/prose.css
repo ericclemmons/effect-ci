@@ -60,6 +60,24 @@
   color: var(--nb-muted-foreground);
 }
 
+/* GitHub alerts (> [!TIP] …), drawn by alertCallouts in src/repository.mjs. */
+.docs-content .markdown-alert {
+  --alert: var(--nb-info);
+  --alert-wash: var(--nb-info-muted);
+  margin: 1.5rem 0;
+  padding: 0.75rem 1rem;
+  border-inline-start: 3px solid var(--alert);
+  border-radius: var(--nb-radius-sm);
+  background: var(--alert-wash);
+}
+.docs-content .markdown-alert-tip { --alert: var(--nb-success); --alert-wash: var(--nb-success-muted); }
+.docs-content .markdown-alert-important { --alert: var(--nb-brand); --alert-wash: var(--nb-brand-wash); }
+.docs-content .markdown-alert-warning { --alert: var(--nb-warning); --alert-wash: var(--nb-warning-muted); }
+.docs-content .markdown-alert-caution { --alert: var(--nb-danger); --alert-wash: var(--nb-danger-muted); }
+.docs-content .markdown-alert > :first-child { margin-top: 0; }
+.docs-content .markdown-alert > :last-child { margin-bottom: 0; }
+.docs-content .markdown-alert > p:first-child > strong:first-child { color: var(--alert); }
+
 .docs-content :where(hr:not([class])) {
   border: 0;
   border-top: 1px solid var(--nb-border);
