@@ -39,13 +39,13 @@ export const nightly = CI.workflow("nightly", function* () {
 })
 
 export default CI.workflow("ci", function* ({ event }) {
-  const main = event._tag === "Push" && event.ref === "refs/heads/main"
+  const main = CI.Event.is(event, "Push") && event.ref === "refs/heads/main"
 
-  if (event._tag === "Schedule") {
+  if (CI.Event.is(event, "Schedule")) {
     yield* nightly
   }
 
-  if (event._tag === "PullRequest" || event._tag === "Dispatch" || main) {
+  if (CI.Event.is(event, "PullRequest", "Dispatch") || main) {
     const [, workspace] = yield* CI.all([test(), build()])
 
     yield* deploy(workspace)

@@ -121,3 +121,11 @@ test("every EFFECT_CI_* variable the code reads is documented or listed as inter
   const stale = Object.keys(internalEnvironment).filter(name => !read.has(name) || documented.has(name))
   assert.deepEqual(stale, [], "internalEnvironment lists variables the code no longer reads, or that are documented")
 })
+
+test("user examples read the event with CI.Event.is or $match, never ._tag", () => {
+  const paths = execFileSync("git", ["ls-files", "-z", "--", "*.md", "examples/*/.agents/**.ts", ".agents/**.ts",
+    ":!*.test.*", ":!*.oracle.*", ":!**/verification/**", ":!**/CHANGELOG.md"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean)
+  const found = paths.flatMap(path => readFileSync(resolve(root, path), "utf8").split("\n")
+    .flatMap((line, index) => /\._tag\b/.test(line) ? [`${path}:${index + 1}: ${line.trim()}`] : []))
+  assert.deepEqual(found, [], "Use CI.Event.is(event, ...) or CI.Event.$match(event, {...}) instead of ._tag")
+})

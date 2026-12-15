@@ -4,9 +4,9 @@ import * as LocalContainer from "@effect-ci/local-container"
 import { test } from "./ci/actions.ts"
 
 export default CI.workflow("node-version", function* ({ event }) {
-  const main = event._tag === "Push" && event.ref === "refs/heads/main"
+  const main = CI.Event.is(event, "Push") && event.ref === "refs/heads/main"
 
-  if (event._tag === "PullRequest" || event._tag === "Dispatch" || main) {
+  if (CI.Event.is(event, "PullRequest", "Dispatch") || main) {
     yield* test()
   }
 })

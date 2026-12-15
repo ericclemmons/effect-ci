@@ -42,11 +42,12 @@ dotted edge is order: `deploy` waits for the `CI.all` before it.
 ## Choose work from the event
 
 The body gets `{ event }` each time the host plans or runs the workflow. It is a
-`CI.Event`: check `event._tag` and `event.ref` with plain `if`:
+`CI.Event`. `CI.Event.is(event, ...kinds)` says whether it is one of those kinds
+and narrows it, so `event.ref` and the kind's own fields are typed:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2,4,8}")
 
-| `event._tag` | When | Extra fields |
+| Kind | When | Extra fields |
 | --- | --- | --- |
 | `Push` | A push to a branch or tag | `before` |
 | `PullRequest` | A pull request opens or updates | `number`, `base`, `action` |
@@ -70,7 +71,21 @@ branch and commit from Git and sets `dirty` when you have uncommitted changes:
 ```
 
 A manual run on GitHub is the same `Dispatch` with `raw.provider: "github"`, so
-one `if` covers both. A step reads the same event with `yield* CI.WorkflowEvent`.
+one `if` covers both.
+
+To handle every kind, use `CI.Event.$match`. TypeScript fails when a kind is
+missing:
+
+```ts
+yield* CI.Event.$match(event, {
+  Push: ({ ref }) => (ref === "refs/heads/main" ? release : Effect.void),
+  PullRequest: () => release,
+  Dispatch: () => release,
+  Schedule: () => nightly,
+  Other: () => Effect.void,
+})
+```
+ A step reads the same event with `yield* CI.WorkflowEvent`.
 
 [`CI.Event`](./src/event.ts#symbol=Event "source")
 

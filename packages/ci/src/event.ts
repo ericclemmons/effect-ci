@@ -34,10 +34,26 @@ export type Event = Data.TaggedEnum<{
   Other: EventFields & { readonly name: string }
 }>
 
-/** `Event.Push({...})`, `Event.$is("PullRequest")(event)` and `Event.$match(event, {...})`. */
-export const Event = Data.taggedEnum<Event>()
-
 export type EventTag = Event["_tag"]
+
+const tagged = Data.taggedEnum<Event>()
+
+/**
+ * `Event.is(event, "PullRequest", "Dispatch")` says whether the event is one of
+ * those kinds, and narrows it. `Event.$match(event, {...})` handles every kind.
+ * `Event.Push({...})` builds one.
+ */
+export const Event = {
+  Push: tagged.Push,
+  PullRequest: tagged.PullRequest,
+  Dispatch: tagged.Dispatch,
+  Schedule: tagged.Schedule,
+  Other: tagged.Other,
+  $is: tagged.$is,
+  $match: tagged.$match,
+  is: <const Tag extends EventTag>(event: Event, ...tags: readonly [Tag, ...Tag[]]): event is Extract<Event, { readonly _tag: Tag }> =>
+    (tags as ReadonlyArray<EventTag>).includes(event._tag),
+}
 
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
