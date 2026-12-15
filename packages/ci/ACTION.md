@@ -24,7 +24,7 @@ order. Cancellation does not promise that an external side effect was undone.
 An action depends on what its definition yields, in the order it yields them.
 Yield every action it depends on, including gates such as tests before a
 publication, and use `CI.all` for prerequisites that can run together. See
-[Concurrency](./WORKFLOW.md#concurrency).
+[Run actions in parallel](./WORKFLOW.md#run-actions-in-parallel).
 
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
@@ -38,35 +38,39 @@ action without making it a reusable target.
 
 ## One step at a time across runs
 
-When a host drives several runs for a repository, create one
-`CI.makeStepCoordinator()` for that repository and supply it to every
-`CI.run` as `coordinator`. A fresh coordinator per invocation cannot
-serialize independent runs. Execution fails if a grouped step has no
-coordinator. Planning does not acquire a turn.
+`{ concurrency: group }` puts a step in a group. Across runs that share a
+coordinator, the group runs one step at a time, first come first served. The
+group is a string, or a function of the event. Names ignore case.
 
-[A shared host and named step](../../examples/execution-policy/groups.ts "source")
+`yield* CI.runs(group)` lists the group's steps right now: the running one,
+then the waiting ones in arrival order. Each has `id`, `status`, `ref`, `sha`
+and `cancel`. Every other policy is code on that list:
 
-Set `concurrency.group` to a string or an event callback. Group names ignore
-case. Resolve dependencies before entering the grouped step. The permit
-covers retries and cleanup, not other steps in the workflow.
+[Cancel the earlier deploy](../../examples/execution-policy/groups.ts "source")
 
-| When another step owns the group | What happens |
+| GitHub `concurrency` | Effect CI |
 | --- | --- |
-| Default (`queue: "single"`) | Replace the pending step and keep the owner running. |
-| `queue: "max"` | Up to 100 wait in arrival order; cancel excess arrivals. |
-| `cancelInProgress: true` or an event predicate | Replace the pending step and interrupt the owner. Wait for cleanup before starting. Cannot combine with `max`. |
-| `skipIfBusy: true` | Return `undefined` and record skipped without changing the queue. Use instead of queue or cancellation. |
+| A group, `cancel-in-progress: false` | `yield* deploy` waits its turn |
+| `cancel-in-progress: true` | `yield* CI.all(runs.map((run) => run.cancel))` |
+| Keep only the latest pending run | `yield* CI.all(runs.filter((run) => run.status === "waiting").map((run) => run.cancel))` |
+| Cancel only this branch's earlier runs | `yield* CI.all(runs.filter((run) => run.ref === event.ref).map((run) => run.cancel))` |
+| Skip when busy (no GitHub equivalent) | `if (runs.length === 0) { yield* deploy }` |
 
-Use one waiting policy per group. `CI.StepCanceled` fails a replaced,
-canceled or excess run with a `reason`. Interruption is cooperative: a
-command already sent to an external system cannot be undone.
+A canceled step stops cooperatively: it runs its cleanup before the next step
+starts, and a command already sent to another system isn't undone. A canceled
+or refused step fails with `CI.StepCanceled` and a `reason`. Up to 100 steps
+wait; the next is refused with reason `full`.
 
-The in-memory coordinator is for one process. For live Workers driving
-`CI.run`, export the SQLite-backed `StepGroup` Durable Object and pass
-`stepCoordinator(namespace, repository)` from `@effect-ci/cloudflare`.
-It checks for changes every second. A lost owner blocks the group; there
-is no automatic takeover. Independent CLI processes and native Workflow
-replays do not share an in-memory coordinator.
+Reading and deciding aren't atomic. Two runs that arrive together can both see
+an empty group, but their grouped steps still run one at a time. Planning
+lists an empty group and takes no turn.
+
+The host creates one `CI.makeStepCoordinator()` per repository and passes it to
+every `CI.run` as `coordinator`. Execution fails without one. For live Workers,
+export the SQLite-backed `StepGroup` Durable Object and pass
+`stepCoordinator(namespace, repository)` from `@effect-ci/cloudflare`. It checks
+for changes every second. A lost owner blocks the group; there is no automatic
+takeover. Independent CLI processes don't share a coordinator.
 
 ## Runtime context
 

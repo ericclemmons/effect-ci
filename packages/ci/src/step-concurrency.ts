@@ -1,60 +1,80 @@
 import * as Effect from "effect/Effect"
 import type { Event } from "./index.ts"
 
-export interface StepConcurrency {
-  readonly group: string | ((event: Event) => string)
-  readonly cancelInProgress?: boolean | ((event: Event) => boolean)
-  readonly queue?: "single" | "max"
-  readonly skipIfBusy?: boolean
+/** A group name, or one built from the event, such as `` event => `deploy-${event.ref}` ``. */
+export type StepConcurrency = string | ((event: Event) => string)
+
+export interface GroupEntry {
+  readonly id: string
+  readonly ref?: string
+  readonly sha?: string
+}
+export type GroupRequest =
+  | { readonly operation: "enter"; readonly id: string; readonly ref?: string; readonly sha?: string }
+  | { readonly operation: "leave" | "read" | "cancel"; readonly id: string }
+/** The owner runs; the pending wait in arrival order. Canceled ids stay until their step leaves. */
+export type GroupState = {
+  readonly owner?: GroupEntry
+  readonly pending: ReadonlyArray<GroupEntry>
+  readonly canceled: ReadonlyArray<string>
+}
+export type GroupStatus = "running" | "waiting" | "canceled" | "full"
+export interface GroupRunState extends GroupEntry {
+  readonly status: "running" | "waiting"
 }
 
-export type GroupRequest = {
-  readonly id: string
-  readonly operation: "enter" | "leave" | "read"
-  readonly queue?: "single" | "max"
-  readonly cancel?: boolean
-  readonly skip?: boolean
-}
-export type GroupState = { readonly owner: string; readonly cancel: boolean; readonly pending: readonly string[] }
-export type GroupStatus = "running" | "waiting" | "canceled" | "replaced" | "skipped" | "full"
+const MAX_PENDING = 100
+
+const status = (state: GroupState | undefined, id: string): GroupStatus =>
+  state?.owner?.id === id ? state.canceled.includes(id) ? "canceled" : "running"
+    : state?.pending.some(entry => entry.id === id) ? "waiting" : "canceled"
+
+const settle = (state: GroupState): GroupState | undefined =>
+  !state.owner && state.pending.length === 0 && state.canceled.length === 0 ? undefined : state
 
 /** A host serializes one transition per repository/group. No I/O under the lock. */
-export const transition = (state: GroupState | undefined, request: GroupRequest):
+export const transition = (before: GroupState | undefined, request: GroupRequest):
   { state: GroupState | undefined; status: GroupStatus } => {
-  const { id, operation } = request
-  const owns = state?.owner === id
-  const waiting = state?.pending.includes(id)
-  if (operation === "leave") {
-    if (owns) {
-      const [owner, ...pending] = state.pending
-      return { state: owner ? { owner, pending, cancel: false } : undefined, status: "replaced" }
+  const { id } = request
+  const state = before ?? { pending: [], canceled: [] }
+  const known = state.owner?.id === id || state.pending.some(entry => entry.id === id)
+  switch (request.operation) {
+    case "read":
+      return { state: before, status: status(before, id) }
+    case "enter": {
+      if (known) return { state: before, status: status(before, id) }
+      const entry = { id, ...(request.ref ? { ref: request.ref } : {}), ...(request.sha ? { sha: request.sha } : {}) }
+      if (!state.owner) return { state: { ...state, owner: entry }, status: "running" }
+      if (state.pending.length >= MAX_PENDING) return { state: before, status: "full" }
+      return { state: { ...state, pending: [...state.pending, entry] }, status: "waiting" }
     }
-    return { state: state && waiting ? { ...state, pending: state.pending.filter(key => key !== id) } : state, status: "replaced" }
-  }
-  if (operation === "read" || owns || waiting) {
-    return { state, status: owns ? state.cancel ? "canceled" : "running" : waiting ? "waiting" : "replaced" }
-  }
-  if (!state) {
-    return { state: { owner: id, pending: [], cancel: false }, status: "running" }
-  }
-  if (request.skip) {
-    return { state, status: "skipped" }
-  }
-  if (request.queue === "max" && state.pending.length >= 100) {
-    return { state, status: "full" }
-  }
-  return {
-    state: {
-      owner: state.owner, cancel: state.cancel || !!request.cancel,
-      pending: request.queue === "max" ? [...state.pending, id] : [id],
-    },
-    status: "waiting",
+    case "cancel": {
+      if (!known || state.canceled.includes(id)) return { state: before, status: status(before, id) }
+      const next = { ...state, pending: state.pending.filter(entry => entry.id !== id),
+        canceled: [...state.canceled, id].slice(-MAX_PENDING) }
+      return { state: next, status: status(next, id) }
+    }
+    case "leave": {
+      const canceled = state.canceled.filter(key => key !== id)
+      if (state.owner?.id === id) {
+        const [owner, ...pending] = state.pending
+        return { state: settle({ ...(owner ? { owner } : {}), pending, canceled }), status: "canceled" }
+      }
+      return { state: settle({ ...state, pending: state.pending.filter(entry => entry.id !== id), canceled }), status: "canceled" }
+    }
   }
 }
+
+/** The steps in a group that have not been canceled: the owner first, then the waiting in arrival order. */
+export const groupRuns = (state: GroupState | undefined): ReadonlyArray<GroupRunState> => [
+  ...state?.owner && !state.canceled.includes(state.owner.id) ? [{ ...state.owner, status: "running" as const }] : [],
+  ...(state?.pending ?? []).map(entry => ({ ...entry, status: "waiting" as const })),
+]
 
 export interface StepCoordinator {
   readonly update: (group: string, request: GroupRequest) => Effect.Effect<GroupStatus, unknown>
   readonly changed: (group: string, id: string, previous: GroupStatus) => Effect.Effect<GroupStatus, unknown>
+  readonly runs: (group: string) => Effect.Effect<ReadonlyArray<GroupRunState>, unknown>
 }
 
 /** One coordinator per repository, shared by all runs in this process. */
@@ -71,26 +91,23 @@ export const makeStepCoordinator = (): StepCoordinator => {
         } else {
           groups.delete(group)
         }
-        if (before) {
-          for (const id of [before.owner, ...before.pending]) {
-            listeners.get(id)?.()
-          }
-        }
+        for (const notify of [...listeners.values()]) notify()
       }
       return status
     }),
     changed: (group, id, previous) => Effect.callback(resume => {
       const notify = () => {
-        const { status } = transition(groups.get(group), { id, operation: "read" })
-        if (status !== previous) {
+        const current = status(groups.get(group), id)
+        if (current !== previous) {
           listeners.delete(id)
-          resume(Effect.succeed(status))
+          resume(Effect.succeed(current))
         }
       }
       listeners.set(id, notify)
       notify()
       return Effect.sync(() => { listeners.delete(id) })
     }),
+    runs: group => Effect.sync(() => groupRuns(groups.get(group))),
   }
 }
 
@@ -103,28 +120,28 @@ export class StepCanceled extends Error {
   }
 }
 
-export const coordinate = <A, E, R>(
-  coordinator: StepCoordinator, policy: StepConcurrency, event: Event,
-  body: Effect.Effect<A, E, R>, skip: () => void,
-) => Effect.suspend(() => {
-  const group = (typeof policy.group === "function" ? policy.group(event) : policy.group).toLowerCase()
+export const groupName = (policy: StepConcurrency, event: Event): string => {
+  const group = (typeof policy === "function" ? policy(event) : policy).toLowerCase()
   if (!group.trim()) {
     throw new Error("A concurrency group cannot be empty")
   }
-  const cancel = typeof policy.cancelInProgress === "function" ? policy.cancelInProgress(event) : policy.cancelInProgress
+  return group
+}
+
+/** Waits for the group's turn, runs the body, and leaves the group however it ends. */
+export const coordinate = <A, E, R>(
+  coordinator: StepCoordinator, policy: StepConcurrency, event: Event, body: Effect.Effect<A, E, R>,
+) => Effect.suspend(() => {
+  const group = groupName(policy, event)
   const id = crypto.randomUUID()
   // Install release before submitting: even a lost reply must withdraw this ticket.
   return Effect.acquireUseRelease(
     Effect.void,
     () => Effect.gen(function* () {
-      const status = yield* Effect.uninterruptible(coordinator.update(group, {
-        id, operation: "enter", queue: policy.queue ?? "single", cancel: !!cancel, skip: !!policy.skipIfBusy,
+      const entered = yield* Effect.uninterruptible(coordinator.update(group, {
+        id, operation: "enter", ...(event.ref ? { ref: event.ref } : {}), ...(event.sha ? { sha: event.sha } : {}),
       }))
-      if (status === "skipped") {
-        skip()
-        return undefined
-      }
-      const admitted = status === "waiting" ? yield* coordinator.changed(group, id, status) : status
+      const admitted = entered === "waiting" ? yield* coordinator.changed(group, id, entered) : entered
       if (admitted !== "running") {
         return yield* Effect.fail(new StepCanceled(group, admitted))
       }

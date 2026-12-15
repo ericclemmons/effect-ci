@@ -10,8 +10,8 @@ import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
-import { coordinate, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
-export { makeStepCoordinator, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
+import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
+export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
@@ -337,6 +337,7 @@ export interface RuntimeShape {
   readonly workflowId: string
   readonly mode: WorkflowPlan["mode"]
   readonly force: boolean
+  readonly coordinator: StepCoordinator | undefined
   readonly nodes: Map<string, RuntimeNode>
   readonly afterEdges: Set<string>
   readonly edges: Set<string>
@@ -1719,18 +1720,46 @@ const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   ].join("\n"))
 }
 
-export const step = <A, Skip extends boolean = false>(
+/** A step in a concurrency group, from `CI.runs`. */
+export interface GroupRun {
+  readonly id: string
+  readonly status: "running" | "waiting"
+  /** The event ref of the run that owns the step. */
+  readonly ref?: string
+  readonly sha?: string
+  /** Interrupts a running step (it still cleans up) or removes a waiting one. Either fails with `CI.StepCanceled`. */
+  readonly cancel: Effect.Effect<void, unknown>
+}
+
+/**
+ * The steps in a concurrency group right now: the running one first, then the
+ * waiting ones in arrival order. Planning returns `[]`. Reading and deciding
+ * are not atomic: two runs that arrive together can both see an empty group,
+ * though their grouped steps still run one at a time.
+ */
+export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupRun>, unknown, Runtime | WorkflowEvent> =>
+  Effect.gen(function* () {
+    const runtime = yield* Runtime
+    if (runtime.mode === "plan") return []
+    const { coordinator } = runtime
+    if (!coordinator) return yield* Effect.fail(new WorkflowPlanError("CI.runs needs a shared concurrency coordinator"))
+    const name = groupName(group, yield* WorkflowEvent)
+    return (yield* coordinator.runs(name)).map((run): GroupRun => ({
+      ...run,
+      cancel: Effect.asVoid(coordinator.update(name, { id: run.id, operation: "cancel" })),
+    }))
+  })
+
+/**
+ * A step with `concurrency` runs one at a time with every other step in its
+ * group, first come first served, across runs that share a coordinator.
+ */
+export const step = <A>(
   id: string,
   body: StepBody<A>,
-  options: StepOptions & { readonly concurrency?: StepConcurrency & { readonly skipIfBusy?: Skip } } = {},
-): Effect.Effect<A | (true extends Skip ? undefined : never), unknown, Runtime | CurrentStep> => {
+  options: StepOptions & { readonly concurrency?: StepConcurrency } = {},
+): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
   const { concurrency, ...policy } = options
-  if (concurrency?.queue === "max" && concurrency.cancelInProgress) {
-    throw new Error("queue: max cannot be combined with cancelInProgress")
-  }
-  if (concurrency?.skipIfBusy && (concurrency.queue || concurrency.cancelInProgress)) {
-    throw new Error("skipIfBusy cannot be combined with queue or cancellation")
-  }
   validateStepOptions(id, policy)
   return runStep({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
 }
@@ -2136,11 +2165,10 @@ const makeRuntime = (
             )
           : body
 
-        let skipped = false
         const execution = mode === "execute" && definition.concurrency
           ? coordinator
             ? coordinate(coordinator, definition.concurrency, event,
-              reusableBody.pipe(Effect.provideService(PolicyBody, true)), () => { skipped = true })
+              reusableBody.pipe(Effect.provideService(PolicyBody, true)))
             : Effect.fail(new WorkflowPlanError(`Step ${id} needs a shared concurrency coordinator`))
           : reusableBody
         return order.sequence(queued.pipe(Effect.andThen(execution))).pipe(
@@ -2175,8 +2203,6 @@ const makeRuntime = (
           Effect.tap(() => {
             node.status = mode === "plan"
               ? "planned"
-              : skipped
-              ? "skipped"
               : resultReused
               ? "reused"
               : node.verifiedCommands > 0 && node.executedCommands === 0
@@ -2238,6 +2264,7 @@ const makeRuntime = (
       workflowId,
       mode,
       force,
+      coordinator,
       nodes,
       afterEdges,
       edges,
