@@ -54,7 +54,7 @@ export default CI.workflow("ci", function* () {
 })
 ```
 
-To run actions in parallel, use `CI.all([...], { concurrency: "unbounded" })`.
+To run actions in parallel, use `CI.all([...])`.
 The plan shows them as siblings, and whatever you yield next runs after all of
 them. `CI.all` is `Effect.all`, so projects that import `effect` can use
 `Effect.all` or `Effect.forEach` the same way:

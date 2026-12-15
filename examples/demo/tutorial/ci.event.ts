@@ -55,7 +55,7 @@ export default CI.workflow("walkthrough", function* () {
     changes.paths.every((path) => path.endsWith(".md"))
   )
     return;
-  const [, workspace] = yield* CI.all([lint(), build()], { concurrency: "unbounded" });
+  const [, workspace] = yield* CI.all([lint(), build()]);
   if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
   return yield* CI.when(
     CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),

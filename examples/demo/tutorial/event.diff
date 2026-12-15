@@ -2,7 +2,7 @@
 +++ b/.agents/ci.ts
 @@ -57,5 +57,8 @@
      return;
-   const [, workspace] = yield* CI.all([lint(), build()], { concurrency: "unbounded" });
+   const [, workspace] = yield* CI.all([lint(), build()]);
    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
 -  return yield* deploy();
 +  return yield* CI.when(

@@ -52,8 +52,7 @@ export const tutorial = CI.check("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-const validate = () => Effect.validate([check(), test(), oracles(), build(), tutorial()], (action) => action,
-  { concurrency: "unbounded", discard: true });
+const validate = () => CI.all([check(), test(), oracles(), build(), tutorial()]);
 
 const deployments = platformApps.map(app => CI.action(`deploy ${app}`, function* () {
   yield* validate();

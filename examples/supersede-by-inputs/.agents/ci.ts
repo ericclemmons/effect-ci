@@ -23,4 +23,4 @@ export const checkB = CI.action("check-b", () => function* () {
 })
 
 export default CI.workflow("supersede-by-inputs", () =>
-  CI.all([checkA(), checkB()], { concurrency: "unbounded" }))
+  CI.all([checkA(), checkB()]))

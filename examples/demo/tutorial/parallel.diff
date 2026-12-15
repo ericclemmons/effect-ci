@@ -17,7 +17,7 @@
    )
      return;
 -  const workspace = yield* build();
-+  const [, workspace] = yield* CI.all([lint(), build()], { concurrency: "unbounded" });
++  const [, workspace] = yield* CI.all([lint(), build()]);
    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
    return yield* deploy();
  });

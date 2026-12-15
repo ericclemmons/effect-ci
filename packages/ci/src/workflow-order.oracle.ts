@@ -10,7 +10,8 @@
  * yield* Effect.all([lint(), build()], { concurrency: "unbounded" }) // → lint and build start together, no edge between them
  * yield* Effect.all([lint(), build()], …); yield* deploy()      // → deploy after lint and build
  * action("deploy", function* () { yield* build(); … })          // → deploy depends on build; build runs once
- * CI.all([lint(), build()], { concurrency: "unbounded" })        // → the same as Effect.all; without concurrency, in order
+ * CI.all([lint(), build()])                                    // → siblings, like Effect.all; lint fails → build still finishes
+ * CI.all([lint(), build()], { failFast: true })               // → lint fails → build may be interrupted
  * action("lint", …) twice, both yielded                           // → plan fails, and the run before the second starts
  * ```
  *
@@ -52,7 +53,8 @@
  * each definition that yields it, because a program that first demands one
  * action from two concurrent places with different predecessors has no single
  * order. Effect.all runs in its default mode, with unbounded concurrency or two
- * at a time, or as `CI.all` with unbounded concurrency or none. Approvals,
+ * at a time, or as `CI.all` with every branch at once, one at a time, or
+ * failFast. Approvals,
  * `CI.when` and rollbacks are not generated.
  *
  * Duplicate ids (approved by Eric Clemmons, 2026-12-11): the id keys caches,
@@ -70,16 +72,20 @@ import type * as CI from "./index.ts"
 const loadCI = (): Promise<typeof CI> => import("./index.ts")
 const loadEffect = () => import("effect/Effect")
 const AUTHORITY = "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-10: sequential `yield*` in a workflow body or an action definition means ordered (b does not start until a completes, and never runs if a fails; the plan shows the `after` edge); `Effect.all` with concurrency runs its branches concurrently as siblings with no edge between them, and what follows it is ordered after all of them; what an action definition yields stays a dependency edge and shared prerequisites run once; the plan text, JSON and mermaid expose this structure. packages/ci/WORKFLOW.md § Concurrency."
-const LIMITS = "Each action is first demanded from one place; it may be yielded again later in the same sequence, and the shared prerequisite `checkout` is the first item of every definition that yields it. Effect.all runs in its default mode with unbounded concurrency or two at a time. Approvals, CI.when, CI.optional and rollbacks are not generated."
+const LIMITS = "Each action is first demanded from one place; it may be yielded again later in the same sequence, and the shared prerequisite `checkout` is the first item of every definition that yields it. Effect.all runs in its default mode with unbounded concurrency or two at a time; CI.all runs all branches at once, one at a time, or with failFast. Approvals, CI.when, CI.optional and rollbacks are not generated."
 
 // ---------------------------------------------------------------------------
 // History: a workflow body of items. An item yields one action (whose
 // definition is a sequence of its own, optionally starting with the shared
 // `checkout`) or runs an `Effect.all` of sequences.
 
-// `CI.all` is the re-exported `Effect.all` with unbounded concurrency; `in order`
-// is `CI.all` without concurrency, which runs its branches one after another.
-type Concurrency = "unbounded" | 2 | "CI.all" | "in order"
+// `unbounded` and `2` are Effect.forEach, which interrupts the other branches at the
+// first failure. `CI.all` runs every branch at once and lets each finish; `CI.all one at a
+// time` is `CI.all` with `concurrency: 1`; `CI.all failFast` interrupts like Effect.forEach.
+type Concurrency = "unbounded" | 2 | "CI.all" | "CI.all one at a time" | "CI.all failFast"
+// Branches that keep running when a sibling fails.
+const settles = (concurrency: Concurrency) => concurrency === "CI.all" || concurrency === "CI.all one at a time"
+const limit = (concurrency: Concurrency) => concurrency === 2 ? 2 : concurrency === "CI.all one at a time" ? 1 : undefined
 // Where a second, different action with the first action's id is yielded.
 type Duplicate = "none" | "start" | "end" | "definition" | "branch"
 type Item =
@@ -94,7 +100,7 @@ const tree = fc.letrec<{ item: Item; seq: ReadonlyArray<Item> }>((tie) => ({
   item: fc.oneof({ maxDepth: 3, depthIdentifier: "order" },
     fc.record({ tag: fc.constant("act" as const), fails, shared: fc.boolean(), prereqs: fc.constant([]) }),
     fc.record({ tag: fc.constant("act" as const), fails, shared: fc.boolean(), prereqs: fc.array(tie("item"), { maxLength: 2 }) }),
-    fc.record({ tag: fc.constant("all" as const), concurrency: fc.constantFrom<Concurrency>("unbounded", "CI.all", 2, "in order"),
+    fc.record({ tag: fc.constant("all" as const), concurrency: fc.constantFrom<Concurrency>("unbounded", "CI.all", 2, "CI.all one at a time", "CI.all failFast"),
       branches: fc.array(tie("seq"), { minLength: 2, maxLength: 3 }) }),
     fc.record({ tag: fc.constant("again" as const) })),
   seq: fc.array(tie("item"), { minLength: 1, maxLength: 3 }),
@@ -154,32 +160,38 @@ interface Expected {
   /** Pairs of sibling branches' first actions that start together. */
   readonly together: ReadonlyArray<readonly [string, string]>
   readonly failing: ReadonlyArray<string>
+  /** Actions that start even when another action fails: no failure before them, and only CI.all around them. */
+  readonly settled: ReadonlyArray<string>
   readonly structure: ReadonlyArray<string>
 }
 
 const model = (program: Program): Expected => {
   const dependencies = new Map<string, Set<string>>(), predecessors = new Map<string, Set<string>>()
   const failing = new Set<string>(), together: Array<readonly [string, string]> = [], structure = new Set<string>()
+  // Actions with an Effect.forEach or `CI.all failFast` around them, where a sibling's failure may interrupt them.
+  const interruptible = new Set<string>()
+  // What must have succeeded before an action is even demanded: its predecessors, and its demander's.
+  const gates = new Map<string, ReadonlySet<string>>()
   // A sequence: each item starts after what the items before it completed.
-  const sequence = (items: ReadonlyArray<Node>, entry: ReadonlySet<string>, owner: string | undefined): ReadonlySet<string> =>
+  const sequence = (items: ReadonlyArray<Node>, entry: ReadonlySet<string>, owner: string | undefined, guarded: boolean): ReadonlySet<string> =>
     items.reduce((frontier, item, index) => {
       if (index > 0) structure.add(items[index - 1]!.tag === "all" ? "after an all" : "sequential pair")
-      return step(item, frontier, owner)
+      return step(item, frontier, owner, guarded)
     }, entry)
-  const step = (item: Node, frontier: ReadonlySet<string>, owner: string | undefined): ReadonlySet<string> => {
-    if (item.tag === "all" && item.concurrency === "in order") {
-      structure.add("CI.all in order")
-      return sequence(item.branches.flat(), frontier, owner)
-    }
+  const step = (item: Node, frontier: ReadonlySet<string>, owner: string | undefined, guarded: boolean): ReadonlySet<string> => {
     if (item.tag === "all") {
       structure.add(owner ? "all in a definition" : "all")
       if (frontier.size) structure.add("all after an action")
+      const inner = guarded || !settles(item.concurrency)
       // Each branch forks from the same frontier; the item after follows every branch.
-      const ends = item.branches.map(branch => sequence(branch, frontier, owner))
+      const ends = item.branches.map(branch => sequence(branch, frontier, owner, inner))
       if (item.concurrency === "CI.all") structure.add("CI.all")
-      else if (typeof item.concurrency === "number" && item.branches.length > item.concurrency) structure.add("bounded concurrency")
+      if (item.concurrency === "CI.all one at a time") structure.add("CI.all one at a time")
+      if (item.concurrency === "CI.all failFast") structure.add("CI.all failFast")
+      const bound = limit(item.concurrency)
+      if (bound !== undefined && item.branches.length > bound) structure.add("bounded concurrency")
       // Only the branches that fit the concurrency start together.
-      const leaves = item.branches.slice(0, typeof item.concurrency === "number" ? item.concurrency : undefined).map(([first]) => first)
+      const leaves = item.branches.slice(0, bound === 1 ? 0 : bound).map(([first]) => first)
         .filter((first): first is Extract<Node, { tag: "act" }> => first?.tag === "act" && first.prereqs.length === 0)
       for (const [i, x] of leaves.entries()) for (const y of leaves.slice(i + 1)) together.push([x.id, y.id])
       if (item.branches.some(branch => branch.some(inner => inner.tag === "all"))) structure.add("nested all")
@@ -195,21 +207,28 @@ const model = (program: Program): Expected => {
     predecessors.set(item.id, new Set(frontier))
     dependencies.set(item.id, new Set())
     if (item.fails) failing.add(item.id)
-    // A definition is a sequence of its own that starts empty.
-    sequence(item.prereqs, new Set(), item.id)
+    if (guarded) interruptible.add(item.id)
+    gates.set(item.id, new Set([...frontier, ...(owner ? gates.get(owner) ?? [] : [])]))
+    // A definition is a sequence of its own that starts empty, run where the action is first demanded.
+    sequence(item.prereqs, new Set(), item.id, guarded)
     return new Set([item.id])
   }
-  sequence(program.body, new Set(), undefined)
+  sequence(program.body, new Set(), undefined, false)
   const order = closure(new Map([...dependencies].map(([id, deps]) => [id, [...deps, ...predecessors.get(id)!]])))
   for (const pair of order) {
     const [before, after] = pair.split("<") as [string, string]
     if (failing.has(before) && !dependencies.get(after)!.has(before)) structure.add("failure stops a later action")
   }
   if (failing.has(CHECKOUT) && dependencies.has(CHECKOUT)) structure.add("shared failure")
+  const before = (x: string) => new Set(order.filter(pair => pair.endsWith(`<${x}`)).map(pair => pair.split("<")[0]!))
+  const blocked = (x: string) => [x, ...gates.get(x)!].some(id => (id !== x && failing.has(id)) || [...before(id)].some(p => failing.has(p)))
+  const settled = [...dependencies.keys()].filter(id => !interruptible.has(id) && !blocked(id)).sort()
+  if (failing.size && settled.some(id => !failing.has(id) && [...failing].every(failed => !order.includes(`${id}<${failed}`))))
+    structure.add("a sibling finishes after a failure")
   if (program.duplicate !== "none") structure.add(`duplicate id at ${program.duplicate}`)
   return {
     dependencies: Object.fromEntries([...dependencies].map(([id, deps]) => [id, [...deps].sort()]).sort()),
-    order, together, failing: [...failing].sort(), structure: [...structure].sort(),
+    order, together, failing: [...failing].sort(), settled, structure: [...structure].sort(),
   }
 }
 
@@ -243,8 +262,9 @@ const driver = async (program: Program, observe: (checkpoint: string, value: unk
   const key = (node: Extract<Node, { tag: "act" }>) => node.twin ? `${node.id} twin` : node.id
   const sequence = (branch: ReadonlyArray<Node>) => Effect.forEach(branch, run, { discard: true })
   const run = (node: Node): EffectModule.Effect<unknown, unknown, any> => node.tag === "act" ? actions.get(key(node))!()
-    : node.concurrency === "CI.all" ? ci.all(node.branches.map(sequence), { concurrency: "unbounded", discard: true })
-    : node.concurrency === "in order" ? ci.all(node.branches.map(sequence), { discard: true })
+    : node.concurrency === "CI.all" ? ci.all(node.branches.map(sequence))
+    : node.concurrency === "CI.all one at a time" ? ci.all(node.branches.map(sequence), { concurrency: 1 })
+    : node.concurrency === "CI.all failFast" ? ci.all(node.branches.map(sequence), { failFast: true })
     : Effect.forEach(node.branches, sequence, { concurrency: node.concurrency, discard: true })
   const define = (node: Node): void => {
     if (node.tag === "all") return node.branches.flat().forEach(define)
@@ -294,6 +314,7 @@ const SEQUENTIAL = "sequential yields are ordered"
 const SIBLINGS = "Effect.all branches are siblings"
 const DEPENDENCIES = "definitions stay dependencies"
 const SAME_PLAN = "the run records the plan that plan mode shows"
+const SETTLED = "CI.all lets every branch finish"
 const DUPLICATE = "a duplicate action id fails planning, and the run before the second action starts"
 
 const checkDuplicate = (p: Program, trace: ReadonlyArray<Observation>): Verdict => {
@@ -342,12 +363,23 @@ const checkSiblings = (_p: Program, trace: ReadonlyArray<Observation>, e: Expect
 const checkDependencies = (_p: Program, trace: ReadonlyArray<Observation>, e: Expected): Verdict => {
   const plan = planned(seen(trace, "plan")), run = seen(trace, "run") as RunObservation
   if (!plan) return differs("plan", DEPENDENCIES, seen(trace, "plan"), "a plan") ?? pass
-  const starts = run.log.filter(entry => entry.startsWith("start ")).map(entry => entry.slice(6))
-  const twice = starts.filter((id, index) => starts.indexOf(id) !== index)
+  // An action a failing sibling interrupted never finished; a later demand may start it again.
+  const twice = run.log.flatMap((entry, index) => {
+    if (!entry.startsWith("start ")) return []
+    const id = entry.slice(6)
+    const earlier = run.log.slice(0, index)
+    return earlier.includes(`end ${id}`) || earlier.includes(`fail ${id}`) ? [id] : []
+  })
   const ids = Object.keys(e.dependencies)
   const unfinished = run.outcome === "ok" ? ids.filter(id => !run.log.includes(`end ${id}`)) : []
   return differs("plan", DEPENDENCIES, planDependencies(plan), e.dependencies) ??
     differs("run", DEPENDENCIES, twice, []) ?? differs("run", DEPENDENCIES, unfinished, []) ?? pass
+}
+
+const checkSettled = (_p: Program, trace: ReadonlyArray<Observation>, e: Expected): Verdict => {
+  const run = seen(trace, "run") as RunObservation
+  const missing = e.settled.filter(id => !run.log.includes(`start ${id}`))
+  return differs("run", SETTLED, missing, []) ?? differs("run", SETTLED, run.outcome, e.failing.length ? "failed" : "ok") ?? pass
 }
 
 const checkSamePlan = (_p: Program, trace: ReadonlyArray<Observation>, e: Expected): Verdict => {
@@ -370,7 +402,7 @@ const H = (body: ReadonlyArray<Item>, checkoutFails = false, duplicate: Duplicat
   ({ body, checkoutFails, duplicate })
 
 const STATES = ["sequential pair", "all", "all after an action", "after an all", "nested all", "all in a definition",
-  "shared prerequisite", "failure stops a later action", "shared failure", "bounded concurrency", "repeated yield", "CI.all", "CI.all in order"]
+  "shared prerequisite", "failure stops a later action", "shared failure", "bounded concurrency", "repeated yield", "CI.all", "CI.all one at a time", "CI.all failFast", "a sibling finishes after a failure"]
 const constructed = [
   { name: "lint fails, then deploy", enters: ["sequential pair", "failure stops a later action"],
     build: (): OrderHistory => H([act({ fails: true }), act({ prereqs: [act()] })]) },
@@ -392,8 +424,14 @@ const constructed = [
     build: (): OrderHistory => H([all([act(), act(), again], [act()]), act()]) },
   { name: "lint and build through CI.all, then deploy", enters: ["all", "after an all", "CI.all"],
     build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all", branches: [[act()], [act({ fails: true })]] }, act()]) },
-  { name: "CI.all without concurrency, after a failure", enters: ["CI.all in order", "sequential pair", "failure stops a later action"],
-    build: (): OrderHistory => H([{ tag: "all", concurrency: "in order", branches: [[act({ fails: true })], [act()]] }, act()]) },
+  { name: "CI.all one at a time, after a failure", enters: ["all", "CI.all one at a time", "bounded concurrency", "after an all",
+    "failure stops a later action", "a sibling finishes after a failure"],
+    build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all one at a time", branches: [[act({ fails: true })], [act()]] }, act()]) },
+  { name: "lint fails while a slow test finishes", enters: ["all", "CI.all", "sequential pair", "after an all",
+    "failure stops a later action", "a sibling finishes after a failure"],
+    build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all", branches: [[act({ fails: true })], [act(), act()]] }, act()]) },
+  { name: "CI.all failFast stops at the first failure", enters: ["all", "CI.all failFast", "after an all", "failure stops a later action"],
+    build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all failFast", branches: [[act({ fails: true })], [act()]] }, act()]) },
   { name: "a CI.all branch that is a sequence", enters: ["all", "CI.all", "sequential pair", "after an all"],
     build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all", branches: [[act(), act()], [act()]] }, act()]) },
   { name: "a shared checkout fails", enters: ["shared prerequisite", "shared failure", "failure stops a later action", "sequential pair"],
@@ -463,7 +501,7 @@ oracleProperty({
 oracleProperty({
   id: "workflow-order/dependencies",
   law: {
-    statement: "For every program, the plan's dependencies of each action are exactly the actions its definition yields (an action the body yields has none), each action starts at most once even when several definitions yield it, and a run in which nothing fails runs every action to completion.",
+    statement: "For every program, the plan's dependencies of each action are exactly the actions its definition yields (an action the body yields has none), each action runs to an end at most once even when several definitions yield it (one that a failing sibling interrupted before it ended may start again when a later CI.all branch demands it), and a run in which nothing fails runs every action to completion.",
     authority: AUTHORITY, limits: LIMITS,
   },
   owns: ["src/demand-order.ts", "src/index.ts#runStep"],
@@ -472,6 +510,22 @@ oracleProperty({
     { name: "the checkout runs twice", law: DEPENDENCIES, history: { constructed: "a fan-out after a checkout" },
       corrupt: trace => trace.map(o => o.checkpoint === "run"
         ? { ...o, value: { ...(o.value as RunObservation), log: [...(o.value as RunObservation).log, "start checkout"] } } : o) },
+  ],
+})
+
+oracleProperty({
+  id: "workflow-order/settled",
+  law: {
+    statement: "For every program, a run starts every action that no failed action is ordered before and that only CI.all (every branch at once or one at a time, without failFast) runs in parallel with others, even when a sibling branch fails; the run then fails. Effect.all and CI.all with failFast may interrupt a sibling of a failure.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-15 docs review: CI.all runs its actions in parallel by default and reports every failure, as Effect.validate does, so workflows need not import effect for it; `failFast: true` keeps Effect.all's interruption. packages/ci/WORKFLOW.md § Concurrency.",
+    limits: LIMITS,
+  },
+  owns: ["src/index.ts#all"],
+  histories: history, resolve, model, reached, driver, check: checkSettled,
+  calibrations: [
+    { name: "the slow test is interrupted when lint fails", law: SETTLED, history: { constructed: "lint fails while a slow test finishes" },
+      corrupt: trace => trace.map(o => o.checkpoint === "run"
+        ? { ...o, value: { ...(o.value as RunObservation), log: ["start a1", "start a2", "fail a1"] } } : o) },
   ],
 })
 
@@ -510,5 +564,112 @@ oracleProperty({
     { name: "the second action runs under the shared id", law: DUPLICATE, history: { constructed: "a different action reuses lint's id" },
       corrupt: trace => trace.map(o => o.checkpoint === "run"
         ? { ...o, value: { ...(o.value as RunObservation), log: [...(o.value as RunObservation).log, "start a1 twin"] } } : o) },
+  ],
+})
+
+// ---------------------------------------------------------------------------
+// CI.all's result: a flat CI.all over independent actions, in either shape.
+
+interface AllHistory {
+  readonly shape: "array" | "record"
+  readonly concurrency: "unbounded" | 1 | 2
+  /** Each branch: an action that succeeds with its id or fails; `shared` branches first yield one prerequisite. */
+  readonly branches: ReadonlyArray<{ readonly fails: boolean; readonly shared: boolean }>
+  readonly sharedFails: boolean
+}
+interface AllExpected {
+  readonly outcome: { readonly ok: unknown } | { readonly failed: ReadonlyArray<string> }
+  readonly structure: ReadonlyArray<string>
+}
+
+const allHistory: fc.Arbitrary<AllHistory> = fc.record({
+  shape: fc.constantFrom("array" as const, "record" as const),
+  concurrency: fc.constantFrom("unbounded" as const, 1 as const, 2 as const),
+  branches: fc.array(fc.record({ fails: fails, shared: fc.boolean() }), { minLength: 1, maxLength: 4 }),
+  sharedFails: fc.constantFrom(false, false, true),
+})
+
+// Branch i is action `b<i>`, under key `k<i>` in a record.
+const allModel = (h: AllHistory): AllExpected => {
+  const structure = new Set<string>([`${h.shape} input`])
+  // A branch fails with its prerequisite's error first, else its own; one error per distinct failure.
+  const errors = [...new Set(h.branches.flatMap((branch, i) =>
+    branch.shared && h.sharedFails ? ["shared failed"] : branch.fails ? [`b${i} failed`] : []))]
+  if (errors.length > 1) structure.add("several failures")
+  if (errors.length === 1) structure.add("one failure")
+  if (h.branches.filter(branch => branch.shared).length > 1 && h.sharedFails) structure.add("a shared failure is one failure")
+  if (h.concurrency !== "unbounded") structure.add("bounded concurrency")
+  const values = h.branches.map((_, i) => `b${i}`)
+  return {
+    outcome: errors.length ? { failed: errors }
+      : { ok: h.shape === "array" ? values : Object.fromEntries(values.map((value, i) => [`k${i}`, value])) },
+    structure: [...structure].sort(),
+  }
+}
+
+const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unknown) => void) => {
+  const [ci, Effect] = await Promise.all([loadCI(), loadEffect()])
+  const shared = ci.action<void>("shared", () => function* () {
+    if ((yield* ci.executionMode) === "execute" && h.sharedFails) return yield* Effect.fail(new Error("shared failed"))
+  })
+  const actions = h.branches.map((branch, i) => ci.action<string>(`b${i}`, function* () {
+    if (branch.shared) yield* shared()
+    return function* () {
+      yield* Effect.yieldNow
+      if (branch.fails) return yield* Effect.fail(new Error(`b${i} failed`))
+      return `b${i}`
+    }
+  }))
+  const workflow = ci.workflow("all-result", function* () {
+    return h.shape === "array"
+      ? yield* ci.all(actions.map(action => action()), { concurrency: h.concurrency })
+      : yield* ci.all(Object.fromEntries(actions.map((action, i) => [`k${i}`, action()])), { concurrency: h.concurrency })
+  })
+  const outcome = await ci.runPromise(workflow, { output: "silent" }).then(
+    result => ({ ok: result.value }),
+    (error: unknown) => ({ failed: error instanceof AggregateError
+      ? [error.message, ...error.errors.map(inner => String((inner as Error).message))]
+      : [String((error as Error).message)] }))
+  observe("outcome", outcome)
+}
+
+const ALL_RESULT = "CI.all returns every value in the input's shape, or fails with every distinct failure"
+const checkAllResult = (_h: AllHistory, trace: ReadonlyArray<Observation>, e: AllExpected): Verdict => {
+  const owed = "failed" in e.outcome && e.outcome.failed.length > 1
+    ? { failed: [`${e.outcome.failed.length} actions failed. Inspect the failed action checkpoints.`, ...e.outcome.failed] }
+    : e.outcome
+  return differs("outcome", ALL_RESULT, seen(trace, "outcome"), owed) ?? pass
+}
+
+const ALL_STATES = ["array input", "record input", "one failure", "several failures", "a shared failure is one failure", "bounded concurrency"]
+const allConstructed = [
+  { name: "test and build return their workspaces", enters: ["array input"],
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: false, shared: false }, { fails: false, shared: false }], sharedFails: false }) },
+  { name: "named results, two at a time", enters: ["record input", "bounded concurrency"],
+    build: (): AllHistory => ({ shape: "record", concurrency: 2, branches: [{ fails: false, shared: false }, { fails: false, shared: true }, { fails: false, shared: false }], sharedFails: false }) },
+  { name: "lint and test both fail", enters: ["array input", "several failures"],
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: true, shared: false }, { fails: false, shared: false }, { fails: true, shared: false }], sharedFails: false }) },
+  { name: "one failure keeps its own error", enters: ["record input", "one failure"],
+    build: (): AllHistory => ({ shape: "record", concurrency: 1, branches: [{ fails: false, shared: false }, { fails: true, shared: false }], sharedFails: false }) },
+  { name: "a failed checkout is one failure", enters: ["array input", "one failure", "a shared failure is one failure"],
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: false, shared: true }, { fails: false, shared: true }], sharedFails: true }) },
+]
+
+oracleProperty({
+  id: "workflow-order/all-result",
+  law: {
+    statement: "For every CI.all over actions given as an array or a record, at any concurrency: when every action succeeds, the result is each action's value in the input's shape (the same order, or the same keys); otherwise it fails with every distinct failure, a single failure as itself and several as one AggregateError listing them in input order, and a prerequisite that several actions share fails once.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-15 docs review: CI.all covers Effect.validate, so the result of CI.all([...]) gates what follows and users need not import effect. packages/ci/WORKFLOW.md § Concurrency.",
+    limits: "A flat CI.all without failFast over independent actions; a branch either succeeds with its id or fails; branches may share one prerequisite.",
+  },
+  owns: ["src/index.ts#all", "src/index.ts#mapActions", "src/index.ts#settle", "src/index.ts#failedTogether"],
+  histories: { arbitrary: allHistory, runs: 60, fixedSeeds: [20261215], states: ALL_STATES, constructed: allConstructed },
+  resolve: (h: AllHistory) => h, model: allModel, reached: (_h: AllHistory, _t: ReadonlyArray<Observation>, e: AllExpected) => e.structure,
+  driver: allDriver, check: checkAllResult,
+  calibrations: [
+    { name: "the record comes back as an array", law: ALL_RESULT, history: { constructed: "named results, two at a time" },
+      corrupt: trace => trace.map(o => o.checkpoint === "outcome" ? { ...o, value: { ok: ["b0", "b1", "b2"] } } : o) },
+    { name: "only the first failure is reported", law: ALL_RESULT, history: { constructed: "lint and test both fail" },
+      corrupt: trace => trace.map(o => o.checkpoint === "outcome" ? { ...o, value: { failed: ["b0 failed"] } } : o) },
   ],
 })

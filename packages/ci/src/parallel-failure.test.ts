@@ -4,9 +4,8 @@ import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
 import * as CIInternal from "./internal.ts"
 
-// Effect.validate runs every branch and fails with all of their errors.
-const validate = (effects: ReadonlyArray<Effect.Effect<unknown, unknown, any>>) =>
-  Effect.validate(effects, (effect) => effect, { concurrency: "unbounded", discard: true })
+// CI.all runs every branch and fails with all of their errors.
+const validate = (effects: ReadonlyArray<Effect.Effect<unknown, unknown, any>>) => CI.all(effects)
 
 test("concurrent actions preserve one typed failure as the original Error, not an array", async () => {
   const original = new CIInternal.CommandExecutionError("test", "node --test", "/fixture")

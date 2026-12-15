@@ -26,7 +26,7 @@ export const typecheck = script("typecheck");
 // Each goal owns its prerequisites. Callers request goals, not their setup order.
 export const test = CI.check("test", function* () {
   const workspace = yield* install();
-  yield* CI.all([lint(), check(), typecheck()], { concurrency: "unbounded" });
+  yield* CI.all([lint(), check(), typecheck()]);
   return function* () {
     yield* workspace.exec("npm run test");
   };
@@ -34,14 +34,14 @@ export const test = CI.check("test", function* () {
 
 export const build = CI.action("build", function* () {
   const workspace = yield* install();
-  yield* CI.all([lint(), check(), typecheck()], { concurrency: "unbounded" });
+  yield* CI.all([lint(), check(), typecheck()]);
   return () => workspace.exec("npm run build");
 });
 
 /** Local deployment preview: consume the checked build, print its real byte
  * identities, and do not upload or claim an external deployment. */
 export const deploy = CI.action("deploy preview", function* () {
-  const [, workspace] = yield* CI.all([test(), build()], { concurrency: "unbounded" });
+  const [, workspace] = yield* CI.all([test(), build()]);
   return () => workspace.exec("node .agents/ci/deploy.ts", { cache: false });
 });
 
