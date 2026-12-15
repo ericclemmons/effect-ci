@@ -204,6 +204,14 @@ Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (se
 
 ## Plan visualizations
 
+`effect-ci plan` points out `CI.step(...)` definitions inside a workflow
+callback in the selected file. Define the step once at module scope and
+yield it by name. The hint goes to stderr so the graph or JSON on stdout
+stays usable. It checks direct SDK imports (including aliases), not calls
+hidden in other modules. The hint does not prevent a run.
+
+[A workflow with a named check](../../examples/exported-actions/.agents/ci.ts "source")
+
 Plan the existing workflow without changing its definition or executing commands:
 
 ```sh
