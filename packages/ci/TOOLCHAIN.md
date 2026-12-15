@@ -21,7 +21,7 @@ and returns a ready `NodeToolchain`. `node.exec(command)` runs in `node.workspac
 the result of installation. Keep the handle inside the action. Planning records
 the installation without running it. An installation failure stops the action.
 
-[Install and verify the selected Node version](../../examples/node-version/.agents/ci/actions.ts#symbol=verifyNode "source")
+[Test with the project's Node.js version](../../examples/node-version/.agents/ci/actions.ts#symbol=test "source")
 
 For read-only inspection, `yield* CI.Toolchain.resolveNode(workspace)` returns
 the requested version string without invoking Mise. Both calls read

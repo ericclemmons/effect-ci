@@ -30,32 +30,28 @@ The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
 ## Define the actions
 
-Create `.agents/ci/actions.ts`. Check out the source and install
+Create `.agents/ci.ts`. `install` checks out the source and installs
 dependencies:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=install "source")
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
+`test` and `build` each start from the installed workspace:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source")
 
-Test and build each start from the installed workspace:
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source")
+`deploy` takes the built workspace as an argument:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")
-
-`deploy` runs only after both the tests and the build pass. It deploys the
-built workspace:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {2-3}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=deploy "source")
 
 ## Define the workflow
 
-Create `.agents/ci.ts`. Pull requests, pushes to `main`, and manual runs all
-select `deploy`:
+Pull requests, pushes to `main` and local runs test and build in parallel.
+`deploy` gets the workspace from the result of `CI.all`, so it runs only after
+both pass:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {7-10}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {5-7}")
 
 ## Run it
 

@@ -37,7 +37,7 @@ reads it without installing anything.
 Create `.agents/ci.ts`. The toolchain installs Node.js through Mise,
 so the `local` runner uses a container image that includes Mise:
 
-It tests every pull request, push to `main` and local run:
+It tests pull requests, pushes to `main` and local runs:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 

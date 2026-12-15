@@ -12,24 +12,23 @@ decisions and recovery. Sequential `yield*` runs in order;
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
-```ts
-import * as CI from "effect-ci"
-import * as actions from "./actions.ts"
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
 
-export { test, build } from "./actions.ts"
+```console
+$ effect-ci run
+…
+CI execution summary: ci
+Environment: development
 
-export default CI.workflow("project", () =>
-  CI.all([actions.test(), actions.build()]))
+✓ install
+✓ build depends on install
+✓ test depends on install
+✓ deploy after build, test
 ```
 
-```sh
-effect-ci list
-effect-ci plan test build --format=mermaid
-effect-ci run test build
-```
-
-Shared prerequisites run once. Parallelism is explicit; the runtime does not
-automatically schedule every ready node. Named exports are CLI targets. Export
+Shared prerequisites run once: `npm ci` runs once for both `test` and `build`.
+Parallelism is explicit; the runtime does not automatically schedule every
+ready node. Named exports are CLI targets. Export
 goals deliberately; checkout and install usually stay private.
 
 ## Put dependencies in the action
@@ -39,16 +38,11 @@ An action has two phases:
 1. Its generator resolves prerequisites and capabilities.
 2. Its returned function does the work after those prerequisites succeed.
 
-```ts
-export const build = CI.action("build", function* () {
-  const workspace = yield* test()
-  return () => workspace.exec("pnpm build")
-})
-```
+[`build`](../../examples/workers-deploy/.agents/ci.ts#symbol=build "source")
 
-This assumes `test` returns a workspace. A pure `CI.check` returns `void`; get its
-workspace from the shared install action instead. See the complete
-[pnpm actions](../../examples/node-pnpm/.agents/ci/actions.ts).
+`build` yields `install` in its generator, so `effect-ci run build` installs
+first. A pure `CI.check` returns `void`; get a workspace from the shared
+install action instead.
 
 Putting lint before test only in the default workflow is not enough: a caller can
 request `effect-ci run test` directly. The test action must own its required validation.
@@ -97,8 +91,6 @@ still stops the run; required event/attempt persistence is not an optional cache
 const source = yield* CI.Source
 if (yield* source.changed(["apps/site/**", "packages/ui/**"])) {
   yield* deploy()
-} else {
-  // No matching changes.
 }
 ```
 

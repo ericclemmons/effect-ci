@@ -31,7 +31,7 @@ test("multiple typed concurrent failures have a native-serializable Error messag
   }), error => {
     assert.ok(error instanceof AggregateError)
     assert.deepEqual(error.errors, originals)
-    assert.equal(error.message, "2 actions failed. Inspect the failed action checkpoints.")
+    assert.equal(error.message, "2 actions failed:\n  first\n  second")
     return true
   })
 })

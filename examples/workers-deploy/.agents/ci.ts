@@ -1,6 +1,6 @@
 import * as CI from "@effect-ci/ci"
 
-export const install = CI.action("install", function* () {
+const install = CI.action("install", function* () {
   const source = yield* CI.Source
 
   return function* () {
@@ -28,7 +28,7 @@ export const build = CI.action("build", function* () {
 
 const deploy = CI.action("deploy", function* () {
   return function* (workspace: CI.Workspace) {
-    yield* workspace.exec("npm run deploy")
+    return yield* workspace.exec("npm run deploy")
   }
 })
 

@@ -1704,7 +1704,7 @@ export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | R
 ): Effect.All.Return<Arg, { readonly concurrency: "unbounded" }> => {
   // A bounded CI.all still forks every branch, so the plan shows siblings; a semaphore limits how many run.
   const limited = typeof options.concurrency === "number"
-    ? Effect.flatMap(Semaphore.make(options.concurrency), (semaphore) => Effect.succeed(mapActions(actions, semaphore.withPermits(1))))
+    ? Effect.map(Semaphore.make(options.concurrency), (semaphore) => mapActions(actions, semaphore.withPermits(1)))
     : Effect.succeed(actions)
   return Effect.flatMap(limited, (actions) => options.failFast
     ? Effect.all(actions, { concurrency: "unbounded" })
@@ -1733,9 +1733,10 @@ const settle = (actions: unknown) => {
 /** A failure shared by several branches (a memoized prerequisite) is one failure. */
 const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   const distinct = [...new Set(errors)]
-  return distinct.length === 1 ? distinct[0]! : new AggregateError(
-    distinct, `${distinct.length} actions failed. Inspect the failed action checkpoints.`,
-  )
+  return distinct.length === 1 ? distinct[0]! : new AggregateError(distinct, [
+    `${distinct.length} actions failed:`,
+    ...distinct.map((error) => `  ${error instanceof Error ? error.message : String(error)}`),
+  ].join("\n"))
 }
 
 export const step = <A, Skip extends boolean = false>(

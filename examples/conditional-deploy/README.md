@@ -16,7 +16,7 @@ source and runs the deploy command:
 Create a workflow that asks `CI.Source` whether the deployment's inputs changed,
 then deploys only in that branch:
 
-[`.agents/ci/if-else.ts`](./.agents/ci/if-else.ts "source {7-11}")
+[`.agents/ci/if-else.ts`](./.agents/ci/if-else.ts "source {6-15}")
 
 Paths are repository-relative. Include shared dependencies and configuration.
 Effect globs include dotfiles and support `*`, `**`, `?`, character classes, and brace alternatives such as `**/*.{ts,tsx,json}`.

@@ -66,6 +66,7 @@
  */
 import { differs, oracleProperty, pass, type Observation, type Verdict } from "@tanstack/oracles"
 import * as fc from "fast-check"
+import * as Data from "effect/Data"
 import type * as EffectModule from "effect/Effect"
 import type * as CI from "./index.ts"
 
@@ -574,7 +575,7 @@ interface AllHistory {
   readonly shape: "array" | "record"
   readonly concurrency: "unbounded" | 1 | 2
   /** Each branch: an action that succeeds with its id or fails; `shared` branches first yield one prerequisite. */
-  readonly branches: ReadonlyArray<{ readonly fails: boolean; readonly shared: boolean }>
+  readonly branches: ReadonlyArray<{ readonly fails: boolean; readonly shared: boolean; readonly plain: boolean }>
   readonly sharedFails: boolean
 }
 interface AllExpected {
@@ -585,7 +586,8 @@ interface AllExpected {
 const allHistory: fc.Arbitrary<AllHistory> = fc.record({
   shape: fc.constantFrom("array" as const, "record" as const),
   concurrency: fc.constantFrom("unbounded" as const, 1 as const, 2 as const),
-  branches: fc.array(fc.record({ fails: fails, shared: fc.boolean() }), { minLength: 1, maxLength: 4 }),
+  // `plain`: the branch fails with a string, not an Error.
+  branches: fc.array(fc.record({ fails: fails, shared: fc.boolean(), plain: fc.boolean() }), { minLength: 1, maxLength: 4 }),
   sharedFails: fc.constantFrom(false, false, true),
 })
 
@@ -599,6 +601,7 @@ const allModel = (h: AllHistory): AllExpected => {
   if (errors.length === 1) structure.add("one failure")
   if (h.branches.filter(branch => branch.shared).length > 1 && h.sharedFails) structure.add("a shared failure is one failure")
   if (h.concurrency !== "unbounded") structure.add("bounded concurrency")
+  if (errors.length > 1 && h.branches.some(branch => branch.fails && branch.plain && !(branch.shared && h.sharedFails))) structure.add("a failure that is not an Error")
   const values = h.branches.map((_, i) => `b${i}`)
   return {
     outcome: errors.length ? { failed: errors }
@@ -607,16 +610,18 @@ const allModel = (h: AllHistory): AllExpected => {
   }
 }
 
+class BranchFailed extends Data.TaggedError("BranchFailed")<{ readonly message: string }> {}
+
 const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const [ci, Effect] = await Promise.all([loadCI(), loadEffect()])
   const shared = ci.action<void>("shared", () => function* () {
-    if ((yield* ci.executionMode) === "execute" && h.sharedFails) return yield* Effect.fail(new Error("shared failed"))
+    if ((yield* ci.executionMode) === "execute" && h.sharedFails) return yield* new BranchFailed({ message: "shared failed" })
   })
   const actions = h.branches.map((branch, i) => ci.action<string>(`b${i}`, function* () {
     if (branch.shared) yield* shared()
     return function* () {
       yield* Effect.yieldNow
-      if (branch.fails) return yield* Effect.fail(new Error(`b${i} failed`))
+      if (branch.fails) return yield* Effect.fail(branch.plain ? `b${i} failed` : new BranchFailed({ message: `b${i} failed` }))
       return `b${i}`
     }
   }))
@@ -628,7 +633,7 @@ const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unk
   const outcome = await ci.runPromise(workflow, { output: "silent" }).then(
     result => ({ ok: result.value }),
     (error: unknown) => {
-      const message = (value: unknown) => value instanceof Error ? value.message : `not an Error: ${String(value)}`
+      const message = (value: unknown) => value instanceof Error ? value.message : String(value)
       return { failed: error instanceof AggregateError
         ? [error.message, ...error.errors.map(message)]
         : [message(error)] }
@@ -639,31 +644,33 @@ const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unk
 const ALL_RESULT = "CI.all returns every value in the input's shape, or fails with every distinct failure"
 const checkAllResult = (_h: AllHistory, trace: ReadonlyArray<Observation>, e: AllExpected): Verdict => {
   const owed = "failed" in e.outcome && e.outcome.failed.length > 1
-    ? { failed: [`${e.outcome.failed.length} actions failed. Inspect the failed action checkpoints.`, ...e.outcome.failed] }
+    ? { failed: [[`${e.outcome.failed.length} actions failed:`, ...e.outcome.failed.map(failure => `  ${failure}`)].join("\n"), ...e.outcome.failed] }
     : e.outcome
   return differs("outcome", ALL_RESULT, seen(trace, "outcome"), owed) ?? pass
 }
 
-const ALL_STATES = ["array input", "record input", "one failure", "several failures", "a shared failure is one failure", "bounded concurrency"]
+const ALL_STATES = ["array input", "record input", "one failure", "several failures", "a shared failure is one failure", "bounded concurrency", "a failure that is not an Error"]
 const allConstructed = [
   { name: "test and build return their workspaces", enters: ["array input"],
-    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: false, shared: false }, { fails: false, shared: false }], sharedFails: false }) },
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: false, shared: false, plain: false }, { fails: false, shared: false, plain: false }], sharedFails: false }) },
   { name: "named results, two at a time", enters: ["record input", "bounded concurrency"],
-    build: (): AllHistory => ({ shape: "record", concurrency: 2, branches: [{ fails: false, shared: false }, { fails: false, shared: true }, { fails: false, shared: false }], sharedFails: false }) },
+    build: (): AllHistory => ({ shape: "record", concurrency: 2, branches: [{ fails: false, shared: false, plain: false }, { fails: false, shared: true, plain: false }, { fails: false, shared: false, plain: false }], sharedFails: false }) },
   { name: "lint and test both fail", enters: ["array input", "several failures"],
-    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: true, shared: false }, { fails: false, shared: false }, { fails: true, shared: false }], sharedFails: false }) },
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: true, shared: false, plain: false }, { fails: false, shared: false, plain: false }, { fails: true, shared: false, plain: false }], sharedFails: false }) },
   { name: "one failure keeps its own error", enters: ["record input", "one failure"],
-    build: (): AllHistory => ({ shape: "record", concurrency: 1, branches: [{ fails: false, shared: false }, { fails: true, shared: false }], sharedFails: false }) },
+    build: (): AllHistory => ({ shape: "record", concurrency: 1, branches: [{ fails: false, shared: false, plain: false }, { fails: true, shared: false, plain: false }], sharedFails: false }) },
+  { name: "lint fails with a string while test fails", enters: ["array input", "several failures", "a failure that is not an Error"],
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: true, shared: false, plain: true }, { fails: true, shared: false, plain: false }], sharedFails: false }) },
   { name: "a failed checkout is one failure", enters: ["array input", "one failure", "a shared failure is one failure"],
-    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: false, shared: true }, { fails: false, shared: true }], sharedFails: true }) },
+    build: (): AllHistory => ({ shape: "array", concurrency: "unbounded", branches: [{ fails: false, shared: true, plain: false }, { fails: false, shared: true, plain: false }], sharedFails: true }) },
 ]
 
 oracleProperty({
   id: "workflow-order/all-result",
   law: {
-    statement: "For every CI.all over actions given as an array or a record, at any concurrency: when every action succeeds, the result is each action's value in the input's shape (the same order, or the same keys); otherwise it fails with every distinct failure, a single failure as itself and several as one AggregateError listing them in input order, and a prerequisite that several actions share fails once.",
+    statement: "For every CI.all over actions given as an array or a record, at any concurrency: when every action succeeds, the result is each action's value in the input's shape (the same order, or the same keys); otherwise it fails with every distinct failure, a single failure as itself and several as one AggregateError listing them in input order, whose message names each failure (an Error by its message, any other value as a string), and a prerequisite that several actions share fails once.",
     authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-15 docs review: CI.all covers Effect.validate, so the result of CI.all([...]) gates what follows and users need not import effect. packages/ci/WORKFLOW.md § Concurrency.",
-    limits: "A flat CI.all without failFast over independent actions; a branch either succeeds with its id or fails; branches may share one prerequisite.",
+    limits: "A flat CI.all without failFast over independent actions; a branch either succeeds with its id or fails with an Error or a string; branches may share one prerequisite.",
   },
   owns: ["src/index.ts#all", "src/index.ts#mapActions", "src/index.ts#settle", "src/index.ts#failedTogether"],
   histories: { arbitrary: allHistory, runs: 60, fixedSeeds: [20261215], states: ALL_STATES, constructed: allConstructed },
