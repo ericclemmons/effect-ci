@@ -49,7 +49,15 @@
       "types": "./dist/types/input-evidence.d.ts",
       "default": "./dist/input-evidence.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./slack": {
+      "types": "./dist/types/slack.d.ts",
+      "default": "./dist/slack.js"
+    },
+    "./discord": {
+      "types": "./dist/types/discord.d.ts",
+      "default": "./dist/discord.js"
+    }
   },
   "files": [
     "dist",
