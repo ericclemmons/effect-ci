@@ -160,6 +160,20 @@ export interface PlannedCommand {
   readonly cwd: string
 }
 
+/** An approval a step asked for, and where it falls among the step's commands. */
+export interface PlanApproval {
+  /** Stable request id: `<workflow>:<step>:<id or title>`, then `#2`, `#3` for repeats in one step. */
+  readonly requestId: string
+  /** Changes whenever the title, summary or labels change. */
+  readonly digest: string
+  readonly title: string
+  readonly summary: string
+  /** How many of the step's commands ran before this approval. */
+  readonly after: number
+  /** `reused` when a matching earlier approval answered it. */
+  readonly status: "planned" | "waiting" | "approved" | "rejected" | "reused"
+}
+
 export interface PlanNode {
   readonly id: string
   readonly after: ReadonlyArray<string>
@@ -168,7 +182,10 @@ export interface PlanNode {
   readonly condition?: Condition
   /** This node runs only after the referenced node exhausts its retry policy. */
   readonly rollbackFor?: string
-  readonly approval?: ApprovalRequest
+  /** Each approval splits the step: work before it, the approval, then the rest. */
+  readonly approvals?: ReadonlyArray<PlanApproval>
+  /** A workflow-body approval: the node is the approval, with no work of its own. */
+  readonly kind?: "approval"
   readonly artifacts: ReadonlyArray<{
     readonly direction: "publish" | "restore"
     readonly name: string
@@ -237,6 +254,8 @@ export type RuntimeEvent =
       readonly requestId: string
       readonly decision: ApprovalDecision
       readonly actor?: string
+      /** An earlier matching approval answered it. */
+      readonly replayed?: true
       readonly timestamp: string
     }
   | {
@@ -304,7 +323,8 @@ interface RuntimeNode {
     readonly paths: ReadonlyArray<string>
   }>
   readonly commands: Array<PlannedCommand>
-  approval?: ApprovalRequest
+  readonly approvals: Array<PlanApproval>
+  kind?: "approval"
   condition?: Condition
   rollbackFor?: string
   readonly secrets: Set<string>
@@ -432,7 +452,7 @@ export interface ActionExecutionResult {
   readonly value: unknown
   readonly commands: ReadonlyArray<PlannedCommand>
   readonly events?: ReadonlyArray<RuntimeEvent>
-  readonly metadata?: Pick<PlanNode, "artifacts" | "secrets" | "approval">
+  readonly metadata?: Pick<PlanNode, "artifacts" | "secrets" | "approvals">
 }
 
 /** Runner boundary for a policy-bearing leaf body, after dependencies resolve. */
@@ -495,6 +515,32 @@ export interface ApprovalRuntimeRequest extends ApprovalRequest {
   readonly stepId: string
   readonly workflowId: string
 }
+
+export interface ApprovalReplayRequest {
+  readonly workflowId: string
+  readonly stepId: string
+  readonly requestId: string
+  readonly digest: string
+  readonly event: Event
+}
+
+/**
+ * Remembers approvals. The runtime calls `lookup` only when nothing before the
+ * approval ran in this run and the run isn't forced, and calls `record` only
+ * for an approval, never a refusal. An outage falls back to asking.
+ */
+export interface ApprovalReplay {
+  readonly lookup: (request: ApprovalReplayRequest) => Effect.Effect<ApprovalResult | undefined, unknown>
+  readonly record: (request: ApprovalReplayRequest, result: ApprovalResult) => Effect.Effect<void, unknown>
+}
+
+const approvalDigest = (request: ApprovalRequest): string =>
+  createHash("sha256").update(JSON.stringify([request.title, request.summary, request.approveLabel ?? "", request.rejectLabel ?? ""]))
+    .digest("hex").slice(0, 16)
+
+/** Ask for approval here. The step splits: work before this line, the approval, then the rest. */
+export const approval = (request: ApprovalRequest): Effect.Effect<void, ApprovalError, Approval | Runtime | CurrentStep> =>
+  Effect.flatMap(Approval, (service) => Effect.asVoid(service.request(request)))
 
 export interface ApprovalHandler {
   readonly request: (
@@ -1992,6 +2038,7 @@ const makeRuntime = (
   force = false,
   coordinator?: StepCoordinator,
   allowsEnv = false,
+  approvalReplay?: ApprovalReplay,
 ) =>
   Effect.gen(function* () {
     const definitions = new Map<string, StepDefinition>()
@@ -2039,7 +2086,8 @@ const makeRuntime = (
         id,
         artifacts: [...(previousNode.artifacts ?? [])],
         commands: [...previousNode.commands],
-        ...(previousNode.approval ? { approval: previousNode.approval } : {}),
+        approvals: [...(previousNode.approvals ?? [])],
+        ...(previousNode.kind ? { kind: previousNode.kind } : {}),
         ...(previousNode.condition ? { condition: previousNode.condition } : {}),
         ...(previousNode.rollbackFor
           ? { rollbackFor: previousNode.rollbackFor }
@@ -2072,6 +2120,7 @@ const makeRuntime = (
           id,
           artifacts: [],
           commands: [],
+          approvals: [],
           secrets: new Set(),
           executedCommands: 0,
           verifiedCommands: 0,
@@ -2128,13 +2177,14 @@ const makeRuntime = (
               options: definition.options,
               run: (attempt) => Effect.sync(() => {
                 node.commands.length = 0
+                node.approvals.length = 0
                 bufferedEvents.set(id, [])
               }).pipe(
                 Effect.andThen(leaf),
                 Effect.flatMap(commit),
                 Effect.map((value) => ({ value, commands: [...node.commands], events: [...bufferedEvents.get(id)!],
                   metadata: { artifacts: [...node.artifacts], secrets: [...node.secrets],
-                    ...(node.approval ? { approval: node.approval } : {}) } })),
+                    approvals: [...node.approvals] } })),
                 Effect.provideService(Attempt, attempt),
                 Effect.provideService(PolicyBody, true),
               ),
@@ -2147,7 +2197,7 @@ const makeRuntime = (
                 node.artifacts.splice(0, node.artifacts.length, ...result.metadata.artifacts)
                 node.secrets.clear()
                 for (const secret of result.metadata.secrets) node.secrets.add(secret)
-                if (result.metadata.approval) node.approval = result.metadata.approval
+                if (result.metadata.approvals) node.approvals.splice(0, node.approvals.length, ...result.metadata.approvals)
               }
               return result.value
             }))
@@ -2170,7 +2220,10 @@ const makeRuntime = (
                   return Effect.succeed(stored.value)
                 }
                 return body.pipe(Effect.tap((value) =>
-                  cacheOrElse(() => stepResultCache.record(resultRequest, value), undefined)))
+                  // A step that asked for approval never replays whole: that would skip the question.
+                  nodes.get(id)?.approvals.length
+                    ? Effect.void
+                    : cacheOrElse(() => stepResultCache.record(resultRequest, value), undefined)))
               }),
             )
           : body
@@ -2268,6 +2321,19 @@ const makeRuntime = (
       },
     })
 
+    // Every node this step depends on or follows, transitively, replayed instead of running.
+    const upstreamReplayed = (stepId: string): boolean => {
+      const seen = new Set<string>()
+      const visit = (id: string): boolean => [...edges, ...afterEdges].every((edge) => {
+        const [from, to] = edge.split("->") as [string, string]
+        if (from !== id || seen.has(to)) return true
+        seen.add(to)
+        const status = nodes.get(to)?.status
+        return (status === "reused" || status === "verified") && visit(to)
+      })
+      return visit(stepId)
+    }
+
     runtime = {
       definitions,
       ci,
@@ -2311,6 +2377,7 @@ const makeRuntime = (
           id: stepId,
           artifacts: [],
           commands: [],
+          approvals: [],
           secrets: new Set(),
           executedCommands: 0,
           verifiedCommands: 0,
@@ -2333,6 +2400,7 @@ const makeRuntime = (
           id: rollbackId,
           artifacts: [],
           commands: [],
+          approvals: [],
           secrets: new Set(),
           executedCommands: 0,
           verifiedCommands: 0,
@@ -2558,67 +2626,107 @@ const makeRuntime = (
       restore: (stepId, checkpoint) => mode === "plan"
         ? Effect.succeed(checkpoint.workspace)
         : workspacePersistence.restore({ checkpoint, stepId, workflowId }),
-      requestApproval: (stepId, request) => {
+      requestApproval: (stepId, request) => Effect.suspend(() => {
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
-        node.approval = request
+        // Repeats of one request in a step get #2, #3…, so each has its own stable identity.
+        const base = `${workflowId}:${stepId}:${request.id ?? request.title}`
+        const repeats = node.approvals.filter((approval) => approval.requestId.replace(/#\d+$/, "") === base).length
+        const requestId = repeats === 0 ? base : `${base}#${repeats + 1}`
+        const approval: { -readonly [K in keyof PlanApproval]: PlanApproval[K] } = {
+          requestId,
+          digest: approvalDigest(request),
+          title: request.title,
+          summary: request.summary,
+          after: node.commands.length,
+          status: mode === "plan" ? "planned" : "waiting",
+        }
+        node.approvals.push(approval)
 
         if (mode === "plan") {
           return Effect.succeed({ decision: "approved" as const })
         }
 
-        if (!approvalHandler) {
-          return Effect.fail(new ApprovalError(
-            stepId,
-            "unavailable",
-            `No approval handler is available for ${stepId}`,
-          ))
-        }
+        const replayRequest: ApprovalReplayRequest = { workflowId, stepId, requestId, digest: approval.digest, event }
+        // A replay needs every node before the approval to have replayed: any work that ran asks again.
+        const replayable = approvalReplay !== undefined && !force && node.executedCommands === 0 && upstreamReplayed(stepId)
+        const previous = replayable
+          ? cacheOrElse(() => approvalReplay.lookup(replayRequest), undefined)
+          : Effect.undefined
 
-        const requestId = request.id ? `${workflowId}:${stepId}:${request.id}` : `${workflowId}:${stepId}`
-        const requested = emitEvent({
-          type: "approval.requested",
-          workflowId,
-          stepId,
-          requestId,
-          approval: request,
-          timestamp: new Date().toISOString(),
-        })
-
-        return requested.pipe(
-          Effect.andThen(approvalHandler.request({
-            ...request,
-            requestId,
-            stepId,
-            workflowId,
-          })),
-          Effect.mapError((error) => error instanceof ApprovalError
-            ? error
-            : new ApprovalError(stepId, "unavailable", String(error))),
-          Effect.flatMap((result) => {
-            const resolved = emitEvent({
+        return previous.pipe(Effect.flatMap((stored): Effect.Effect<ApprovalResult, ApprovalError> => {
+          if (stored?.decision === "approved") {
+            approval.status = "reused"
+            if (output === "inherit") process.stdout.write(`⚡ ${request.title} previously approved\n`)
+            return emitEvent({
               type: "approval.resolved",
               workflowId,
               stepId,
               requestId,
-              decision: result.decision,
-              ...(result.actor ? { actor: result.actor } : {}),
+              decision: "approved",
+              ...(stored.actor ? { actor: stored.actor } : {}),
+              replayed: true,
               timestamp: new Date().toISOString(),
-            })
+            }).pipe(Effect.as(stored))
+          }
 
-            return resolved.pipe(
-              Effect.andThen(result.decision === "approved"
-                ? Effect.succeed(result)
-                : Effect.fail(new ApprovalError(
-                  stepId,
-                  "rejected",
-                  `${stepId} was rejected${result.actor ? ` by ${result.actor}` : ""}`,
-                ))),
-            )
-          }),
-        )
-      },
+          if (!approvalHandler) {
+            return Effect.fail(new ApprovalError(
+              stepId,
+              "unavailable",
+              `No approval handler is available for ${stepId}`,
+            ))
+          }
+
+          const requested = emitEvent({
+            type: "approval.requested",
+            workflowId,
+            stepId,
+            requestId,
+            approval: request,
+            timestamp: new Date().toISOString(),
+          })
+
+          return requested.pipe(
+            Effect.andThen(approvalHandler.request({
+              ...request,
+              requestId,
+              stepId,
+              workflowId,
+            })),
+            Effect.mapError((error) => error instanceof ApprovalError
+              ? error
+              : new ApprovalError(stepId, "unavailable", String(error))),
+            Effect.flatMap((result) => {
+              approval.status = result.decision
+              const resolved = emitEvent({
+                type: "approval.resolved",
+                workflowId,
+                stepId,
+                requestId,
+                decision: result.decision,
+                ...(result.actor ? { actor: result.actor } : {}),
+                timestamp: new Date().toISOString(),
+              })
+
+              // Only an approval is remembered: a refusal always asks again.
+              const remember = approvalReplay
+                ? cacheOrElse(() => approvalReplay.record(replayRequest, result), undefined)
+                : Effect.void
+              return resolved.pipe(
+                Effect.andThen(result.decision === "approved"
+                  ? remember.pipe(Effect.as(result))
+                  : Effect.fail(new ApprovalError(
+                    stepId,
+                    "rejected",
+                    `${stepId} was rejected${result.actor ? ` by ${result.actor}` : ""}`,
+                  ))),
+              )
+            }),
+          )
+        }))
+      }),
     }
 
     return runtime
@@ -2629,6 +2737,8 @@ export interface RunOptions {
   readonly coordinator?: StepCoordinator
   readonly actionExecutor?: ActionExecutor
   readonly approval?: ApprovalHandler
+  /** Remembers approvals so an unchanged rerun can replay one instead of asking again. */
+  readonly approvalReplay?: ApprovalReplay
   readonly ci?: boolean
   readonly executor?: CommandExecutor
   readonly env?: string
@@ -2711,7 +2821,8 @@ const toPlan = (
       artifacts: [...node.artifacts],
       ...(node.condition ? { condition: node.condition } : {}),
       ...(node.rollbackFor ? { rollbackFor: node.rollbackFor } : {}),
-      ...(node.approval ? { approval: node.approval } : {}),
+      ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
+      ...(node.kind ? { kind: node.kind } : {}),
       optional: runtime.optionalSteps.has(node.id),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
@@ -2791,13 +2902,32 @@ const interpret = <A>(
       options.force,
       options.coordinator,
       !!options.secrets?.allowEnv?.length,
+      options.approvalReplay,
     )
+    let workflowApprovals = 0
     const approval: ApprovalService = {
       request: (request) => Effect.gen(function* () {
         const currentRuntime = yield* Runtime
         const stepId = yield* CurrentStep
 
-        return yield* currentRuntime.requestApproval(stepId, request)
+        if (stepId !== "$workflow") {
+          return yield* currentRuntime.requestApproval(stepId, request)
+        }
+        // In a workflow body the approval is its own node: what the workflow yielded before
+        // it comes first, and what it yields after waits for the answer.
+        workflowApprovals++
+        const id = workflowApprovals === 1 ? `${workflowDefinition.id} approval` : `${workflowDefinition.id} approval ${workflowApprovals}`
+        return yield* runStep<ApprovalResult>({
+          id,
+          options: {},
+          body: Effect.gen(function* () {
+            const ownRuntime = yield* Runtime
+            const own = yield* CurrentStep
+            const node = ownRuntime.nodes.get(own)
+            if (node) node.kind = "approval"
+            return yield* ownRuntime.requestApproval(own, request)
+          }),
+        }).pipe(Effect.mapError((error) => error instanceof ApprovalError ? error : new ApprovalError(id, "unavailable", String(error))))
       }),
     }
     for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)

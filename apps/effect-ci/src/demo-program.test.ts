@@ -45,7 +45,7 @@ test("native demo enrollment selects the same package suite as local discovery, 
       "node .agents/ci/verify-build.ts",
     ].sort(),
   );
-  assert.ok(result.plan.nodes.every((node) => !node.approval));
+  assert.ok(result.plan.nodes.every((node) => !node.approvals));
 });
 
 test("demo enrollment rejects foreign repositories, mutable revisions and unenrolled targets", () => {
