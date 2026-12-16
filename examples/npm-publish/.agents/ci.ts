@@ -36,7 +36,7 @@ export const approve = CI.step("approve", function* () {
   yield* approval.request({
     title: "Publish to npm?",
     summary: `npm staged ${id}. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.`,
-    command: `npm stage approve ${stageId}`,
+    command: ["npm", "stage", "approve", `${stageId}`],
   })
 })
 

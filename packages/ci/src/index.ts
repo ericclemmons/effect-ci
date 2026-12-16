@@ -482,12 +482,12 @@ export interface ApprovalRequest {
   readonly approveLabel?: string
   readonly rejectLabel?: string
   /**
-   * Another system's own approval, such as `npm stage approve <id>`. Approving runs it
-   * as the approver, in their terminal, without the step's `CI.env` secrets, so its
-   * prompts (2FA) appear there. It decides: a nonzero exit rejects. Without a terminal
-   * the request prints the command for the approver to run.
+   * Another system's own approval, as argv: `["npm", "stage", "approve", id]`. Approving
+   * runs it as the approver, in their terminal, without a shell and without the step's
+   * `CI.env` secrets, so its prompts (2FA) appear there. A nonzero exit rejects. A handler
+   * that can't run it (no terminal, hosted) fails the request with the command to run.
    */
-  readonly command?: string
+  readonly command?: ReadonlyArray<string>
 }
 
 export type ApprovalDecision = "approved" | "rejected"
@@ -504,6 +504,8 @@ export interface ApprovalRuntimeRequest extends ApprovalRequest {
 }
 
 export interface ApprovalHandler {
+  /** Runs `ApprovalRequest.command` in the approver's terminal. Without it, a request with a command fails. */
+  readonly runsCommands?: boolean
   readonly request: (
     request: ApprovalRuntimeRequest,
   ) => Effect.Effect<ApprovalResult, unknown>
@@ -2581,6 +2583,11 @@ const makeRuntime = (
             "unavailable",
             `No approval handler is available for ${stepId}`,
           ))
+        }
+
+        if (request.command && !approvalHandler.runsCommands) {
+          return Effect.fail(new ApprovalError(stepId, "unavailable",
+            `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}`))
         }
 
         const requestId = request.id ? `${workflowId}:${stepId}:${request.id}` : `${workflowId}:${stepId}`

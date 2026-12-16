@@ -20,19 +20,14 @@ approval does not independently authorize credentials or deployment targets.
 ## command
 
 When another system already asks for proof of presence, make its approval the
-answer instead of asking twice. With `command`, approving runs that command as
-the approver, in their terminal, without the step's `CI.env` secrets. Its own
-prompts (npm's 2FA) appear there, and a nonzero exit rejects.
+answer instead of asking twice. `command` is argv, run without a shell, so a
+value from a registry stays one argument. Approving runs it as the approver, in
+their terminal, without the step's `CI.env` secrets. Its own prompts (npm's 2FA)
+appear there, and a nonzero exit rejects.
 
 [Approve a staged npm package](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {11}")
 
-Without a terminal (agents, CI) the request fails with the command to run.
-`EFFECT_CI_APPROVAL_<STEP>=true` runs it without a terminal. Hosted runs don't
-run approval commands yet: the run stops and prints the command.
-
-## Host wiring
-
-A host that approves through environment variables reads one per action:
-`EFFECT_CI_APPROVAL_DEPLOY=approved` answers only the `deploy` action's request.
-Without one, a local `effect-ci run` in a terminal asks there
-([CLI approvals](../cli/README.md#approvals)).
+Only a host that sets `runsCommands` runs it: the local CLI does. Every other
+host, including hosted runs and `effect-ci push`, fails the request with the
+command to run, instead of approving without it. Without a terminal (agents,
+CI), `EFFECT_CI_APPROVAL_<STEP>=true` runs it.
