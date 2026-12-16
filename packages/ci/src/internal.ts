@@ -8,11 +8,13 @@ import { readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
+import type { NotifierLayer } from "./notify.ts"
 import type { ActionTarget, Condition, Event, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
+export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
@@ -207,6 +209,12 @@ export const matchesCondition = (
 
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()
+
+/** The notifier layers each workflow was given with `CI.provide`. */
+export const workflowNotifiers = new WeakMap<object, ReadonlyArray<NotifierLayer>>()
+
+export const notifiersOf = (workflow: Workflow<unknown>): ReadonlyArray<NotifierLayer> =>
+  workflowNotifiers.get(workflow) ?? []
 
 export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
   typeof value === "object" && value !== null && workflowDefinitions.has(value)

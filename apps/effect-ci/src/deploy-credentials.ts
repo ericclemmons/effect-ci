@@ -1,6 +1,6 @@
-// Opt-in short-lived Cloudflare deploy credentials for the standalone host.
+// Short-lived Cloudflare deploy credentials for the standalone host.
 //
-// `deploy.ts --deploy-credentials` creates these from the operator's `cf` login:
+// `effect-ci setup` creates these from the operator's `cf` login:
 // - `CLOUDFLARE_TOKEN_ISSUER`: a user API token that may create API tokens. A run
 //   on an allowed ref (default `refs/heads/main`) then gets a fresh 30-minute
 //   token scoped to Workers Scripts Write on the account. The run revokes every
