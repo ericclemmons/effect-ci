@@ -187,6 +187,15 @@ export const StepCacheRoot = Context.Reference<() => string | undefined>(
 )
 
 /**
+ * The workflow file whose module graph keys every replayable step (see step-replay.ts). Undefined
+ * turns step replay off. The CLI provides it for local runs.
+ */
+export const WorkflowModule = Context.Reference<() => string | undefined>(
+  "@effect-ci/WorkflowModule",
+  { defaultValue: () => () => undefined },
+)
+
+/**
  * Whether the host can run `vp` in a workspace. When it can, `workspace.exec` runs a
  * package.json script such as `pnpm lint` through Vite+. The CLI enables it for local workspaces where `vp` resolves.
  */

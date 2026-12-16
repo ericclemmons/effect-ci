@@ -55,8 +55,13 @@ built dist/app.js
 Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
 ```
 
-The key is the step's id, its source, and the `CLOUDFLARE_*`, `VITE_*` and
-`NODE_ENV` variables. A step replays only when every command it ran was traced:
+The key is the step's id and source, the workflow file and every local file it
+imports, and the `CLOUDFLARE_*`, `VITE_*` and `NODE_ENV` variables. Editing any
+imported helper runs every step again. A Cloudflare credential (a
+`CLOUDFLARE_*` name ending in `TOKEN`, `SECRET`, `PASSWORD` or `KEY`) counts by
+its name and `CLOUDFLARE_ACCOUNT_ID`, never its value: a rotated token for the
+same account replays. With a credential set and no `CLOUDFLARE_ACCOUNT_ID`, the
+account is unknown and no step replays. A step replays only when every command it ran was traced:
 a step that installs dependencies (writes `node_modules`), runs a Vite+ package
 script (Vite+ caches those itself) or starts effect-ci always runs. A replayed
 step still registers its rollback. `ci run --force` runs every step, approvals

@@ -69,12 +69,17 @@ export const markNested = (env: NodeJS.ProcessEnv = process.env): void => {
 /** Variables that change what a build produces. Every other variable still reaches the command. */
 const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
 
-/** Credentials: a rotated token changes who runs a command, not what it produces. */
-const credential = /(TOKEN|SECRET|PASSWORD|KEY)$/
+/** A Cloudflare credential: it keys a run by its name and CLOUDFLARE_ACCOUNT_ID, never its value. */
+const credential = /^CLOUDFLARE_.*(TOKEN|SECRET|PASSWORD|KEY)$/
 
-/** The variables that key a cached run, sorted. */
+/** The variables that key a cached run, sorted. A credential counts by its name only. */
 export const keyedVariables = (env: NodeJS.ProcessEnv) =>
-  Object.entries(env).filter(([name]) => keyedEnvironment.test(name) && !credential.test(name)).sort()
+  Object.entries(env).filter(([name]) => keyedEnvironment.test(name))
+    .map(([name, value]) => credential.test(name) ? [name, "credential"] : [name, value]).sort()
+
+/** Whether a credential in `env` names its account: none is set, or CLOUDFLARE_ACCOUNT_ID is. */
+export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
+  !!env.CLOUDFLARE_ACCOUNT_ID || !Object.keys(env).some(name => credential.test(name))
 
 /** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
 const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp)(\/|$)/.test(path)

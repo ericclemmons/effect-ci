@@ -957,6 +957,7 @@ export const main = async (
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.StepCacheRoot, () => root),
+      Effect.provideService(CIInternal.WorkflowModule, () => workflowPath),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),

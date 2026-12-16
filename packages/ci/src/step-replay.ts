@@ -10,8 +10,8 @@
  * the approval or resolving a secret.
  */
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import * as Trace from "./trace.ts"
 
 /** One traced command a running step finished: its record, or undefined when it can't be cached. */
@@ -42,8 +42,46 @@ export type StoredValue =
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
 
-export const stepKey = (stepId: string, source: string, env: NodeJS.ProcessEnv): string =>
-  sha256(JSON.stringify({ stepId, source, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}` }))
+/**
+ * A step's key: its id and source, the workflow's module graph and the keyed variables. Undefined
+ * when a credential is set without the account it acts for, so no step replays or records.
+ */
+export const stepKey = (stepId: string, source: string, modules: string, env: NodeJS.ProcessEnv): string | undefined =>
+  Trace.accountKnown(env)
+    ? sha256(JSON.stringify({ stepId, source, modules, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}` }))
+    : undefined
+
+const specifiers = /(?:^|[\s;])(?:import|export)\s[^'"`;]*?from\s*["']([^"']+)["']|(?:^|[\s;])import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
+const extensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", "/index.ts", "/index.js"]
+
+/**
+ * The digest of a workflow file and every local file it imports, transitively. Package imports are
+ * not followed. A local import that doesn't resolve counts as missing.
+ */
+export const moduleGraph = (entry: string, root: string): string => {
+  const files = new Map<string, string | null>()
+  const visit = (path: string) => {
+    const key = relative(root, path)
+    if (files.has(key)) return
+    let text: string
+    try {
+      text = readFileSync(path, "utf8")
+    } catch {
+      files.set(key, null)
+      return
+    }
+    files.set(key, sha256(text))
+    for (const match of text.matchAll(specifiers)) {
+      const specifier = match[1] ?? match[2] ?? match[3]!
+      if (!specifier.startsWith(".") && !isAbsolute(specifier)) continue
+      const base = resolve(dirname(path), specifier)
+      const found = extensions.map(extension => base + extension).find(candidate => existsSync(candidate) && statSync(candidate).isFile())
+      visit(found ?? base)
+    }
+  }
+  visit(resolve(entry))
+  return sha256(JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)))
+}
 
 /**
  * The inputs and outputs of a step's commands, or undefined when the step can't be replayed:

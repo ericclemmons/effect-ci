@@ -26,7 +26,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import {
   actionFactories, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
-  StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowPlanError,
+  StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -2210,10 +2210,15 @@ const makeRuntime = (
           : Effect.void
         const attemptReplay = Effect.gen(function* () {
           const directory = (yield* StepCacheRoot)()
-          if (mode !== "execute" || definition.source === undefined || !directory) return undefined
+          const workflowFile = (yield* WorkflowModule)()
+          if (mode !== "execute" || definition.source === undefined || !directory || !workflowFile) return undefined
           const root = Trace.cacheRoot(directory)
           // The whole environment, not the command's: which secrets are marked changes as steps run.
-          const key = StepReplay.stepKey(id, definition.source, process.env)
+          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env)
+          if (key === undefined) {
+            yield* Effect.logInfo("not cached: a Cloudflare credential is set without CLOUDFLARE_ACCOUNT_ID, so its account is unknown")
+            return undefined
+          }
           // A forced run never replays, but its pass is recorded for the next run.
           let opened = force
           const replay: StepAttemptReplay = {

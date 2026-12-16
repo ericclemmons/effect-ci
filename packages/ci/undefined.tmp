@@ -1,1 +1,0 @@
-{"version":1,"command":"cat dist/out.txt && echo deploy >> '/var/folders/8w/msdfmy193hg5yc5xl8zcb9fm0000gn/T/oracle-step-replay-N88HfN/log'","files":{"dist/out.txt":"1067d7695f0b3d77aa079a53abc12cd5bc18cb6525d88466f96b0223ce50000e"},"dirs":{},"outputs":{},"folders":[]}
