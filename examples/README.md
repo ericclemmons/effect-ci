@@ -52,6 +52,12 @@ add Effect CI to [an existing app](./zero-config).
 
 - [Skip checks that already passed for this commit](./verification-evidence)
 
+## CI.Notifier
+
+[API](../packages/ci/NOTIFIER.md)
+
+- [Post each run to Slack and Discord](./notifications)
+
 ## Package managers
 
 `yield* CI.workspace` checks out and runs the locked install (`npm ci`,

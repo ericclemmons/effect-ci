@@ -20,9 +20,11 @@ import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
+import { pipeArguments, type Pipeable } from "effect/Pipeable"
+import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  actionFactories, workflowDefinitions, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  actionFactories, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
   TraceBinary, VitePlusAvailable, WorkflowPlanError,
 } from "./internal.ts"
@@ -45,6 +47,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
+export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export type { CommandDiagnostics } from "./command-diagnostics.ts"
@@ -1448,7 +1451,7 @@ const makeLocalWorkspacePersistence = () => {
   return { persistence, dispose: () => { if (root) rmSync(root, { recursive: true, force: true }) } }
 }
 
-export interface Workflow<A> {
+export interface Workflow<A> extends Pipeable {
   readonly id: string
   readonly effect: Effect.Effect<A, unknown, Runtime | CurrentStep | WorkflowEvent | Approval>
   /** `yield* other` runs another workflow's goals inside this one. */
@@ -1832,10 +1835,33 @@ export const workflow = <A>(
   const effect: Workflow<A>["effect"] = Effect.isEffect(body) || isAction(body)
     ? bodyToEffect(body as StepBody<A>)
     : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event })))
-  const definition: Workflow<A> = { id, effect, [Symbol.iterator]: () => effect[Symbol.iterator]() }
+  return defineWorkflow(id, effect, [])
+}
+
+const defineWorkflow = <A>(
+  id: string,
+  effect: Workflow<A>["effect"],
+  notifiers: ReadonlyArray<NotifierLayer>,
+): Workflow<A> => {
+  const definition: Workflow<A> = {
+    id,
+    effect,
+    [Symbol.iterator]: () => effect[Symbol.iterator](),
+    pipe() {
+      return pipeArguments(this, arguments)
+    },
+  }
   workflowDefinitions.add(definition)
+  workflowNotifiers.set(definition, notifiers)
   return definition
 }
+
+/**
+ * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
+ * Each notifier gets every event of a run. A notifier never fails the run.
+ */
+export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
+  <A>(self: Workflow<A>): Workflow<A> => defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
@@ -2722,7 +2748,22 @@ const interpret = <A>(
   return Effect.gen(function* () {
     const environment = options.env ?? "development"
     const event: Event = options.event ?? Event.Dispatch({ raw: { provider: "local" } })
-    const emitEvent = makeEventEmitter(options.onEvent, options.observers)
+    const secrets: SecretResolver = options.secrets ?? {
+      allowEnv: options.executor || typeof process === "undefined" ? [] :
+        process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
+      resolve: (name) => {
+        const value = typeof process === "undefined" ? undefined : process.env[name]
+        return value === undefined
+          ? Effect.fail(new SecretError(name))
+          : Effect.succeed(Redacted.make(value, { label: name }))
+      },
+    }
+    const report = makeEventEmitter(options.onEvent, options.observers)
+    // Notifiers are presentation: planning never posts, and delivery follows required reporting.
+    const notifiers = mode === "execute"
+      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope)
+      : undefined
+    const emitEvent = (event: RuntimeEvent) => notifiers ? Effect.andThen(report(event), notifiers.publish(event)) : report(event)
     const startedAt = new Date().toISOString()
     const previous = options.rerun?.previous
 
@@ -2777,16 +2818,6 @@ const interpret = <A>(
 
         return yield* currentRuntime.requestApproval(stepId, request)
       }),
-    }
-    const secrets: SecretResolver = options.secrets ?? {
-      allowEnv: options.executor || typeof process === "undefined" ? [] :
-        process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
-      resolve: (name) => {
-        const value = typeof process === "undefined" ? undefined : process.env[name]
-        return value === undefined
-          ? Effect.fail(new SecretError(name))
-          : Effect.succeed(Redacted.make(value, { label: name }))
-      },
     }
     for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)
     const result = yield* runtime.root(workflowDefinition.effect.pipe(
@@ -2854,7 +2885,7 @@ const interpret = <A>(
     yield* publishAttempt(options.onAttempt, attempt)
 
     return { attempt, plan, value: result.value }
-  }).pipe(Effect.ensuring(Effect.sync(() => local?.dispose())))
+  }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => local?.dispose())))
 })
 
 export const run = <A>(workflowDefinition: Workflow<A>, options: RunOptions = {}) =>

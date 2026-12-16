@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.64",
+  "version": "0.1.66",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -49,7 +49,15 @@
       "types": "./dist/types/input-evidence.d.ts",
       "default": "./dist/input-evidence.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./slack": {
+      "types": "./dist/types/slack.d.ts",
+      "default": "./dist/slack.js"
+    },
+    "./discord": {
+      "types": "./dist/types/discord.d.ts",
+      "default": "./dist/discord.js"
+    }
   },
   "files": [
     "dist",
