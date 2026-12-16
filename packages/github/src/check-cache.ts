@@ -20,7 +20,6 @@ export const checkFingerprint = (request: CheckCacheRequest): string => JSON.str
   envNames: request.envNames,
   source: request.event.source,
   revision: request.event.sha,
-  scope: request.policy.scope,
   stepId: request.stepId,
   workflowId: request.workflowId,
 })

@@ -390,7 +390,7 @@ the account and the most a project can get.
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
-| `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, after `cf auth login`. `--plan` previews it. |
+| `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. `--plan` previews it. |
 | `ci --env-file <path> push\|merge\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |

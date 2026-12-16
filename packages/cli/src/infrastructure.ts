@@ -18,16 +18,17 @@ export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSourc
 export const runInfrastructure = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }) => {
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
-    "max-runs": { type: "string" }, image: { type: "string" }, "deploy-credentials": { type: "boolean" },
-    "no-deploy-credentials": { type: "boolean" }, remove: { type: "boolean" }, plan: { type: "boolean" },
+    "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
     adopt: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
     console.log(`ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
-container and Access application.
+container, Access application, and the API tokens that give runs on main
+short-lived deploy credentials.
 
-Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN).
+Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
+which must be able to create API tokens (cf's default scopes can).
 Rerun pnpx effect-ci@latest setup to update the host.
 
 --name <worker>          Host name (default effect-ci)
@@ -35,10 +36,6 @@ Rerun pnpx effect-ci@latest setup to update the host.
 --instance-type <type>   Container size
 --max-runs <n>           Concurrent runs
 --image <reference>      Workspace image
---deploy-credentials     Give runs on main deploy credentials (needs the
-                         effect-ci-tokens cf profile: cf auth create effect-ci-tokens
-                         --scopes user-api-tokens.write user:read account:read)
---no-deploy-credentials  Do not give runs deploy credentials
 --plan                   Show the changes without deploying
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
@@ -47,12 +44,10 @@ Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are reta
     return
   }
   if (values.remove) throw Error("setup --remove is no longer supported. See SELF-HOST.md for teardown.")
-  if (values["deploy-credentials"] && values["no-deploy-credentials"]) throw Error("Choose one deploy-credentials option")
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
-    EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
-    EFFECT_CI_DEPLOY_CREDENTIALS: values["deploy-credentials"] ? "true" : values["no-deploy-credentials"] ? "false" : undefined }
+    EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const { deployHost } = await import("@effect-ci/app/infrastructure")
   const result = await deployHost(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false })
