@@ -8,6 +8,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
+[CI.Notifier](./NOTIFIER.md) ·
 [CI.env and CI.secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
@@ -145,9 +146,11 @@ need them.
 | Import | Exports |
 | --- | --- |
 | `effect-ci/command-diagnostics` | Command error encoding, also on `CI` |
+| `effect-ci/discord` | `Discord.layer`: post each run to a Discord webhook ([CI.Notifier](./NOTIFIER.md)) |
 | `effect-ci/directory-deployment` | `directoryDeployment`: local filesystem deployment destination with byte comparison |
 | `effect-ci/input-evidence` | `traceRun`, `inputEvidenceCheckCache`: reuse checks by traced inputs |
 | `effect-ci/paths` | `pathPatterns`, `pathFilter`, `pathsMatch`, `pathPrefixes` |
+| `effect-ci/slack` | `Slack.layer({ channel })`: post each run to a Slack channel ([CI.Notifier](./NOTIFIER.md)) |
 | `effect-ci/source-changes` | `SourceComparison`, `SourceChanges`, `makeSourceQueries` |
 | `effect-ci/task-cache` | `taskCacheProgram`, `taskCachePaths`: discover task-runner cache paths |
 | `effect-ci/vite-plus` | `parseRunPlan`, `cacheLog`: read `vp run` plans |

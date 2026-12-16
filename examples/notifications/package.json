@@ -1,0 +1,16 @@
+{
+  "name": "effect-ci-notifications-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node --check src/index.js",
+    "build": "mkdir -p dist && cp src/index.js dist/index.js"
+  },
+  "devDependencies": {
+    "@effect-ci/ci": "workspace:*",
+    "@effect-ci/cli": "workspace:*",
+    "@types/node": "^26.6.3",
+    "typescript": "catalog:"
+  }
+}

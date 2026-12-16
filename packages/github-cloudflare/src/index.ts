@@ -560,7 +560,9 @@ export const workflowEntrypoint = <A>(
         },
       })
       await Cloudflare.planWorkspaceFanout(runner, step, definition, runEvent)
-      const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(definition, {
+      // A Workflow replays run() after every wait, so a workflow's own notifiers would post again.
+      // The host posts its own durable run card instead.
+      const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(CI.workflow(definition.id, definition.effect), {
         ...(rerun ? { rerun } : {}),
         approval: approvalHandler(this.env, event.instanceId, step, (requestId, url) =>
           notify(`${requestId}:review`, () => {
