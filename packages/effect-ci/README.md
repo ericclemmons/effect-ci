@@ -9,7 +9,7 @@ pnpx effect-ci run build
 pnpm add -D effect-ci           # for the SDK, when you write a workflow
 ```
 
-Authored workflows import the SDK from this package. `CI.Workspace` is the
+Authored workflows import the SDK from this package. `CI.workspace` is the
 checkout with dependencies installed, once per run:
 
 ```ts
@@ -17,7 +17,7 @@ checkout with dependencies installed, once per run:
 import * as CI from "effect-ci"
 
 export const build = CI.action("build", function* () {
-  const workspace = yield* CI.Workspace
+  const workspace = yield* CI.workspace
   return () => workspace.exec("pnpm build")
 })
 

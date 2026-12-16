@@ -654,15 +654,8 @@ export class Approval extends Context.Service<Approval, ApprovalService>()(
 
 export type WorkspaceKind = "local" | "remote"
 
-/**
- * A directory a step runs commands in. `yield* CI.Workspace` gives a step this run's
- * checkout with its dependencies installed, once per run, however many steps ask.
- */
+/** A directory a step runs commands in. `yield* CI.workspace` gives this run's installed checkout. */
 export class Workspace {
-  static [Symbol.iterator](): ReturnType<Effect.Effect<Workspace, unknown, Runtime | CurrentStep>[typeof Symbol.iterator]> {
-    return ready()[Symbol.iterator]()
-  }
-
   readonly cwd: string
   readonly kind: WorkspaceKind
   readonly id: string | undefined
@@ -2894,17 +2887,18 @@ const lockfileNames = {
   bun: ["bun.lock", "bun.lockb"],
 } as const
 
-// The checkout, installed: what `yield* CI.Workspace` returns.
-const ready = action("workspace", function* () {
+/**
+ * This run's checkout with its dependencies installed, as one step named `install`. It runs
+ * once per run, however many steps yield it.
+ */
+export const workspace: Effect.Effect<Workspace, unknown, Runtime | CurrentStep> = step("install", function* () {
   const source = yield* Source
-  return function* () {
-    const workspace = yield* source.checkout()
-    const install = yield* installCommand(workspace)
-    if (install) {
-      return yield* workspace.exec(install, { cache: false })
-    }
-    return workspace
+  const checkout = yield* source.checkout()
+  const install = yield* installCommand(checkout)
+  if (install) {
+    return yield* checkout.exec(install, { cache: false })
   }
+  return checkout
 })
 
 /** Each manager's install that fails instead of changing the lockfile. */

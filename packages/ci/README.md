@@ -20,9 +20,9 @@ $ effect-ci run
 CI execution summary: ci
 Environment: development
 
-✓ workspace
-✓ build depends on workspace
-✓ test depends on workspace
+✓ install
+✓ build depends on install
+✓ test depends on install
 ✓ deploy after build, test
 ```
 
@@ -40,18 +40,18 @@ An action has two phases:
 
 [`build`](../../examples/workers-deploy/.agents/ci.ts#symbol=build "source")
 
-`build` yields `CI.Workspace` in its generator, so `effect-ci run build` checks
-out and installs first. `CI.Workspace` runs the package manager's locked install
+`build` yields `CI.workspace` in its generator, so `effect-ci run build` checks
+out and installs first. `CI.workspace` runs the package manager's locked install
 (`npm ci`, `pnpm install --frozen-lockfile`, …) once per run, however many
 actions ask. A pure `CI.check` returns `void`; get a workspace from
-`CI.Workspace` instead.
+`CI.workspace` instead.
 
 Putting lint before test only in the default workflow is not enough: a caller can
 request `effect-ci run test` directly. The test action must own its required validation.
 
 ## Keep the runner out of the program
 
-`CI.Workspace` installs with a command, and custom installs are commands too,
+`CI.workspace` installs with a command, and custom installs are commands too,
 such as `workspace.exec("pnpm install --ignore-workspace", { cache: false })`. Remote
 runners point npm, pnpm, Yarn and Bun caches at `.effect-ci/cache`, which they
 persist.

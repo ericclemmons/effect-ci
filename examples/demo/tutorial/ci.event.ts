@@ -12,12 +12,12 @@ const site = directoryDeployment({
 export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
 
 export const lint = CI.check("lint", function* () {
-  const workspace = yield* CI.Workspace;
+  const workspace = yield* CI.workspace;
   return () => workspace.exec("pnpm exec vp lint --deny-warnings");
 });
 
 export const build = CI.action("build", function* () {
-  const workspace = yield* CI.Workspace;
+  const workspace = yield* CI.workspace;
   return () => workspace.exec("pnpm build");
 });
 

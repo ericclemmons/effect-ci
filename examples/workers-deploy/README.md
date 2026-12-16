@@ -30,7 +30,7 @@ The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
 ## Define the actions
 
-Create `.agents/ci.ts`. `test` and `build` each start from `CI.Workspace`: this
+Create `.agents/ci.ts`. `test` and `build` each start from `CI.workspace`: this
 run's checkout with dependencies installed, once per run:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source")
