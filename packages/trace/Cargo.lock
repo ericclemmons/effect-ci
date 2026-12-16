@@ -9,12 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "aliasable"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "250f629c0161ad8107cf89319e990051fae62832fd343083bea452d93e2205fd"
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -168,12 +162,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
-name = "constcat"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "136d3e02915a2cea4d74caa8681e2d44b1c3254bdbf17d11d41d587ff858832c"
-
-[[package]]
 name = "cpufeatures"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -198,16 +186,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77727bb15fa921304124b128af125e7e3b968275d1b108b379190264f4423710"
 dependencies = [
  "hybrid-array",
-]
-
-[[package]]
-name = "ctor"
-version = "1.0.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d83cb7e7a873830708d6b02a78cd36a592c6fa14bf267b68725103b85c0d77f"
-dependencies = [
- "link-section",
- "linktime-proc-macro",
 ]
 
 [[package]]
@@ -242,28 +220,6 @@ dependencies = [
  "darling_core",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "derive_more"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
-dependencies = [
- "derive_more-impl",
-]
-
-[[package]]
-name = "derive_more-impl"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
-dependencies = [
- "proc-macro2",
- "quote",
- "rustc_version",
- "syn 2.0.117",
- "unicode-xid",
 ]
 
 [[package]]
@@ -306,7 +262,6 @@ dependencies = [
  "fspy",
  "serde_json",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -379,33 +334,27 @@ checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 [[package]]
 name = "fspy"
 version = "0.1.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "allocator-api2",
  "anyhow",
  "bumpalo",
- "derive_more",
  "flate2",
  "fspy_detours_sys",
+ "fspy_exec",
  "fspy_nostd",
  "fspy_nostd_alloc",
- "fspy_preload_unix",
- "fspy_preload_windows",
- "fspy_seccomp_unotify",
  "fspy_shared",
  "fspy_shared_unix",
- "futures-util",
  "libc",
  "nix",
  "ntapi",
- "ouroboros",
  "rustc-hash",
  "sha2",
  "tar",
  "tempfile",
  "thiserror",
  "tokio",
- "tokio-util",
  "vt_casefold",
  "vt_materialized_artifact",
  "which",
@@ -415,35 +364,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "fspy_client_unix"
-version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
-dependencies = [
- "allocator-api2",
- "anyhow",
- "bstr",
- "fspy_nostd",
- "fspy_nostd_alloc",
- "fspy_shared",
- "fspy_shared_unix",
- "itoa",
- "libc",
- "nix",
-]
-
-[[package]]
 name = "fspy_detours_sys"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "cc",
  "winapi",
 ]
 
 [[package]]
+name = "fspy_exec"
+version = "0.0.0"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
+dependencies = [
+ "allocator-api2",
+ "bstr",
+ "elf",
+ "fspy_nostd",
+ "fspy_nostd_alloc",
+]
+
+[[package]]
 name = "fspy_nostd"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "atoi",
  "bitflags",
@@ -451,13 +395,14 @@ dependencies = [
  "libc",
  "linux-raw-sys 0.12.1",
  "syscalls",
+ "wincode",
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "fspy_nostd_alloc"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "allocator-api2",
  "bump-scope",
@@ -465,63 +410,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "fspy_preload_unix"
-version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
-dependencies = [
- "allocator-api2",
- "ctor",
- "fspy_client_unix",
- "fspy_nostd",
- "fspy_nostd_alloc",
- "fspy_shared",
- "fspy_shared_unix",
- "libc",
- "nix",
- "static_cell",
- "syscalls",
-]
-
-[[package]]
-name = "fspy_preload_windows"
-version = "0.1.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
-dependencies = [
- "allocator-api2",
- "constcat",
- "fspy_detours_sys",
- "fspy_nostd",
- "fspy_nostd_alloc",
- "fspy_shared",
- "ntapi",
- "widestring",
- "winapi",
- "wincode",
- "windows-sys 0.101.0",
- "winsafe 0.0.29",
-]
-
-[[package]]
-name = "fspy_seccomp_unotify"
-version = "0.1.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
-dependencies = [
- "futures-util",
- "libc",
- "nix",
- "passfd",
- "seccompiler",
- "syscalls",
- "tempfile",
- "tokio",
- "tracing",
- "wincode",
-]
-
-[[package]]
 name = "fspy_shared"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "allocator-api2",
  "bumpalo",
@@ -541,17 +432,17 @@ dependencies = [
 [[package]]
 name = "fspy_shared_unix"
 version = "0.0.0"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "allocator-api2",
  "anyhow",
  "base64",
  "bstr",
  "elf",
+ "fspy_exec",
  "fspy_nostd",
  "fspy_nostd_alloc",
- "fspy_seccomp_unotify",
  "fspy_shared",
- "memmap2",
  "nix",
  "phf",
  "wincode",
@@ -560,51 +451,9 @@ dependencies = [
 [[package]]
 name = "fspy_shm"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "fspy_nostd",
-]
-
-[[package]]
-name = "futures-core"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
-
-[[package]]
-name = "futures-macro"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
-name = "futures-sink"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
-
-[[package]]
-name = "futures-task"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
-
-[[package]]
-name = "futures-util"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
-dependencies = [
- "futures-core",
- "futures-macro",
- "futures-task",
- "pin-project-lite",
- "slab",
 ]
 
 [[package]]
@@ -634,12 +483,6 @@ name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
-
-[[package]]
-name = "heck"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
 
 [[package]]
 name = "heck"
@@ -720,18 +563,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "link-section"
-version = "0.19.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ee1a0d6e252afe82e7bc2db42fba60e02ddf3b1accaf8cb21d96e34ba61f3d4"
-
-[[package]]
-name = "linktime-proc-macro"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "348d0075b1fc163b26d72a7f75fc5141daf2fd1bdf128d873cbaf6785d495bdf"
-
-[[package]]
 name = "linux-raw-sys"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -754,15 +585,6 @@ name = "memchr"
 version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
-
-[[package]]
-name = "memmap2"
-version = "0.9.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "memoffset"
@@ -911,40 +733,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ouroboros"
-version = "0.18.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e0f050db9c44b97a94723127e6be766ac5c340c48f2c4bb3ffa11713744be59"
-dependencies = [
- "aliasable",
- "ouroboros_macro",
- "static_assertions",
-]
-
-[[package]]
-name = "ouroboros_macro"
-version = "0.18.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c7028bdd3d43083f6d8d4d5187680d0d3560d54df4cc9d752005268b41e64d0"
-dependencies = [
- "heck 0.4.1",
- "proc-macro2",
- "proc-macro2-diagnostics",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "passfd"
-version = "0.2.0"
-source = "git+https://github.com/polachok/passfd?rev=d55881752c16aced1a49a75f9c428d38d3767213#d55881752c16aced1a49a75f9c428d38d3767213"
-dependencies = [
- "futures-core",
- "libc",
- "tokio",
-]
-
-[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1006,12 +794,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b3cff922bd51709b605d9ead9aa71031d81447142d828eb4a6eba76fe619f9b"
 
 [[package]]
-name = "portable-atomic"
-version = "1.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c33a9471896f1c69cecef8d20cbe2f7accd12527ce60845ff44c153bb2a21b49"
-
-[[package]]
 name = "prettyplease"
 version = "0.2.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1028,19 +810,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "proc-macro2-diagnostics"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
- "version_check",
- "yansi",
 ]
 
 [[package]]
@@ -1094,15 +863,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d"
 
 [[package]]
-name = "rustc_version"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
-dependencies = [
- "semver",
-]
-
-[[package]]
 name = "rustix"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1120,14 +880,6 @@ name = "rustversion"
 version = "1.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
-
-[[package]]
-name = "seccompiler"
-version = "0.5.0"
-source = "git+https://github.com/rust-vmm/seccompiler?rev=08587106340b8e3cb361c7561411510039436857#08587106340b8e3cb361c7561411510039436857"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "semver"
@@ -1218,35 +970,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2aa850e253778c88a04c3d7323b043aeda9d3e30d5971937c1855769763678e"
 
 [[package]]
-name = "slab"
-version = "0.4.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
-
-[[package]]
-name = "socket2"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "static_cell"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0530892bb4fa575ee0da4b86f86c667132a94b74bb72160f58ee5a4afec74c23"
-dependencies = [
- "portable-atomic",
-]
 
 [[package]]
 name = "strsim"
@@ -1348,7 +1075,6 @@ dependencies = [
  "mio",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
 ]
@@ -1365,38 +1091,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokio-util"
-version = "0.7.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ae9cec805b01e8fc3fd2fe289f89149a9b66dd16786abd8b19cfa7b48cb0098"
-dependencies = [
- "bytes",
- "futures-core",
- "futures-sink",
- "pin-project-lite",
- "tokio",
-]
-
-[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
 dependencies = [
  "pin-project-lite",
- "tracing-attributes",
  "tracing-core",
-]
-
-[[package]]
-name = "tracing-attributes"
-version = "0.1.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
 ]
 
 [[package]]
@@ -1404,9 +1105,6 @@ name = "tracing-core"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
-dependencies = [
- "once_cell",
-]
 
 [[package]]
 name = "typenum"
@@ -1438,15 +1136,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "version_check"
-version = "0.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
 name = "vt_casefold"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "ref-cast",
 ]
@@ -1454,7 +1146,7 @@ dependencies = [
 [[package]]
 name = "vt_ipc_str"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "allocator-api2",
  "bstr",
@@ -1468,7 +1160,7 @@ dependencies = [
 [[package]]
 name = "vt_materialized_artifact"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "libc",
  "tempfile",
@@ -1478,7 +1170,7 @@ dependencies = [
 [[package]]
 name = "vt_materialized_artifact_macros"
 version = "0.0.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1489,7 +1181,7 @@ dependencies = [
 [[package]]
 name = "vt_path"
 version = "0.1.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "diff-struct",
  "os_str_bytes",
@@ -1504,7 +1196,7 @@ dependencies = [
 [[package]]
 name = "vt_str"
 version = "0.1.0"
-source = "git+https://github.com/voidzero-dev/vite-task?rev=bcc8e1207e0a2365c65da29674a966fbedbe4cdf#bcc8e1207e0a2365c65da29674a966fbedbe4cdf"
+source = "git+https://github.com/voidzero-dev/vite-task?tag=prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5#dc93ae146496d765d71b0be343b3286bc0a61ab4"
 dependencies = [
  "compact_str",
  "diff-struct",
@@ -1628,12 +1320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "widestring"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
-
-[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1738,7 +1424,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea61de684c3ea68cb082b7a88508a8b27fcc8b797d738bfc99a82facf1d752dc"
 dependencies = [
  "anyhow",
- "heck 0.5.0",
+ "heck",
  "wit-parser",
 ]
 
@@ -1749,7 +1435,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7c566e0f4b284dd6561c786d9cb0142da491f46a9fbed79ea69cdad5db17f21"
 dependencies = [
  "anyhow",
- "heck 0.5.0",
+ "heck",
  "indexmap",
  "prettyplease",
  "syn 2.0.117",
@@ -1825,12 +1511,6 @@ name = "xxhash-rust"
 version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fdd20c5420375476fbd4394763288da7eb0cc0b8c11deed431a91562af7335d3"
-
-[[package]]
-name = "yansi"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"
 
 [[package]]
 name = "zmij"
