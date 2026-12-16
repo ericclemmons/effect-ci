@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync, rmSync } from "node:fs"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -64,4 +65,27 @@ test("a local terminal answers one request at a time; environment decisions and 
     assert.ok(Exit.isFailure(await Effect.runPromiseExit(environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1" }, prompt).request(request))))
   } finally { process.stderr.write = write }
   assert.deepEqual(asked, ["Ship?", "Migrate?"])
+})
+
+test("an approval with a command hands it to the approver: it runs without CI.env secrets and its exit decides", async () => {
+  const marker = `${process.env.TMPDIR ?? "/tmp"}/effect-ci-approval-${process.pid}`
+  const command = `test -z "$NPM_TOKEN" && test -z "$EFFECT_CI_ENV" && touch ${marker}`
+  const npm = { ...request, stepId: "approve", command }
+  const prompt = async () => "approved" as const
+
+  const approved = await Effect.runPromise(environmentApprovalHandler({ NPM_TOKEN: "secret", EFFECT_CI_ENV: "NPM_TOKEN" }, prompt).request(npm))
+  assert.deepEqual(approved, { decision: "approved" })
+  assert.ok(existsSync(marker))
+  rmSync(marker)
+
+  const failed = await Effect.runPromiseExit(environmentApprovalHandler({}, prompt).request({ ...npm, command: "exit 3" }))
+  assert.ok(Exit.isFailure(failed))
+  assert.match(String(Exit.isFailure(failed) && failed.cause), /exit 3 exited 3/)
+
+  // No terminal and no decision: the approver gets the command instead of a container or agent running it.
+  for (const environment of [{}, { EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_APPROVAL: "true" }]) {
+    const unavailable = await Effect.runPromiseExit(environmentApprovalHandler(environment).request(npm))
+    assert.ok(Exit.isFailure(unavailable))
+    assert.match(String(unavailable.cause), /Approve: test -z/)
+  }
 })

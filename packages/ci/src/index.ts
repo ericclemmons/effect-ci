@@ -481,6 +481,13 @@ export interface ApprovalRequest {
   readonly id?: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
+  /**
+   * Another system's own approval, such as `npm stage approve <id>`. Approving runs it
+   * as the approver, in their terminal, without the step's `CI.env` secrets, so its
+   * prompts (2FA) appear there. It decides: a nonzero exit rejects. Without a terminal
+   * the request prints the command for the approver to run.
+   */
+  readonly command?: string
 }
 
 export type ApprovalDecision = "approved" | "rejected"
