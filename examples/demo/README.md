@@ -217,18 +217,18 @@ git remote add origin https://effect-ci.<subdomain>.workers.dev/git/walkthrough.
 
 ## 7. Run CI on push
 
-Create `.agents/ci.ts`. `CI.all` runs lint and build side by side, each in the
-installed workspace:
+Create `.agents/ci.ts`. `CI.workspace` is this run's checkout with dependencies
+installed, once per run. `CI.all` runs lint and build side by side on it:
 
 [`.agents/ci.ts`](./tutorial/ci.push.ts "source")
 
 ```console frame="terminal"
 $ ci plan
-○ workspace
+○ install
   $ pnpm install --frozen-lockfile
-○ build depends on workspace
+○ build depends on install
   $ pnpm build
-○ lint depends on workspace
+○ lint depends on install
   $ pnpm lint
 ```
 
@@ -301,11 +301,11 @@ The approval is its own node in the plan, with an `approved` edge to the deploy:
 
 ```console frame="terminal" tab="Text"
 $ ci plan
-○ workspace
+○ install
   $ pnpm install --frozen-lockfile
-○ build depends on workspace
+○ build depends on install
   $ pnpm build
-○ lint depends on workspace
+○ lint depends on install
   $ pnpm lint
 ⏸ Ship it? depends on build, lint
 ○ deploy if approved
@@ -316,13 +316,13 @@ $ ci plan
 ```console frame="terminal" tab="Mermaid"
 $ ci plan --format=mermaid
 flowchart LR
-  step_workspace["workspace"]
+  step_install["install"]
   step_build["build"]
   step_lint["lint"]
   approval_deploy{"Ship it?"}
   step_deploy["deploy"]
-  step_workspace --> step_build
-  step_workspace --> step_lint
+  step_install --> step_build
+  step_install --> step_lint
   step_build --> approval_deploy
   step_lint --> approval_deploy
   approval_deploy -- approved --> step_deploy
@@ -331,7 +331,7 @@ flowchart LR
 ```console frame="terminal" tab="DOT"
 $ ci plan --format=dot
 digraph "walkthrough" {
-  "0" [label="workspace"];
+  "0" [label="install"];
   "1" [label="build"];
   "2" [label="lint"];
   "3" [label="⏸ Ship it?"];
@@ -350,15 +350,15 @@ $ ci plan --format=json
   …
   "graph": {
     "nodes": [
-      { "id": "workspace", "kind": "step", "label": "workspace" },
+      { "id": "install", "kind": "step", "label": "install" },
       { "id": "build", "kind": "step", "label": "build" },
       { "id": "lint", "kind": "step", "label": "lint" },
       { "id": "deploy approval", "kind": "approval", "label": "Ship it?" },
       { "id": "deploy", "kind": "step", "label": "deploy" }
     ],
     "edges": [
-      { "from": "workspace", "to": "build", "kind": "dependency" },
-      { "from": "workspace", "to": "lint", "kind": "dependency" },
+      { "from": "install", "to": "build", "kind": "dependency" },
+      { "from": "install", "to": "lint", "kind": "dependency" },
       { "from": "build", "to": "deploy approval", "kind": "dependency" },
       { "from": "lint", "to": "deploy approval", "kind": "dependency" },
       { "from": "deploy approval", "to": "deploy", "kind": "approved" }
@@ -369,13 +369,13 @@ $ ci plan --format=json
 
 ```mermaid
 flowchart LR
-  step_workspace["workspace"]
+  step_install["install"]
   step_build["build"]
   step_lint["lint"]
   approval_deploy{"Ship it?"}
   step_deploy["deploy"]
-  step_workspace --> step_build
-  step_workspace --> step_lint
+  step_install --> step_build
+  step_install --> step_lint
   step_build --> approval_deploy
   step_lint --> approval_deploy
   approval_deploy -- approved --> step_deploy
@@ -495,11 +495,11 @@ This deploy fails after a second:
 
 ```console frame="terminal"
 $ ci plan
-○ workspace
+○ install
   $ pnpm install --frozen-lockfile
-○ deploy depends on workspace
+○ deploy depends on install
   $ sleep 1 && exit 1
-○ rollback depends on workspace rolls back deploy
+○ rollback depends on install rolls back deploy
   $ echo "triggered the rollback"
 
 $ ci run
@@ -529,8 +529,8 @@ $ ci run
 CI execution summary: walkthrough
 Environment: development
 
-✓ workspace
-✓ build depends on workspace
+✓ install
+✓ build depends on install
 ```
 
 > [!NOTE]
