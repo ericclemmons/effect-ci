@@ -221,9 +221,16 @@ const covers = (path: string, written: ReadonlySet<string>) =>
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
   const writes = new Set(trace.writes.map(path => inside(root, path)).filter((path): path is string => path !== undefined && !toolCache(path)))
   let installed = false
+  // A path inside a folder the command made didn't exist before it ran: the command wrote it, even
+  // when the tracer saw only a read (macOS `cp` copies with a call fspy doesn't see as a write).
+  const made = (path: string) => [...writes].some(written => path.startsWith(`${written}/`))
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
     if (relativePath === undefined || toolCache(relativePath) || covers(relativePath, writes)) return undefined
+    if (made(relativePath)) {
+      writes.add(relativePath)
+      return undefined
+    }
     if (!isInstalledDependency(relativePath)) return relativePath
     installed = true
     return undefined

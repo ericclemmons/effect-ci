@@ -56,6 +56,11 @@
  * temporary directory, and reads an append-only log outside the checkout to see
  * which commands really ran.
  *
+ * The histories give build two commands, the second reading what the first
+ * wrote, an optional file and a folder that may be missing; two steps share one
+ * body; the workflow imports a package, a folder index, an absolute path and
+ * itself back; and a run may see another platform.
+ *
  * Limits: dependencies a step yields after its first own operation are not
  * compared before the decision; package imports (node_modules) are not part of
  * the module graph; changes to a deploy target made outside the checkout are not
@@ -77,13 +82,19 @@ import type * as Trace from "./trace.ts"
 const LAW = "a step replays whole exactly when its traced inputs match its last passing run"
 
 // ---------------------------------------------------------------------------
-// Histories: local runs of one workflow, `install` then `deploy`, which yields `build`.
+// Histories: local runs of one workflow: `install`, two steps `check` and `recheck` that share
+// one body, then `deploy`, which yields `build`.
 
-type Edit = "none" | "a" | "b"
+/** a: read by build, check, recheck and (through dist/) deploy. b: only by install. opt: a
+ * root file build reads when present. extra: a root folder build lists (0 absent, 1 empty, 2 with
+ * a file). decoy: .agents/effect.ts, which the workflow never imports (it imports the package). */
+type Edit = "none" | "a" | "b" | "opt" | "extra" | "decoy"
 interface Run {
   /** `a` is read by build (and, through dist/, by deploy); `b` only by install. */
   readonly edit: Edit
   readonly value: 0 | 1 | 2
+  /** Another platform: the run sees a different process.arch. */
+  readonly arch: 0 | 1
   /** A fresh checkout: the build output and node_modules are gone. */
   readonly fresh: boolean
   /** Which body deploy has: a different source text. */
@@ -92,21 +103,22 @@ interface Run {
   readonly env: 0 | 1 | "unset"
   /** CLOUDFLARE_API_TOKEN, the secret deploy binds with CI.env: a credential, never an input. */
   readonly token: 0 | 1 | "unset"
-  /** Which text .agents/helper.ts, imported by the workflow file, has. */
-  readonly helper: 0 | 1
+  /** Which text .agents/helper.ts, imported through .agents/util/index.ts, has, or none. */
+  readonly helper: 0 | 1 | "missing"
   readonly force: boolean
   readonly approve: boolean
 }
 interface ReplayHistory { readonly runs: ReadonlyArray<Run> }
 
 const run: fc.Arbitrary<Run> = fc.record<Run>({
-  edit: fc.constantFrom<Edit>("none", "none", "a", "b"),
+  edit: fc.constantFrom<Edit>("none", "none", "a", "b", "opt", "extra", "decoy"),
   value: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+  arch: fc.constantFrom<0 | 1>(0, 0, 0, 1),
   fresh: fc.boolean(),
   variant: fc.constantFrom<0 | 1>(0, 0, 0, 1),
   env: fc.constantFrom<0 | 1 | "unset">(0, 0, 0, 1, "unset"),
   token: fc.constantFrom<0 | 1 | "unset">(0, 0, 1, "unset"),
-  helper: fc.constantFrom<0 | 1>(0, 0, 0, 1),
+  helper: fc.constantFrom<0 | 1 | "missing">(0, 0, 0, 1, "missing"),
   force: fc.constantFrom(false, false, false, true),
   approve: fc.constantFrom(true, true, true, false),
 })
@@ -115,25 +127,28 @@ const replayHistory: fc.Arbitrary<ReplayHistory> = fc.record({ runs: fc.array(ru
 // ---------------------------------------------------------------------------
 // Model: the rule a user relies on, from the plan alone.
 
-const STEPS = ["install", "build", "deploy"] as const
+const STEPS = ["install", "check", "recheck", "build", "deploy"] as const
 type StepId = typeof STEPS[number]
 const content = (value: number) => `a${value}\n`
 const deployOutput = (value: number, variant: number) => `${variant ? "v2 " : ""}${content(value)}`
 
 interface RunOwed {
-  readonly executed: ReadonlyArray<StepId>
+  readonly executed: ReadonlyArray<string>
   readonly approvals: number
   readonly secrets: number
   readonly statuses: Readonly<Record<StepId, string>>
   readonly output: Readonly<Record<string, string>>
   readonly dist: string | null
+  readonly errors: Readonly<Record<string, string>>
+  /** dist/empty, an empty folder build makes, after the run. */
+  readonly empty: boolean
   readonly conclusion: "success" | "failure"
   readonly lines: Readonly<Record<string, string>> | null
 }
 interface Owed { readonly runs: ReadonlyArray<RunOwed>; readonly replayed: ReadonlyArray<ReadonlyArray<StepId>> }
 
 const owed = (h: ReplayHistory): Owed => {
-  const files = { a: 0, b: 0 }
+  const files = { a: 0, b: 0, opt: 0, extra: 0, decoy: 0 }
   // Per step, body and keyed variable: what the last passing run with them read.
   const record: Record<string, string> = {}
   const runs: Array<RunOwed> = []
@@ -145,16 +160,24 @@ const owed = (h: ReplayHistory): Owed => {
     // CLOUDFLARE_ACCOUNT_ID the account is unknown, and no step replays or records.
     const identity = r.token === "unset" ? `account=${r.env}` : r.env === "unset" ? undefined : `account=${r.env} credential=CLOUDFLARE_API_TOKEN`
     // The workflow's module graph is part of every step's key: a changed helper changes them all.
+    // So is the platform. The decoy is not in the graph.
+    const shared = `${identity} helper=${r.helper} arch=${r.arch}`
     const key: Record<StepId, string> = {
-      install: "install", build: `build ${identity} helper=${r.helper}`, deploy: `deploy ${identity} body=${r.variant} helper=${r.helper}`,
+      install: "install", check: `check ${shared}`, recheck: `recheck ${shared}`,
+      build: `build ${shared}`, deploy: `deploy ${shared} body=${r.variant}`,
     }
     // The gate: each step's inputs as they are when it reaches its first own operation. Deploy
     // reads dist/out.txt as build just wrote or restored it.
-    const inputs: Record<StepId, string> = { install: `b=${files.b}`, build: `a=${files.a}`, deploy: `dist=${files.a}` }
+    // Build's second command reads only what its first wrote, besides opt and extra.
+    const inputs: Record<StepId, string> = {
+      install: `b=${files.b}`, check: `a=${files.a}`, recheck: `a=${files.a}`,
+      build: `a=${files.a} opt=${files.opt} extra=${files.extra}`, deploy: `dist=${files.a}`,
+    }
     const replays = (step: StepId) => step !== "install" && !r.force && identity !== undefined && record[key[step]] === inputs[step]
-    const executed: Array<StepId> = []
+    const executed: Array<string> = []
     const statuses = {} as Record<StepId, string>
     const output: Record<string, string> = {}
+    const errors: Record<string, string> = {}
     let approvals = 0, secrets = 0
     const done: Array<StepId> = []
     for (const step of STEPS) {
@@ -167,12 +190,13 @@ const owed = (h: ReplayHistory): Owed => {
       } else {
         // CI.secret and CI.env each resolve one.
         if (step === "deploy") secrets += 2
-        executed.push(step)
+        executed.push(step === "recheck" ? "check" : step)
         statuses[step] = "complete"
         // An install writes node_modules: never recorded.
         if (step !== "install" && identity !== undefined) record[key[step]] = inputs[step]
       }
       if (step === "build") output.build = content(files.a)
+      if (step === "build") errors.build = content(files.a)
       if (step === "deploy") output.deploy = deployOutput(files.a, r.variant)
     }
     const conclusion = statuses.deploy === "failed" ? "failure" : "success"
@@ -180,11 +204,13 @@ const owed = (h: ReplayHistory): Owed => {
     runs.push({
       executed, approvals, secrets, statuses, output,
       dist: content(files.a),
+      errors,
+      empty: true,
       conclusion,
       lines: conclusion === "failure" ? null : {
         install: "✓ install",
         build: `✓ build${cached("build") ? " ⚡ cached" : ""}`,
-        deploy: `✓ deploy${cached("deploy") ? " ⚡ cached (previously approved)" : ""} depends on build after install`,
+        deploy: `✓ deploy${cached("deploy") ? " ⚡ cached (previously approved)" : ""} depends on build after recheck`,
       },
     })
     replayed.push(done)
@@ -209,6 +235,13 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (replayed.includes("deploy") && i > 0 && r.token !== h.runs[i - 1]!.token) s.add("replay after a rotated token")
     if (i > 0 && r.env === "unset" && r.token !== "unset" && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("unknown account runs")
     if (replayed.includes("deploy") && r.token === "unset") s.add("replay without a credential")
+    const last = i > 0 ? h.runs[i - 1]! : undefined
+    if (last && r.arch !== last.arch && !r.force) s.add("platform changed")
+    if (last && r.helper !== last.helper && (r.helper === "missing" || last.helper === "missing") && !r.force) s.add("helper removed or restored")
+    if (replayed.includes("build") && r.edit === "decoy") s.add("replay beside an unimported file")
+    if (i > 0 && !r.force && r.edit === "opt" && !replayed.includes("build")) s.add("optional file changed")
+    if (i > 0 && !r.force && r.edit === "extra" && !replayed.includes("build")) s.add("listed folder changed")
+    if (replayed.includes("build") && r.fresh) s.add("build replayed on a fresh checkout")
   })
   return [...s]
 }
@@ -225,8 +258,15 @@ function* installBody() {
 }
 function* buildBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  // Like Vite, it also writes its own cache under node_modules: not an install.
-  return yield* workspace.exec(`mkdir -p dist node_modules/.vite && cat src/a.txt | tee dist/out.txt && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
+  // Like Vite, it also writes its own cache under node_modules: not an install. It makes two
+  // folders, one left empty, and a temporary file it deletes.
+  yield* workspace.exec(`rm -rf dist/empty dist/gen && mkdir -p dist/empty dist/gen node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
+  // Reads what the first command wrote, an optional file, and lists a folder that may be missing.
+  return yield* workspace.exec(`cat dist/out.txt >&2 && ls dist/gen > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`)
+}
+function* checkBody() {
+  const workspace = lab.ci.Workspace.local(lab.project)
+  yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
 }
 function* deployBody() {
   const output = yield* lab.build
@@ -251,6 +291,8 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
   const root = mkdtempSync(join(tmpdir(), "oracle-step-replay-"))
   const project = join(root, "project"), log = join(root, "log")
   const saved = process.env.CLOUDFLARE_ACCOUNT_ID, savedToken = process.env.CLOUDFLARE_API_TOKEN
+  const arch = Object.getOwnPropertyDescriptor(process, "arch")!
+  const trace = await import("./trace.ts") as typeof Trace
   try {
     mkdirSync(join(project, "src"), { recursive: true })
     writeFileSync(join(project, "src/a.txt"), content(0))
@@ -259,17 +301,31 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
     // The workflow file the CLI would load, and a helper it imports.
     mkdirSync(join(project, ".agents"))
     const workflowFile = join(project, ".agents/ci.ts")
-    writeFileSync(workflowFile, `import { value } from "./helper.ts"\nexport default value\n`)
+    // It imports a package (never followed), a folder by its index, which imports the helper by its
+    // absolute path and the workflow file back (a cycle).
+    writeFileSync(workflowFile, `import * as Effect from "effect"\nimport { value } from "./util"\nexport default [Effect, value]\n`)
+    mkdirSync(join(project, ".agents/util"))
+    writeFileSync(join(project, ".agents/util/index.ts"),
+      `import { value } from "${join(project, ".agents/helper.ts")}"\nimport "../ci.ts"\nexport { value }\n`)
+    const tracer = trace.traceBinary()
     execFileSync("git", ["init", "-q"], { cwd: project })
-    const [ci, internal, trace] = await Promise.all([
+    const [ci, internal] = await Promise.all([
       import("./index.ts"), import("./internal.ts") as Promise<typeof Internal & { StepCacheRoot?: typeof Internal.TraceBinary; WorkflowModule?: typeof Internal.TraceBinary }>,
-      import("./trace.ts") as Promise<typeof Trace>,
     ])
     const runs: Array<unknown> = []
     for (const r of h.runs) {
       if (r.edit === "a") writeFileSync(join(project, "src/a.txt"), content(r.value))
       if (r.edit === "b") writeFileSync(join(project, "src/b.txt"), `b${r.value}\n`)
-      writeFileSync(join(project, ".agents/helper.ts"), `export const value = ${r.helper}\n`)
+      const optional = (path: string, text: string | undefined) => text === undefined ? rmSync(path, { force: true }) : writeFileSync(path, text)
+      if (r.edit === "opt") optional(join(project, "opt.txt"), r.value ? `o${r.value}\n` : undefined)
+      if (r.edit === "decoy") optional(join(project, ".agents/effect.ts"), r.value ? `export const decoy = ${r.value}\n` : undefined)
+      if (r.edit === "extra") {
+        rmSync(join(project, "extra"), { recursive: true, force: true })
+        if (r.value) mkdirSync(join(project, "extra"))
+        if (r.value === 2) writeFileSync(join(project, "extra/f"), "f\n")
+      }
+      optional(join(project, ".agents/helper.ts"), r.helper === "missing" ? undefined : `export const value = ${r.helper}\n`)
+      Object.defineProperty(process, "arch", { ...arch, value: r.arch ? "oracle-other" : arch.value })
       if (r.fresh) for (const path of ["dist", "node_modules"]) rmSync(join(project, path), { recursive: true, force: true })
       if (r.env === "unset") delete process.env.CLOUDFLARE_ACCOUNT_ID
       else process.env.CLOUDFLARE_ACCOUNT_ID = `account-${r.env}`
@@ -278,16 +334,20 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       const build = ci.step("build", buildBody)
       Object.assign(lab, { ci, project, log, build })
       const install = ci.step("install", installBody)
+      const check = ci.step("check", checkBody)
+      const recheck = ci.step("recheck", checkBody)
       const deploy = ci.step("deploy", r.variant ? deployBodyV2 : deployBody)
       let effect = ci.workflow("ship", function* () {
         yield* install
+        yield* check
+        yield* recheck
         return yield* deploy
-      }).effect.pipe(Effect.provideService(internal.TraceBinary, trace.traceBinary))
+      }).effect.pipe(Effect.provideService(internal.TraceBinary, () => tracer))
       if (internal.StepCacheRoot) effect = effect.pipe(Effect.provideService(internal.StepCacheRoot, () => project))
       if (internal.WorkflowModule) effect = effect.pipe(Effect.provideService(internal.WorkflowModule, () => workflowFile))
       const before = readFileSync(log, "utf8").split("\n").filter(Boolean).length
       let approvals = 0, secrets = 0
-      const statuses: Record<string, string> = {}, output: Record<string, string> = {}
+      const statuses: Record<string, string> = {}, output: Record<string, string> = {}, errors: Record<string, string> = {}
       let lines: Record<string, string> | null = null, conclusion = "success"
       try {
         const result = await ci.runPromise(ci.workflow("ship", effect), {
@@ -301,6 +361,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
           onEvent: event => {
             if (event.type === "step.status") statuses[event.stepId] = event.status
             if (event.type === "step.output" && event.stream === "stdout") output[event.stepId] = (output[event.stepId] ?? "") + event.text
+            if (event.type === "step.output" && event.stream === "stderr") errors[event.stepId] = (errors[event.stepId] ?? "") + event.text
           },
         })
         lines = {}
@@ -313,10 +374,12 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       }
       const executed = readFileSync(log, "utf8").split("\n").filter(Boolean).slice(before)
       const dist = existsSync(join(project, "dist/out.txt")) ? readFileSync(join(project, "dist/out.txt"), "utf8") : null
-      runs.push({ executed, approvals, secrets, statuses, output, dist, conclusion, lines })
+      const empty = existsSync(join(project, "dist/empty"))
+      runs.push({ executed, approvals, secrets, statuses, output, dist, errors, empty, conclusion, lines })
     }
     observe("runs", runs)
   } finally {
+    Object.defineProperty(process, "arch", arch)
     if (saved === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID
     else process.env.CLOUDFLARE_ACCOUNT_ID = saved
     if (savedToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN
@@ -326,7 +389,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
 }
 
 const R = (o: Partial<Run> = {}): Run =>
-  ({ edit: "none", value: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, force: false, approve: true, ...o })
+  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, force: false, approve: true, ...o })
 const H = (...runs: ReadonlyArray<Partial<Run>>): ReplayHistory => ({ runs: runs.map(R) })
 
 oracleProperty({
@@ -343,16 +406,26 @@ oracleProperty({
     runs: 10, fixedSeeds: [20261205],
     states: ["deploy replayed", "replay after a fresh checkout", "replay beside an unrelated edit", "dependency replayed, step runs",
       "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
-      "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential"],
+      "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential",
+      "platform changed", "helper removed or restored", "replay beside an unimported file", "optional file changed", "listed folder changed",
+      "build replayed on a fresh checkout"],
     constructed: [
       { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
-      { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout"],
+      { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
         build: (): ReplayHistory => H({}, { fresh: true }) },
       { name: "an edit no step's command reads", enters: ["deploy replayed", "replay beside an unrelated edit"],
         build: (): ReplayHistory => H({}, { edit: "b", value: 1 }) },
       { name: "an edited input runs build and deploy", enters: [], build: (): ReplayHistory => H({}, { edit: "a", value: 1 }) },
       { name: "an edited deploy body", enters: ["dependency replayed, step runs", "body changed"], build: (): ReplayHistory => H({}, { variant: 1 }) },
       { name: "a changed keyed variable", enters: ["keyed variable changed"], build: (): ReplayHistory => H({}, { env: 1 }) },
+      { name: "another platform runs every step", enters: ["platform changed"], build: (): ReplayHistory => H({}, { arch: 1 }) },
+      { name: "a removed helper runs every step", enters: ["helper removed or restored"], build: (): ReplayHistory => H({}, { helper: "missing" }) },
+      { name: "a file the workflow doesn't import", enters: ["deploy replayed", "replay beside an unimported file"],
+        build: (): ReplayHistory => H({}, { edit: "decoy", value: 1 }) },
+      { name: "an optional file appears", enters: ["optional file changed"], build: (): ReplayHistory => H({}, { edit: "opt", value: 1 }) },
+      { name: "a listed folder appears", enters: ["listed folder changed"], build: (): ReplayHistory => H({}, { edit: "extra", value: 1 }) },
+      { name: "a listed folder gets a file", enters: ["listed folder changed"],
+        build: (): ReplayHistory => H({ edit: "extra", value: 1 }, { edit: "extra", value: 2 }) },
       { name: "an edited helper runs every step", enters: ["helper changed"], build: (): ReplayHistory => H({}, { helper: 1 }) },
       { name: "a rotated token for the same account still replays", enters: ["deploy replayed", "replay after a rotated token"],
         build: (): ReplayHistory => H({}, { token: 1 }) },
