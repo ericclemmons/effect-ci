@@ -491,7 +491,7 @@ A step can carry its own undo. When it fails after its retries, or a later step
 fails, Effect CI runs the rollback once and still reports the original failure.
 This deploy fails after a second:
 
-[`.agents/ci.ts`](./tutorial/ci.rollback.ts "source {13}")
+[`.agents/ci.ts`](./tutorial/ci.rollback.ts "source {16}")
 
 ```console frame="terminal"
 $ ci plan
