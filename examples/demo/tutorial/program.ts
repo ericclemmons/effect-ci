@@ -30,28 +30,20 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     };
   });
   const prepared = () => (delivery.install ? install() : checkout());
-  const lint = CI.check(
-    "lint",
-    function* () {
-      const source = yield* CI.Source;
-      return function* () {
-        if (yield* source.changed(["**/*.ts", "package.json", "pnpm-lock.yaml"])) {
-          yield* (yield* prepared()).exec("pnpm lint");
-        }
-      };
-    },
-    { reuse: { scope: "commit" } },
-  );
-  const test = CI.check(
-    "test",
-    function* () {
-      const workspace = yield* prepared();
-      return function* () {
-        yield* workspace.exec(delivery.testCommand ?? "pnpm test");
-      };
-    },
-    { reuse: { scope: "commit" } },
-  );
+  const lint = CI.check("lint", function* () {
+    const source = yield* CI.Source;
+    return function* () {
+      if (yield* source.changed(["**/*.ts", "package.json", "pnpm-lock.yaml"])) {
+        yield* (yield* prepared()).exec("pnpm lint");
+      }
+    };
+  });
+  const test = CI.check("test", function* () {
+    const workspace = yield* prepared();
+    return function* () {
+      yield* workspace.exec(delivery.testCommand ?? "pnpm test");
+    };
+  });
   function* validate() {
     yield* lint();
     yield* test();

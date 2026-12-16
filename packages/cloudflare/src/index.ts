@@ -1696,7 +1696,9 @@ export const workflowEntrypoint = <
       },
     })
     await planWorkspaceFanout(runner, step, definition, runEvent)
-    const result = await Effect.runPromise(withWobsLogging(CI.run(definition, {
+    // A Workflow replays run() after every wait, so a workflow's own notifiers would post again.
+    // The host posts its own durable run card instead.
+    const result = await Effect.runPromise(withWobsLogging(CI.run(CI.workflow(definition.id, definition.effect), {
       ci: true,
       env: "cloudflare",
       event: runEvent,

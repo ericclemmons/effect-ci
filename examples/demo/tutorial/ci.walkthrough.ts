@@ -1,26 +1,12 @@
 import * as CI from "effect-ci";
 
-const checkout = CI.action("checkout", function* () {
-  const source = yield* CI.Source;
-  return () => source.checkout();
+const lint = CI.check("lint", function* () {
+  const workspace = yield* CI.workspace;
+  return () => workspace.exec("pnpm lint");
 });
-
-const install = CI.action("install", function* () {
-  const workspace = yield* checkout();
-  return () => workspace.exec("pnpm install --frozen-lockfile", { cache: false });
-});
-
-const lint = CI.check(
-  "lint",
-  function* () {
-    const workspace = yield* install();
-    return () => workspace.exec("pnpm lint");
-  },
-  { reuse: true },
-);
 
 const build = CI.action("build", function* () {
-  const workspace = yield* install();
+  const workspace = yield* CI.workspace;
   return () => workspace.exec("pnpm build");
 });
 
