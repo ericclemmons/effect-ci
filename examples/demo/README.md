@@ -173,11 +173,11 @@ See the new graph:
 
 ```console frame="terminal"
 $ pnpm effect-ci plan
-○ workspace
+○ install
   $ pnpm install --frozen-lockfile
-○ build depends on workspace
+○ build depends on install
   $ pnpm build
-○ lint depends on workspace
+○ lint depends on install
   $ pnpm lint
 ○ deploy depends on build, lint
   approval: Ship it?
@@ -189,12 +189,12 @@ $ pnpm effect-ci plan
 
 ```mermaid
 flowchart LR
-  step_workspace["workspace"]
+  step_install["install"]
   step_build["build"]
   step_lint["lint"]
   step_deploy["deploy"]
-  step_workspace --> step_build
-  step_workspace --> step_lint
+  step_install --> step_build
+  step_install --> step_lint
   step_build --> step_deploy
   step_lint --> step_deploy
 ```

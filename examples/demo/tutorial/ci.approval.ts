@@ -12,7 +12,7 @@ const site = directoryDeployment({
 export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
 
 export const build = CI.action("build", function* () {
-  const workspace = yield* CI.Workspace;
+  const workspace = yield* CI.workspace;
   return () => workspace.exec("pnpm build");
 });
 

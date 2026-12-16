@@ -1,12 +1,12 @@
 import * as CI from "effect-ci";
 
 const lint = CI.check("lint", function* () {
-  const workspace = yield* CI.Workspace;
+  const workspace = yield* CI.workspace;
   return () => workspace.exec("pnpm lint");
 });
 
 const build = CI.action("build", function* () {
-  const workspace = yield* CI.Workspace;
+  const workspace = yield* CI.workspace;
   return () => workspace.exec("pnpm build");
 });
 

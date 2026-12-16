@@ -17,7 +17,7 @@ run on Linux:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=verifyContainer "source")
 
-It also defines `test`. Both run on `CI.Workspace`: this run's checkout with
+It also defines `test`. Both run on `CI.workspace`: this run's checkout with
 dependencies installed, once per run. See the
 [full actions file](./.agents/ci/actions.ts).
 

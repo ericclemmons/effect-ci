@@ -88,7 +88,7 @@ export const inRequiredImage = async <P, R>(
     if (!ref) {
       const builder = host.builder
       if (!builder) throw new Error(missingImage(needed,
-        "To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`), " +
+        "To build it in the run, rerun `pnpx effect-ci@latest setup` to give the host its token issuer, " +
         `then retry: \`${retryCommand}\`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.`))
       try {
         await builder.build(needed)

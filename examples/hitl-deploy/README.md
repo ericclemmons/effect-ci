@@ -14,7 +14,7 @@ Create `.agents/ci/actions.ts`. Start with the SDK import:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-Build on `CI.Workspace`: this run's checkout with dependencies installed, once
+Build on `CI.workspace`: this run's checkout with dependencies installed, once
 per run:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source")

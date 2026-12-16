@@ -32,11 +32,11 @@ package manager keeps an up-to-date install fast. A command that starts
 effect-ci itself runs untraced after its first traced attempt fails.
 `effect-ci run --force` runs every command.
 
-## yield* CI.Workspace
+## yield* CI.workspace
 
-`yield* CI.Workspace` in an action's definition returns this run's checkout with
-its dependencies installed. The install runs once per run, in a step named
-`workspace`, however many actions ask:
+`yield* CI.workspace` returns this run's checkout with its dependencies
+installed. The install runs once per run, in a step named `install`, however
+many steps ask:
 
 [Build on the installed workspace](../../examples/hitl-deploy/.agents/ci/actions.ts#symbol=build "source")
 
