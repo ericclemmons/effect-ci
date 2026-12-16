@@ -29,7 +29,7 @@ Environment: development
 Shared prerequisites run once: `npm ci` runs once for both `test` and `build`.
 Parallelism is explicit; the runtime does not automatically schedule every
 ready node. Named exports are CLI targets. Export
-goals deliberately; checkout and install usually stay private.
+goals deliberately; shared setup usually stays private.
 
 ## Put dependencies in the action
 
@@ -40,17 +40,19 @@ An action has two phases:
 
 [`build`](../../examples/workers-deploy/.agents/ci.ts#symbol=build "source")
 
-`build` yields `install` in its generator, so `effect-ci run build` installs
-first. A pure `CI.check` returns `void`; get a workspace from the shared
-install action instead.
+`build` yields `CI.workspace` in its generator, so `effect-ci run build` checks
+out and installs first. `CI.workspace` runs the package manager's locked install
+(`npm ci`, `pnpm install --frozen-lockfile`, …) once per run, however many
+actions ask. A pure `CI.check` returns `void`; get a workspace from
+`CI.workspace` instead.
 
 Putting lint before test only in the default workflow is not enough: a caller can
 request `effect-ci run test` directly. The test action must own its required validation.
 
 ## Keep the runner out of the program
 
-Write installs as commands, such as
-`workspace.exec("pnpm install --frozen-lockfile", { cache: false })`. Remote
+`CI.workspace` installs with a command, and custom installs are commands too,
+such as `workspace.exec("pnpm install --ignore-workspace", { cache: false })`. Remote
 runners point npm, pnpm, Yarn and Bun caches at `.effect-ci/cache`, which they
 persist.
 The experimental [distributed Turbo recipe](../../examples/turbo-distributed)
