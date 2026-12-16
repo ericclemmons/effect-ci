@@ -17,7 +17,7 @@ export const policyDigest = () => digest(JSON.stringify(policy))
 export async function identifyFlywheel(request: CheckCacheRequest,
   read: (path: string) => Promise<string | undefined>, runtime: () => Promise<string>, eligibleSourceDigest: string): Promise<HostedCheckIdentity | undefined> {
   if (request.workflowId !== policy.workflow || request.stepId !== policy.check || request.command !== command ||
-      request.policy.scope !== "commit" || request.event.source?.kind !== "git" ||
+      request.event.source?.kind !== "git" ||
       request.event.source.repository !== repository || request.event.source.revision !== request.event.sha ||
       !/^[0-9a-f]{40}$/.test(request.event.sha ?? "")) return undefined
   const contents: Array<readonly [string, string]> = []

@@ -2,9 +2,9 @@
 
 Deploy your own Effect CI host into your Cloudflare account with one command,
 behind Cloudflare Access. Push any project to it from your machine (or from an
-agent) and watch its CI stream back. No GitHub App required.
-Optionally, [deploy from `main`](#deploy-from-main-with-short-lived-credentials)
-with a short-lived Cloudflare token for each run.
+agent) and watch its CI stream back. No GitHub App required. Runs on `main`
+can [deploy](#deploy-from-main-with-short-lived-credentials) with a
+short-lived Cloudflare token of their own.
 
 ```sh
 cf auth login
@@ -56,6 +56,21 @@ Setup uses your `cf` login: no API token to create, nothing else to configure.
 If you are not logged in, it stops and asks you to run `cf auth login`. With
 `CLOUDFLARE_API_TOKEN` set, it uses that token instead. The login needs the
 permissions for the resources setup manages; setup does not broaden its scopes.
+
+Setup also creates the host's API tokens (see
+[deploy from main](#deploy-from-main-with-short-lived-credentials)), so the
+login must be able to create API tokens. `cf auth login` asks for that scope
+(`user-api-tokens.write`) by default. A login from an older `cf` may lack it;
+setup then stops before deploying anything:
+
+```console
+$ pnpx effect-ci@latest setup
+Setup creates the host's API tokens, and your cf login can't (it lacks the user-api-tokens.write scope). Log in again with cf's default scopes, which include it, then rerun setup:
+  cf auth login --force
+```
+
+`cf auth scopes --filter user-api-tokens` shows whether your login has it.
+With `CLOUDFLARE_API_TOKEN`, give the token the user permission API Tokens Write.
 
 Rerun the same command to update the host: setup updates the resources it
 created before, in place. `--plan` lists the changes without deploying.
@@ -112,7 +127,6 @@ lists them.
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
-| `--deploy-credentials`, `--no-deploy-credentials` | `EFFECT_CI_DEPLOY_CREDENTIALS` | off | See [deploy from main](#deploy-from-main-with-short-lived-credentials) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
@@ -225,7 +239,7 @@ git push origin my-branch             # the helper trades the service token for 
 ### The host reuses its own passes
 
 The host can skip a check one of its own runs already passed for the same files.
-Mark a check `CI.check(…, { reuse: true })` and run a package.json script with
+Every `CI.check` qualifies when it runs a package.json script with
 `workspace.exec("pnpm lint")`. That runs through Vite+, which traces what it reads.
 A command that isn't a script, such as `workspace.exec("vp lint")`, is not traced
 and gets no receipt:
@@ -234,7 +248,7 @@ and gets no receipt:
 export const lint = CI.check("lint", function* () {
   const workspace = yield* install();
   return () => workspace.exec("pnpm lint"); // the package.json "lint" script
-}, { reuse: true });
+});
 ```
 
 1. A whole-project host run reports what Vite+ traced each passing check reading:
@@ -259,27 +273,16 @@ equivalent dependencies.
 
 ## Deploy from main with short-lived credentials
 
-Optional. With deploy credentials on, each run on `main` gets its own Cloudflare
-token for `cf deploy`. The token lasts 30 minutes, can only write Workers in
-this account, and is revoked when the run ends. Runs on other branches get no
-token, and neither does a host without this setting. You never copy a token.
+Each run on `main` gets its own Cloudflare token for `cf deploy`. The token
+lasts 30 minutes, can only write Workers in this account, and is revoked when
+the run ends. Runs on other branches get no token. You never copy a token.
 
-1. Authorize a separate `cf` profile that may create API tokens, once (it opens
-   the browser):
-
-   ```sh
-   cf auth create effect-ci-tokens --scopes user-api-tokens.write user:read account:read
-   ```
-
-2. Rerun setup with `pnpx effect-ci@latest setup --deploy-credentials`, or
-   persist `EFFECT_CI_DEPLOY_CREDENTIALS=true` in the deployment environment.
-   Setup creates the issuer token with the `effect-ci-tokens` profile
-   (`EFFECT_CI_TOKEN_PROFILE` names another). Keep that setting on later
-   deployments: deploying without it deletes the issuer. Setup keeps the issuer
-   value in its encrypted record and reuses it on redeploy; there is no implicit
-   rotation or fallback to a long-lived deployment token. Existing credentials on
-   adopted Workers remain in place unless explicitly changed.
-3. Gate the deploy in your `.agents/ci.ts`:
+1. Setup creates the token issuer, a user API token named
+   `effect-ci <host> issuer` that may create API tokens, with your `cf` login.
+   It keeps the issuer value in its encrypted record and reuses it on redeploy;
+   there is no implicit rotation. A host deployed by an older release without
+   an issuer gets one when you rerun `pnpx effect-ci@latest setup`.
+2. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts
    const deploy = CI.action("deploy", function* () {
@@ -301,7 +304,7 @@ token, and neither does a host without this setting. You never copy a token.
 
    Every pushed run sees the push as `CI.WorkflowEvent`: event `push` and
    `ref` `refs/heads/<branch>`. `effect-ci plan` lists `CLOUDFLARE_API_TOKEN`
-   under the deploy step's secrets. On a host without deploy credentials, the
+   under the deploy step's secrets. On a host without a token issuer, the
    step fails with `Missing required secret: CLOUDFLARE_API_TOKEN`.
 
 How it works: on a run for a deploy ref, the Workflow uses the issuer to create
@@ -315,14 +318,11 @@ redacted.
 | Variable (at setup) | Default | Meaning |
 | --- | --- | --- |
 | `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
-| `EFFECT_CI_DEPLOY_CREDENTIALS` | `false` | Create the token issuer (`--deploy-credentials`) |
 | `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
 Every command in the run's workflow can read the token, including lint and
-build. Only list a deploy ref if you trust its code. To disable deployment,
-delete the Worker's `CLOUDFLARE_TOKEN_ISSUER` and any legacy
-`CLOUDFLARE_DEPLOY_TOKEN` secrets, then rerun setup without `--deploy-credentials`.
-Setup deletes the issuer it created; tokens made by older releases remain yours to delete.
+build. Only list a deploy ref if you trust its code. To stop runs from getting
+a token, set `EFFECT_CI_DEPLOY_REFS` to a ref nobody pushes and rerun setup.
 
 ## Deploy from CI
 
@@ -333,7 +333,7 @@ from a workstation logged in with `cf` and `gh`:
 ```sh
 cd apps/effect-ci
 GITHUB_TOKEN=$(gh auth token) EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
-  EFFECT_CI_WORKER_NAME=<stage> EFFECT_CI_DEPLOY_CREDENTIALS=true EFFECT_CI_GITHUB_REPOSITORY=<owner/repo> \
+  EFFECT_CI_WORKER_NAME=<stage> EFFECT_CI_GITHUB_REPOSITORY=<owner/repo> \
   pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
 ```
 
@@ -486,12 +486,12 @@ revoke deploy credentials              4
 
 Cloudflare starts a prepared, digest-pinned image from the account's registry
 without a Worker deploy ([`POST /containers/image-preparations`](https://developers.cloudflare.com/api/resources/containers/subresources/images/methods/prepare/)),
-so the host never redeploys itself. Building needs [deploy credentials](#deploy-from-main-with-short-lived-credentials)
-(the token issuer) on any branch; without them the run fails with what to do:
+so the host never redeploys itself. Building needs the [token issuer](#deploy-from-main-with-short-lived-credentials)
+on any branch. On a host deployed before setup created it, the run fails with what to do:
 
 ```console
 ✗ This run needs image image-3f9c2a1b7e40 built from .agents/ci/Dockerfile, which the host doesn't have.
-  To build it in the run, turn on deploy credentials (`pnpx effect-ci@latest setup --deploy-credentials`),
+  To build it in the run, rerun `pnpx effect-ci@latest setup` to give the host its token issuer,
   then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.
 ```
 

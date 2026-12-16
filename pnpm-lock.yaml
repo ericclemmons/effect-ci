@@ -964,6 +964,21 @@ importers:
 
   examples/node-version: {}
 
+  examples/notifications:
+    devDependencies:
+      '@effect-ci/ci':
+        specifier: workspace:*
+        version: link:../../packages/ci
+      '@effect-ci/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@types/node':
+        specifier: ^26.6.3
+        version: 26.6.3
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.1-rc
+
   examples/oidc-cf:
     devDependencies:
       '@cloudflare/vite-plugin':

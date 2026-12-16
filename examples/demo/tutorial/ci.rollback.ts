@@ -1,7 +1,7 @@
 import * as CI from "effect-ci";
 
 export const rollback = CI.step("rollback", function* () {
-  const workspace = yield* CI.Workspace;
+  const workspace = yield* CI.workspace;
 
   yield* workspace.exec('echo "triggered the rollback"');
 });
@@ -9,7 +9,7 @@ export const rollback = CI.step("rollback", function* () {
 export const deploy = CI.step(
   "deploy",
   function* () {
-    const workspace = yield* CI.Workspace;
+    const workspace = yield* CI.workspace;
 
     yield* workspace.exec("sleep 1 && exit 1");
   },

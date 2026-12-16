@@ -868,6 +868,8 @@ const selectedWorkflow = (
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
     // Selected targets are independent goals.
     actions.length === 1 ? actions[0] as ActionTarget : () => Effect.forEach(actions, goal, { concurrency: "unbounded", discard: true }))
+    // `ci run deploy` notifies wherever the default workflow does.
+    .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
 const list = (program: Program, format: OutputFormat): void => {
@@ -950,14 +952,14 @@ export const main = async (
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, overrides.source), ...overrides }
     const isolate = makeLocalProjectChecks()
-    const localWorkflow = { ...workflow, effect: workflow.effect.pipe(
+    const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
-    ) }
+    )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
     const result = await (async () => {
       try {
         return await CI.runPromise(localWorkflow, {
