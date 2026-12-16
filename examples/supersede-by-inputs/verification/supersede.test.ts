@@ -74,8 +74,8 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
     assert.match(output, /✓ check-b/)
     // Both results are kept by their inputs: the next run of commit 2 replays them.
     const again = await run(directory)
-    assert.match(again, /check-a\] node check.mjs a: cache hit/)
-    assert.match(again, /check-b\] node check.mjs b: cache hit/)
+    assert.match(again, /check-a\] cache hit/)
+    assert.match(again, /check-b\] cache hit/)
   } finally {
     rmSync(directory, { force: true, recursive: true })
   }

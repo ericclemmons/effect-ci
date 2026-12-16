@@ -4,8 +4,8 @@
  * A miss runs `effect-ci-trace <record.json> sh -c <command>`, which writes every path the
  * command read and wrote. A successful, completely traced run is stored: the digest of each
  * file it read (or that it was missing), the entries of each folder it listed, the files it
- * wrote (as blobs), the folders it made and its output. A later run hits when every read still
- * matches; it then restores the written files and folders and replays the output instead of running.
+ * wrote (as blobs), the folders it made and its output. Its step replays from these records
+ * (step-replay.ts); a command's own record also predicts what a new commit supersedes.
  */
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -68,6 +68,10 @@ export const markNested = (env: NodeJS.ProcessEnv = process.env): void => {
 
 /** Variables that change what a build produces. Every other variable still reaches the command. */
 const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
+
+/** The variables that key a cached run, sorted. */
+export const keyedVariables = (env: NodeJS.ProcessEnv) =>
+  Object.entries(env).filter(([name]) => keyedEnvironment.test(name)).sort()
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 
@@ -162,7 +166,7 @@ export const traceKey = (root: string, cwd: string, command: string, env: NodeJS
   sha256(JSON.stringify({
     command,
     cwd: relative(root, cwd),
-    env: Object.entries(env).filter(([name]) => keyedEnvironment.test(name)).sort(),
+    env: keyedVariables(env),
     platform: `${process.platform}-${process.arch}`,
   }))
 
@@ -266,7 +270,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
 }
 
 /** The first input that changed since `record` ran, or undefined when every input matches. */
-export const changedInput = (root: string, record: TraceRecord): string | undefined => {
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs">): string | undefined => {
   for (const [path, digest] of Object.entries(record.files))
     if (fileDigest(join(root, path)) !== digest) return path
   for (const [path, digest] of Object.entries(record.dirs))
@@ -275,7 +279,7 @@ export const changedInput = (root: string, record: TraceRecord): string | undefi
 }
 
 /** Writes the stored outputs back into the checkout. */
-export const restoreOutputs = (root: string, record: TraceRecord): void => {
+export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs" | "folders">): void => {
   for (const path of record.folders ?? []) mkdirSync(join(root, path), { recursive: true })
   const blobs = join(cacheDirectory(root), "blobs")
   for (const [path, digest] of Object.entries(record.outputs)) {

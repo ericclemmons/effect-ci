@@ -178,6 +178,15 @@ export const TraceBinary = Context.Reference<() => string | undefined>(
 )
 
 /**
+ * The project folder whose `.effect-ci/cache` keeps replayable steps (see step-replay.ts).
+ * Undefined turns step replay off. The CLI provides it for local runs.
+ */
+export const StepCacheRoot = Context.Reference<() => string | undefined>(
+  "@effect-ci/StepCacheRoot",
+  { defaultValue: () => () => undefined },
+)
+
+/**
  * Whether the host can run `vp` in a workspace. When it can, `workspace.exec` runs a
  * package.json script such as `pnpm lint` through Vite+. The CLI enables it for local workspaces where `vp` resolves.
  */
@@ -253,10 +262,8 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       ? ` rolls back ${node.rollbackFor}`
       : ""
     const suffix = `${dependencies}${after}${rollback}${optional}`
-    const status = node.status === "complete"
+    const status = node.status === "complete" || node.status === "reused"
       ? "✓"
-      : node.status === "reused"
-      ? "↻"
       : node.status === "verified"
       ? "◆"
       : node.status === "warning"
@@ -266,7 +273,8 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       : node.status === "skipped"
       ? "–"
       : "○"
-    lines.push(`${status} ${node.id}${suffix}`)
+    const cached = node.status !== "reused" ? "" : node.approval ? " ⚡ cached (previously approved)" : " ⚡ cached"
+    lines.push(`${status} ${node.id}${cached}${suffix}`)
     if (node.condition) {
       lines.push(`  if: ${formatCondition(node.condition)}`)
     }
