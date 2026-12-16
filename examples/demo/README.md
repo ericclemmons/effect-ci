@@ -173,7 +173,8 @@ $ vp build ○ cache miss: 'worker/index.ts' modified, executing
 ```
 
 Steps you write cache too. A step replays as a whole when nothing it read has
-changed, approval included ([see it](#10-interactive-or-agent-approvals)).
+changed. An approval replays only when every step before it replayed
+([see it](#10-interactive-or-agent-approvals)).
 
 Commit it:
 
@@ -357,7 +358,7 @@ $ ci plan --format=json
       { "id": "install", "kind": "step", "label": "install" },
       { "id": "build", "kind": "step", "label": "build" },
       { "id": "lint", "kind": "step", "label": "lint" },
-      { "id": "deploy approval", "kind": "approval", "label": "Ship it?" },
+      { "id": "deploy approval", "kind": "approval", "label": "Ship it?", "status": "planned" },
       { "id": "deploy", "kind": "step", "label": "deploy" }
     ],
     "edges": [
@@ -439,19 +440,24 @@ Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
 
 A local run can't wait, so Enter rejects, the same as `n`.
 
-Answer `y` once. When you run it again and nothing the deploy read has changed,
-the whole step replays. It doesn't ask again or read the secret:
+Answer `y`, and the summary shows the approval as its own step:
 
 ```console frame="terminal"
 $ ci run
 …
+Ship it? [approve=y / reject=n or Enter] y
+…
 ✓ install
 ✓ build depends on install
 ✓ lint depends on install
-✓ deploy ⚡ cached (previously approved) depends on build, lint
+✓ Ship it? depends on build, lint
+✓ deploy if approved
 ```
 
-`--force` runs every step for real, approval included:
+Run it again and it asks again. Vite+ replayed the commands inside build and
+lint, but the steps themselves ran, so the approval can't assume nothing
+changed. An approval replays only when every step before it replayed.
+`--force` runs everything for real, approval included:
 
 ```console frame="terminal"
 $ ci run --force
@@ -463,14 +469,12 @@ $ vp build ⊘ cache disabled
   Lint and build passed.
 Ship it? [approve=y / reject=n or Enter] y
 …
-✓ install
-✓ build depends on install
-✓ lint depends on install
-✓ deploy depends on build, lint
+✓ Ship it? depends on build, lint
+✓ deploy if approved
 ```
 
-Replays happen on your machine. Your host runs the approval and the deploy on
-every push to main.
+To ask in the middle of a step, after a preview, see
+[Ask for approval in the middle of a step](../approval-split).
 
 > [!TIP]
 > Answer in Slack or Discord. They are host settings, so `.agents/ci.ts` stays
