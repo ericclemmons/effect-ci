@@ -48,8 +48,13 @@ isn't forced:
 
 ```console
 $ ci run
-⚡ Ship it? previously approved
+Ship it? ⚡ previously approved
+…
+✓ Ship it? ⚡ previously approved depends on build
+✓ deploy if approved
 ```
+
+The approval keeps its own record; the rest of the step shows its own status.
 
 Any work that ran before it, a changed title, summary or label, or `--force`
 asks again. A refusal is never remembered: an unchanged retry asks again under

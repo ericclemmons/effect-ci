@@ -308,7 +308,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       if (segment.kind === "approval") {
         const { title, status: answer } = segment.approval
         lines.push(answer === "reused"
-          ? `⚡ ${title} previously approved${entry}`
+          ? `✓ ${title} ⚡ previously approved${entry}`
           : `${answer === "approved" ? "✓" : answer === "rejected" ? "×" : "⏸"} ${title}${entry}`)
       } else {
         const gate = previous?.kind === "approval" ? " if approved" : previous ? entry : `${dependencies}${after}`

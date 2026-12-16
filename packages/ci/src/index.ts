@@ -2658,7 +2658,7 @@ const makeRuntime = (
         return previous.pipe(Effect.flatMap((stored): Effect.Effect<ApprovalResult, ApprovalError> => {
           if (stored?.decision === "approved") {
             approval.status = "reused"
-            if (output === "inherit") process.stdout.write(`⚡ ${request.title} previously approved\n`)
+            if (output === "inherit") process.stdout.write(`${request.title} ⚡ previously approved\n`)
             return emitEvent({
               type: "approval.resolved",
               workflowId,

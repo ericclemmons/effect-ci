@@ -66,7 +66,7 @@ const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<GraphNode, PlanEdg
   })
 
 const nodeLabel = (node: GraphNode): string => {
-  if (node.kind === "approval") return node.status === "reused" ? `${node.title} (previously approved)` : node.title
+  if (node.kind === "approval") return node.status === "reused" ? `${node.title} ⚡ previously approved` : node.title
   const qualifiers = [
     node.step.optional ? "optional" : undefined,
     node.step.condition ? "conditional" : undefined,
@@ -96,7 +96,7 @@ export const planGraph = (plan: WorkflowPlan) => {
 export const formatPlanDot = (plan: WorkflowPlan): string =>
   Graph.toGraphViz(toPlanGraph(plan), {
     graphName: plan.workflowId,
-    nodeLabel: (node) => node.kind === "approval" ? `${node.status === "reused" ? "⚡" : "⏸"} ${nodeLabel(node)}` : nodeLabel(node),
+    nodeLabel: (node) => node.kind === "approval" ? `⏸ ${nodeLabel(node)}` : nodeLabel(node),
     edgeLabel: (kind) => kind,
   })
 

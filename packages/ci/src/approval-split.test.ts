@@ -70,7 +70,7 @@ test("an unchanged rerun replays the approval when everything before it replayed
   assert.deepEqual(state.recorded, ["split:deploy:Ship it?"])
   assert.equal(first.plan.nodes.find((node) => node.id === "deploy")?.approvals?.[0]?.status, "approved")
   assert.equal(second.plan.nodes.find((node) => node.id === "deploy")?.approvals?.[0]?.status, "reused")
-  assert.match(formatPlan(second.plan), /⚡ Ship it\? previously approved depends on build\n✓ deploy if approved/)
+  assert.match(formatPlan(second.plan), /✓ Ship it\? ⚡ previously approved depends on build\n✓ deploy if approved/)
 })
 
 test("a changed request, a forced run, or upstream work asks again", async () => {
