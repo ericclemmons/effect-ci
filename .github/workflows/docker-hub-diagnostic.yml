@@ -1,0 +1,62 @@
+# Temporary diagnostic: are Docker Hub 401/429s on hosted runners caused by
+# credentials the runner image provides, or by anonymous rate limits?
+# Runs only on pushes to this branch. Prints the shape of the runner's Docker
+# config (keys and registry hosts, never values), then pulls one public image
+# with an empty DOCKER_CONFIG and with the runner's own config.
+name: Docker Hub diagnostic
+
+on:
+  push:
+    branches: [diag/docker-hub-auth]
+
+permissions:
+  contents: read
+
+jobs:
+  pull:
+    name: pull / ${{ matrix.runner }} / ${{ matrix.sample }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest]
+        sample: [1, 2, 3]
+    steps:
+      - name: Runner Docker config (shape only)
+        run: |
+          echo "DOCKER_CONFIG=${DOCKER_CONFIG:-<unset>}"
+          env | grep -iE '^(DOCKER|REGISTRY)_' | sed 's/=.*/=<set>/' || true
+          for f in "${DOCKER_CONFIG:-$HOME/.docker}/config.json" /root/.docker/config.json /etc/docker/daemon.json; do
+            if sudo test -f "$f"; then
+              echo "== $f"
+              sudo jq '{keys: keys, auths: ((.auths // {}) | keys), credsStore, credHelpers: ((.credHelpers // {}) | keys), registryMirrors: .["registry-mirrors"]}' "$f"
+            else
+              echo "== $f: missing"
+            fi
+          done
+
+      - name: Anonymous rate limit (no credentials)
+        run: |
+          token=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
+          echo "::add-mask::$token"
+          curl -s --head -H "Authorization: Bearer $token" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest | grep -iE '^(HTTP|ratelimit|docker-ratelimit-source)' || true
+
+      - name: Pull with an empty DOCKER_CONFIG
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anon"
+          mkdir -p "$DOCKER_CONFIG" && echo '{}' > "$DOCKER_CONFIG/config.json"
+          docker rmi -f node:24-bookworm >/dev/null 2>&1 || true
+          docker pull node:24-bookworm 2>&1 | tail -3
+          printf 'FROM docker.io/cloudflare/sandbox:1.0.0\n' | docker buildx build --pull -q -t diag-anon - 2>&1 | tail -3
+
+      - name: Pull with the runner's Docker config
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          docker rmi -f node:24-bookworm diag-anon >/dev/null 2>&1 || true
+          docker builder prune -af >/dev/null 2>&1 || true
+          docker pull node:24-bookworm 2>&1 | tail -3
+          printf 'FROM docker.io/cloudflare/sandbox:1.0.0\n' | docker buildx build --pull -q -t diag-runner - 2>&1 | tail -3
