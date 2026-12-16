@@ -22,7 +22,7 @@ export const deploy = CI.step("deploy", function* () {
   });
   // The commands after this line get process.env.CLOUDFLARE_API_TOKEN.
   yield* CI.secret("CLOUDFLARE_API_TOKEN");
-  yield* workspace.exec("cf deploy");
+  yield* workspace.exec("cf deploy --prebuilt");
 });
 
 export default CI.workflow("walkthrough", function* () {

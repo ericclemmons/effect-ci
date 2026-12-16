@@ -172,6 +172,9 @@ $ tsc -b ○ cache miss: 'worker/index.ts' modified, executing
 $ vp build ○ cache miss: 'worker/index.ts' modified, executing
 ```
 
+Steps you write cache too. A step replays as a whole when nothing it read has
+changed, approval included ([see it](#10-interactive-or-agent-approvals)).
+
 Commit it:
 
 ```sh
@@ -296,6 +299,7 @@ Add a deploy that waits for lint and build, then asks you:
 Admittedly, this looks pretty clean. `CI.Approval` asks a person before the
 deploy runs. `CI.secret` gives the commands after it
 `process.env.CLOUDFLARE_API_TOKEN`, and keeps the value out of logs.
+`cf deploy --prebuilt` deploys the files `build` made, without building again.
 
 The approval is its own node in the plan, with an `approved` edge to the deploy:
 
@@ -310,7 +314,7 @@ $ ci plan
 ⏸ Ship it? depends on build, lint
 ○ deploy if approved
   secrets: CLOUDFLARE_API_TOKEN
-  $ cf deploy
+  $ cf deploy --prebuilt
 ```
 
 ```console frame="terminal" tab="Mermaid"
@@ -434,6 +438,39 @@ Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
 ```
 
 A local run can't wait, so Enter rejects, the same as `n`.
+
+Answer `y` once. When you run it again and nothing the deploy read has changed,
+the whole step replays. It doesn't ask again or read the secret:
+
+```console frame="terminal"
+$ ci run
+…
+✓ install
+✓ build depends on install
+✓ lint depends on install
+✓ deploy ⚡ cached (previously approved) depends on build, lint
+```
+
+`--force` runs every step for real, approval included:
+
+```console frame="terminal"
+$ ci run --force
+$ tsc -b ⊘ cache disabled
+$ vp lint ⊘ cache disabled
+$ vp build ⊘ cache disabled
+…
+⏸ Approval requested: Ship it?
+  Lint and build passed.
+Ship it? [approve=y / reject=n or Enter] y
+…
+✓ install
+✓ build depends on install
+✓ lint depends on install
+✓ deploy depends on build, lint
+```
+
+Replays happen on your machine. Your host runs the approval and the deploy on
+every push to main.
 
 > [!TIP]
 > Answer in Slack or Discord. They are host settings, so `.agents/ci.ts` stays
