@@ -69,9 +69,15 @@ export const markNested = (env: NodeJS.ProcessEnv = process.env): void => {
 /** Variables that change what a build produces. Every other variable still reaches the command. */
 const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
 
+/** Credentials: a rotated token changes who runs a command, not what it produces. */
+const credential = /(TOKEN|SECRET|PASSWORD|KEY)$/
+
 /** The variables that key a cached run, sorted. */
 export const keyedVariables = (env: NodeJS.ProcessEnv) =>
-  Object.entries(env).filter(([name]) => keyedEnvironment.test(name)).sort()
+  Object.entries(env).filter(([name]) => keyedEnvironment.test(name) && !credential.test(name)).sort()
+
+/** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
+const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp)(\/|$)/.test(path)
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 
@@ -208,11 +214,11 @@ const covers = (path: string, written: ReadonlySet<string>) =>
  * uses these as they are.
  */
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
-  const writes = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
+  const writes = new Set(trace.writes.map(path => inside(root, path)).filter((path): path is string => path !== undefined && !toolCache(path)))
   let installed = false
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
-    if (relativePath === undefined || covers(relativePath, writes)) return undefined
+    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath, writes)) return undefined
     if (!isInstalledDependency(relativePath)) return relativePath
     installed = true
     return undefined
@@ -235,7 +241,10 @@ export const uncacheable = (root: string, trace: RawTrace): string | undefined =
   if (trace.exitCode !== 0) return "it failed"
   if (trace.incomplete) return trace.incomplete
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
-  if (trace.writes.some(path => isInstalledDependency(inside(root, path) ?? ""))) return "it installs dependencies"
+  if (trace.writes.some(path => {
+    const relativePath = inside(root, path) ?? ""
+    return isInstalledDependency(relativePath) && !toolCache(relativePath)
+  })) return "it installs dependencies"
   return undefined
 }
 

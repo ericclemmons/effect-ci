@@ -19,7 +19,7 @@
  *
  * Three parts decide it. The record is what a step's last passing run kept:
  * its body's source, the keyed variables (`CLOUDFLARE_*`, `VITE_*`,
- * `NODE_ENV`), and for each command the files it read, the folders it listed,
+ * `NODE_ENV`, except the secrets the host may bind), and for each command the files it read, the folders it listed,
  * the files it wrote and its output. The gate is the step's first own
  * operation (a command, an approval, `CI.env` or `CI.secret`), reached after
  * the dependencies it yielded before that have run, so the record is compared
@@ -34,7 +34,9 @@
  * the run is not forced, the step has a record from a passing run with the same
  * body and keyed variables, every command in it was traced and cached, and every
  * file and folder those commands read is unchanged; otherwise it runs in full.
- * A step that writes under `node_modules` is never recorded, so it always runs.
+ * A step that installs into `node_modules` is never recorded, so it always runs;
+ * a tool's own cache there (`node_modules/.vite`, `.vite-temp`, `.cache`) is
+ * neither an install, an input nor an output. A rotated secret is not a change.
  * A refused approval fails the step and keeps its last record.
  *
  * The model keeps, per step, body and keyed variables, the inputs of the last
@@ -80,6 +82,8 @@ interface Run {
   readonly variant: 0 | 1
   /** CLOUDFLARE_ACCOUNT_ID, a keyed variable. */
   readonly env: 0 | 1
+  /** CLOUDFLARE_API_TOKEN, the secret deploy binds with CI.env: a credential, never an input. */
+  readonly token: 0 | 1
   readonly force: boolean
   readonly approve: boolean
 }
@@ -91,6 +95,7 @@ const run: fc.Arbitrary<Run> = fc.record<Run>({
   fresh: fc.boolean(),
   variant: fc.constantFrom<0 | 1>(0, 0, 0, 1),
   env: fc.constantFrom<0 | 1>(0, 0, 0, 1),
+  token: fc.constantFrom<0 | 1>(0, 0, 1),
   force: fc.constantFrom(false, false, false, true),
   approve: fc.constantFrom(true, true, true, false),
 })
@@ -145,7 +150,8 @@ const owed = (h: ReplayHistory): Owed => {
         statuses[step] = "failed"
         continue
       } else {
-        if (step === "deploy") secrets++
+        // CI.secret and CI.env each resolve one.
+        if (step === "deploy") secrets += 2
         executed.push(step)
         statuses[step] = "complete"
         // An install writes node_modules: never recorded.
@@ -184,6 +190,7 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (replayed.includes("deploy") && i > 0 && e.runs[i - 1]!.statuses.deploy === "failed") s.add("replay after a refusal")
     if (i > 0 && r.variant !== h.runs[i - 1]!.variant) s.add("body changed")
     if (i > 0 && r.env !== h.runs[i - 1]!.env) s.add("keyed variable changed")
+    if (replayed.includes("deploy") && i > 0 && r.token !== h.runs[i - 1]!.token) s.add("replay after a rotated token")
   })
   return [...s]
 }
@@ -200,12 +207,15 @@ function* installBody() {
 }
 function* buildBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  return yield* workspace.exec(`mkdir -p dist && cat src/a.txt | tee dist/out.txt && echo build >> '${lab.log}'`)
+  // Like Vite, it also writes its own cache under node_modules: not an install.
+  return yield* workspace.exec(`mkdir -p dist node_modules/.vite && cat src/a.txt | tee dist/out.txt && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
 }
 function* deployBody() {
   const output = yield* lab.build
   const approval = yield* lab.ci.Approval
   yield* approval.request({ title: "Ship it?", summary: "Build passed." })
+  // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
+  yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
   return yield* output.exec(`cat dist/out.txt && echo deploy >> '${lab.log}'`)
 }
@@ -213,6 +223,8 @@ function* deployBodyV2() {
   const output = yield* lab.build
   const approval = yield* lab.ci.Approval
   yield* approval.request({ title: "Ship it?", summary: "Build passed." })
+  // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
+  yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
   return yield* output.exec(`printf 'v2 ' && cat dist/out.txt && echo deploy >> '${lab.log}'`)
 }
@@ -220,7 +232,7 @@ function* deployBodyV2() {
 const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const root = mkdtempSync(join(tmpdir(), "oracle-step-replay-"))
   const project = join(root, "project"), log = join(root, "log")
-  const saved = process.env.CLOUDFLARE_ACCOUNT_ID
+  const saved = process.env.CLOUDFLARE_ACCOUNT_ID, savedToken = process.env.CLOUDFLARE_API_TOKEN
   try {
     mkdirSync(join(project, "src"), { recursive: true })
     writeFileSync(join(project, "src/a.txt"), content(0))
@@ -237,6 +249,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       if (r.edit === "b") writeFileSync(join(project, "src/b.txt"), `b${r.value}\n`)
       if (r.fresh) for (const path of ["dist", "node_modules"]) rmSync(join(project, path), { recursive: true, force: true })
       process.env.CLOUDFLARE_ACCOUNT_ID = `account-${r.env}`
+      process.env.CLOUDFLARE_API_TOKEN = `token-${r.token}`
       const build = ci.step("build", buildBody)
       Object.assign(lab, { ci, project, log, build })
       const install = ci.step("install", installBody)
@@ -280,18 +293,20 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
   } finally {
     if (saved === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID
     else process.env.CLOUDFLARE_ACCOUNT_ID = saved
+    if (savedToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN
+    else process.env.CLOUDFLARE_API_TOKEN = savedToken
     rmSync(root, { recursive: true, force: true })
   }
 }
 
 const R = (o: Partial<Run> = {}): Run =>
-  ({ edit: "none", value: 0, fresh: false, variant: 0, env: 0, force: false, approve: true, ...o })
+  ({ edit: "none", value: 0, fresh: false, variant: 0, env: 0, token: 0, force: false, approve: true, ...o })
 const H = (...runs: ReadonlyArray<Partial<Run>>): ReplayHistory => ({ runs: runs.map(R) })
 
 oracleProperty({
   id: "step-replay/whole-step",
   law: {
-    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable, --force, approvals granted or refused), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source and keyed variables, every command in it was traced and cached, and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, requests no approval, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`, with `(previously approved)` when that run was approved. Otherwise it runs in full. A step that writes under node_modules always runs. A refused approval fails the step and keeps its last record.",
+    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable (a secret the host may bind for CI.env, such as a rotated CLOUDFLARE_API_TOKEN, is not one), --force, approvals granted or refused), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source and keyed variables, every command in it was traced and cached, and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, requests no approval, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`, with `(previously approved)` when that run was approved. Otherwise it runs in full. A step that installs into node_modules always runs; a tool's own cache there (node_modules/.vite, .vite-temp, .cache) is not an install, an input or an output. A refused approval fails the step and keeps its last record.",
     authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: \"when traced inputs match, replay the entire step, including skipping approval and CI.env; show `deploy ⚡ cached (previously approved)`. `--force` executes every step including approval.\" Shape A design (effect-composition.md): \"The runner replays any step whose traced inputs are unchanged … `cf deploy` replays the same way when the build output is unchanged.\" packages/ci/WORKSPACE.md § exec: an install always runs.",
     limits: "Dependencies a step yields after its first own operation are not compared before the decision. Helpers outside the step body are not part of its source. A deploy target changed outside the checkout is not seen. Vite+ package scripts and remote runners are not generated. One platform's tracer.",
   },
@@ -301,7 +316,8 @@ oracleProperty({
     arbitrary: replayHistory,
     runs: 10, fixedSeeds: [20261205],
     states: ["deploy replayed", "replay after a fresh checkout", "replay beside an unrelated edit", "dependency replayed, step runs",
-      "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed"],
+      "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
+      "replay after a rotated token"],
     constructed: [
       { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
       { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout"],
@@ -311,6 +327,8 @@ oracleProperty({
       { name: "an edited input runs build and deploy", enters: [], build: (): ReplayHistory => H({}, { edit: "a", value: 1 }) },
       { name: "an edited deploy body", enters: ["dependency replayed, step runs", "body changed"], build: (): ReplayHistory => H({}, { variant: 1 }) },
       { name: "a changed keyed variable", enters: ["keyed variable changed"], build: (): ReplayHistory => H({}, { env: 1 }) },
+      { name: "a rotated token still replays", enters: ["deploy replayed", "replay after a rotated token"],
+        build: (): ReplayHistory => H({}, { token: 1 }) },
       { name: "force asks again", enters: ["forced after a pass"], build: (): ReplayHistory => H({}, { force: true }) },
       { name: "a refusal keeps the last record", enters: ["approval refused", "replay after a refusal", "deploy replayed", "forced after a pass"],
         build: (): ReplayHistory => H({}, { force: true, approve: false }, {}) },

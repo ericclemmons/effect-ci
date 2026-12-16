@@ -2212,7 +2212,8 @@ const makeRuntime = (
           const directory = (yield* StepCacheRoot)()
           if (mode !== "execute" || definition.source === undefined || !directory) return undefined
           const root = Trace.cacheRoot(directory)
-          const key = StepReplay.stepKey(id, definition.source, inheritedEnvironment())
+          // The whole environment, not the command's: which secrets are marked changes as steps run.
+          const key = StepReplay.stepKey(id, definition.source, process.env)
           // A forced run never replays, but its pass is recorded for the next run.
           let opened = force
           const replay: StepAttemptReplay = {
