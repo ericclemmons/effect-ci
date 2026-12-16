@@ -5,7 +5,7 @@ import { join } from "node:path"
 import test from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
-import { formatPlan } from "./internal.ts"
+import { ApprovalReplay, formatPlan, type ApprovalReplayInput } from "./internal.ts"
 
 const directory = mkdtempSync(join(tmpdir(), "approval-split-"))
 const source = { checkout: Effect.sync(() => CI.Workspace.local(directory)) }
@@ -28,46 +28,52 @@ const pipeline = (summary = "Preview is up.") => {
   })
 }
 
-/** Remembers approvals in memory, and lets `build` replay from a step-result cache. */
+/**
+ * A replay store with the agreed rule: replay only an earlier approval of the
+ * same request, when every node before it replayed and the run isn't forced.
+ * `build` replays from a step-result cache unless `replayBuild` is false.
+ */
 const memory = () => {
-  const approvals = new Map<string, CI.ApprovalResult>()
+  const approvals = new Set<string>()
   const recorded: Array<string> = []
   const asked: Array<string> = []
-  const keyOf = (request: CI.ApprovalReplayRequest) => `${request.requestId}@${request.digest}`
+  const keyOf = (input: ApprovalReplayInput) => `${input.approval.id}@${input.approval.key}`
+  const replay = {
+    decide: (input: ApprovalReplayInput) => Effect.succeed(
+      !input.force && input.upstream.every(({ status }) => status === "reused") && approvals.has(keyOf(input)) ? "replay" as const : "ask" as const),
+    approved: (input: ApprovalReplayInput) => Effect.sync(() => {
+      recorded.push(input.approval.id)
+      approvals.add(keyOf(input))
+    }),
+  }
   return {
     asked,
     recorded,
-    options: (decision: CI.ApprovalDecision, extra: { readonly force?: boolean; readonly replayBuild?: boolean } = {}): CI.RunOptions => ({
-      output: "silent",
-      source,
-      approval: { request: (request) => Effect.sync(() => {
-        asked.push(request.requestId)
-        return { decision, actor: "eric" }
-      }) },
-      approvalReplay: {
-        lookup: (request) => Effect.sync(() => approvals.get(keyOf(request))),
-        record: (request, result) => Effect.sync(() => {
-          recorded.push(request.requestId)
-          approvals.set(keyOf(request), result)
-        }),
-      },
-      stepResultCache: {
-        lookup: ({ stepId }) => Effect.succeed(stepId === "build" && extra.replayBuild !== false ? { value: CI.Workspace.local(directory) } : undefined),
-        record: () => Effect.void,
-      },
-      ...(extra.force ? { force: true } : {}),
-    }),
+    run: (workflow: CI.Workflow<unknown>, decision: CI.ApprovalDecision, extra: { readonly force?: boolean; readonly replayBuild?: boolean } = {}) =>
+      CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(ApprovalReplay, replay))), {
+        output: "silent",
+        source,
+        approval: { request: (request) => Effect.sync(() => {
+          asked.push(request.requestId)
+          return { decision, actor: "eric" }
+        }) },
+        stepResultCache: {
+          lookup: ({ stepId }) => Effect.succeed(stepId === "build" && extra.replayBuild !== false ? { value: CI.Workspace.local(directory) } : undefined),
+          record: () => Effect.void,
+        },
+        ...(extra.force ? { force: true } : {}),
+      }),
   }
 }
 
 test("an unchanged rerun replays the approval when everything before it replayed", async () => {
   const state = memory()
 
-  const first = await CI.runPromise(pipeline(), state.options("approved"))
-  const second = await CI.runPromise(pipeline(), state.options("approved"))
+  const first = await state.run(pipeline(), "approved")
+  const second = await state.run(pipeline(), "approved")
 
-  assert.deepEqual(state.asked, ["split:deploy:Ship it?"])
-  assert.deepEqual(state.recorded, ["split:deploy:Ship it?"])
+  assert.deepEqual(state.asked, ["split:deploy:1"])
+  assert.deepEqual(state.recorded, ["split:deploy:1"])
   assert.equal(first.plan.nodes.find((node) => node.id === "deploy")?.approvals?.[0]?.status, "approved")
   assert.equal(second.plan.nodes.find((node) => node.id === "deploy")?.approvals?.[0]?.status, "reused")
   assert.match(formatPlan(second.plan), /✓ Ship it\? ⚡ previously approved depends on build\n✓ deploy if approved/)
@@ -75,11 +81,11 @@ test("an unchanged rerun replays the approval when everything before it replayed
 
 test("a changed request, a forced run, or upstream work asks again", async () => {
   const state = memory()
-  await CI.runPromise(pipeline(), state.options("approved"))
+  await state.run(pipeline(), "approved")
 
-  await CI.runPromise(pipeline("Preview has a new build."), state.options("approved"))
-  await CI.runPromise(pipeline(), state.options("approved", { force: true }))
-  await CI.runPromise(pipeline(), state.options("approved", { replayBuild: false }))
+  await state.run(pipeline("Preview has a new build."), "approved")
+  await state.run(pipeline(), "approved", { force: true })
+  await state.run(pipeline(), "approved", { replayBuild: false })
 
   assert.equal(state.asked.length, 4)
 })
@@ -87,11 +93,11 @@ test("a changed request, a forced run, or upstream work asks again", async () =>
 test("a refusal is never remembered, and an unchanged retry asks again under the same id", async () => {
   const state = memory()
 
-  await assert.rejects(CI.runPromise(pipeline(), state.options("rejected")), /deploy was rejected by eric/)
-  await CI.runPromise(pipeline(), state.options("approved"))
+  await assert.rejects(state.run(pipeline(), "rejected"), /deploy was rejected by eric/)
+  await state.run(pipeline(), "approved")
 
-  assert.deepEqual(state.asked, ["split:deploy:Ship it?", "split:deploy:Ship it?"])
-  assert.deepEqual(state.recorded, ["split:deploy:Ship it?"])
+  assert.deepEqual(state.asked, ["split:deploy:1", "split:deploy:1"])
+  assert.deepEqual(state.recorded, ["split:deploy:1"])
 })
 
 test("the step that asked is never replayed whole, and repeats of one question get their own ids", async () => {
@@ -122,7 +128,7 @@ test("the step that asked is never replayed whole, and repeats of one question g
     },
   })
 
-  assert.deepEqual(asked, ["repeat:twice:Continue?", "repeat:twice:Continue?#2"])
+  assert.deepEqual(asked, ["repeat:twice:1", "repeat:twice:2"])
   assert.deepEqual(recorded, [])
   assert.deepEqual(result.plan.nodes[0]?.approvals?.map((approval) => approval.after), [1, 2])
 })

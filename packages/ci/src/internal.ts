@@ -7,8 +7,9 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
-import type { ActionTarget, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+import type { ActionTarget, ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
@@ -234,6 +235,28 @@ export const formatCondition = (condition: Condition): string => {
       return `not (${formatCondition(condition.condition)})`
   }
 }
+
+export interface ApprovalReplayInput {
+  /** The step that asked, or the workflow id for an approval in a workflow body. */
+  readonly stepId: string
+  readonly approval: { readonly id: string; readonly key: string; readonly request: ApprovalRequest }
+  /** The enclosing step's (or workflow body's) source, when the runner knows it. */
+  readonly source: string | undefined
+  /** Every node before the approval when it was asked: dependencies, the step's own work so far, earlier approvals. */
+  readonly upstream: ReadonlyArray<{ readonly id: string; readonly status: PlanNode["status"] }>
+  readonly force: boolean
+}
+
+/**
+ * Decides whether an approval replays an earlier one. The default always asks.
+ * `approved` is called only after an approval, never a refusal or an unavailable handler.
+ */
+export const ApprovalReplay = Context.Reference<{
+  readonly decide: (input: ApprovalReplayInput) => Effect.Effect<"replay" | "ask">
+  readonly approved: (input: ApprovalReplayInput) => Effect.Effect<void>
+}>("@effect-ci/ApprovalReplay", {
+  defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
+})
 
 /** One part of a step: work, or an approval the step waits for. */
 export type PlanSegment =
