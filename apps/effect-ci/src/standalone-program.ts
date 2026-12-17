@@ -190,7 +190,9 @@ export const installedSnapshotInstall = (install: string) => ["# effect-ci insta
   `${install} || exit $?`,
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
   "[ \"\${EFFECT_CI_INSTALLED_SNAPSHOT:-}\" = write ] || exit 0",
-  "echo \"$k\" > /workspace/.effect-ci-installed && touch /tmp/effect-ci-installed-snapshot",
+  // The request carries node_modules' size (KiB): the host declines one over its limit.
+  "n=$(find . -name node_modules -type d -prune -not -path './.git/*' -print0 | xargs -0 -r du -skc | tail -n 1 | cut -f1); echo \"installed workspace is ${n:-0} KiB\" >&2",
+  "echo \"$k\" > /workspace/.effect-ci-installed && echo \"${n:-0}\" > /tmp/effect-ci-installed-snapshot",
   ")"].join("\n");
 
 const hostSteps = new Set(["checkout", "project workflow", "planned checks"]);

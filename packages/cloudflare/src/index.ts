@@ -51,6 +51,9 @@ const defaultImage = "cloudflare/debian-trixie"
 export const installCommandMarker = "# effect-ci install\n"
 /** The install command creates this file when it installed and the result may be saved. */
 const installedSnapshotRequest = "/tmp/effect-ci-installed-snapshot"
+/** The largest node_modules (KiB, every directory of the install) saved as a snapshot. Measured
+ * on the bench host: a 1.2 GB install restored slower than `pnpm install` ran. */
+const installedSnapshotLimitKiB = 1024 * 1024
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
@@ -449,6 +452,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       return {
         get: () => store.getCachedSnapshot("provisioned").catch(() => undefined),
         put: (snapshot: ContainerSnapshotValue) => store.putCachedSnapshot("provisioned", snapshotValue(snapshot)),
+        /** Why this key has no snapshot, recorded when it was declined. */
+        declined: () => store.getCachedFingerprint().catch(() => undefined),
+        decline: (reason: string) => store.putCachedFingerprint(reason),
       }
     }
     // An installed workspace is the provisioned image plus one lockfile's install, so it
@@ -468,10 +474,19 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     environment: Record<string, string> | undefined): Promise<void> {
     if (!this.installedKey || this.installedRestored || exitCode !== 0 || !command.startsWith(installCommandMarker) ||
       environment?.EFFECT_CI_INSTALLED_SNAPSHOT !== "write" || !options.setupCommand) return
-    if ((await this.run(["rm", installedSnapshotRequest])).exitCode !== 0) return
+    const request = await this.run(["sh", "-c", `cat ${installedSnapshotRequest} && rm ${installedSnapshotRequest}`])
+    if (request.exitCode !== 0) return
     const imageName = options.image ?? defaultImage
     const store = (await this.provisionedImage(this.container().images[imageName] ?? imageName, options.setupCommand))?.installed(this.installedKey)
-    if (!store || await store.get()) return
+    if (!store || await store.get() || await store.declined()) return
+    // A large node_modules restores slower than it installs (files load on first read):
+    // record the decision, so the key stays on plain installs.
+    const kib = Number(request.stdout.trim())
+    if (!Number.isSafeInteger(kib) || kib > installedSnapshotLimitKiB) {
+      await store.decline(`too large: ${request.stdout.trim()} KiB`)
+      console.info("[workspace] installed workspace declined", { key: this.installedKey, kib })
+      return
+    }
     try {
       const started = Date.now()
       await store.put(await this.container().snapshotContainer({ name: "installed" }))
