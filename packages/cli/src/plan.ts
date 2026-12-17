@@ -6,7 +6,7 @@ type PlanEdge = "dependency" | "after" | "rollback" | "approved"
 
 /** A part of a step from `planSegments`: work, or an approval the step waits for. */
 type GraphNode =
-  | { readonly kind: "step"; readonly id: string; readonly step: PlanNode }
+  | { readonly kind: "step"; readonly id: string; readonly label: string; readonly step: PlanNode }
   | { readonly kind: "approval"; readonly id: string; readonly title: string; readonly status: PlanApproval["status"] }
 
 /**
@@ -40,7 +40,7 @@ const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<GraphNode, PlanEdg
       for (const segment of segments) {
         add(segment.kind === "approval"
           ? { kind: "approval", id: segment.id, title: segment.approval.title, status: segment.approval.status }
-          : { kind: "step", id: segment.id, step })
+          : { kind: "step", id: segment.id, label: segment.label, step })
       }
       const tail = segments.at(-1)!
       first.set(step.id, segments[0]!.id)
@@ -71,7 +71,7 @@ const nodeLabel = (node: GraphNode): string => {
     node.step.optional ? "optional" : undefined,
     node.step.condition ? "conditional" : undefined,
   ].filter((value): value is string => value !== undefined)
-  return qualifiers.length > 0 ? `${node.id} (${qualifiers.join(", ")})` : node.id
+  return qualifiers.length > 0 ? `${node.label} (${qualifiers.join(", ")})` : node.label
 }
 
 /** The plan graph as data: what `ci plan --format=json` adds beside the plan. */

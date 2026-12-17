@@ -260,7 +260,7 @@ export const ApprovalReplay = Context.Reference<{
 
 /** One part of a step: work, or an approval the step waits for. */
 export type PlanSegment =
-  | { readonly kind: "work"; readonly id: string; readonly commands: ReadonlyArray<PlannedCommand> }
+  | { readonly kind: "work"; readonly id: string; readonly label: string; readonly commands: ReadonlyArray<PlannedCommand> }
   | { readonly kind: "approval"; readonly id: string; readonly approval: PlanApproval }
 
 /**
@@ -268,6 +268,8 @@ export type PlanSegment =
  * rest. Work before an approval is its own part only when it ran commands. The
  * last part keeps the step's id, so whatever depends on the step waits for it.
  * A workflow-body approval has no work of its own: its approval is the last part.
+ * Work before an approval reads "<step> before <title>", but its id ends with the
+ * approval's request id or position, so two approvals with one title stay apart.
  */
 export const planSegments = (node: PlanNode): ReadonlyArray<PlanSegment> => {
   const approvals = node.approvals ?? []
@@ -275,14 +277,20 @@ export const planSegments = (node: PlanNode): ReadonlyArray<PlanSegment> => {
   let cursor = 0
   approvals.forEach((approval, index) => {
     if (approval.after > cursor) {
-      segments.push({ kind: "work", id: `${node.id} before ${approval.title}`, commands: node.commands.slice(cursor, approval.after) })
+      const suffix = approval.id.slice(approval.id.lastIndexOf(`:${node.id}:`) + node.id.length + 2)
+      segments.push({
+        kind: "work",
+        id: `${node.id} before ${suffix}`,
+        label: `${node.id} before ${approval.title}`,
+        commands: node.commands.slice(cursor, approval.after),
+      })
     }
     const id = node.kind === "approval" ? node.id : approvals.length === 1 ? `${node.id} approval` : `${node.id} approval ${index + 1}`
     segments.push({ kind: "approval", id, approval })
     cursor = approval.after
   })
   if (node.kind !== "approval" || cursor < node.commands.length) {
-    segments.push({ kind: "work", id: node.id, commands: node.commands.slice(cursor) })
+    segments.push({ kind: "work", id: node.id, label: node.id, commands: node.commands.slice(cursor) })
   }
   return segments
 }
@@ -327,7 +335,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
     const final = segments.at(-1)!
     segments.forEach((segment, index) => {
       const previous = segments[index - 1]
-      const entry = previous ? ` depends on ${previous.id}` : `${dependencies}${after}`
+      const entry = previous ? ` depends on ${previous.kind === "work" ? previous.label : previous.id}` : `${dependencies}${after}`
       if (segment.kind === "approval") {
         const { title, status: answer } = segment.approval
         lines.push(answer === "reused"
@@ -335,7 +343,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
           : `${answer === "approved" ? "✓" : answer === "rejected" ? "×" : "⏸"} ${title}${entry}`)
       } else {
         const gate = previous?.kind === "approval" ? " if approved" : previous ? entry : `${dependencies}${after}`
-        lines.push(`${status} ${segment.id}${gate}${segment === final ? `${rollback}${optional}` : ""}`)
+        lines.push(`${status} ${segment.label}${gate}${segment === final ? `${rollback}${optional}` : ""}`)
       }
       if (segment === final && node.condition) {
         lines.push(`  if: ${formatCondition(node.condition)}`)
