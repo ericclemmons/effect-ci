@@ -22,14 +22,14 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers, hos
     help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    console.log(`effect-ci oidc [--service https://your-ci-host]     Enable this repository through Access\neffect-ci oidc -- <deploy command>                 Deploy using temporary credentials`)
+    console.log(`ci oidc [--service https://your-ci-host]     Enable this repository through Access\neffect-ci oidc -- <deploy command>                 Deploy using temporary credentials`)
     return
   }
   const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" }).trim()
   const path = join(root, ".cloudflare", "ci", "oidc.json")
   const saved = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Configuration : undefined
   const configured = values.service ?? (process.env.EFFECT_CI_REMOTE_URL || host) ?? saved?.issuer
-  if (!configured) throw new Error(`Set EFFECT_CI_REMOTE_URL or use effect-ci oidc --service https://your-ci-host`)
+  if (!configured) throw new Error(`Set EFFECT_CI_REMOTE_URL or use ci oidc --service https://your-ci-host`)
   const issuer = remoteOrigin(configured)
   if (new URL(issuer).pathname !== "/") throw new Error("OIDC service must be an HTTPS origin without a path")
 
@@ -40,7 +40,7 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers, hos
     if (!workload && !headers.has("cf-access-token") && !headers.has("cf-access-client-id")) {
       try {
         headers.set("cf-access-token", readAccessToken(issuer))
-      } catch { throw new Error(`Sign into Cloudflare Access with effect-ci login ${issuer}, or set CF_ACCESS_TOKEN / CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET`) }
+      } catch { throw new Error(`Sign into Cloudflare Access with ci login ${issuer}, or set CF_ACCESS_TOKEN / CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET`) }
     }
     const response = await fetch(`${issuer}${workload ? "/api" : ""}/oidc/repositories`, {
       method: "POST", headers: workload ? await workloadHeaders(issuer) : headers, redirect: "manual", signal: AbortSignal.timeout(30_000), body: JSON.stringify({ repository }),
@@ -55,7 +55,7 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers, hos
     }
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, JSON.stringify({ issuer, repository: result.repository }, null, 2) + "\n")
-    console.log(`OIDC enabled for ${result.repository}. Commit .cloudflare/ci/oidc.json, then use effect-ci oidc -- <deploy command>.`)
+    console.log(`OIDC enabled for ${result.repository}. Commit .cloudflare/ci/oidc.json, then use ci oidc -- <deploy command>.`)
     return
   }
   if (!command.length) throw new Error("Provide a deploy command after --")
@@ -66,7 +66,7 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers, hos
     headers: { authorization: `Bearer ${identity}`, "content-type": "application/json" },
     body: JSON.stringify({ worker: values.worker ?? "*", scopes: values.scopes!.split(/\s+/).filter(Boolean) }),
   })
-  if (!response.ok) throw new Error(`OIDC exchange rejected (${response.status}); enable this repository with effect-ci oidc first`)
+  if (!response.ok) throw new Error(`OIDC exchange rejected (${response.status}); enable this repository with ci oidc first`)
   const credential = await response.json() as { token: string; accountId: string; receipt: string }
   if (!credential.token || /[\r\n]/.test(credential.token) || !credential.receipt || /[\r\n]/.test(credential.receipt) || !/^[a-f0-9]{32}$/.test(credential.accountId)) {
     throw new Error("Invalid credential service response")
