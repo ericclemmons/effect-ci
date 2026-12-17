@@ -1,6 +1,6 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -16,5 +16,13 @@
+@@ -6,5 +6,13 @@
  });
  
  export default CI.workflow("walkthrough", function* () {

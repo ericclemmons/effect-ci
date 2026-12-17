@@ -33,7 +33,7 @@ test("in the host's container, verified evidence makes a matching check verified
   const evidence = { root: ".", inputs: { "app.ts": { type: "file" as const, sha256: createHash("sha256").update("export {}\n").digest("hex") } }, env: {} }
   const cache = trustedEvidenceCheckCache([{ subject, evidence, agent: "agent", issuedAt: "2026-12-05T00:00:00.000Z" }])
   const request = (stepId: string) => ({
-    command: "vp run lint", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, policy: { scope: "inputs" as const }, stepId,
+    command: "vp run lint", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId,
     trace: { tool: "vite-plus" as const, task: "lint" }, workflowId: "walkthrough", workspace: CI.Workspace.local(root),
   })
   assert.equal(await Effect.runPromise(cache.lookup(request("lint"))), true)
@@ -49,24 +49,12 @@ test("a target run (`effect-ci run lint`) and a full run share the check's recei
   const subject = { workflowId: "walkthrough", stepId: "lint", task: "lint", command: "vp run lint", scope: "inputs" as const }
   const cache = trustedEvidenceCheckCache([{ subject, evidence: { root: ".", inputs: {}, env: {} }, agent: "agent", issuedAt: "now" }])
   const request = (workflowId: string) => ({
-    command: "vp run lint", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, policy: { scope: "inputs" as const }, stepId: "lint",
+    command: "vp run lint", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId: "lint",
     trace: { tool: "vite-plus" as const, task: "lint" }, workflowId, workspace: CI.Workspace.local(root),
   })
   assert.equal(await Effect.runPromise(cache.lookup(request("walkthrough"))), true)
   assert.equal(await Effect.runPromise(cache.lookup(request("walkthrough/lint"))), true)
   assert.equal(await Effect.runPromise(cache.lookup(request("other"))), false)
-})
-
-test("`reuse: { agents: false }` never reuses an agent's pass", async t => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-agents-false-"))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const subject = { workflowId: "walkthrough", stepId: "test", task: "test", command: "vp run test", scope: "inputs" as const }
-  const request = {
-    command: "vp run test", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, policy: { scope: "inputs" as const, agents: false as const },
-    stepId: "test", trace: { tool: "vite-plus" as const, task: "test" }, workflowId: "walkthrough", workspace: CI.Workspace.local(root),
-  }
-  const trusted = trustedEvidenceCheckCache([{ subject, evidence: { root: ".", inputs: {}, env: {} }, agent: "agent", issuedAt: "now" }])
-  assert.equal(await Effect.runPromise(trusted.lookup(request)), false)
 })
 
 test("a monorepo package never borrows a sibling package's receipt for the same check", async t => {
@@ -80,7 +68,7 @@ test("a monorepo package never borrows a sibling package's receipt for the same 
   const inputs = { "packages/a/a.ts": { type: "file" as const, sha256: createHash("sha256").update("export {}\n").digest("hex") } }
   const lookup = (directory: string, evidence: Parameters<typeof trustedEvidenceCheckCache>[0][number]["evidence"]) =>
     Effect.runPromise(trustedEvidenceCheckCache([{ subject, evidence, agent: "host-run:a", issuedAt: "now" }]).lookup({
-      command: "vp run test", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, policy: { scope: "inputs" as const }, stepId: "test",
+      command: "vp run test", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId: "test",
       trace: { tool: "vite-plus" as const, task: "test" }, workflowId: "ci", workspace: CI.Workspace.local(join(root, directory)),
     }))
   const fromA = { root: "../..", directory: "packages/a", inputs, env: {} }

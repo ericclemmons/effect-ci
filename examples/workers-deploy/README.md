@@ -4,8 +4,8 @@ Test, build, and deploy one Worker. This is the usual continuous-deployment
 pipeline. Other deployment recipes add ordering, triggers, or approvals to it.
 
 ```text
-install → test ┐
-        → build ┴→ deploy
+workspace → test ┐
+          → build ┴→ deploy
 ```
 
 The snippets on this page come from this example's files, which CI runs end to
@@ -30,12 +30,8 @@ The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
 ## Define the actions
 
-Create `.agents/ci.ts`. `install` checks out the source and installs
-dependencies:
-
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=install "source")
-
-`test` and `build` each start from the installed workspace:
+Create `.agents/ci.ts`. `test` and `build` each start from `CI.workspace`: this
+run's checkout with dependencies installed, once per run:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source")
 

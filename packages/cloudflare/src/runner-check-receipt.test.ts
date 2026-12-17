@@ -15,7 +15,7 @@ const keys = new Map([["trusted-host", pair.publicKey]])
 const claim: RunnerCheckClaim = { identity, runId: "remote-1", completedAt: "2026-10-17T00:00:00.000Z",
   exitCode: 0, stdoutDigest: "e".repeat(64), stderrDigest: "f".repeat(64) }
 const request: CI.CheckCacheRequest = { workflowId: identity.workflowId, stepId: identity.stepId,
-  command: identity.command, policy: { scope: "commit" }, workspace: CI.Workspace.local("/fixture"),
+  command: identity.command, workspace: CI.Workspace.local("/fixture"),
   event: { _tag: "Push", raw: { provider: "github" }, sha: identity.revision,
     source: { kind: "git", repository: identity.repository, revision: identity.revision } } }
 const result = { exitCode: 0, stdout: "tests passed", stderr: "" }
@@ -30,7 +30,7 @@ test("CI.env reuses a signed check across rotations and records only scrubbed ou
     const check = CI.check("test", () => function* () {
       yield* CI.env(name)
       yield* CI.Workspace.local(process.cwd()).exec(`printf %s "\${DEMO_KEY:-$OTHER_KEY}"`)
-    }, { reuse: { scope: "commit" } })
+    })
     await CI.runPromise(CI.workflow("demo", () => check()), {
       event: request.event, output: "silent", onEvent: event => { events.push(event) },
       secrets: { allowEnv: [name], resolve: () => Effect.succeed(Redacted.make(value)) },
@@ -81,7 +81,7 @@ test("real CI remote verification is reused by SCM; actions and changed commits 
       receipts.set(await runnerCheckFingerprint(input.identity), JSON.stringify(await signRunnerCheckReceipt("trusted-host", pair.privateKey, input)))
     },
   }
-  const check = CI.check("test", () => function* () { yield* request.workspace.exec(identity.command) }, { reuse: { scope: "commit" } })
+  const check = CI.check("test", () => function* () { yield* request.workspace.exec(identity.command) })
   const build = CI.action("build", () => function* () { yield* check(); return yield* request.workspace.exec("pnpm build") })
   const workflow = CI.workflow(identity.workflowId, () => build())
   const events: CI.RuntimeEvent[][] = []

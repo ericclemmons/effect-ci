@@ -30,7 +30,7 @@ test("a returned nonzero executor result fails closed before check evidence or d
   let records = 0, dependent = false
   const check = CI.check("test", () => function* () {
     yield* CI.Workspace.local("/fixture").exec("pnpm test")
-  }, { reuse: { scope: "commit" } })
+  })
   const workflow = CI.workflow("adapter-result", function* () {
     yield* check()
     dependent = true

@@ -5,19 +5,24 @@
  */
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
-import type { ActionTarget, Condition, Event, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+import * as Effect from "effect/Effect"
+import type { NotifierLayer } from "./notify.ts"
+import type { ActionTarget, ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
+export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Action factories `CI.action` created; `isAction` recognizes them. */
 export const actionFactories = new WeakSet<Function>()
+/** Steps `CI.step` created; `isStep` recognizes them. */
+export const stepDefinitions = new WeakSet<object>()
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -205,8 +210,18 @@ export const matchesCondition = (
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()
 
+/** The notifier layers each workflow was given with `CI.provide`. */
+export const workflowNotifiers = new WeakMap<object, ReadonlyArray<NotifierLayer>>()
+
+export const notifiersOf = (workflow: Workflow<unknown>): ReadonlyArray<NotifierLayer> =>
+  workflowNotifiers.get(workflow) ?? []
+
 export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
   typeof value === "object" && value !== null && workflowDefinitions.has(value)
+
+/** Identifies steps exported as direct CLI targets. */
+export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown, any> =>
+  typeof value === "object" && value !== null && stepDefinitions.has(value)
 
 /** Identifies action factories exported as direct CLI targets. */
 export const isAction = (value: unknown): value is ActionTarget =>
@@ -227,6 +242,80 @@ export const formatCondition = (condition: Condition): string => {
   }
 }
 
+export interface ApprovalReplayInput {
+  /** The step that asked, or the workflow id for an approval in a workflow body. */
+  readonly stepId: string
+  readonly approval: { readonly id: string; readonly key: string; readonly request: ApprovalRequest }
+  /** The enclosing step's (or workflow body's) source, when the runner knows it. */
+  readonly source: string | undefined
+  /** Every node before the approval when it was asked: dependencies, the step's own work so far, earlier approvals. */
+  readonly upstream: ReadonlyArray<{ readonly id: string; readonly status: PlanNode["status"] }>
+  readonly force: boolean
+}
+
+/**
+ * Decides whether an approval replays an earlier one. The default always asks.
+ * `approved` is called only after an approval, never a refusal or an unavailable handler.
+ */
+export const ApprovalReplay = Context.Reference<{
+  readonly decide: (input: ApprovalReplayInput) => Effect.Effect<"replay" | "ask">
+  readonly approved: (input: ApprovalReplayInput) => Effect.Effect<void>
+}>("@effect-ci/ApprovalReplay", {
+  defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
+})
+
+/** One part of a step: work, or an approval the step waits for. */
+export type PlanSegment =
+  | { readonly kind: "work"; readonly id: string; readonly label: string; readonly commands: ReadonlyArray<PlannedCommand> }
+  | { readonly kind: "approval"; readonly id: string; readonly approval: PlanApproval }
+
+/**
+ * Every approval splits its step: the work before it, the approval, then the
+ * rest. Work before an approval is its own part only when it ran commands. The
+ * last part keeps the step's id, so whatever depends on the step waits for it.
+ * A workflow-body approval has no work of its own: its approval is the last part.
+ * The first approval is always "<step> approval", so adding a later one renames nothing.
+ * Work before an approval reads "<step> before <title>", but its id ends with the
+ * approval's request id or position, so two approvals with one title stay apart.
+ */
+export const planSegments = (node: PlanNode): ReadonlyArray<PlanSegment> => {
+  const approvals = node.approvals ?? []
+  const segments: Array<PlanSegment> = []
+  let cursor = 0
+  approvals.forEach((approval, index) => {
+    if (approval.after > cursor) {
+      const suffix = approval.id.slice(approval.id.lastIndexOf(`:${node.id}:`) + node.id.length + 2)
+      segments.push({
+        kind: "work",
+        id: `${node.id} before ${suffix}`,
+        label: `${node.id} before ${approval.title}`,
+        commands: node.commands.slice(cursor, approval.after),
+      })
+    }
+    const id = node.kind === "approval" ? node.id : index === 0 ? `${node.id} approval` : `${node.id} approval ${index + 1}`
+    segments.push({ kind: "approval", id, approval })
+    cursor = approval.after
+  })
+  if (node.kind !== "approval" || cursor < node.commands.length) {
+    segments.push({ kind: "work", id: node.id, label: node.id, commands: node.commands.slice(cursor) })
+  }
+  return segments
+}
+
+const statusSymbol = (status: PlanNode["status"]) => status === "complete"
+  ? "✓"
+  : status === "reused"
+  ? "↻"
+  : status === "verified"
+  ? "◆"
+  : status === "warning"
+  ? "⚠"
+  : status === "failed"
+  ? "×"
+  : status === "skipped"
+  ? "–"
+  : "○"
+
 export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
     `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,
@@ -234,49 +323,56 @@ export const formatPlan = (plan: WorkflowPlan): string => {
     "",
   ]
 
+  // A workflow-body approval gates what follows it: "if approved", not "after <approval>".
+  const gates = new Set(plan.nodes.filter((node) => node.kind === "approval").map((node) => node.id))
   for (const node of plan.nodes) {
-    const after = node.after.length > 0 ? ` after ${node.after.join(", ")}` : ""
-    const dependencies = node.dependencies.length > 0
-      ? ` depends on ${node.dependencies.join(", ")}`
+    const ordered = node.after.filter((id) => !gates.has(id))
+    const required = node.dependencies.filter((id) => !gates.has(id))
+    const gated = ordered.length + required.length < node.after.length + node.dependencies.length ? " if approved" : ""
+    const after = `${ordered.length > 0 ? ` after ${ordered.join(", ")}` : ""}${gated}`
+    const dependencies = required.length > 0
+      ? ` depends on ${required.join(", ")}`
       : ""
     const optional = node.optional ? " (optional)" : ""
     const rollback = node.rollbackFor
       ? ` rolls back ${node.rollbackFor}`
       : ""
-    const suffix = `${dependencies}${after}${rollback}${optional}`
-    const status = node.status === "complete"
-      ? "✓"
-      : node.status === "reused"
-      ? "↻"
-      : node.status === "verified"
-      ? "◆"
-      : node.status === "warning"
-      ? "⚠"
-      : node.status === "failed"
-      ? "×"
-      : node.status === "skipped"
-      ? "–"
-      : "○"
-    lines.push(`${status} ${node.id}${suffix}`)
-    if (node.condition) {
-      lines.push(`  if: ${formatCondition(node.condition)}`)
-    }
-    if (plan.mode === "plan") {
-      if (node.approval) {
-        lines.push(`  approval: ${node.approval.title}`)
+    const status = statusSymbol(node.status)
+    const segments = planSegments(node)
+    const final = segments.at(-1)!
+    segments.forEach((segment, index) => {
+      const previous = segments[index - 1]
+      const entry = previous ? ` depends on ${previous.kind === "work" ? previous.label : previous.id}` : `${dependencies}${after}`
+      if (segment.kind === "approval") {
+        const { title, status: answer } = segment.approval
+        lines.push(answer === "reused"
+          ? `✓ ${title} ⚡ previously approved${entry}`
+          : `${answer === "approved" ? "✓" : answer === "rejected" ? "×" : "⏸"} ${title}${entry}`)
+      } else {
+        const gate = previous?.kind === "approval" ? " if approved" : previous ? entry : `${dependencies}${after}`
+        lines.push(`${status} ${segment.label}${gate}${segment === final ? `${rollback}${optional}` : ""}`)
       }
-      if (node.secrets.length > 0) {
-        lines.push(`  secrets: ${node.secrets.join(", ")}`)
+      if (segment === final && node.condition) {
+        lines.push(`  if: ${formatCondition(node.condition)}`)
       }
-      for (const artifact of node.artifacts) {
-        lines.push(
-          `  artifact ${artifact.direction}: ${artifact.name} (${artifact.paths.join(", ")})`,
-        )
+      if (plan.mode === "plan" && segment === final) {
+        if (node.secrets.length > 0) {
+          lines.push(`  secrets: ${node.secrets.join(", ")}`)
+        }
+        for (const artifact of node.artifacts) {
+          lines.push(
+            `  artifact ${artifact.direction}: ${artifact.name} (${artifact.paths.join(", ")})`,
+          )
+        }
       }
-      for (const entry of node.commands) {
-        lines.push(`  $ ${entry.command}`, `    cwd: ${entry.cwd}`)
+      if (plan.mode === "plan" && segment.kind === "work") {
+        for (const entry of segment.commands) {
+          // A command in the directory you ran from needs no cwd line; any other shows its path from here.
+          const cwd = relative(process.cwd(), entry.cwd)
+          lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
+        }
       }
-    }
+    })
   }
 
   return lines.join("\n")

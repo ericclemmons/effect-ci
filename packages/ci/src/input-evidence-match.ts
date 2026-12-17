@@ -121,7 +121,7 @@ export interface ReceiptSubject {
 }
 
 export const receiptSubject = (request: CheckCacheRequest, repo: string): ReceiptSubject | undefined =>
-  request.policy.scope === "inputs" && request.trace
+  request.trace
     // `effect-ci run lint` runs the workflow as `walkthrough/lint`: the same check.
     ? { repo, workflowId: request.workflowId.split("/")[0]!, stepId: request.stepId, task: request.trace.task,
       command: request.command, scope: "inputs" }

@@ -11,9 +11,10 @@ container is replaced.
 
 [Inspect required files](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
 
-A check may opt into `reuse: { scope: "commit" }`. A trusted host must verify
-acceptable evidence for that exact commit; the option alone does not create
-trust or a cache. Missing or invalid evidence runs the check normally.
+A check has no side effects, so a trusted runner may reuse its pass instead of
+running it again. The runner's check cache decides which evidence it trusts: a
+signed pass for the same commit, or for the same traced inputs on any commit.
+Missing or invalid evidence runs the check normally.
 
 [Reusable check](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
 

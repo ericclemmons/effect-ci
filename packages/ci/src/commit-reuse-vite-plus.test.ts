@@ -7,10 +7,9 @@ import * as Effect from "effect/Effect";
 import * as CI from "./index.ts";
 import * as CIInternal from "./internal.ts"
 
-// A check reused by commit is signed for its exact command on a clean checkout. Routing its
-// commands through Vite+ changed the signed command and wrote an untracked vite.config.js while
-// it ran, so no evidence was recorded and the next run executed the check again.
-test("a check reused by commit runs its commands as is, even with Vite+", async () => {
+// Evidence for a check is keyed by the command the step wrote. A command that is not a package
+// script runs as is, even with Vite+, and leaves no untracked vite.config.js behind.
+test("a check is looked up and recorded by its own command, even with Vite+", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "effect-ci-commit-reuse-"));
   try {
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "fixture", private: true }));
@@ -19,7 +18,7 @@ test("a check reused by commit runs its commands as is, even with Vite+", async 
       const executed: Array<string> = [], looked: Array<string> = [], recorded: Array<string> = [];
       const check = CI.check("verified lint", () => function* () {
         yield* CI.Workspace.local(cwd).exec("node --check app/index.js");
-      }, { reuse: { scope: "commit" } });
+      });
       const result = await Effect.runPromise(CI.run(CI.workflow("verification-evidence", () => check()), {
         output: "silent",
         executor: { execute: ({ command }) => Effect.sync(() => {

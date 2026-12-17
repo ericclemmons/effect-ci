@@ -4,7 +4,7 @@ Publish build output when another workload needs to restore it.
 
 `CI.Artifact.publish` records the selected paths and checkpoints the workspace.
 `restore` retrieves it through the runner, without exposing storage-specific IDs.
-For ordinary dependent actions, simply return a `CI.Workspace` instead.
+For ordinary dependent actions, simply return a `CI.workspace` instead.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.

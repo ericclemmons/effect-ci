@@ -23,7 +23,7 @@ import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
-import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
+import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
@@ -76,13 +76,14 @@ class CliFailure extends Error {
   }
 }
 
-/** Exported actions and exported workflows, each runnable by its export name. */
+/** Exported steps, actions and workflows, each runnable by its export name. */
 const actionTargets = (actions: Program["actions"]): Readonly<Record<string, ActionTarget | CI.Workflow<unknown>>> =>
   Object.fromEntries(
-    Object.entries(actions ?? {}).filter(
-      (entry): entry is [string, ActionTarget | CI.Workflow<unknown>] =>
-        CIInternal.isAction(entry[1]) || (entry[0] !== "default" && CIInternal.isWorkflow(entry[1])),
-    ),
+    Object.entries(actions ?? {}).flatMap(([name, value]): Array<[string, ActionTarget | CI.Workflow<unknown>]> => {
+      if (CIInternal.isStep(value)) return [[name, () => value]]
+      if (CIInternal.isAction(value) || (name !== "default" && CIInternal.isWorkflow(value))) return [[name, value]]
+      return []
+    }),
   )
 
 const agentEnvironment = await determineAgent().catch(() => ({ isAgent: false }))
@@ -142,7 +143,7 @@ const remoteConnection = (root: string) => {
     throw new CliFailure(
       "CI_REMOTE_UNAVAILABLE",
       ExitCode.providerUnavailable,
-      "No remote endpoint configured. Run effect-ci login https://your-effect-ci-host, set EFFECT_CI_REMOTE_URL in .env.local (or your shell), or configure a private remote profile.",
+      "No remote endpoint configured. Run ci login https://your-effect-ci-host, set EFFECT_CI_REMOTE_URL in .env.local (or your shell), or configure a private remote profile.",
     )
   }
 
@@ -163,7 +164,7 @@ const remoteConnection = (root: string) => {
     throw new CliFailure(
       "CI_REMOTE_AUTH_REQUIRED",
       ExitCode.providerUnavailable,
-      `Remote endpoint found, but authentication is missing. For an enrolled Access identity, run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor. Other hosts require your private Effect CI API profile. Keep credentials out of project env files; never use a deployment token.`,
+      `Remote endpoint found, but authentication is missing. For an enrolled Access identity, run ci login ${new URL(remoteUrl).origin}, then ci doctor. Other hosts require your private Effect CI API profile. Keep credentials out of project env files; never use a deployment token.`,
     )
   }
 
@@ -186,8 +187,8 @@ const checkHostAccess = async ({ remoteUrl, accessOnly, workload, requestHeaders
     if (response.status === 401 || response.status === 403 || accessLogin) {
       await response.body?.cancel().catch(() => {})
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-        workload ? `Workload authentication was rejected. Grant id-token: write and enable this repository with effect-ci oidc.`
-          : `Remote authentication needs refreshing. Run effect-ci login ${new URL(remoteUrl).origin}, then effect-ci doctor. Other hosts may require their private API profile.`)
+        workload ? `Workload authentication was rejected. Grant id-token: write and enable this repository with ci oidc.`
+          : `Remote authentication needs refreshing. Run ci login ${new URL(remoteUrl).origin}, then ci doctor. Other hosts may require their private API profile.`)
     }
     if (response.ok) available = await response.json()
   } catch (error) {
@@ -237,18 +238,20 @@ const pushThroughHost = async (options: {
   readonly format: OutputFormat
   readonly connection: ReturnType<typeof hostConnection>
   readonly command: "push" | "merge"
-  readonly refspec: string
+  readonly refspecs: ReadonlyArray<string>
   readonly revision: string
   readonly branch: string
+  /** A branch pushed alongside: its own run streams too, but never decides this command's result. */
+  readonly alongside?: string
 }) => {
-  const { root, target, env, format, connection, command, refspec, revision, branch } = options
+  const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
   const began = Date.now()
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await gitPush(root, target, [refspec], env, format === "text", (approval, signal) => answerPushApproval(approval, {
+  const result = await gitPush(root, target, refspecs, env, format === "text", (approval, signal) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal,
   }))
-  const failed = result.lines.find(line => line.startsWith("✗"))
+  const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   if (result.status !== 0 || failed) {
@@ -260,49 +263,52 @@ const pushThroughHost = async (options: {
     timings, lines: result.lines, ...approvals }))
 }
 
-/** `effect-ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
+/** `ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
 const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
   if (requested !== undefined && requested !== "text" && requested !== "json")
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push supports --format=text or --format=json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push supports --format=text or --format=json")
   const format: OutputFormat = requested ?? detected
   const args = input.filter(arg => !arg.startsWith("--format="))
-  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: effect-ci [--env-file <path>] push [--to <git remote>] [--format=text|json]
+  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: ci [--env-file <path>] push [--to <git remote>] [--format=text|json]
 
 Push HEAD to your host and follow its CI run, which runs the commit in the host's
-container with the same commands as effect-ci run. On the default branch, the
+container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
 origin when it points at the host, else cloudflare, added on first use). --env-file loads host settings from a file.`)
   const to = args[0] === "--to" ? args[1] : undefined
-  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci push [--to <git remote>]")
+  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
-  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci push runs inside a Git repository")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push runs inside a Git repository")
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspec: `HEAD:refs/heads/${branch}`,
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
-/** `effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]`: land the
- * current branch on the default branch with a `git push` the host gates. Fast-forward
- * by default; `--squash` pushes one new commit with the same files. */
+/** `ci merge [-m <message>] [--into <branch>] [--to <remote>]`: land the current branch on
+ * the default branch as one squashed commit, with a `git push` the host gates. The branch
+ * must be committed; an unpushed branch is pushed with the merge. */
 const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const usage = "Use ci merge [-m <message>] [--into <branch>] [--to <git remote>]"
   const { values } = (() => {
     try {
-      return parseArgs({ args: [...input], options: { format: { type: "string" }, squash: { type: "boolean" },
+      return parseArgs({ args: [...input], options: { format: { type: "string" },
         into: { type: "string" }, to: { type: "string" }, message: { type: "string", short: "m" } }, allowPositionals: false })
     } catch (error) {
-      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. Use effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]`)
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`)
     }
   })()
   if (values.format !== undefined && values.format !== "text" && values.format !== "json")
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge supports --format=text or --format=json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge supports --format=text or --format=json")
   const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
-  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "effect-ci merge runs inside a Git repository")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge runs inside a Git repository")
+  if (git(root, "status", "--porcelain"))
+    throw new CliFailure("CI_BRANCH_DIRTY", ExitCode.usage, "You have uncommitted changes. Commit them, then ci merge.")
   const connection = hostConnection(cwd)
   const name = values.to ?? hostRemoteName(root, connection)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
@@ -311,20 +317,22 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
   const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: effect-ci push (or git push) lands it`)
+  if (!current) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out the branch to merge")
+  if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: ci push (or git push) lands it`)
   const head = git(root, "rev-parse", "HEAD")
+  // An unpushed branch goes up with the merge, so the host has what lands.
+  const unpushed = gitFetch(root, target, `refs/heads/${current}`, env) !== head
   const base = gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
-      `${into} is at ${base.slice(0, 7)}, which ${current ?? "HEAD"} does not contain. Rebase onto it (git pull --rebase ${name} ${into}) and try again.`)
+      `${into} is at ${base.slice(0, 7)}, which ${current} does not contain. Rebase onto it (git pull --rebase ${name} ${into}), git push, and try again.`)
   if (base === head) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Nothing to merge: ${into} is already at ${head.slice(0, 7)}`)
-  let revision = head
-  if (values.squash && base) {
-    const message = values.message ?? `${current ?? head.slice(0, 7)}\n\n${git(root, "log", "--format=* %s", `${base}..${head}`)}`
-    // Same files as HEAD, one commit on top of the branch.
-    revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", base, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
-  }
-  await pushThroughHost({ root, target, env, format, connection, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
+  const message = values.message ?? `${current}\n\n${git(root, "log", "--format=* %s", base ? `${base}..${head}` : head)}`
+  // Same files as HEAD, one commit on top of the default branch.
+  const revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, ...(base ? ["-p", base] : []), "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
+  await pushThroughHost({ root, target, env, format, connection, command: "merge", revision, branch: into,
+    refspecs: [`${revision}:refs/heads/${into}`, ...(unpushed ? [`${head}:refs/heads/${current}`] : [])],
+    ...(unpushed ? { alongside: current } : {}) })
 }
 
 interface ParsedInvocation {
@@ -424,10 +432,10 @@ const parseInvocation = (
   const targets = [...new Set(requested)]
   const target = targets.length === 1 ? targets[0] : undefined
   if (parsed.values.force && command !== "run")
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to effect-ci run")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to ci run")
 
   if (command === "doctor" && (targets.length || format === "mermaid" || format === "dot"))
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Use effect-ci doctor [--format=text|json]; it checks host access without running work`)
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Use ci doctor [--format=text|json]; it checks host access without running work`)
 
   if (command === "list" && targets.length) {
     throw new CliFailure(
@@ -451,26 +459,26 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
-  effect-ci setup [--name <worker>]  Deploy or update your Effect CI host on Cloudflare (after cf auth login)
-  effect-ci setup --plan            Preview infrastructure changes
-  effect-ci login [url]             Sign in to your Effect CI host (Cloudflare Access) and remember it
-  effect-ci git-credential get      Git's credential helper for the host (effect-ci login installs it)
-  effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
-                                    (on the default branch: it moves only once the commit passed)
-  effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]
-                                    Land this branch on the default branch, only once it passed
-  effect-ci oidc [--service https://your-ci-host]
-  effect-ci oidc -- <deploy command>
-  effect-ci                         Show this help and project targets
-  effect-ci --version [-v]          Print the running effect-ci version (-v: which install runs)
-  effect-ci run [targets...] [--force] [--format=text|json]
-  effect-ci plan [targets...] [--format=text|json|mermaid|dot]
-  effect-ci list [--format=text|json]
-  effect-ci doctor [--format=text|json]  Check host access without starting a run
-  effect-ci run path/to/workflow.ts [target]
-  effect-ci --workflow path/to/workflow.ts [run|plan|list] [target]
-  effect-ci --workflow path/to/package [run|plan|list] [target]
-  effect-ci --env-file path/to/.env push  Load host settings (push, merge, doctor, oidc)
+  ci setup [--name <worker>]    Deploy or update your Effect CI host on Cloudflare (after cf auth login)
+  ci setup --plan               Preview infrastructure changes
+  ci login [url]                Sign in to your Effect CI host (Cloudflare Access) and remember it
+  ci git-credential get         Git's credential helper for the host (ci login installs it)
+  ci push [--to <git remote>]   Push HEAD to Cloudflare Artifacts and follow its CI run
+                                (on the default branch: it moves only once the commit passed)
+  ci merge [-m <message>] [--into <branch>] [--to <git remote>]
+                                Squash this branch onto the default branch (pushing it first), only once it passed
+  ci oidc [--service https://your-ci-host]
+  ci oidc -- <deploy command>
+  ci                            Show this help and project targets
+  ci --version [-v]             Print the running effect-ci version (-v: which install runs)
+  ci run [targets...] [--force] [--format=text|json]
+  ci plan [targets...] [--format=text|json|mermaid|dot]
+  ci list [--format=text|json]
+  ci doctor [--format=text|json]  Check host access without starting a run
+  ci run path/to/workflow.ts [target]
+  ci --workflow path/to/workflow.ts [run|plan|list] [target]
+  ci --workflow path/to/package [run|plan|list] [target]
+  ci --env-file path/to/.env push  Load host settings (push, merge, doctor, oidc)
 
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
@@ -480,24 +488,24 @@ Commands:
   list    List runnable commands for this project
 
 Examples:
-  effect-ci run                     Execute the whole default workflow
-  effect-ci run test build          Run both goals with their shared dependencies
-  effect-ci run build -v            Also log step details (stderr, or "logs" in JSON); -vv adds debug
-  effect-ci run deploy --force      Skip cache reuse, including Vite+ task caches
-  effect-ci plan                    Inspect the whole workflow without executing
-  effect-ci plan --format=mermaid    Print its Mermaid graph
-  effect-ci plan --format=dot        Print its Graphviz DOT graph
-  effect-ci list                    Discover exact commands to run
-  AI_AGENT=demo effect-ci list       Preview automatic agent-friendly JSON
+  ci run                        Execute the whole default workflow
+  ci run test build             Run both goals with their shared dependencies
+  ci run build -v               Also log step details (stderr, or "logs" in JSON); -vv adds debug
+  ci run deploy --force         Skip cache reuse, including Vite+ task caches
+  ci plan                       Inspect the whole workflow without executing
+  ci plan --format=mermaid      Print its Mermaid graph
+  ci plan --format=dot          Print its Graphviz DOT graph
+  ci list                       Discover exact commands to run
+  AI_AGENT=demo ci list         Preview automatic agent-friendly JSON
 
-Without an explicit path, effect-ci discovers .agents/ci.ts from the current directory
+Without an explicit path, ci discovers .agents/ci.ts from the current directory
 or one of its parents.
 An empty .agents/ci.ts is a marker for package.json scripts and Vite+ tasks, which
 require an explicit action name. Help never initializes a project; a named run can
 create the empty marker.
 Run always runs here (a laptop, an agent sandbox, or the host's container) with
-the same commands and caches; only effect-ci push runs a commit on the host.
-A global effect-ci runs the project's own installed effect-ci when there is one
+the same commands and caches; only ci push runs a commit on the host.
+A global ci runs the project's own installed effect-ci when there is one
 (except setup); --no-local or EFFECT_CI_NO_LOCAL=1 keeps the global CLI.
 Output defaults to JSON for a directly detected coding agent and text otherwise.
 Detection uses @vercel/detect-agent, including AI_AGENT and tool-specific signals.
@@ -748,7 +756,8 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const approval = environmentApprovalHandler(process.env,
-    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined)
+    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined,
+    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "))
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -847,7 +856,7 @@ const classifyFailure = (error: unknown): CliFailure => {
 
 const requireAction = (targets: ReadonlyArray<string>): void => {
   if (!targets.length) throw new CliFailure("CI_ACTION_REQUIRED", ExitCode.usage,
-    "Choose an action: effect-ci run <action>. Use effect-ci list to see available actions.")
+    "Choose an action: ci run <action>. Use ci list to see available actions.")
 }
 
 const selectedWorkflow = (
@@ -872,6 +881,8 @@ const selectedWorkflow = (
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
     // Selected targets are independent goals.
     actions.length === 1 ? actions[0] as ActionTarget : () => Effect.forEach(actions, goal, { concurrency: "unbounded", discard: true }))
+    // `ci run deploy` notifies wherever the default workflow does.
+    .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
 const list = (program: Program, format: OutputFormat): void => {
@@ -884,15 +895,15 @@ const list = (program: Program, format: OutputFormat): void => {
       command: "list",
       workflow: program.workflow.id,
       targets,
-      commands: [...(program.requiresTarget ? [] : ["effect-ci run"]), ...targets.map((target) => `effect-ci run ${target}`)],
+      commands: [...(program.requiresTarget ? [] : ["ci run"]), ...targets.map((target) => `ci run ${target}`)],
     })
     return
   }
 
   console.log(`Workflow: ${program.workflow.id}`)
   console.log("Run commands:")
-  if (!program.requiresTarget) console.log(`  effect-ci run  (whole workflow)`)
-  for (const target of targets) console.log(`  effect-ci run ${target}`)
+  if (!program.requiresTarget) console.log(`  ci run  (whole workflow)`)
+  for (const target of targets) console.log(`  ci run ${target}`)
 }
 
 export const main = async (
@@ -954,14 +965,14 @@ export const main = async (
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, overrides.source), ...overrides }
     const isolate = makeLocalProjectChecks()
-    const localWorkflow = { ...workflow, effect: workflow.effect.pipe(
+    const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
-    ) }
+    )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
     const result = await (async () => {
       try {
         return await CI.runPromise(localWorkflow, {
@@ -988,6 +999,7 @@ export const main = async (
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
         plan: result.plan,
+        ...(invocation.command === "plan" ? { graph: planGraph(result.plan) } : {}),
         ...(logs.length ? { logs } : {}),
       })
     } else if (format === "mermaid") {
@@ -1035,7 +1047,7 @@ export const runCli = async (
       const requested = flags.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       if (flags.some(arg => arg !== "--agent" && arg !== "--format=text" && arg !== "--format=json"))
-        throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use effect-ci --version [--format=text|json]")
+        throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci --version [--format=text|json]")
       const version = cliVersion()
       if (!version) throw new CliFailure("CI_VERSION_UNKNOWN", ExitCode.workflowFailure, "Cannot find the effect-ci package.json")
       if (format === "json") printJson({ schemaVersion: 1, ok: true, command: "version", version })
