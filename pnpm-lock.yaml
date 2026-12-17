@@ -411,6 +411,21 @@ importers:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  examples/approval-split:
+    devDependencies:
+      '@effect-ci/ci':
+        specifier: workspace:*
+        version: link:../../packages/ci
+      '@effect-ci/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@types/node':
+        specifier: ^26.6.3
+        version: 26.6.3
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.1-rc
+
   examples/artifacts-source:
     dependencies:
       '@effect-ci/ci':
@@ -963,6 +978,21 @@ importers:
   examples/node-pnpm: {}
 
   examples/node-version: {}
+
+  examples/notifications:
+    devDependencies:
+      '@effect-ci/ci':
+        specifier: workspace:*
+        version: link:../../packages/ci
+      '@effect-ci/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@types/node':
+        specifier: ^26.6.3
+        version: 26.6.3
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.1-rc
 
   examples/oidc-cf:
     devDependencies:

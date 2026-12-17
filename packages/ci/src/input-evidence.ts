@@ -26,7 +26,6 @@ export const inputEvidenceKey = (request: CheckCacheRequest): string => JSON.str
   command: request.command,
   envNames: request.envNames,
   repository: request.event.source?.kind === "git" ? request.event.source.repository : undefined,
-  scope: request.policy.scope,
   stepId: request.stepId,
   task: request.trace?.task,
   workflowId: request.workflowId,
@@ -230,17 +229,17 @@ export const writeInputEvidenceRecords = (
 /**
  * Reuses a passing Vite+ check when every file and env var it read is unchanged, on any
  * commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
- * Commands without a Vite+ trace and checks reused by commit always run.
+ * Commands without a Vite+ trace always run.
  */
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
   lookup: (request) => Effect.sync(() => {
-    if (request.policy.scope !== "inputs" || !request.trace || request.workspace.kind !== "local") return false
+    if (!request.trace || request.workspace.kind !== "local") return false
     return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>
       verify(null, Buffer.from(canonical(evidence)), options.publicKey, Buffer.from(signature, "base64url")) &&
       matchesInputEvidence(request.workspace.cwd, evidence))
   }),
   record: (request) => Effect.sync(() => {
-    if (request.policy.scope !== "inputs" || !request.trace || !options.privateKey ||
+    if (!request.trace || !options.privateKey ||
       request.workspace.kind !== "local") return
     const evidence = traceRun(request.workspace.cwd, request.trace.task)
     if (!evidence) return

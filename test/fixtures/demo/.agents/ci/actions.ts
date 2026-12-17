@@ -52,7 +52,6 @@ export const syntax = CI.check(
       const workspace = yield* checkout();
       yield* workspace.exec(syntaxLocalCommand);
     },
-  { reuse: { scope: "commit" } },
 );
 
 export const verify = CI.action(

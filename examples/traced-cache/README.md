@@ -61,7 +61,8 @@ The same in Docker on Linux (arm64):
 
 Before this fix, the second `build` missed with `'out/logs' changed`. On Linux,
 `bun test` recorded none of the files Bun read: fspy watched Bun through
-`LD_PRELOAD`, and Bun makes its own syscalls.
+`LD_PRELOAD`, and Bun makes its own syscalls. fspy now traces every Linux program
+with seccomp.
 
 ## Test it
 

@@ -5,7 +5,7 @@ import { cachedAccessToken } from "./remote-auth.ts"
 
 /** Git's credential helper for an effect-ci host: `git push` asks it for the
  * host's sign-in and sends it as HTTP Basic (user `effect-ci`, password = token).
- * The token is the host's Access JWT from `effect-ci login` (refreshed with a
+ * The token is the host's Access JWT from `ci login` (refreshed with a
  * browser login when it expired), an Access service token exchanged for one, or
  * the host API token. Nothing is stored: `store` and `erase` do nothing. */
 
@@ -29,7 +29,7 @@ const fresh = (token: string | undefined, now: number): token is string => {
 
 export interface TokenSources {
   readonly env?: NodeJS.ProcessEnv
-  /** The host `effect-ci login` remembered. */
+  /** The host `ci login` remembered. */
   readonly configured?: () => string | undefined
   /** `cf access token <origin>`: the Access session, never prompting. */
   readonly accessToken?: (origin: string) => string | undefined
@@ -79,7 +79,7 @@ const loginQuietly = (origin: string) => {
   accessLogin(origin, (file, args) => spawnSync(file, args, { stdio: ["ignore", 2, 2] }))
 }
 
-/** `effect-ci git-credential <get|store|erase>` (Git's helper protocol on stdin/stdout). */
+/** `ci git-credential <get|store|erase>` (Git's helper protocol on stdin/stdout). */
 export const runGitCredential = async (action: string | undefined, input: string, sources: TokenSources = {}): Promise<string> => {
   if (action !== "get") return ""
   const request = parseCredential(input)

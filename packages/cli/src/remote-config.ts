@@ -27,7 +27,7 @@ export const resolveRemote = (
   project?: { url?: string },
   user?: { remoteUrl?: string },
 ) => {
-  // Explicit env/.env first; the host remembered by `effect-ci login` last.
+  // Explicit env/.env first; the host remembered by `ci login` last.
   const configured = environment.EFFECT_CI_REMOTE_URL || profile?.url || project?.url || user?.remoteUrl
   const url = configured ? remoteOrigin(configured) : undefined
   // A different URL must never inherit a machine/project credential.
