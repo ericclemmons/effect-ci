@@ -301,9 +301,27 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
  ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
-`ci merge` lands the current branch the same way: a fast-forward, or one
-new commit with `--squash`. Checks that already passed replay from signed
-receipts.
+`ci merge` squashes the current branch into one commit and lands it on
+the default branch the same way. Checks that already passed replay from signed
+receipts. It refuses uncommitted changes. A branch you haven't pushed goes up
+with the merge, and its own run streams beside main's:
+
+```console
+$ ci merge
+Error [CI_BRANCH_DIRTY]: You have uncommitted changes. Commit them, then ci merge.
+
+$ git commit -am "feat: Retitle the page"
+$ ci merge
+remote: effect-ci: retitle 648c636: run https://<host>/runs/artifacts-app-648c636…
+remote: effect-ci: ✓ retitle 648c636: checks passed
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: checking 3094609 on main (e704650)
+remote: effect-ci: main 3094609: run https://<host>/runs/artifacts-app-3094609…
+remote: effect-ci: ✓ main 3094609: checks passed
+remote: effect-ci: ✓ main → 3094609
+```
+
+The branch's checks don't decide the merge; main's do.
 
 ### Approvals
 
@@ -388,7 +406,7 @@ the account and the most a project can get.
 | `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
-| `ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]` | Land this branch once it passed. |
+| `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch once it passed, pushing the branch with it. |
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
