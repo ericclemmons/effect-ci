@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 /** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
@@ -152,9 +152,9 @@ export const packageScript = (cwd: string, command: string): string | undefined 
 const cachedRun = /(?:^|[\s/"'`;&|(])(?:vp["']?\s+run|vpr)\b(?![^;&|\n]*--no-cache)/
 
 const vitePlusVersion = (cwd: string, script: string): string | undefined => {
-  // A vp started by path names its own package; otherwise the project's Vite+.
+  // A vp started by path (relative to the command's directory) names its own package; otherwise the project's Vite+.
   const byPath = /(\S*\/vite-plus)\/bin\/vp\b/.exec(script.replaceAll(/["']/g, ""))?.[1]
-  for (const manifest of [...(byPath ? [join(byPath, "package.json")] : []), join(cwd, "node_modules/vite-plus/package.json")]) {
+  for (const manifest of [...(byPath ? [resolve(cwd, byPath, "package.json")] : []), join(cwd, "node_modules/vite-plus/package.json")]) {
     try {
       return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string }).version
     } catch {
