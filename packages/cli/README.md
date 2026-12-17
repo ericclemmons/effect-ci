@@ -323,8 +323,10 @@ A local `ci run` asks the same question. Without a terminal it fails
 unless `EFFECT_CI_APPROVAL_<STEP>` or `EFFECT_CI_APPROVAL` answers:
 
 ```console
-$ ci run deploy < /dev/null
-Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
+$ ci run < /dev/null
+Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
+  Lint and build passed.
+🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
 ```
 
 <details>

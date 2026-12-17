@@ -36,7 +36,7 @@ flowchart LR
   step_test -.-> step_deploy
 ```
 
-A solid edge is a dependency: `build` yields `install` in its definition. A
+A solid edge is a dependency: `build` yields `CI.workspace` in its definition. A
 dotted edge is order: `deploy` waits for the `CI.all` before it.
 
 ## Choose work from the event
@@ -134,7 +134,7 @@ yield* CI.all(checks, { concurrency: 2 }) // run at most two at a time
 ```
 
 Shared prerequisites run once, however many actions yield them. Here `test`
-and `build` both yield `install`, and `npm ci` runs once. To start a
+and `build` both yield `CI.workspace`, and `npm ci` runs once. To start a
 definition's prerequisites together, yield them with `CI.all`:
 
 [Prerequisites in parallel](../../test/fixtures/demo/.agents/ci/actions.ts#symbol=test "source {3}")

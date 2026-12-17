@@ -23,7 +23,7 @@ import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
-import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
+import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
@@ -744,7 +744,8 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const approval = environmentApprovalHandler(process.env,
-    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined)
+    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined,
+    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "))
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -868,6 +869,8 @@ const selectedWorkflow = (
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
     // Selected targets are independent goals.
     actions.length === 1 ? actions[0] as ActionTarget : () => Effect.forEach(actions, goal, { concurrency: "unbounded", discard: true }))
+    // `ci run deploy` notifies wherever the default workflow does.
+    .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
 const list = (program: Program, format: OutputFormat): void => {
@@ -950,14 +953,14 @@ export const main = async (
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, overrides.source), ...overrides }
     const isolate = makeLocalProjectChecks()
-    const localWorkflow = { ...workflow, effect: workflow.effect.pipe(
+    const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
-    ) }
+    )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
     const result = await (async () => {
       try {
         return await CI.runPromise(localWorkflow, {
@@ -984,6 +987,7 @@ export const main = async (
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
         plan: result.plan,
+        ...(invocation.command === "plan" ? { graph: planGraph(result.plan) } : {}),
         ...(logs.length ? { logs } : {}),
       })
     } else if (format === "mermaid") {
