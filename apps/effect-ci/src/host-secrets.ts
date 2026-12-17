@@ -38,12 +38,29 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
   }
 }
 
-/** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket.
+/** An installed workspace (standalone-program.ts installedWorkspace): streamed both ways. */
+const installedWorkspace = async (request: Request, bucket: R2Bucket, name: string, write: boolean): Promise<Response> => {
+  if (request.method === "GET") {
+    const object = await bucket.get(name);
+    return object ? new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } })
+      : new Response("Not found", { status: 404 });
+  }
+  if (request.method !== "PUT") return new Response("Method not allowed", { status: 405 });
+  if (!write) return new Response("This host stores installed workspaces from its own trusted runs only", { status: 403 });
+  const size = Number(request.headers.get("content-length"));
+  if (!request.body || !Number.isSafeInteger(size) || size <= 0 || size > 2 * 1024 ** 3) return new Response("A sized body up to 2 GiB is required", { status: 411 });
+  await bucket.put(name, request.body);
+  return new Response(null, { status: 204 });
+};
+
+/** The host's cache.ci capability over the TASK_CACHE bucket: Vite+'s remote task cache and installed workspaces.
  * `write` is the host's per-command grant (WorkspaceContainer.configureOutbound). */
 export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: boolean }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
+    const workspace = /^\/workspace\/([0-9a-f]{64})\.tar\.gz$/.exec(new URL(request.url).pathname);
+    if (workspace) return installedWorkspace(request, bucket, `workspace/${workspace[1]}`, this.ctx.props.write === true);
     return taskCacheRequest(request, new URL(request.url).pathname, {
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
       put: async (name, bytes) => { await bucket.put(name, bytes); },

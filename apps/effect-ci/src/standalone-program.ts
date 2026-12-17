@@ -174,6 +174,26 @@ interface PlanNodeShape {
   readonly rollbackFor?: string;
 }
 
+/** `install` through the host's installed-workspace cache (cache.ci, TaskCacheOutbound):
+ * a hit unpacks every node_modules directory the same install left, keyed by the
+ * install command, the lockfiles and manifests, Node, the OS and the arch. A miss
+ * installs; a run allowed to write (VP_REMOTE_CACHE=read-write) then uploads the result.
+ * Without the cache it is `install` alone. */
+export const installedWorkspace = (install: string) => ["(",
+  `[ -n "\${VP_REMOTE_CACHE_URL:-}" ] || { ${install}; exit $?; }`,
+  `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m; cat /etc/os-release 2>/dev/null;`,
+  "for f in pnpm-lock.yaml pnpm-workspace.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb .npmrc; do [ -f \"$f\" ] && { echo \"$f\"; cat \"$f\"; }; done;",
+  "find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done; } | sha256sum | cut -c1-64)",
+  "u=\"$VP_REMOTE_CACHE_URL/workspace/$k.tar.gz\"; t=\"/tmp/effect-ci-workspace-$k.tar.gz\"",
+  "if curl -fsS -o \"$t\" \"$u\" 2>/dev/null && tar -xzf \"$t\"; then rm -f \"$t\"; echo \"installed workspace restored ($k)\" >&2; exit 0; fi",
+  "rm -f \"$t\"",
+  `${install} || exit $?`,
+  "[ \"\${VP_REMOTE_CACHE:-}\" = read-write ] || exit 0",
+  "find . -name node_modules -type d -prune -not -path './.git/*' | tar -czf \"$t\" -T - && curl -fsS -X PUT -H 'content-type: application/gzip' --data-binary @\"$t\" \"$u\" >/dev/null " +
+    "&& echo \"installed workspace saved ($k, $(du -k \"$t\" | cut -f1) KiB)\" >&2 || echo 'installed workspace not saved' >&2",
+  "rm -f \"$t\"",
+")"].join("\n");
+
 const hostSteps = new Set(["checkout", "project workflow", "planned checks"]);
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 
@@ -273,8 +293,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(CI.lockedInstall[own], { cache: false });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(CI.lockedInstall[yield* CI.packageManagerOf(workspace)], { cache: false });
+    if (own) return yield* workspace.exec(installedWorkspace(CI.lockedInstall[own]), { cache: false });
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedWorkspace(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { cache: false });
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -284,8 +304,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
-    yield* repository.exec(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, { cache: false });
+    yield* repository.exec(installedWorkspace(manager !== "pnpm" ? CI.lockedInstall[manager]
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { cache: false });
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.

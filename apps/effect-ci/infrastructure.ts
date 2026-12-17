@@ -231,7 +231,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
-      // Opt-in (EFFECT_CI_TASK_CACHE=1): Vite+ task results, served at cache.ci (task-cache.ts).
+      // Opt-in (EFFECT_CI_TASK_CACHE=1): Vite+ task results and installed workspaces, served at cache.ci.
       // Only the host writes it, for default-branch runs; every object expires after 30 days.
       ...(process.env.EFFECT_CI_TASK_CACHE === "1" ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
