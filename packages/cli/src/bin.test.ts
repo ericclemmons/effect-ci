@@ -53,9 +53,9 @@ test("bare effect-ci shows help, Mermaid usage and project targets just like --h
   const explicit = run(["--help"], example)
   assert.equal(bare.status, 0, bare.stderr)
   assert.equal(bare.stdout, explicit.stdout)
-  assert.match(bare.stdout, /effect-ci run\s+Execute the whole default workflow/)
-  assert.match(bare.stdout, /effect-ci plan --format=mermaid/)
-  assert.match(bare.stdout, /Run commands:\n  effect-ci run  \(whole workflow\)\n  effect-ci run check/)
+  assert.match(bare.stdout, /ci run\s+Execute the whole default workflow/)
+  assert.match(bare.stdout, /ci plan --format=mermaid/)
+  assert.match(bare.stdout, /Run commands:\n  ci run  \(whole workflow\)\n  ci run check/)
   assert.doesNotMatch(bare.stdout, /CI execution summary/)
 })
 
@@ -106,7 +106,7 @@ test("human defaults to text and direct-agent environment detection defaults to 
     })
     assert.equal(agent.status, 0, agent.stderr)
     assert.equal(JSON.parse(agent.stdout).workflow, "exported-actions")
-    assert.deepEqual(JSON.parse(agent.stdout).commands, ["effect-ci run", "effect-ci run check"])
+    assert.deepEqual(JSON.parse(agent.stdout).commands, ["ci run", "ci run check"])
   }
 })
 

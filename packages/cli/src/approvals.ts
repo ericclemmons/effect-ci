@@ -2,6 +2,7 @@ import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { createInterface } from "node:readline/promises"
+import type { LocalApprovalLinks } from "./approval-links.ts"
 
 export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
 
@@ -37,31 +38,78 @@ export interface PromptableApproval {
 export type ApprovalPrompt = (approval: PromptableApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision>
 
 /** Decisions come from the environment. Without one, an interactive local run asks
- * through `prompt`, one request at a time so parallel steps do not interleave. A
- * hosted run (the host sets EFFECT_CI_HOSTED_APPROVALS=1) reports the request and
- * stops; the host waits for the decision without a container and runs again with
- * EFFECT_CI_APPROVAL_<STEP>. */
+ * through `prompt`, one request at a time so parallel steps do not interleave. With
+ * `links` (a run with notifiers), the request also gets signed approval links, and
+ * the first answer wins: the terminal or a link. A hosted run (the host sets
+ * EFFECT_CI_HOSTED_APPROVALS=1) reports the request and stops; the host waits for
+ * the decision without a container and runs again with EFFECT_CI_APPROVAL_<STEP>. */
 export const environmentApprovalHandler = (
   environment: NodeJS.ProcessEnv = process.env,
   prompt?: ApprovalPrompt,
   /** The command an agent reruns with the decision, such as `ci run deploy`. */
   rerun = "ci run",
+  links?: () => Promise<LocalApprovalLinks>,
 ): CI.ApprovalHandler => {
   let queue: Promise<unknown> = Promise.resolve()
+  const hosted = environment.EFFECT_CI_HOSTED_APPROVALS === "1"
+  const linked = new Map<string, LocalApprovalLinks>()
+  const ask = (request: CI.ApprovalRuntimeRequest, signal: AbortSignal): Promise<CI.ApprovalDecision> => {
+    // Yield a turn first: a rejection that ends the run interrupts the waiting steps before they ask.
+    const answer = queue.then(() => new Promise((resolve) => setImmediate(resolve)))
+      .then(() => signal.aborted ? "rejected" as const : prompt!(request, signal))
+    queue = answer.catch(() => undefined)
+    return answer
+  }
   return {
+    ...(links && !hosted ? {
+      links: (request: CI.ApprovalRuntimeRequest) => Effect.suspend(() => {
+        if (environmentDecision(environment, request.stepId)) return Effect.undefined
+        return Effect.tryPromise({
+          try: async () => {
+            const host = await links()
+            const minted = await host.mint(request)
+            linked.set(request.requestId, host)
+            return minted
+          },
+          catch: (error) => error instanceof Error ? error.message : String(error),
+        }).pipe(Effect.catch((message) => Effect.sync(() => {
+          process.stderr.write(`⚠ approval links are unavailable: ${message}\n`)
+          return undefined
+        })))
+      }),
+    } : {}),
     request: (request) => Effect.suspend(() => {
       const decision = environmentDecision(environment, request.stepId)
       if (decision) return Effect.succeed({ decision })
-      const hosted = environment.EFFECT_CI_HOSTED_APPROVALS === "1"
+      const host = linked.get(request.requestId)
+      if (host) {
+        return Effect.tryPromise({
+          try: async (signal) => {
+            const done = new AbortController()
+            signal.addEventListener("abort", () => done.abort(), { once: true })
+            if (!prompt) console.log(`⏸ ${request.title} waits for your answer from a notification`)
+            const tapped = host.answer(request.requestId, done.signal).then((result) => {
+              console.log(`\n  ${result.decision === "approved" ? "Approved" : "Rejected"}${result.actor ? ` from ${result.actor}` : ""}.`)
+              return result
+            })
+            const answers: Array<Promise<CI.ApprovalResult>> = [tapped]
+            // A terminal that can't ask (closed stdin) leaves the links to answer.
+            if (prompt) answers.push(ask(request, done.signal).then((decision) => ({ decision }), () => new Promise<never>(() => {})))
+            try {
+              return await Promise.race(answers)
+            } finally {
+              done.abort()
+              host.forget(request.requestId)
+              linked.delete(request.requestId)
+            }
+          },
+          catch: (error) => new CI.ApprovalError(request.stepId, "unavailable",
+            `${request.stepId} was not answered: ${error instanceof Error ? error.message : String(error)}`),
+        })
+      }
       if (prompt && !hosted) {
         return Effect.tryPromise({
-          try: (signal) => {
-            // Yield a turn first: a rejection that ends the run interrupts the waiting steps before they ask.
-            const answer = queue.then(() => new Promise((resolve) => setImmediate(resolve)))
-              .then(() => signal.aborted ? "rejected" as const : prompt(request, signal))
-            queue = answer.catch(() => undefined)
-            return answer
-          },
+          try: (signal) => ask(request, signal),
           catch: (error) => new CI.ApprovalError(request.stepId, "unavailable",
             `Could not ask for approval of ${request.stepId}: ${error instanceof Error ? error.message : String(error)}`),
         }).pipe(Effect.map((decision) => ({ decision })))
@@ -100,10 +148,12 @@ export async function promptApproval(
 ): Promise<CI.ApprovalDecision | undefined> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    const approve = approval.approveLabel ?? "approve"
-    const reject = approval.rejectLabel ?? "reject"
-    const choices = options.waiting ? `${approve}=y / ${reject}=n / leave waiting=Enter` : `${approve}=y / ${reject}=n or Enter`
-    const answer = (await rl.question(`${approval.title} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
+    // Unix convention: the capital letter is what Enter picks. A pushed run can wait, so Enter leaves it for later.
+    const choices = options.waiting ? "y/n, Enter to answer later" : "y/N"
+    const labels = approval.approveLabel || approval.rejectLabel
+      ? ` (y: ${approval.approveLabel ?? "approve"}, n: ${approval.rejectLabel ?? "reject"})`
+      : ""
+    const answer = (await rl.question(`${approval.title}${labels} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
     if (answer === "y" || answer === "yes") return "approved"
     if (answer === "n" || answer === "no" || !options.waiting) return "rejected"
     return undefined
@@ -172,7 +222,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   return response?.ok ? decision : undefined
 }
 
-/** A local run's prompt: shown like `effect-ci push` shows a hosted request. */
+/** A local run's prompt: shown like `ci push` shows a hosted request. */
 export const terminalApprovalPrompt: ApprovalPrompt = (approval, signal) => {
   printApprovalRequest(approval)
   return promptApproval(approval, { signal })

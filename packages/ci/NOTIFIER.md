@@ -27,6 +27,8 @@ of the run.
 | --- | --- | --- |
 | `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_WEBHOOK_URL`, the channel's webhook |
+| `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
+| `GoogleChat.layer` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_WEBHOOK_URL`, the space's incoming webhook |
 | `CI.notifier(id, fn)` | Whatever `fn` does | Any |
 
 The repository names only the channel. Tokens stay with whoever runs CI: your
@@ -59,9 +61,14 @@ fails when one is missing:
 | --- | --- | --- |
 | `Started` | The run starts | `workflow` |
 | `StepFinished` | A step passes, fails, replays from cache, or is skipped | `workflow`, `step`, `status` |
-| `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `title`, `summary` |
+| `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `title`, `summary`, `links` |
 | `ApprovalResolved` | Someone answers | `workflow`, `step`, `decision`, `actor` |
 | `Finished` | The run ends | `workflow`, `conclusion` |
+
+`links` is `{ approve, reject }`: signed one-tap answer links, when the run
+serves them. A GET shows the question; a POST answers it. ntfy, Google Chat and
+Slack render them as buttons
+([Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)).
 
 For an Effect-based notifier, build a layer of `CI.Notifier` yourself:
 `Layer.succeed(CI.Notifier, { id, notify: (event) => … })`.

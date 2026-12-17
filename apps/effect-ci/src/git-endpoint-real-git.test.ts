@@ -125,14 +125,14 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   // A pseudo-terminal: the prompt shows only to a person at one.
   const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
     process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: (output, child) => {
-    if (answered || !output.includes("[approve=y / reject=n / leave waiting=Enter]")) return;
+    if (answered || !output.includes("[y/n, Enter to answer later]")) return;
     answered = true;
     child.stdin.write("y\n");
   } });
   // What the person saw, without the terminal's cursor moves.
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nremote: effect-ci: {3}Answer: [^\n]+\nShip it\? \[approve=y \/ reject=n \/ leave waiting=Enter\] y\n {2}Approved\.\n/, shown);
+  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nremote: effect-ci: {3}Answer: [^\n]+\nShip it\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
   assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
@@ -153,13 +153,13 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
     process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: output => {
     const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
-    if (asked || !url || !output.includes("leave waiting=Enter]")) return;
+    if (asked || !url || !output.includes("[y/n, Enter to answer later]")) return;
     asked = true;
     void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
   } });
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /leave waiting=Enter\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 
