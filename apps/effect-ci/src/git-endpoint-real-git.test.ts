@@ -153,13 +153,13 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
     process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: output => {
     const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
-    if (asked || !url || !output.includes("leave waiting=Enter]")) return;
+    if (asked || !url || !output.includes("[y/n, Enter to answer later]")) return;
     asked = true;
     void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
   } });
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /leave waiting=Enter\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 
