@@ -1023,19 +1023,22 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const cwd = realpathSync(workspace.cwd)
     const env = inheritedEnvironment()
     const key = Trace.traceKey(root, cwd, command, env)
-    const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
-    if (record?.untraceable) {
-      yield* Effect.logInfo(`${command}: not cached: it can't run traced`)
+    // Known before it runs: an earlier run found it untraceable with this program and tracer.
+    // A forced run honors that too: untraceability is not a cached result.
+    const untraceable = Trace.untraceableKey(key, command, cwd, env, tracer)
+    if (Trace.readRecord(root, untraceable)?.untraceable) {
+      yield* Effect.logInfo(`${command}: not cached (untraceable)`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
     }
+    const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
     Trace.ensureCacheDirectory(root)
     // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
     // the protected default branch.
     const branch = Supersede.currentBranch(root)
     let prediction = record ?? Trace.readRecord(root, key)
     for (let started = Supersede.headCommit(root); ;) {
-      if (!branch || !started) return (yield* traceRun(workspace, command, tracer, root, cwd, key, bindings)).result
+      if (!branch || !started) return (yield* traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings)).result
       const startedOn = started
       let current = startedOn
       const watch = Effect.gen(function* () {
@@ -1054,7 +1057,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
         }
       })
       const raced = yield* Effect.raceFirst(
-        traceRun(workspace, command, tracer, root, cwd, key, bindings).pipe(Effect.map(done => ({ done }))),
+        traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings).pipe(Effect.map(done => ({ done }))),
         watch.pipe(Effect.map(superseded => ({ superseded }))))
       if ("superseded" in raced) {
         const { head, input } = raced.superseded
@@ -1086,7 +1089,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
 const supersedePoll = Duration.millis(500)
 
 /** One traced run of a command: its result and the record it stored, if any. */
-const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, bindings?: CommandBindings) =>
+const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings) =>
   Effect.gen(function* () {
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
@@ -1098,24 +1101,29 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     rmSync(nested, { force: true })
     const traced = runtime.execute(stepId, workspace,
       `EFFECT_CI_TRACED=1 ${Trace.nestedMarkerEnvironment}=${shellQuote(nested)} ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
-    // Runs it again untraced. When the command itself can't run traced, remembers it, so the next run doesn't try.
-    const untraced = (note: Effect.Effect<void>, remember: boolean) => note.pipe(
+    // The tracer didn't start, so nothing ran yet: this is the command's one execution.
+    const untraced = (note: Effect.Effect<void>) => note.pipe(
       Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
-      Effect.tap(() => Effect.sync(() => { if (remember) Trace.writeRecord(root, key, Trace.untraceableRecord(command)) })),
       Effect.map(result => ({ result, retried: true })))
+    // The command ran traced and broke partway: its result stands, and the next run with this
+    // program and tracer runs it untraced. Never run it again here: it already did its work.
+    const broke = (error: CommandFailure, reason: string) => Effect.sync(() => {
+      Trace.writeRecord(root, untraceable, Trace.untraceableRecord(command))
+      if (replay) replay.uncached = true
+    }).pipe(Effect.andThen(Effect.logWarning(`${command}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
-          return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`), false)
+          return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`))
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
-          return untraced(Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again uncached`), true)
+          return broke(error, "Vite+ 1.9 and earlier can't run a cached task inside a traced command; the next run runs it untraced")
         // The command started effect-ci, which can't cache inside a trace, and failed.
         if (error instanceof CommandError && existsSync(nested))
-          return untraced(Effect.logWarning(`${command}: it started effect-ci, which can't cache inside a traced command, so running it again uncached`), true)
+          return broke(error, "it started effect-ci, which can't cache inside a traced command; the next run runs it untraced")
         // A failed command is never cached: a step that tolerates it can't replay.
         if (replay) replay.uncached = true
         return Effect.fail(error)

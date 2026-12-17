@@ -45,6 +45,52 @@ export interface TraceRecord {
   readonly untraceable?: true
 }
 
+const fileHashes = new Map<string, { readonly stamp: string; readonly digest: string }>()
+/** A file's hash, remembered while its size and modification time stay the same. */
+const binaryHash = (path: string): string | undefined => {
+  try {
+    const stat = statSync(path)
+    const stamp = `${stat.size} ${stat.mtimeMs}`
+    const known = fileHashes.get(path)
+    if (known?.stamp === stamp) return known.digest
+    const digest = sha256(readFileSync(path))
+    fileHashes.set(path, { stamp, digest })
+    return digest
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The program a shell command starts: its first word after variable assignments, found on PATH
+ * (or relative to `cwd`), as its real path and binary hash. A builtin or a program not found is
+ * its name.
+ */
+export const programIdentity = (command: string, cwd: string, env: NodeJS.ProcessEnv): string => {
+  const [name = ""] = command.trim().split(/\s+/).filter(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))
+  const candidates = name.includes("/")
+    ? [resolve(cwd, name)]
+    : (env.PATH ?? "").split(":").filter(Boolean).map(directory => join(resolve(cwd, directory), name))
+  for (const candidate of candidates) {
+    try {
+      if (!statSync(candidate).isFile()) continue
+      const path = realpathSync(candidate)
+      const digest = binaryHash(path)
+      if (digest) return `${path}@${digest}`
+    } catch {
+      // Not here: try the next directory.
+    }
+  }
+  return name
+}
+
+/**
+ * Where a command found untraceable is remembered: its trace key, the program it starts and the
+ * tracer. An upgrade of either is a new key, so the command is traced again.
+ */
+export const untraceableKey = (key: string, command: string, cwd: string, env: NodeJS.ProcessEnv, tracer: string): string =>
+  sha256(JSON.stringify({ key, program: programIdentity(command, cwd, env), tracer: binaryHash(tracer) ?? tracer }))
+
 /** A record for a command that can't run traced. */
 export const untraceableRecord = (command: string): TraceRecord =>
   ({ version: 1, command, files: {}, dirs: {}, outputs: {}, untraceable: true })
