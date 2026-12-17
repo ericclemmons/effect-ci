@@ -76,13 +76,14 @@ class CliFailure extends Error {
   }
 }
 
-/** Exported actions and exported workflows, each runnable by its export name. */
+/** Exported steps, actions and workflows, each runnable by its export name. */
 const actionTargets = (actions: Program["actions"]): Readonly<Record<string, ActionTarget | CI.Workflow<unknown>>> =>
   Object.fromEntries(
-    Object.entries(actions ?? {}).filter(
-      (entry): entry is [string, ActionTarget | CI.Workflow<unknown>] =>
-        CIInternal.isAction(entry[1]) || (entry[0] !== "default" && CIInternal.isWorkflow(entry[1])),
-    ),
+    Object.entries(actions ?? {}).flatMap(([name, value]): Array<[string, ActionTarget | CI.Workflow<unknown>]> => {
+      if (CIInternal.isStep(value)) return [[name, () => value]]
+      if (CIInternal.isAction(value) || (name !== "default" && CIInternal.isWorkflow(value))) return [[name, value]]
+      return []
+    }),
   )
 
 const agentEnvironment = await determineAgent().catch(() => ({ isAgent: false }))

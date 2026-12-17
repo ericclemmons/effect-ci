@@ -22,7 +22,6 @@
     "astro": "7.4.2",
     "cf": "1.0.0-beta.12",
     "clsx": "^2.1.1",
-    "mermaid": "^11.0.0",
     "pagefind": "^1.5.2",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
@@ -32,5 +31,8 @@
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.1.4",
     "unified": "^11.0.5"
+  },
+  "dependencies": {
+    "pele": "1.13.0"
   }
 }
