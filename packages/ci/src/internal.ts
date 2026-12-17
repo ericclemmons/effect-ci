@@ -268,6 +268,7 @@ export type PlanSegment =
  * rest. Work before an approval is its own part only when it ran commands. The
  * last part keeps the step's id, so whatever depends on the step waits for it.
  * A workflow-body approval has no work of its own: its approval is the last part.
+ * The first approval is always "<step> approval", so adding a later one renames nothing.
  * Work before an approval reads "<step> before <title>", but its id ends with the
  * approval's request id or position, so two approvals with one title stay apart.
  */
@@ -285,7 +286,7 @@ export const planSegments = (node: PlanNode): ReadonlyArray<PlanSegment> => {
         commands: node.commands.slice(cursor, approval.after),
       })
     }
-    const id = node.kind === "approval" ? node.id : approvals.length === 1 ? `${node.id} approval` : `${node.id} approval ${index + 1}`
+    const id = node.kind === "approval" ? node.id : index === 0 ? `${node.id} approval` : `${node.id} approval ${index + 1}`
     segments.push({ kind: "approval", id, approval })
     cursor = approval.after
   })
