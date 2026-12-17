@@ -8,15 +8,14 @@ Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
 
 ## 1. Install Effect CI
 
-Install the `ci` and `cf` commands once, globally:
+As on the [Install](../../README.md#install) page:
 
 ```sh
-pnpm add --global effect-ci
-pnpm add --global cf
+pnpm add --global effect-ci cf
 ```
 
-`ci` is Effect CI. A global `ci` runs the version a project installed, so every
-project keeps its own release. `cf` is the [Cloudflare CLI](https://www.npmjs.com/package/cf),
+`ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs
+the project's copy. `cf` is the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/),
 for signing in and deploying.
 
 ## 2. Get the app
