@@ -2477,7 +2477,7 @@ const makeRuntime = (
 
     // Every node before this approval, as replay sees it: what the step depends on or
     // follows (transitively), the step's own work so far, and its earlier approvals.
-    const upstreamOf = (stepId: string, node: RuntimeNode, title: string): ApprovalReplayInput["upstream"] => {
+    const upstreamOf = (stepId: string, node: RuntimeNode, suffix: string | number): ApprovalReplayInput["upstream"] => {
       const seen = new Set<string>()
       const upstream: Array<{ readonly id: string; readonly status: PlanNode["status"] }> = []
       const visit = (id: string): void => {
@@ -2493,7 +2493,7 @@ const makeRuntime = (
       visit(stepId)
       const since = node.approvals.at(-1)?.after ?? 0
       if (node.commands.length > since) {
-        upstream.push({ id: `${stepId} before ${title}`, status: node.executedCommands === 0 ? "reused" : "complete" })
+        upstream.push({ id: `${stepId} before ${suffix}`, status: node.executedCommands === 0 ? "reused" : "complete" })
       }
       for (const earlier of node.approvals) {
         upstream.push({ id: earlier.id, status: earlier.status === "reused" ? "reused" : "complete" })
@@ -2797,13 +2797,17 @@ const makeRuntime = (
         const node = nodes.get(stepId)
         if (!node) return yield* Effect.die(new Error(`Missing plan node for ${stepId}`))
 
-        const id = `${workflowId}:${stepId}:${request.id ?? node.approvals.length + 1}`
+        // A workflow-body approval counts its position among the body's approvals ("<workflow> approval 2").
+        const position = node.kind === "approval" ? Number(/ approval (\d+)$/.exec(stepId)?.[1] ?? 1) : node.approvals.length + 1
+        const id = node.kind === "approval"
+          ? `${workflowId}:${request.id ?? position}`
+          : `${workflowId}:${stepId}:${request.id ?? position}`
         const replay = mode === "execute" ? yield* ApprovalReplay : undefined
         const input: ApprovalReplayInput = {
           stepId: node.kind === "approval" ? workflowId : stepId,
           approval: { id, key: approvalKey(request), request },
           source: definitions.get(stepId)?.source,
-          upstream: mode === "execute" ? upstreamOf(stepId, node, request.title) : [],
+          upstream: mode === "execute" ? upstreamOf(stepId, node, request.id ?? position) : [],
           force,
         }
         const approval: { -readonly [K in keyof PlanApproval]: PlanApproval[K] } = {

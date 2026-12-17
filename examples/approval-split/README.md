@@ -23,13 +23,13 @@ $ ci plan
 ```mermaid
 flowchart LR
   step_build["build"]
-  step_deploy_before_Ship_it_["deploy before Ship it?"]
+  step_deploy_before_1["deploy before Ship it?"]
   approval_deploy{"Ship it?"}
   step_deploy["deploy"]
   approval_approval_split{"Announce it?"}
   step_announce["announce"]
-  step_build --> step_deploy_before_Ship_it_
-  step_deploy_before_Ship_it_ --> approval_deploy
+  step_build --> step_deploy_before_1
+  step_deploy_before_1 --> approval_deploy
   approval_deploy -- approved --> step_deploy
   step_deploy -.-> approval_approval_split
   step_build --> step_announce

@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.67",
+  "version": "0.1.68",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,7 @@
     "directory": "packages/effect-ci"
   },
   "bin": {
+    "ci": "./dist/effect-ci.js",
     "effect-ci": "./dist/effect-ci.js"
   },
   "exports": {
