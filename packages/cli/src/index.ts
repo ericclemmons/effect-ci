@@ -23,7 +23,7 @@ import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
-import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
+import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
@@ -744,7 +744,8 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const approval = environmentApprovalHandler(process.env,
-    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined)
+    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined,
+    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "))
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -988,6 +989,7 @@ export const main = async (
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
         plan: result.plan,
+        ...(invocation.command === "plan" ? { graph: planGraph(result.plan) } : {}),
         ...(logs.length ? { logs } : {}),
       })
     } else if (format === "mermaid") {

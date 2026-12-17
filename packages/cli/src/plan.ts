@@ -1,23 +1,31 @@
 import * as Graph from "effect/Graph"
-import { type PlanNode, type WorkflowPlan } from "@effect-ci/ci"
-import { WorkflowPlanError } from "@effect-ci/ci/internal"
+import { type PlanApproval, type PlanNode, type WorkflowPlan } from "@effect-ci/ci"
+import { planSegments, WorkflowPlanError } from "@effect-ci/ci/internal"
 
-type PlanEdge = "dependency" | "after" | "rollback"
+type PlanEdge = "dependency" | "after" | "rollback" | "approved"
+
+/** A part of a step from `planSegments`: work, or an approval the step waits for. */
+type GraphNode =
+  | { readonly kind: "step"; readonly id: string; readonly step: PlanNode }
+  | { readonly kind: "approval"; readonly id: string; readonly title: string; readonly status: PlanApproval["status"] }
 
 /**
  * A derived view of the serializable plan, with prerequisites pointing to consumers.
- * Edge kinds preserve value, ordering and recovery relationships. A visualization
- * graph includes rollback edges; it is not an execution schedule or necessarily a DAG.
- * Action IDs remain in node payloads; Graph indices are local to this view.
+ * Every approval splits its step (see `planSegments`): prerequisites point at the
+ * step's first part, and whatever depends on the step follows its last part.
+ * Edge kinds preserve value, ordering, approval and recovery relationships. A
+ * visualization graph includes rollback edges; it is not an execution schedule or
+ * necessarily a DAG. Action IDs remain in node payloads; Graph indices are local to this view.
  */
-const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<PlanNode, PlanEdge> =>
-  Graph.directed<PlanNode, PlanEdge>((graph) => {
+const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<GraphNode, PlanEdge> =>
+  Graph.directed<GraphNode, PlanEdge>((graph) => {
     const indices = new Map<string, Graph.NodeIndex>()
-    for (const node of plan.nodes) {
+    const first = new Map<string, string>()
+    const last = new Map<string, { readonly id: string; readonly approval: boolean }>()
+    const add = (node: GraphNode) => {
       if (indices.has(node.id)) throw new WorkflowPlanError(`Duplicate workflow node: ${node.id}`)
       indices.set(node.id, Graph.addNode(graph, node))
     }
-
     const connect = (source: string, target: string, kind: PlanEdge): void => {
       const sourceIndex = indices.get(source)
       const targetIndex = indices.get(target)
@@ -26,26 +34,69 @@ const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<PlanNode, PlanEdge
       }
       Graph.addEdge(graph, sourceIndex, targetIndex, kind)
     }
-    for (const node of plan.nodes) {
-      for (const dependency of node.dependencies) connect(dependency, node.id, "dependency")
-      for (const predecessor of node.after) connect(predecessor, node.id, "after")
-      if (node.rollbackFor) connect(node.rollbackFor, node.id, "rollback")
+
+    for (const step of plan.nodes) {
+      const segments = planSegments(step)
+      for (const segment of segments) {
+        add(segment.kind === "approval"
+          ? { kind: "approval", id: segment.id, title: segment.approval.title, status: segment.approval.status }
+          : { kind: "step", id: segment.id, step })
+      }
+      const tail = segments.at(-1)!
+      first.set(step.id, segments[0]!.id)
+      last.set(step.id, { id: tail.id, approval: tail.kind === "approval" })
+    }
+
+    // What follows an approval continues only if it is approved.
+    const follow = (source: string, target: string, kind: PlanEdge): void => {
+      const tail = last.get(source)
+      if (!tail) throw new WorkflowPlanError(`Unknown workflow node: ${source}`)
+      connect(tail.id, target, tail.approval ? "approved" : kind)
+    }
+    for (const step of plan.nodes) {
+      const entry = first.get(step.id)!
+      for (const dependency of step.dependencies) follow(dependency, entry, "dependency")
+      for (const predecessor of step.after) follow(predecessor, entry, "after")
+      if (step.rollbackFor) connect(last.get(step.rollbackFor)?.id ?? step.rollbackFor, entry, "rollback")
+      const segments = planSegments(step)
+      segments.slice(1).forEach((segment, index) => {
+        connect(segments[index]!.id, segment.id, segments[index]!.kind === "approval" ? "approved" : "dependency")
+      })
     }
   })
 
-const planNodeLabel = (node: PlanNode): string => {
+const nodeLabel = (node: GraphNode): string => {
+  if (node.kind === "approval") return node.status === "reused" ? `${node.title} (previously approved)` : node.title
   const qualifiers = [
-    node.optional ? "optional" : undefined,
-    node.condition ? "conditional" : undefined,
+    node.step.optional ? "optional" : undefined,
+    node.step.condition ? "conditional" : undefined,
   ].filter((value): value is string => value !== undefined)
   return qualifiers.length > 0 ? `${node.id} (${qualifiers.join(", ")})` : node.id
 }
 
-/** Export the same plan graph to Graphviz-compatible tools. */
+/** The plan graph as data: what `ci plan --format=json` adds beside the plan. */
+export const planGraph = (plan: WorkflowPlan) => {
+  const graph = toPlanGraph(plan)
+  const ids = new Map([...Graph.entries(Graph.nodes(graph))].map(([index, node]) => [index, node.id]))
+  const nodes = [...Graph.values(Graph.nodes(graph))].map((node) => ({
+    id: node.id,
+    kind: node.kind,
+    label: nodeLabel(node),
+    ...(node.kind === "approval" ? { status: node.status } : {}),
+  }))
+  const edges = [...Graph.values(Graph.edges(graph))].map((edge) => ({
+    from: ids.get(edge.source)!,
+    to: ids.get(edge.target)!,
+    kind: edge.data,
+  }))
+  return { nodes, edges }
+}
+
+/** Export the same plan graph to Graphviz-compatible tools. Approvals are diamonds. */
 export const formatPlanDot = (plan: WorkflowPlan): string =>
   Graph.toGraphViz(toPlanGraph(plan), {
     graphName: plan.workflowId,
-    nodeLabel: planNodeLabel,
+    nodeLabel: (node) => node.kind === "approval" ? `${node.status === "reused" ? "⚡" : "⏸"} ${nodeLabel(node)}` : nodeLabel(node),
     edgeLabel: (kind) => kind,
   })
 
@@ -57,20 +108,23 @@ export const formatPlanMermaid = (plan: WorkflowPlan): string => {
   const lines = ["flowchart LR"]
 
   for (const [index, node] of Graph.entries(Graph.nodes(graph))) {
-    let id = `step_${node.id.replaceAll(/[^a-zA-Z0-9_]/g, "_")}`
+    let id = `${node.kind === "approval" ? "approval" : "step"}_${node.id.replace(/ approval( \d+)?$/, "$1").replaceAll(/[^a-zA-Z0-9_]/g, "_")}`
     while (used.has(id)) id += `_${index}`
     used.add(id)
     ids.set(index, id)
-    lines.push(`  ${id}[${JSON.stringify(planNodeLabel(node))}]`)
+    const label = JSON.stringify(nodeLabel(node))
+    lines.push(node.kind === "approval" ? `  ${id}{${label}}` : `  ${id}[${label}]`)
   }
 
   // Effect's Mermaid exporter has no per-edge style option. Keep the plan's
-  // ordering and rollback arrows distinct while reading all structure from Graph.
+  // ordering, approval and rollback arrows distinct while reading all structure from Graph.
   for (const edge of Graph.values(Graph.edges(graph))) {
-    const arrow = edge.data === "dependency" ? "-->" : edge.data === "after" ? "-.->" : "-. rollback .->"
+    const arrow = edge.data === "dependency" ? "-->"
+      : edge.data === "after" ? "-.->"
+      : edge.data === "approved" ? "-- approved -->"
+      : "-. rollback .->"
     lines.push(`  ${ids.get(edge.source)!} ${arrow} ${ids.get(edge.target)!}`)
   }
 
   return lines.join("\n")
 }
-

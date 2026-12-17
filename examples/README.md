@@ -39,6 +39,7 @@ add Effect CI to [an existing app](./zero-config).
 
 - [Approve a deploy in GitHub before it ships](./hitl-deploy)
 - [Approve or reject a release in Slack](./cloudflare-hitl-release)
+- [Ask for approval in the middle of a step](./approval-split)
 
 ## CI.Artifact
 

@@ -31,7 +31,6 @@ export interface StepRecord {
   readonly folders: ReadonlyArray<string>
   readonly output: ReadonlyArray<{ readonly stdout: string; readonly stderr: string }>
   readonly value: StoredValue
-  readonly approval?: { readonly title: string; readonly summary: string }
 }
 
 /** What a step returned: nothing, JSON, or a local workspace relative to the cache root. */
@@ -50,6 +49,9 @@ export const stepKey = (stepId: string, source: string, modules: string, env: No
   Trace.accountKnown(env)
     ? sha256(JSON.stringify({ stepId, source, modules, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}` }))
     : undefined
+
+/** The record of a step's segment: 0 before its first approval, n after its nth. */
+export const segmentKey = (key: string, segment: number): string => segment === 0 ? key : sha256(`${key}#${segment}`)
 
 const specifiers = /(?:^|[\s;])(?:import|export)\s[^'"`;]*?from\s*["']([^"']+)["']|(?:^|[\s;])import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
 const extensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", "/index.ts", "/index.js"]
@@ -121,4 +123,47 @@ export const writeStep = (root: string, key: string, record: StepRecord): void =
   const path = join(stepsDirectory(root), `${key}.json`)
   writeFileSync(`${path}.tmp`, JSON.stringify(record))
   renameSync(`${path}.tmp`, path)
+}
+
+/** What identifies one approval request: see ApprovalReplayRequest in index.ts. */
+export interface ApprovalIdentity {
+  readonly requestId: string
+  readonly digest: string
+  readonly source?: string | undefined
+}
+
+/**
+ * Remembers approvals under the cache root, keyed like a step: the request's id and digest, the
+ * asking step's source, the workflow's module graph and the keyed variables. Only an approval is
+ * ever written. With a credential set and no account, nothing is read or written.
+ */
+export const approvalStore = (root: string, workflowFile: string) => {
+  const directory = join(root, ".effect-ci", "cache", "approvals")
+  const key = (request: ApprovalIdentity) => Trace.accountKnown(process.env)
+    ? sha256(JSON.stringify({
+      requestId: request.requestId, digest: request.digest, source: request.source ?? null,
+      modules: moduleGraph(workflowFile, root), env: Trace.keyedVariables(process.env), platform: `${process.platform}-${process.arch}`,
+    }))
+    : undefined
+  return {
+    lookup: (request: ApprovalIdentity): { readonly decision: "approved"; readonly actor?: string } | undefined => {
+      const name = key(request)
+      if (!name) return undefined
+      try {
+        const stored = JSON.parse(readFileSync(join(directory, `${name}.json`), "utf8")) as { decision?: string; actor?: string }
+        return stored.decision === "approved" ? { decision: "approved", ...(stored.actor ? { actor: stored.actor } : {}) } : undefined
+      } catch {
+        return undefined
+      }
+    },
+    record: (request: ApprovalIdentity, result: { readonly decision: string; readonly actor?: string | undefined }): void => {
+      const name = key(request)
+      if (!name || result.decision !== "approved") return
+      Trace.ensureCacheDirectory(root)
+      mkdirSync(directory, { recursive: true })
+      const path = join(directory, `${name}.json`)
+      writeFileSync(`${path}.tmp`, JSON.stringify({ decision: "approved", ...(result.actor ? { actor: result.actor } : {}) }))
+      renameSync(`${path}.tmp`, path)
+    },
+  }
 }
