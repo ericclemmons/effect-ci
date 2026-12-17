@@ -100,10 +100,12 @@ export async function promptApproval(
 ): Promise<CI.ApprovalDecision | undefined> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    const approve = approval.approveLabel ?? "approve"
-    const reject = approval.rejectLabel ?? "reject"
-    const choices = options.waiting ? `${approve}=y / ${reject}=n / leave waiting=Enter` : `${approve}=y / ${reject}=n or Enter`
-    const answer = (await rl.question(`${approval.title} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
+    // Unix convention: the capital letter is what Enter picks. A pushed run can wait, so Enter leaves it for later.
+    const choices = options.waiting ? "y/n, Enter to answer later" : "y/N"
+    const labels = approval.approveLabel || approval.rejectLabel
+      ? ` (y: ${approval.approveLabel ?? "approve"}, n: ${approval.rejectLabel ?? "reject"})`
+      : ""
+    const answer = (await rl.question(`${approval.title}${labels} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
     if (answer === "y" || answer === "yes") return "approved"
     if (answer === "n" || answer === "no" || !options.waiting) return "rejected"
     return undefined
