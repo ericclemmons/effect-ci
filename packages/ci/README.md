@@ -8,6 +8,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 
 [CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
+[CI.Notifier](./NOTIFIER.md) ·
 [CI.env and CI.secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
@@ -29,7 +30,7 @@ Environment: development
 Shared prerequisites run once: `npm ci` runs once for both `test` and `build`.
 Parallelism is explicit; the runtime does not automatically schedule every
 ready node. Named exports are CLI targets. Export
-goals deliberately; checkout and install usually stay private.
+goals deliberately; shared setup usually stays private.
 
 ## Put dependencies in the action
 
@@ -40,17 +41,19 @@ An action has two phases:
 
 [`build`](../../examples/workers-deploy/.agents/ci.ts#symbol=build "source")
 
-`build` yields `install` in its generator, so `effect-ci run build` installs
-first. A pure `CI.check` returns `void`; get a workspace from the shared
-install action instead.
+`build` yields `CI.workspace` in its generator, so `effect-ci run build` checks
+out and installs first. `CI.workspace` runs the package manager's locked install
+(`npm ci`, `pnpm install --frozen-lockfile`, …) once per run, however many
+actions ask. A pure `CI.check` returns `void`; get a workspace from
+`CI.workspace` instead.
 
 Putting lint before test only in the default workflow is not enough: a caller can
 request `effect-ci run test` directly. The test action must own its required validation.
 
 ## Keep the runner out of the program
 
-Write installs as commands, such as
-`workspace.exec("pnpm install --frozen-lockfile", { cache: false })`. Remote
+`CI.workspace` installs with a command, and custom installs are commands too,
+such as `workspace.exec("pnpm install --ignore-workspace", { cache: false })`. Remote
 runners point npm, pnpm, Yarn and Bun caches at `.effect-ci/cache`, which they
 persist.
 The experimental [distributed Turbo recipe](../../examples/turbo-distributed)
@@ -77,7 +80,7 @@ restoration. Neither storage policy nor provider credentials belong in portable
 
 ## Checks, conditions and recovery
 
-`CI.check` may opt into trusted reuse. Missing or invalid evidence means execute;
+A trusted runner may reuse a `CI.check` pass. Missing or invalid evidence means execute;
 an ordinary cache hit is not a signed attestation. Builds and deployments do not
 become reusable checks just because their prerequisites were verified.
 
@@ -145,9 +148,11 @@ need them.
 | Import | Exports |
 | --- | --- |
 | `effect-ci/command-diagnostics` | Command error encoding, also on `CI` |
+| `effect-ci/discord` | `Discord.layer`: post each run to a Discord webhook ([CI.Notifier](./NOTIFIER.md)) |
 | `effect-ci/directory-deployment` | `directoryDeployment`: local filesystem deployment destination with byte comparison |
 | `effect-ci/input-evidence` | `traceRun`, `inputEvidenceCheckCache`: reuse checks by traced inputs |
 | `effect-ci/paths` | `pathPatterns`, `pathFilter`, `pathsMatch`, `pathPrefixes` |
+| `effect-ci/slack` | `Slack.layer({ channel })`: post each run to a Slack channel ([CI.Notifier](./NOTIFIER.md)) |
 | `effect-ci/source-changes` | `SourceComparison`, `SourceChanges`, `makeSourceQueries` |
 | `effect-ci/task-cache` | `taskCacheProgram`, `taskCachePaths`: discover task-runner cache paths |
 | `effect-ci/vite-plus` | `parseRunPlan`, `cacheLog`: read `vp run` plans |

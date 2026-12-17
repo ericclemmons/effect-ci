@@ -333,8 +333,10 @@ A local `effect-ci run` asks the same question. Without a terminal it fails
 unless `EFFECT_CI_APPROVAL_<STEP>` or `EFFECT_CI_APPROVAL` answers:
 
 ```console
-$ effect-ci run deploy < /dev/null
-Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
+$ effect-ci run < /dev/null
+Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
+  Lint and build passed.
+🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
 ```
 
 <details>
@@ -400,7 +402,7 @@ the account and the most a project can get.
 | `effect-ci doctor` | Check host access without starting a run. |
 | `effect-ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `effect-ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
-| `effect-ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, after `cf auth login`. `--plan` previews it. |
+| `effect-ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. `--plan` previews it. |
 | `effect-ci --env-file <path> push\|merge\|doctor\|oidc` | Load host settings from a file. |
 | `effect-ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `effect-ci --no-local …` | Keep a global `effect-ci` instead of the project's installed one. |
