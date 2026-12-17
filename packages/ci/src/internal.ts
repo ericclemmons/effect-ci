@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
@@ -367,7 +367,9 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       }
       if (plan.mode === "plan" && segment.kind === "work") {
         for (const entry of segment.commands) {
-          lines.push(`  $ ${entry.command}`, `    cwd: ${entry.cwd}`)
+          // A command in the directory you ran from needs no cwd line; any other shows its path from here.
+          const cwd = relative(process.cwd(), entry.cwd)
+          lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
         }
       }
     })
