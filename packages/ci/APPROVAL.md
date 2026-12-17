@@ -69,4 +69,11 @@ approval is `<workflow>:1`, `<workflow>:2`, …
 A host that approves through environment variables reads one per action:
 `EFFECT_CI_APPROVAL_DEPLOY=approved` answers only the `deploy` action's request.
 Without one, a local `effect-ci run` in a terminal asks there
-([CLI approvals](../cli/README.md#approvals)).
+([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
+signed one-tap links, so a phone, Slack or Google Chat can answer
+([Approve from your phone](../../examples/approve-from-phone)).
+
+A host that mints links implements `links` on its `ApprovalHandler`: it returns
+`{ approve, reject }` for a request before the run announces it. Each link is
+bound to the run, the request id and the request's `key` (its hash), and
+expires; the host answers each request once.

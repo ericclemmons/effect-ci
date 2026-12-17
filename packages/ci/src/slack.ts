@@ -16,11 +16,33 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
   )
   const summary = runSummary()
   let message: { readonly channel: string; readonly ts: string } | undefined
+  // Link buttons for each approval that waits; Slack opens them in the browser.
+  const waiting = new Map<string, { readonly title: string; readonly approve: string; readonly reject: string }>()
 
   return {
     id: "slack",
     notify: (event) => Effect.tryPromise(async () => {
       const text = summary.add(event)
+      if (event._tag === "ApprovalRequested" && event.links) {
+        waiting.set(event.step, { title: event.title, ...event.links })
+      }
+      if (event._tag === "ApprovalResolved") {
+        waiting.delete(event.step)
+      }
+      if (event._tag === "Finished") {
+        waiting.clear()
+      }
+      const blocks = [
+        { type: "section", text: { type: "mrkdwn", text: text.slice(0, 3000) } },
+        ...[...waiting].map(([step, { title, approve, reject }]) => ({
+          type: "actions",
+          block_id: `approval:${step}`.slice(0, 255),
+          elements: [
+            { type: "button", text: { type: "plain_text", text: `Approve: ${title}`.slice(0, 75) }, style: "primary", url: `${approve}?via=slack` },
+            { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: `${reject}?via=slack` },
+          ],
+        })),
+      ]
       const method = message ? "chat.update" : "chat.postMessage"
       const response = await fetch(`https://slack.com/api/${method}`, {
         method: "POST",
@@ -28,7 +50,7 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
           authorization: `Bearer ${Redacted.value(token)}`,
           "content-type": "application/json; charset=utf-8",
         },
-        body: JSON.stringify(message ? { ...message, text } : { channel: options.channel, text, unfurl_links: false }),
+        body: JSON.stringify(message ? { ...message, text, blocks } : { channel: options.channel, text, blocks, unfurl_links: false }),
         signal: AbortSignal.timeout(10_000),
       })
       const body = await response.json() as { readonly ok?: boolean; readonly channel?: string; readonly ts?: string; readonly error?: string }
