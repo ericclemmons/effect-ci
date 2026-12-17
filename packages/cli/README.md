@@ -329,6 +329,19 @@ Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
 🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
 ```
 
+A workflow with notifiers also gets signed one-tap links while it waits: the
+terminal or the first link to answer wins. Set `EFFECT_CI_APPROVAL_URL` to a
+tunnel to `127.0.0.1:8790` (`EFFECT_CI_APPROVAL_PORT` picks another port) so a
+phone can reach them; then a run without a terminal waits for a link instead of
+failing:
+
+```console
+$ EFFECT_CI_APPROVAL_URL=https://<name>.trycloudflare.com ci run < /dev/null
+⏸ Ship it? waits for your answer from a notification
+```
+
+[Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)
+
 <details>
 <summary>How Git signs in to the host</summary>
 
