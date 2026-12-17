@@ -151,6 +151,16 @@ test("an approval in a workflow body gates what the workflow yields after it", a
     yield* announce
   })
 
+  const asked: Array<string> = []
+  await CI.runPromise(CI.workflow("twice", function* () {
+    yield* CI.approval({ title: "Continue?", summary: "First." })
+    yield* CI.approval({ title: "Continue?", summary: "Second." })
+  }), { output: "silent", source, approval: { request: (request) => Effect.sync(() => {
+    asked.push(request.requestId)
+    return { decision: "approved" as const }
+  }) } })
+  assert.deepEqual(asked, ["twice:1", "twice:2"])
+
   const { plan } = await CI.runPromise(workflow, { output: "silent", source, mode: "plan" })
 
   assert.match(formatPlan(plan), /○ build\n  \$ echo built\n.*\n⏸ Announce\? after build\n○ announce depends on build if approved/)

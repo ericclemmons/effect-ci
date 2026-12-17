@@ -59,7 +59,8 @@ The approval keeps its own record; the rest of the step shows its own status.
 Any work that ran before it, a changed title, summary or label, or `--force`
 asks again. A refusal is never remembered: an unchanged retry asks again under
 the same request id. Asking the same question twice in one step gives each its
-own id: `<workflow>:<step>:1`, then `:2`, or the request's `id`.
+own id: `<workflow>:<step>:1`, then `:2`, or the request's `id`. A workflow-body
+approval is `<workflow>:1`, `<workflow>:2`, …
 
 [Replay hook](./src/internal.ts#symbol=ApprovalReplay "source")
 

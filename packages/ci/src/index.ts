@@ -2625,7 +2625,11 @@ const makeRuntime = (
         const node = nodes.get(stepId)
         if (!node) return yield* Effect.die(new Error(`Missing plan node for ${stepId}`))
 
-        const id = `${workflowId}:${stepId}:${request.id ?? node.approvals.length + 1}`
+        // A workflow-body approval counts its position among the body's approvals ("<workflow> approval 2").
+        const position = node.kind === "approval" ? Number(/ approval (\d+)$/.exec(stepId)?.[1] ?? 1) : node.approvals.length + 1
+        const id = node.kind === "approval"
+          ? `${workflowId}:${request.id ?? position}`
+          : `${workflowId}:${stepId}:${request.id ?? position}`
         const replay = mode === "execute" ? yield* ApprovalReplay : undefined
         const input: ApprovalReplayInput = {
           stepId: node.kind === "approval" ? workflowId : stepId,
