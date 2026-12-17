@@ -246,6 +246,39 @@ jobs:
           fi
           pnpm effect-ci --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}" --format=text
 
+  traced-cache:
+    name: traced-cache / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
+      - run: pnpm install
+      # Stable Rust, from packages/trace/rust-toolchain.toml.
+      - name: Build effect-ci-trace
+        working-directory: packages/trace
+        run: cargo build --release --locked
+      - name: Trace with the fresh build
+        env:
+          EFFECT_CI_TRACE: ${{ github.workspace }}/packages/trace/target/release/effect-ci-trace
+        run: node --test examples/traced-cache/verification/traced-cache.test.ts packages/ci/src/trace.test.ts packages/cli/src/nested-trace.test.ts
+      - name: Trace with the committed linux-x64 binary
+        if: runner.arch == 'X64'
+        env:
+          EFFECT_CI_TRACE: ${{ github.workspace }}/packages/effect-ci/trace/linux-x64/effect-ci-trace
+        run: node --test examples/traced-cache/verification/traced-cache.test.ts
+
   agent-cli:
     name: agent-first executable CI
     runs-on: ubuntu-latest
