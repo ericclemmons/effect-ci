@@ -218,7 +218,8 @@ const approvalHandler = (
   request: (request) => Effect.tryPromise({
     try: async () => {
       const url = await approvalUrl(environment, instanceId, request.requestId)
-      const name = request.id ? `${request.stepId}:${request.id}` : request.stepId
+      // Unique per approval, even when one step asks the same question twice.
+      const name = request.requestId.slice(request.workflowId.length + 1)
 
       // The pending request, on the run's event stream: whoever follows the run
       // (effect-ci push) can show it and answer it.
