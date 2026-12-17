@@ -95,23 +95,6 @@ export const untraceableKey = (key: string, command: string, cwd: string, env: N
 export const untraceableRecord = (command: string): TraceRecord =>
   ({ version: 1, command, files: {}, dirs: {}, outputs: {}, untraceable: true })
 
-/**
- * Where an effect-ci started inside a traced command notes that it couldn't cache: the outer
- * run then reruns the command untraced if it failed.
- */
-export const nestedMarkerEnvironment = "EFFECT_CI_TRACE_NESTED"
-
-/** Notes, for the traced command this process runs in, that an inner effect-ci couldn't cache. */
-export const markNested = (env: NodeJS.ProcessEnv = process.env): void => {
-  const marker = env[nestedMarkerEnvironment]
-  if (!marker) return
-  try {
-    writeFileSync(marker, "")
-  } catch {
-    // The outer run only loses the hint.
-  }
-}
-
 /** Variables that change what a build produces. Every other variable still reaches the command. */
 const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
 

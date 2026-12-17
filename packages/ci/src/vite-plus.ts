@@ -147,3 +147,41 @@ export const packageScript = (cwd: string, command: string): string | undefined 
   const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, string> }
   return typeof scripts?.[script] === "string" ? script : undefined
 }
+
+// A `vp run` or `vpr` that may use Vite+'s task cache: not `--no-cache`, up to the next command.
+const cachedRun = /(?:^|[\s/"'`;&|(])(?:vp["']?\s+run|vpr)\b(?![^;&|\n]*--no-cache)/
+
+const vitePlusVersion = (cwd: string, script: string): string | undefined => {
+  // A vp started by path names its own package; otherwise the project's Vite+.
+  const byPath = /(\S*\/vite-plus)\/bin\/vp\b/.exec(script.replaceAll(/["']/g, ""))?.[1]
+  for (const manifest of [...(byPath ? [join(byPath, "package.json")] : []), join(cwd, "node_modules/vite-plus/package.json")]) {
+    try {
+      return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string }).version
+    } catch {
+      // Not there: try the next one.
+    }
+  }
+  return undefined
+}
+
+/**
+ * Why `command` can't run traced, known before it runs: on macOS, Vite+ 1.9 and earlier can't
+ * start a cached task inside a traced command (voidzero-dev/vite-task#1045), so a command that
+ * runs `vp run` or `vpr` with the cache, itself or through the package script it runs, fails
+ * under the tracer whenever the task misses. Undefined when nothing says so.
+ */
+export const knownUntraceable = (cwd: string, command: string, platform: string = process.platform): string | undefined => {
+  if (platform !== "darwin") return undefined
+  const expand = (text: string, depth: number): string => {
+    const script = packageScript(cwd, text)
+    if (!script || depth > 3) return text
+    const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts: Record<string, string> }
+    return `${text}\n${expand(scripts[script]!, depth + 1)}`
+  }
+  const text = expand(command, 0)
+  if (!cachedRun.test(text)) return undefined
+  const version = vitePlusVersion(cwd, text)
+  const [major = 0, minor = 0] = (version ?? "0.0").split(".").map(Number)
+  if (major > 1 || (major === 1 && minor >= 10)) return undefined
+  return `Vite+ ${version ?? "(version unknown)"} can't start a cached task inside a traced command on macOS`
+}

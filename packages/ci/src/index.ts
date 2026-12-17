@@ -35,7 +35,7 @@ import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { uncached } from "./uncached.ts"
-import { cacheLog, packageScript, untracedHits } from "./vite-plus.ts"
+import { cacheLog, knownUntraceable, packageScript, untracedHits } from "./vite-plus.ts"
 
 class WorkflowOperationError extends Error {
   readonly _tag = "WorkflowOperationError"
@@ -775,7 +775,6 @@ export class Workspace {
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
       // effect-ci started by a traced command runs its commands uncached instead of failing.
       if (cacheable && Trace.insideTrace(tracer)) {
-        Trace.markNested()
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
       } else if (cacheable && !bindings && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
@@ -999,13 +998,17 @@ const vitePlusRun = (
   })
   if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
   // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
-  // (Vite+ 1.8). Rerun the command untraced: the nested run still caches, and only the work
-  // before it repeats.
-  return yield* run(noCache, traced).pipe(Effect.catchIf(error =>
-    error instanceof CommandError && Trace.vitePlusNestedSpawn
-      .test(`${error.output?.stdout}${error.output?.stderr}`),
-    () => Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
-        .pipe(Effect.andThen(run(" --no-cache", false)))))
+  // (Vite+ 1.9 and earlier): known from the script, it runs once without the cache. Never retry
+  // a run that broke partway: it already did its work.
+  const known = knownUntraceable(workspace.cwd, adHoc.command)
+  if (known) {
+    yield* Effect.logInfo(`vite+ ${adHoc.command}: not cached (untraceable): ${known}`)
+    return yield* run(" --no-cache", false)
+  }
+  return yield* run(noCache, traced).pipe(Effect.tapError(error =>
+    error instanceof CommandError && Trace.vitePlusNestedSpawn.test(`${error.output?.stdout}${error.output?.stderr}`)
+      ? Effect.logWarning(`vite+ ${adHoc.command}: not cached (untraceable): it started a cached Vite+ task inside a traced command`)
+      : Effect.void))
 })
 
 /**
@@ -1023,11 +1026,12 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const cwd = realpathSync(workspace.cwd)
     const env = inheritedEnvironment()
     const key = Trace.traceKey(root, cwd, command, env)
-    // Known before it runs: an earlier run found it untraceable with this program and tracer.
-    // A forced run honors that too: untraceability is not a cached result.
+    // Known before it runs: from the command itself, or because an earlier run found it untraceable
+    // with this program and tracer. A forced run honors both: untraceability is not a cached result.
     const untraceable = Trace.untraceableKey(key, command, cwd, env, tracer)
-    if (Trace.readRecord(root, untraceable)?.untraceable) {
-      yield* Effect.logInfo(`${command}: not cached (untraceable)`)
+    const known = knownUntraceable(cwd, command)
+    if (known || Trace.readRecord(root, untraceable)?.untraceable) {
+      yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
     }
@@ -1097,10 +1101,8 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const base = join(Trace.cacheDirectory(root), key)
     const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}) } as const
     const run = `${base}.run.json`
-    const nested = `${base}.nested`
-    rmSync(nested, { force: true })
     const traced = runtime.execute(stepId, workspace,
-      `EFFECT_CI_TRACED=1 ${Trace.nestedMarkerEnvironment}=${shellQuote(nested)} ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+      `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
     // The tracer didn't start, so nothing ran yet: this is the command's one execution.
     const untraced = (note: Effect.Effect<void>) => note.pipe(
       Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
@@ -1121,9 +1123,6 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
           return broke(error, "Vite+ 1.9 and earlier can't run a cached task inside a traced command; the next run runs it untraced")
-        // The command started effect-ci, which can't cache inside a trace, and failed.
-        if (error instanceof CommandError && existsSync(nested))
-          return broke(error, "it started effect-ci, which can't cache inside a traced command; the next run runs it untraced")
         // A failed command is never cached: a step that tolerates it can't replay.
         if (replay) replay.uncached = true
         return Effect.fail(error)
