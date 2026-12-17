@@ -22,9 +22,10 @@ import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
 import { makeNotifiers, type NotifierLayer } from "./notify.ts"
+import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  actionFactories, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  actionFactories, stepDefinitions, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
   TraceBinary, VitePlusAvailable, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
 } from "./internal.ts"
@@ -245,6 +246,8 @@ export type RuntimeEvent =
       readonly stepId: string
       readonly requestId: string
       readonly approval: ApprovalRequest
+      /** Signed one-tap answer links, when the host mints them. */
+      readonly links?: ApprovalLinks
       readonly timestamp: string
     }
   | {
@@ -514,6 +517,8 @@ export interface ApprovalRuntimeRequest extends ApprovalRequest {
   readonly requestId: string
   readonly stepId: string
   readonly workflowId: string
+  /** The request's hash: any changed field gives another key. */
+  readonly key: string
 }
 
 // Every field of the request: a changed title, summary, label or anything added later asks again.
@@ -529,6 +534,8 @@ export interface ApprovalHandler {
   readonly request: (
     request: ApprovalRuntimeRequest,
   ) => Effect.Effect<ApprovalResult, unknown>
+  /** Signed answer links for notifiers, minted before the request is announced. */
+  readonly links?: (request: ApprovalRuntimeRequest) => Effect.Effect<ApprovalLinks | undefined>
 }
 
 export class ApprovalError extends Error {
@@ -1769,7 +1776,9 @@ export const step = <A>(
 ): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
   const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
-  return runStep({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
+  const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
+  stepDefinitions.add(effect)
+  return effect
 }
 
 export const action = <
@@ -2675,15 +2684,18 @@ const makeRuntime = (
           ))
         }
 
+        const runtimeRequest: ApprovalRuntimeRequest = { ...request, requestId: id, stepId, workflowId, key: input.approval.key }
+        const links = approvalHandler.links ? yield* approvalHandler.links(runtimeRequest) : undefined
         yield* emitEvent({
           type: "approval.requested",
           workflowId,
           stepId,
           requestId: id,
           approval: request,
+          ...(links ? { links } : {}),
           timestamp: new Date().toISOString(),
         })
-        const result = yield* approvalHandler.request({ ...request, requestId: id, stepId, workflowId }).pipe(
+        const result = yield* approvalHandler.request(runtimeRequest).pipe(
           Effect.mapError((error) => error instanceof ApprovalError
             ? error
             : new ApprovalError(stepId, "unavailable", String(error))),
