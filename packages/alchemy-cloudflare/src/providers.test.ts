@@ -15,6 +15,7 @@ import type { ResourceLike } from "alchemy/Resource"
 import { Workflow, WorkflowProvider } from "./workflow.ts"
 import { WorkerEventTriggers, WorkerEventTriggersProvider } from "./worker-event-triggers.ts"
 import { WriteOnceWorkerSecret, WriteOnceWorkerSecretProvider } from "./write-once-worker-secret.ts"
+import { WorkerSecret, WorkerSecretProvider } from "./worker-secret.ts"
 
 // Exercise the real Distilled serializers against a local Cloudflare API fixture.
 // This checks the API contract, including snake_case fields and response envelopes.
@@ -66,7 +67,7 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
     FetchHttpClient.layer,
     Layer.succeed(CloudflareEnvironment, Effect.succeed({ type: "apiToken" as const, apiToken: Redacted.make("fixture"), accountId: "account", source: { type: "env" as const } })),
   )
-  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider).pipe(Layer.provideMerge(environment))
+  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider, WorkerSecretProvider).pipe(Layer.provideMerge(environment))
   // The providers don't use reporting services; the fixture supplies the engine identity.
   const input = <R extends ResourceLike>(news: R["Props"], output?: R["Attributes"]) => ({
     id: "fixture", fqn: "Fixture/fixture", instanceId: "fixture", news, output, olds: undefined, bindings: [],
@@ -83,6 +84,13 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       yield* secret.reconcile(input<WriteOnceWorkerSecret>({ ...fresh, value: Redacted.make("different") }, created))
       assert.equal(secrets.get("fresh"), "new-key")
       assert.equal(writes.filter(path => path.endsWith("/secrets")).length, 1)
+
+      // A notifier secret `ci setup` stores: a new value replaces the old one.
+      const notifier = yield* Provider<WorkerSecret>(WorkerSecret.Type)
+      const topic = { scriptName: "host", name: "NTFY_TOPIC", value: Redacted.make("deploys-old") }
+      const stored = yield* notifier.reconcile(input<WorkerSecret>(topic))
+      yield* notifier.reconcile(input<WorkerSecret>({ ...topic, value: Redacted.make("deploys-new") }, stored))
+      assert.equal(secrets.get("NTFY_TOPIC"), "deploys-new")
 
       const run = yield* Provider<Workflow>(Workflow.Type)
       const props = { workflowName: "run", className: "Run", scriptName: "host", concurrency: { limit: 3 }, schedules: ["0 3 * * *"] }

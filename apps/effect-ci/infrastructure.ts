@@ -250,6 +250,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
     policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
   })
+  // Where hosted runs send one-tap approval links (approval-links.ts): copied from
+  // the environment `ci setup` runs in. An empty value turns a destination off.
+  for (const name of ["NTFY_TOPIC", "NTFY_SERVER", "NTFY_TOKEN", "GOOGLE_CHAT_WEBHOOK_URL"]) {
+    const value = process.env[name]
+    if (value !== undefined)
+      yield* Providers.WorkerSecret(`NotifierSecret-${name}`, { scriptName: worker.workerName, name, value: Redacted.make(value) })
+  }
   // git-auth.ts accepts JWTs from this team only.
   const accessIssuer = yield* AccessIssuer({ url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), aud: access.aud })
   yield* Providers.WriteOnceWorkerSecret("AccessIssuerBinding", {

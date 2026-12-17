@@ -40,6 +40,12 @@ Rerun pnpx effect-ci@latest setup to update the host.
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
 
+Approval links (one tap from a phone or chat) go wherever these are set when
+setup runs. Each is stored as a host secret; an empty value turns it off:
+
+  NTFY_TOPIC=deploys-5f3a9c1e7b2d ci setup                 ntfy push (NTFY_SERVER, NTFY_TOKEN optional)
+  GOOGLE_CHAT_WEBHOOK_URL='https://chat.googleapis.com/…' ci setup
+
 Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are retained.`)
     return
   }

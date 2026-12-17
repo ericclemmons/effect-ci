@@ -432,6 +432,17 @@ the account and the most a project can get.
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
 
+`ci setup` also stores where hosted runs send one-tap approval links, from its
+environment, as host secrets. Set an empty value to turn one off:
+
+```sh
+NTFY_TOPIC=deploys-5f3a9c1e7b2d ci setup
+GOOGLE_CHAT_WEBHOOK_URL='https://chat.googleapis.com/v1/spaces/…' ci setup
+```
+
+`NTFY_SERVER` and `NTFY_TOKEN` are optional, for your own ntfy server
+([Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)).
+
 Every command takes `--format=text|json`. Output is JSON when a coding agent
 runs the CLI (detected with `@vercel/detect-agent`, including `AI_AGENT`) and
 text otherwise.
