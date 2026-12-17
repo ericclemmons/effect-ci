@@ -18,6 +18,7 @@ import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
+import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
 import { answerPushApproval, environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
@@ -734,7 +735,7 @@ const localCheckout = (root: string): { readonly ref?: string; readonly sha?: st
   return { ...(ref ? { ref } : {}), sha, dirty: git("status", "--porcelain") !== "" }
 }
 
-const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.SourceService = {
+const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boolean, source: CI.SourceService = {
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
@@ -751,9 +752,12 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
-  const approval = environmentApprovalHandler(process.env,
-    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined,
-    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "))
+  const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
+  // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from a phone.
+  let links: Promise<LocalApprovalLinks> | undefined
+  const approval = environmentApprovalHandler(process.env, prompt,
+    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "),
+    notifies && (prompt || process.env.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(process.env) : undefined)
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -959,7 +963,7 @@ export const main = async (
       : typeof program.local === "function"
       ? program.local({ root, workflowPath })
       : program.local ?? {}
-    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, overrides.source), ...overrides }
+    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(workflow).length > 0, overrides.source), ...overrides }
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
