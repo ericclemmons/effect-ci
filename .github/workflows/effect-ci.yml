@@ -63,6 +63,13 @@ on:
 permissions:
   contents: read
 
+# The hosted runner image ships a Docker Hub login that Docker Hub rejects
+# (401, then 429 lockouts), and Docker sends it on every public pull. A
+# missing config folder means no credentials, so Docker and act pull
+# anonymously. A step that logs in to a registry writes its own config.
+env:
+  DOCKER_CONFIG: /tmp/effect-ci-docker-anon
+
 jobs:
   run:
     name: ${{ matrix.mode }}

@@ -33,28 +33,28 @@ async fn main() -> ExitCode {
     };
     let mut command = fspy::Command::new(PathBuf::from(program));
     command.envs(std::env::vars_os()).args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match command.spawn(tokio_util::sync::CancellationToken::new()).await {
-        Ok(child) => child,
+    let (mut child, tracker) = match command.spawn() {
+        Ok(spawned) => spawned,
         Err(error) => {
             eprintln!("effect-ci-trace: {error}");
             return ExitCode::from(127);
         }
     };
-    let (stdout, stderr, termination) = tokio::join!(
+    let (stdout, stderr, status) = tokio::join!(
         tee(child.stdout.take(), tokio::io::stdout()),
         tee(child.stderr.take(), tokio::io::stderr()),
-        child.wait_handle,
+        child.wait(),
     );
-    let termination = match termination {
-        Ok(termination) => termination,
+    let status = match status {
+        Ok(status) => status,
         Err(error) => {
             eprintln!("effect-ci-trace: {error}");
             return ExitCode::from(127);
         }
     };
-    let code = termination.status.code().unwrap_or(1);
+    let code = status.code().unwrap_or(1);
     let (mut reads, mut dirs, mut writes) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    let incomplete = match &termination.path_accesses {
+    let incomplete = match &tracker.finish() {
         Ok(accesses) => {
             for access in accesses.iter() {
                 let (set, path) = match access {

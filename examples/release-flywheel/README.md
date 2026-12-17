@@ -25,11 +25,10 @@ with the SDK import and a checkout:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
-The test is a `CI.check` with `reuse: { scope: "commit" }`. That option lets the
-host skip the command when it finds valid signed evidence for this commit. The
-command runs with an empty environment:
+The test is a `CI.check`, so the host may skip the command when it finds valid
+signed evidence for this commit. The command runs with an empty environment:
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source {4}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source {3}")
 
 The build always runs, even when the test result is reused. It copies the tested
 module to `candidate.mjs`, the bytes that are uploaded:

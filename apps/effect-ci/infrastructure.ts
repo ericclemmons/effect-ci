@@ -24,7 +24,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseEnv } from "node:util"
-import { cfProfileToken, cloudflareLogin } from "./cloudflare-login.ts"
+import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, workflowImages } from "./workflow-images.ts"
@@ -43,19 +43,25 @@ const statePassphrase = () => {
   return passphrase
 }
 
-// API tokens are created with a separate cf profile that may manage tokens.
-const tokenProfile = () => process.env.EFFECT_CI_TOKEN_PROFILE || "effect-ci-tokens"
-let issuerToken: string | undefined
+/** Setup creates the host's API tokens with the login itself, so check it may before deploying anything. */
+const assertCanCreateTokens = async (token: string, source: "token" | "login") => {
+  const response = await fetch("https://api.cloudflare.com/client/v4/user/tokens?per_page=1", { headers: { authorization: `Bearer ${token}` } })
+  if (response.ok) return
+  if (response.status === 400 || response.status === 401) throw Error(`The Cloudflare login is expired or invalid. ${LOGIN_HINT}`)
+  if (response.status !== 403) throw Error(`Cloudflare API /user/tokens failed with HTTP ${response.status}`)
+  throw Error(source === "token"
+    ? "Setup creates the host's API tokens, and CLOUDFLARE_API_TOKEN can't. Give it the user permission API Tokens Write, or unset it to use your cf login."
+    : `Setup creates the host's API tokens, and your cf login can't (it lacks the user-api-tokens.write scope). Log in again with cf's default scopes, which include it, then rerun setup:
+  cf auth login --force`)
+}
 
 /** Authenticate with the cf login and default the operator to the logged-in user. */
 export const prepareDeployment = async () => {
   const login = await cloudflareLogin()
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
-  if (process.env.EFFECT_CI_TOKEN_ISSUER) issuerToken = process.env.EFFECT_CI_TOKEN_ISSUER
-  else if (process.env.EFFECT_CI_DEPLOY_CREDENTIALS === "true") {
-    issuerToken = await cfProfileToken(tokenProfile())
-    if (!issuerToken) throw Error(`--deploy-credentials creates API tokens with the cf profile ${tokenProfile()}. Authorize it once, then rerun setup:
-  cf auth create ${tokenProfile()} --scopes user-api-tokens.write user:read account:read`)
+  if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
+    await assertCanCreateTokens(login.token, process.env.CLOUDFLARE_API_TOKEN ? "token" : "login")
+    process.env.EFFECT_CI_TOKEN_ISSUER = login.token
   }
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
@@ -108,10 +114,16 @@ const AccessIssuer = Action("AccessIssuer", ({ url }: { url: string; aud: string
  * GITHUB_TOKEN cannot write secrets, and the job already has them. */
 const githubRepository = () => process.env.CI ? undefined : process.env.EFFECT_CI_GITHUB_REPOSITORY
 
-// The token issuer is created with the token profile's credentials.
-const cloudflareProviders = () => issuerToken ? Layer.mergeAll(Providers.providers, Providers.withCredentials(
-  "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken),
-).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers : Providers.providers
+/** The token that creates the host's API tokens: the cf login on a workstation (prepareDeployment), the issuer in CI. */
+const issuerToken = () => {
+  const token = process.env.EFFECT_CI_TOKEN_ISSUER
+  if (!token) throw Error("EFFECT_CI_TOKEN_ISSUER is unset: deploy with effect-ci setup")
+  return token
+}
+
+const cloudflareProviders = () => Layer.mergeAll(Providers.providers, Providers.withCredentials(
+  "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken()),
+).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers
 // Always registered: a CI deploy forgets the retained GitHub rows, which needs the
 // provider but never calls GitHub.
 const providers = () => Layer.mergeAll(cloudflareProviders(), GitHub.providers()) as typeof Providers.providers
@@ -164,17 +176,18 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     ],
   })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
-  const issuer = issuerToken ? yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
-    const user = yield* User.getUser({}).pipe(Effect.catch(() => issuerUser(issuerToken!)))
+  const token = issuerToken()
+  const issuer = yield* Cloudflare.ApiToken.UserApiToken("TokenIssuer", Effect.gen(function* () {
+    const user = yield* User.getUser({}).pipe(Effect.catch(() => issuerUser(token)))
     const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
     const group = groups.find(group => group.name === "API Tokens Write" && group.scopes?.includes("com.cloudflare.api.user"))
     if (!user.id || !group?.id) throw Error("Cloudflare user token management permission is unavailable")
     return { name: `effect-ci ${profile.name} issuer`, policies: [{ effect: "allow" as const,
       permissionGroups: [{ id: group.id }], resources: { [`com.cloudflare.api.user.${user.id}`]: "*" } }] }
-  }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(issuerToken)), Effect.orDie)) : undefined
+  }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(token)), Effect.orDie))
   // CI's deploy credential. The issuer mints it, so a CI deploy (which holds the
   // issuer) reconciles it like a workstation instead of leaving it stale.
-  const deployToken = issuerToken ? yield* Cloudflare.ApiToken.UserApiToken("DeployToken", Effect.gen(function* () {
+  const deployToken = yield* Cloudflare.ApiToken.UserApiToken("DeployToken", Effect.gen(function* () {
     const groups = yield* User.listTokenPermissionGroups({}).pipe(Effect.map(result => result.result))
     const ids = deployPermissions.map(name => {
       const group = groups.find(group => group.name === name && group.scopes?.includes("com.cloudflare.api.account"))
@@ -183,7 +196,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     })
     return { name: `effect-ci ${profile.name} deploy`, policies: [{ effect: "allow" as const,
       permissionGroups: ids, resources: { [`com.cloudflare.api.account.${accountId}`]: "*" } }] }
-  }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(issuerToken)), Effect.orDie)) : undefined
+  }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(token)), Effect.orDie))
   const workspace = Cloudflare.Container("workspace", {
     schedulingPolicy: "durable_object",
     ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
@@ -208,7 +221,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     access,
     env: {
       EFFECT_CI_ACCESS_AUD: access.aud,
-      ...(issuer ? { CLOUDFLARE_TOKEN_ISSUER: issuer.value } : {}),
+      CLOUDFLARE_TOKEN_ISSUER: issuer.value,
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
       // One merge queue per repository and protected branch (merge-queue.ts).
@@ -259,7 +272,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   })
   const credentialsFile = yield* AgentCredentials({ name: profile.name, url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), clientId: agents.clientId, clientSecret: agents.clientSecret })
   const repository = githubRepository()
-  if (repository && deployToken && issuer) {
+  if (repository) {
     const [owner, name] = repository.split("/") as [string, string]
     const environment = yield* GitHub.Environment("GitHubEnvironment", { owner, repository: name, name: profile.name })
       .pipe(RemovalPolicy.retain())

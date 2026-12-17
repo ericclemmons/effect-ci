@@ -48,7 +48,7 @@ const harness = (note: string | undefined, expected: HostedCheckIdentity | undef
 }
 const request: CI.CheckCacheRequest = {
   command: identity.command, workflowId: identity.workflowId, stepId: identity.stepId,
-  policy: { scope: "commit" }, workspace: CI.Workspace.local("/lab"),
+  workspace: CI.Workspace.local("/lab"),
   event: { _tag: "Push", raw: { provider: "github" }, sha: revision,
     source: { kind: "git", repository: identity.repository, revision } },
 }
@@ -111,7 +111,7 @@ test("actual CI executes real local Node on misses, skips only signed check hits
   const syntax = CI.check("syntax", () => function* () {
     const workspace = yield* checkout()
     yield* workspace.exec(identity.command)
-  }, { reuse: { scope: "commit" } })
+  })
   const action = CI.action("ordinary action", () => function* () {
     yield* syntax()
     const workspace = yield* checkout()

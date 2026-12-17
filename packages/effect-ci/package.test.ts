@@ -12,6 +12,7 @@ const files = (directory: string): string[] => readdirSync(directory, { withFile
   .flatMap(entry => entry.isDirectory() ? files(join(directory, entry.name)) : [join(directory, entry.name)])
 
 test("bin and every export point at built JavaScript and declarations", () => {
+  assert.equal(manifest.bin.ci, manifest.bin["effect-ci"])
   const bin = join(root, manifest.bin["effect-ci"])
   assert.match(readFileSync(bin, "utf8"), /^#!\/usr\/bin\/env node\n/)
   for (const [path, target] of Object.entries(manifest.exports as Record<string, string | Record<string, string>>)) {
@@ -44,7 +45,7 @@ test("dist inlines workspace packages and keeps npm dependencies external", () =
 test("the built CLI starts and lists login", () => {
   const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "--help"],
     { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
-  assert.match(output, /effect-ci login \[url\]/)
+  assert.match(output, /ci login \[url\]/)
   assert.match(output, /Deploy or update your Effect CI host on Cloudflare \(after cf auth login\)\n/)
 })
 

@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url"
 import test from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "@effect-ci/ci"
-import { formatPlanDot, formatPlanMermaid } from "./plan.ts"
+import * as CIInternal from "@effect-ci/ci/internal"
+import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const repository = fileURLToPath(new URL("../../../", import.meta.url))
@@ -52,9 +53,9 @@ test("bare effect-ci shows help, Mermaid usage and project targets just like --h
   const explicit = run(["--help"], example)
   assert.equal(bare.status, 0, bare.stderr)
   assert.equal(bare.stdout, explicit.stdout)
-  assert.match(bare.stdout, /effect-ci run\s+Execute the whole default workflow/)
-  assert.match(bare.stdout, /effect-ci plan --format=mermaid/)
-  assert.match(bare.stdout, /Run commands:\n  effect-ci run  \(whole workflow\)\n  effect-ci run check/)
+  assert.match(bare.stdout, /ci run\s+Execute the whole default workflow/)
+  assert.match(bare.stdout, /ci plan --format=mermaid/)
+  assert.match(bare.stdout, /Run commands:\n  ci run  \(whole workflow\)\n  ci run check/)
   assert.doesNotMatch(bare.stdout, /CI execution summary/)
 })
 
@@ -105,7 +106,7 @@ test("human defaults to text and direct-agent environment detection defaults to 
     })
     assert.equal(agent.status, 0, agent.stderr)
     assert.equal(JSON.parse(agent.stdout).workflow, "exported-actions")
-    assert.deepEqual(JSON.parse(agent.stdout).commands, ["effect-ci run", "effect-ci run check"])
+    assert.deepEqual(JSON.parse(agent.stdout).commands, ["ci run", "ci run check"])
   }
 })
 
@@ -194,6 +195,29 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
   assert.match(mermaid, /step_a_b_1\["a_b"\]/)
   assert.match(mermaid, /step_a_b -\.-> step_a_b_1/)
   assert.match(formatPlanDot(ordering.plan), /label="after"/)
+
+  // An approval is its own node: the prerequisites point at the question, and only "approved" continues.
+  const build = CI.action<void>("build", () => () => Effect.void)
+  const deploy = CI.action<void>("deploy", function* () {
+    yield* build()
+    return function* () {
+      const approval = yield* CI.Approval
+      yield* approval.request({ title: "Ship it?", summary: "Build passed." })
+    }
+  })
+  const approved = await CI.runPromise(CI.workflow("approved", function* () {
+    yield* deploy()
+  }), { mode: "plan", output: "silent" })
+  const approvedMermaid = formatPlanMermaid(approved.plan)
+  assert.match(approvedMermaid, /approval_deploy\{"Ship it\?"\}/)
+  assert.match(approvedMermaid, /step_build --> approval_deploy/)
+  assert.match(approvedMermaid, /approval_deploy -- approved --> step_deploy/)
+  assert.match(formatPlanDot(approved.plan), /label="approved"/)
+  assert.deepEqual(planGraph(approved.plan).edges, [
+    { from: "build", to: "deploy approval", kind: "dependency" },
+    { from: "deploy approval", to: "deploy", kind: "approved" },
+  ])
+  assert.match(CIInternal.formatPlan(approved.plan), /⏸ Ship it\? depends on build\n○ deploy if approved/)
 })
 
 test("an empty ci.ts infers conventional package scripts", () => {

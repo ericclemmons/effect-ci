@@ -27,8 +27,8 @@ for replacement by upstream support.
   they never silently replace a Workflow and its instances. Existing Workflows
   require Alchemy adoption. Bind the hosting Worker before updating the Workflow.
 - **withCredentials** runs one resource type's provider with its own Cloudflare
-  credentials. The host creates its token issuer with the `effect-ci-tokens` cf
-  profile, which may manage API tokens, while everything else uses the main login.
+  credentials. The host creates its API tokens with the token issuer's
+  credentials (the `cf` login on a workstation, the issuer itself in CI).
 - **WorkerEventTriggers** owns one Worker's complete event-trigger set, including
   Artifacts push subscriptions and Workflow targets. Removing it clears that set.
   Declare targets as dependencies so they exist before registration.

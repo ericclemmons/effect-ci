@@ -39,6 +39,7 @@ add Effect CI to [an existing app](./zero-config).
 
 - [Approve a deploy in GitHub before it ships](./hitl-deploy)
 - [Approve or reject a release in Slack](./cloudflare-hitl-release)
+- [Ask for approval in the middle of a step](./approval-split)
 
 ## CI.Artifact
 
@@ -52,9 +53,17 @@ add Effect CI to [an existing app](./zero-config).
 
 - [Skip checks that already passed for this commit](./verification-evidence)
 
+## CI.Notifier
+
+[API](../packages/ci/NOTIFIER.md)
+
+- [Post each run to Slack and Discord](./notifications)
+
 ## Package managers
 
-Run the install yourself with `workspace.exec("npm ci", { cache: false })`.
+`yield* CI.workspace` checks out and runs the locked install (`npm ci`,
+`pnpm install --frozen-lockfile`, …) once per run. For a custom install, run it
+yourself with `workspace.exec(…, { cache: false })`.
 
 - [Test and build a pnpm project](./node-pnpm)
 - [Test and build an npm project](./node-npm)
