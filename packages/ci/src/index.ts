@@ -1967,7 +1967,11 @@ const withStepPolicy = <A, E, R>(
       )
     : Schedule.spaced(retries.delay)
 
-  return timed.pipe(Effect.retry({ times: retries.limit, schedule }))
+  // Each failed attempt that will run again says so, so a retry is visible without -v.
+  const announced = timed.pipe(Effect.tapError(() => attempt <= retries.limit
+    ? Effect.logWarning(`↻ attempt ${attempt} of ${retries.limit + 1} failed, retrying`)
+    : Effect.void))
+  return announced.pipe(Effect.retry({ times: retries.limit, schedule }))
 }
 
 const makeRuntime = (
