@@ -56,9 +56,10 @@ export default CI.workflow("nested", () => build())
   }
 })
 
-// A command's own script can start a cached `vp run`. Vite+ 1.9 and earlier can't spawn its task
-// inside our trace ("os error 22"; fixed by voidzero-dev/vite-task#1045), so the command reruns uncached.
-test("a traced command that starts a cached vp run reruns uncached", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
+// A command's own script can start a cached `vp run`. On macOS, Vite+ 1.9 and earlier can't spawn its
+// task inside our trace ("os error 22"; fixed by voidzero-dev/vite-task#1045), so the command reruns
+// uncached. On Linux, fspy's seccomp launcher lets it run.
+test("a traced command that starts a cached vp run still runs its task", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-vite-plus-"))
   try {
     mkdirSync(join(root, ".agents"), { recursive: true })
@@ -83,7 +84,8 @@ export default CI.workflow("nested", () => check())
       cwd: root, encoding: "utf8", env: { ...process.env, PATH: path, AI_AGENT: "", EFFECT_CI_TRACED: "", FSPY: "" }, timeout: 120_000,
     })
     assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.match(result.stdout + result.stderr, /can't cache a task inside a traced command, so running it again uncached/)
+    const output = result.stdout + result.stderr
+    if (/os error 22/.test(output)) assert.match(output, /can't cache a task inside a traced command, so running it again uncached/)
     assert.equal(readFileSync(join(root, "linted.txt"), "utf8"), "linted")
   } finally {
     rmSync(root, { force: true, recursive: true })
