@@ -174,7 +174,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   return response?.ok ? decision : undefined
 }
 
-/** A local run's prompt: shown like `effect-ci push` shows a hosted request. */
+/** A local run's prompt: shown like `ci push` shows a hosted request. */
 export const terminalApprovalPrompt: ApprovalPrompt = (approval, signal) => {
   printApprovalRequest(approval)
   return promptApproval(approval, { signal })
