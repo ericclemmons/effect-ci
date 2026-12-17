@@ -55,9 +55,9 @@ export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alph
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
-  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null || ! command -v sudo >/dev/null; then " +
+  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null || ! command -v sudo >/dev/null || ! command -v zstd >/dev/null; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 sudo >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 sudo zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
   // Like the ubuntu-latest runner user, `node` may run `sudo` without a password.
   "[ -f /etc/sudoers.d/node ] || { echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node; }",
   `command -v effect-ci >/dev/null || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
@@ -177,19 +177,23 @@ interface PlanNodeShape {
 /** `install` through the host's installed-workspace cache (cache.ci, TaskCacheOutbound):
  * a hit unpacks every node_modules directory the same install left, keyed by the
  * install command, the lockfiles and manifests, Node, the OS and the arch. A miss
- * installs; a run allowed to write (VP_REMOTE_CACHE=read-write) then uploads the result.
- * Without the cache it is `install` alone. */
+ * installs; a run allowed to write (VP_REMOTE_CACHE=read-write) then uploads the result
+ * as a zstd tarball. Without the cache, or without zstd, it is `install` alone. */
 export const installedWorkspace = (install: string) => ["(",
-  `[ -n "\${VP_REMOTE_CACHE_URL:-}" ] || { ${install}; exit $?; }`,
+  `[ -n "\${VP_REMOTE_CACHE_URL:-}" ] && command -v zstd >/dev/null || { ${install}; exit $?; }`,
+  "now() { date +%s%3N; }; since() { echo \"$(( $(now) - $1 )) ms\"; }",
   `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m; cat /etc/os-release 2>/dev/null;`,
   "for f in pnpm-lock.yaml pnpm-workspace.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb .npmrc; do [ -f \"$f\" ] && { echo \"$f\"; cat \"$f\"; }; done;",
   "find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done; } | sha256sum | cut -c1-64)",
-  "u=\"$VP_REMOTE_CACHE_URL/workspace/$k.tar.gz\"; t=\"/tmp/effect-ci-workspace-$k.tar.gz\"",
-  "if curl -fsS -o \"$t\" \"$u\" 2>/dev/null && tar -xzf \"$t\"; then rm -f \"$t\"; echo \"installed workspace restored ($k)\" >&2; exit 0; fi",
-  "rm -f \"$t\"",
+  "u=\"$VP_REMOTE_CACHE_URL/workspace/$k.tar.zst\"; t=\"/tmp/effect-ci-workspace-$k.tar.zst\"; s=$(now)",
+  "if curl -fsS -o \"$t\" \"$u\" 2>/dev/null; then d=$(since $s); s=$(now)",
+  "  if zstd -dcq \"$t\" | tar -x; then rm -f \"$t\"; echo \"installed workspace restored ($k: download $d, unpack $(since $s))\" >&2; exit 0; fi",
+  "fi",
+  "rm -f \"$t\"; s=$(now)",
   `${install} || exit $?`,
+  "i=$(since $s); echo \"installed in $i\" >&2",
   "[ \"\${VP_REMOTE_CACHE:-}\" = read-write ] || exit 0",
-  "find . -name node_modules -type d -prune -not -path './.git/*' | tar -czf \"$t\" -T - && curl -fsS -X PUT -H 'content-type: application/gzip' --data-binary @\"$t\" \"$u\" >/dev/null " +
+  "find . -name node_modules -type d -prune -not -path './.git/*' | tar -c -T - | zstd -q -T0 -3 -o \"$t\" && curl -fsS -X PUT -H 'content-type: application/zstd' --data-binary @\"$t\" \"$u\" >/dev/null " +
     "&& echo \"installed workspace saved ($k, $(du -k \"$t\" | cut -f1) KiB)\" >&2 || echo 'installed workspace not saved' >&2",
   "rm -f \"$t\"",
 ")"].join("\n");

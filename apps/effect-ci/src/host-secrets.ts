@@ -42,7 +42,7 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 const installedWorkspace = async (request: Request, bucket: R2Bucket, name: string, write: boolean): Promise<Response> => {
   if (request.method === "GET") {
     const object = await bucket.get(name);
-    return object ? new Response(object.body, { headers: { "content-type": "application/gzip", "content-length": String(object.size) } })
+    return object ? new Response(object.body, { headers: { "content-type": "application/zstd", "content-length": String(object.size) } })
       : new Response("Not found", { status: 404 });
   }
   if (request.method !== "PUT") return new Response("Method not allowed", { status: 405 });
@@ -59,7 +59,7 @@ export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, 
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
-    const workspace = /^\/workspace\/([0-9a-f]{64})\.tar\.gz$/.exec(new URL(request.url).pathname);
+    const workspace = /^\/workspace\/([0-9a-f]{64}\.tar\.zst)$/.exec(new URL(request.url).pathname);
     if (workspace) return installedWorkspace(request, bucket, `workspace/${workspace[1]}`, this.ctx.props.write === true);
     return taskCacheRequest(request, new URL(request.url).pathname, {
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
