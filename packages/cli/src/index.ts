@@ -233,18 +233,20 @@ const pushThroughHost = async (options: {
   readonly format: OutputFormat
   readonly connection: ReturnType<typeof hostConnection>
   readonly command: "push" | "merge"
-  readonly refspec: string
+  readonly refspecs: ReadonlyArray<string>
   readonly revision: string
   readonly branch: string
+  /** A branch pushed alongside: its own run streams too, but never decides this command's result. */
+  readonly alongside?: string
 }) => {
-  const { root, target, env, format, connection, command, refspec, revision, branch } = options
+  const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
   const began = Date.now()
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await gitPush(root, target, [refspec], env, format === "text", (approval, signal) => answerPushApproval(approval, {
+  const result = await gitPush(root, target, refspecs, env, format === "text", (approval, signal) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal,
   }))
-  const failed = result.lines.find(line => line.startsWith("✗"))
+  const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   if (result.status !== 0 || failed) {
@@ -278,13 +280,13 @@ cloudflare, added on first use). --env-file loads host settings from a file.`)
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? "cloudflare", connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspec: `HEAD:refs/heads/${branch}`,
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
 /** `ci merge [-m <message>] [--into <branch>] [--to <remote>]`: land the current branch on
  * the default branch as one squashed commit, with a `git push` the host gates. The branch
- * must be committed and pushed first, so what lands is what the host already has. */
+ * must be committed; an unpushed branch is pushed with the merge. */
 const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const usage = "Use ci merge [-m <message>] [--into <branch>] [--to <git remote>]"
   const { values } = (() => {
@@ -301,7 +303,7 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge runs inside a Git repository")
   if (git(root, "status", "--porcelain"))
-    throw new CliFailure("CI_BRANCH_DIRTY", ExitCode.usage, "You have uncommitted changes. Commit them and git push, then ci merge.")
+    throw new CliFailure("CI_BRANCH_DIRTY", ExitCode.usage, "You have uncommitted changes. Commit them, then ci merge.")
   const name = values.to ?? "cloudflare"
   const connection = hostConnection(cwd)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
@@ -313,8 +315,8 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   if (!current) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out the branch to merge")
   if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: git push lands it`)
   const head = git(root, "rev-parse", "HEAD")
-  if (gitFetch(root, target, `refs/heads/${current}`, env) !== head)
-    throw new CliFailure("CI_BRANCH_OUT_OF_SYNC", ExitCode.usage, `${name} doesn't have ${current} at ${head.slice(0, 7)}. Run git push, then ci merge.`)
+  // An unpushed branch goes up with the merge, so the host has what lands.
+  const unpushed = gitFetch(root, target, `refs/heads/${current}`, env) !== head
   const base = gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
@@ -323,7 +325,9 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const message = values.message ?? `${current}\n\n${git(root, "log", "--format=* %s", base ? `${base}..${head}` : head)}`
   // Same files as HEAD, one commit on top of the default branch.
   const revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, ...(base ? ["-p", base] : []), "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
-  await pushThroughHost({ root, target, env, format, connection, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
+  await pushThroughHost({ root, target, env, format, connection, command: "merge", revision, branch: into,
+    refspecs: [`${revision}:refs/heads/${into}`, ...(unpushed ? [`${head}:refs/heads/${current}`] : [])],
+    ...(unpushed ? { alongside: current } : {}) })
 }
 
 interface ParsedInvocation {
@@ -457,7 +461,7 @@ Usage:
   effect-ci push [--to <git remote>]  Push HEAD to Cloudflare Artifacts and follow its CI run
                                     (on the default branch: it moves only once the commit passed)
   effect-ci merge [-m <message>] [--into <branch>] [--to <git remote>]
-                                    Squash this pushed branch onto the default branch, only once it passed
+                                    Squash this branch onto the default branch (pushing it first), only once it passed
   effect-ci oidc [--service https://your-ci-host]
   effect-ci oidc -- <deploy command>
   effect-ci                         Show this help and project targets
