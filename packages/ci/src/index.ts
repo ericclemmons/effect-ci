@@ -20,9 +20,11 @@ import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import * as Context from "effect/Context"
 import type { RuntimeObservers } from "./observers.ts"
+import { pipeArguments, type Pipeable } from "effect/Pipeable"
+import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  actionFactories, workflowDefinitions, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  actionFactories, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
   TraceBinary, VitePlusAvailable, WorkflowPlanError,
 } from "./internal.ts"
@@ -44,6 +46,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
+export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export type { CommandDiagnostics } from "./command-diagnostics.ts"
@@ -68,28 +71,6 @@ export interface WorkflowStepConfig {
 }
 
 export type StepOptions = WorkflowStepConfig
-
-/**
- * `inputs` (the default): reuse a pass whenever the files and env vars its traced commands
- * read are unchanged, on any commit, so it survives rebases and squashes.
- * `commit`: reuse a pass only for the same commit.
- */
-export type CheckReuseScope = "commit" | "inputs"
-
-export interface CheckReuse {
-  readonly scope?: CheckReuseScope
-  /**
-   * `false`: never reuse a pass an agent reported. A host reuses only its own runs'
-   * receipts and no agent submits evidence, so the host already behaves this way;
-   * existing workflows that set it keep working.
-   */
-  readonly agents?: false
-}
-
-export interface CheckOptions extends StepOptions {
-  /** Allow a trusted runner to reuse this side-effect-free check. `true` reuses by inputs. */
-  readonly reuse?: true | CheckReuse
-}
 
 /** How a tool can report what a command read. Vite+ traces the files a task reads with fspy. */
 export interface CommandTrace {
@@ -126,7 +107,7 @@ const StepEnvironment = Context.Reference<{
   supported: boolean
 } | undefined>("@effect-ci/StepEnvironment", { defaultValue: () => undefined })
 
-type InternalStepOptions = StepOptions & Pick<CheckOptions, "reuse">
+type InternalStepOptions = StepOptions
 
 export interface ActionOptions extends StepOptions {
   /**
@@ -160,6 +141,8 @@ export type ActionConstruction<Args extends ReadonlyArray<unknown>, A> =
 export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
 
 interface StepDefinition<A = unknown> {
+  /** A `CI.check`: side-effect free, so a trusted runner may reuse its pass. */
+  readonly check?: true
   readonly concurrency?: StepConcurrency
   readonly identity?: object
   readonly id: string
@@ -674,6 +657,7 @@ export class Approval extends Context.Service<Approval, ApprovalService>()(
 
 export type WorkspaceKind = "local" | "remote"
 
+/** A directory a step runs commands in. `yield* CI.workspace` gives this run's installed checkout. */
 export class Workspace {
   readonly cwd: string
   readonly kind: WorkspaceKind
@@ -725,11 +709,7 @@ export class Workspace {
       if (scope?.stepId === stepId && scope.bindings.size) {
         return yield* runtime.execute(stepId, workspace, command, { ...options, [boundEnv]: new Map(scope.bindings) })
       }
-      // A check reused by commit is signed for the exact command on a clean checkout. Vite+ would
-      // change the command and, for an ad-hoc task, write a vite.config.js that dirties the checkout.
-      const reuse = runtime.definitions.get(stepId)?.options.reuse
-      const reusedByCommit = typeof reuse === "object" && reuse.scope === "commit"
-      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace && !reusedByCommit &&
+      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace &&
         workspace.kind === "local"
       const tracer = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
@@ -1331,7 +1311,6 @@ export interface CheckCacheRequest {
   readonly envNames?: readonly string[]
   readonly command: string
   readonly event: Event
-  readonly policy: { readonly scope: CheckReuseScope; readonly agents?: false }
   readonly stepId: string
   /** What the command reports about its reads, when a tool traces them. */
   readonly trace?: CommandTrace
@@ -1453,7 +1432,7 @@ const makeLocalWorkspacePersistence = () => {
   return { persistence, dispose: () => { if (root) rmSync(root, { recursive: true, force: true }) } }
 }
 
-export interface Workflow<A> {
+export interface Workflow<A> extends Pipeable {
   readonly id: string
   readonly effect: Effect.Effect<A, unknown, Runtime | CurrentStep | WorkflowEvent | Approval>
   /** `yield* other` runs another workflow's goals inside this one. */
@@ -1771,6 +1750,13 @@ export const action = <
   id: string,
   construction: ActionConstruction<Args, NoInfer<A>>,
   options: ActionOptions = {},
+): ((...args: Args) => Effect.Effect<A, unknown, Runtime | CurrentStep>) => makeAction(id, construction, options, false)
+
+const makeAction = <A, Args extends ReadonlyArray<unknown>>(
+  id: string,
+  construction: ActionConstruction<Args, A>,
+  options: ActionOptions,
+  check: boolean,
 ): ((...args: Args) => Effect.Effect<A, unknown, Runtime | CurrentStep>) => {
   const identity = {}
 
@@ -1788,6 +1774,7 @@ export const action = <
       : undefined
     const { rollback: _rollback, ...stepOptions } = options
     const definition: StepDefinition = {
+      ...(check ? { check: true as const } : {}),
       identity,
       id,
       body: bodyToEffect(construction).pipe(
@@ -1808,18 +1795,18 @@ export const action = <
 }
 
 /**
- * A side-effect-free assertion whose success can be reused by a trusted runner.
- * Checks return no workspace revision or domain output: they either succeed or fail.
- * A handler may end with `workspace.exec(...)`; its workspace is discarded, so a
- * runner never commits (snapshots) a check's workspace after the command passes.
+ * A side-effect-free assertion. Checks return no workspace revision or domain output:
+ * they either succeed or fail, so a trusted runner may reuse a pass instead of running
+ * it again. A handler may end with `workspace.exec(...)`; its workspace is discarded, so
+ * a runner never commits (snapshots) a check's workspace after the command passes.
  */
 export const check = <Args extends ReadonlyArray<unknown> = ReadonlyArray<never>>(
   id: string,
   construction: ActionConstruction<Args, void>,
-  options: CheckOptions = {},
+  options: StepOptions = {},
 ): ((...args: Args) => Effect.Effect<void, unknown, Runtime | CurrentStep>) =>
-  action<void, Args>(id, bodyToEffect(construction).pipe(Effect.map((handler) =>
-    (...args: Args) => Effect.asVoid(bodyToEffect(() => handler(...args))))), options as ActionOptions)
+  makeAction<void, Args>(id, bodyToEffect(construction).pipe(Effect.map((handler) =>
+    (...args: Args) => Effect.asVoid(bodyToEffect(() => handler(...args))))), options, true)
 
 export const workflow = <A>(
   id: string,
@@ -1829,10 +1816,33 @@ export const workflow = <A>(
   const effect: Workflow<A>["effect"] = Effect.isEffect(body) || isAction(body)
     ? bodyToEffect(body as StepBody<A>)
     : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event })))
-  const definition: Workflow<A> = { id, effect, [Symbol.iterator]: () => effect[Symbol.iterator]() }
+  return defineWorkflow(id, effect, [])
+}
+
+const defineWorkflow = <A>(
+  id: string,
+  effect: Workflow<A>["effect"],
+  notifiers: ReadonlyArray<NotifierLayer>,
+): Workflow<A> => {
+  const definition: Workflow<A> = {
+    id,
+    effect,
+    [Symbol.iterator]: () => effect[Symbol.iterator](),
+    pipe() {
+      return pipeArguments(this, arguments)
+    },
+  }
   workflowDefinitions.add(definition)
+  workflowNotifiers.set(definition, notifiers)
   return definition
 }
+
+/**
+ * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
+ * Each notifier gets every event of a run. A notifier never fails the run.
+ */
+export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
+  <A>(self: Workflow<A>): Workflow<A> => defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
@@ -2434,12 +2444,12 @@ const makeRuntime = (
           })()
           : Effect.void
 
-        const reuse = definitions.get(stepId)?.options.reuse
-        const policy = reuse && { scope: reuse === true ? "inputs" as const : reuse.scope ?? "inputs",
-          ...(reuse !== true && reuse.agents === false ? { agents: false as const } : {}) }
         const bindings = execOptions?.[boundEnv]
-        const checkCacheRequest = policy && !execOptions?.diagnostic
-          ? { command, event, policy, stepId, workflowId, workspace,
+        // Every check is side-effect free, so every check command may be reused. The adapter decides
+        // what evidence it trusts: the same commit, or the same traced inputs. A traced or replayed
+        // command is keyed by the command the step wrote, not by its wrapper.
+        const checkCacheRequest = definitions.get(stepId)?.check && !execOptions?.diagnostic
+          ? { command: execOptions?.[displayedCommand] ?? command, event, stepId, workflowId, workspace,
             ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),
             ...(execOptions?.trace ? { trace: execOptions.trace } : {}) }
           : undefined
@@ -2719,7 +2729,22 @@ const interpret = <A>(
   return Effect.gen(function* () {
     const environment = options.env ?? "development"
     const event: Event = options.event ?? Event.Dispatch({ raw: { provider: "local" } })
-    const emitEvent = makeEventEmitter(options.onEvent, options.observers)
+    const secrets: SecretResolver = options.secrets ?? {
+      allowEnv: options.executor || typeof process === "undefined" ? [] :
+        process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
+      resolve: (name) => {
+        const value = typeof process === "undefined" ? undefined : process.env[name]
+        return value === undefined
+          ? Effect.fail(new SecretError(name))
+          : Effect.succeed(Redacted.make(value, { label: name }))
+      },
+    }
+    const report = makeEventEmitter(options.onEvent, options.observers)
+    // Notifiers are presentation: planning never posts, and delivery follows required reporting.
+    const notifiers = mode === "execute"
+      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope)
+      : undefined
+    const emitEvent = (event: RuntimeEvent) => notifiers ? Effect.andThen(report(event), notifiers.publish(event)) : report(event)
     const startedAt = new Date().toISOString()
     const previous = options.rerun?.previous
 
@@ -2774,16 +2799,6 @@ const interpret = <A>(
 
         return yield* currentRuntime.requestApproval(stepId, request)
       }),
-    }
-    const secrets: SecretResolver = options.secrets ?? {
-      allowEnv: options.executor || typeof process === "undefined" ? [] :
-        process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
-      resolve: (name) => {
-        const value = typeof process === "undefined" ? undefined : process.env[name]
-        return value === undefined
-          ? Effect.fail(new SecretError(name))
-          : Effect.succeed(Redacted.make(value, { label: name }))
-      },
     }
     for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)
     const result = yield* runtime.root(workflowDefinition.effect.pipe(
@@ -2851,7 +2866,7 @@ const interpret = <A>(
     yield* publishAttempt(options.onAttempt, attempt)
 
     return { attempt, plan, value: result.value }
-  }).pipe(Effect.ensuring(Effect.sync(() => local?.dispose())))
+  }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => local?.dispose())))
 })
 
 export const run = <A>(workflowDefinition: Workflow<A>, options: RunOptions = {}) =>
@@ -2871,12 +2886,50 @@ export const runPromise = <A>(workflowDefinition: Workflow<A>, options?: RunOpti
 export const packageManagerOf = (
   workspace: Workspace,
 ): Effect.Effect<keyof typeof lockedInstall, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
-  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as { readonly packageManager?: string }
-  const declared = manifest.packageManager?.split("@")[0]
+  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as {
+    readonly packageManager?: string
+    readonly devEngines?: { readonly packageManager?: { readonly name?: string } }
+  }
+  const declared = manifest.packageManager?.split("@")[0] ?? manifest.devEngines?.packageManager?.name
   if (declared === "npm" || declared === "pnpm" || declared === "yarn" || declared === "bun") return declared
   for (const [name, file] of [["npm", "package-lock.json"], ["pnpm", "pnpm-lock.yaml"], ["yarn", "yarn.lock"], ["bun", "bun.lock"], ["bun", "bun.lockb"]] as const)
     if (yield* workspace.exists(file)) return name
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
+})
+
+/**
+ * The install a ready workspace runs: the manager's locked install when the project has
+ * a lockfile, else a plain install. No package.json: nothing to install.
+ */
+const installCommand = (workspace: Workspace): Effect.Effect<string | undefined, unknown, Runtime | CurrentStep> =>
+  Effect.gen(function* () {
+    if (!(yield* workspace.exists("package.json"))) return undefined
+    const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
+    for (const file of lockfileNames[manager]) {
+      if (yield* workspace.exists(file)) return lockedInstall[manager]
+    }
+    return `${manager} install`
+  })
+
+const lockfileNames = {
+  npm: ["package-lock.json", "npm-shrinkwrap.json"],
+  pnpm: ["pnpm-lock.yaml"],
+  yarn: ["yarn.lock"],
+  bun: ["bun.lock", "bun.lockb"],
+} as const
+
+/**
+ * This run's checkout with its dependencies installed, as one step named `install`. It runs
+ * once per run, however many steps yield it.
+ */
+export const workspace: Effect.Effect<Workspace, unknown, Runtime | CurrentStep> = step("install", function* () {
+  const source = yield* Source
+  const checkout = yield* source.checkout()
+  const install = yield* installCommand(checkout)
+  if (install) {
+    return yield* checkout.exec(install, { cache: false })
+  }
+  return checkout
 })
 
 /** Each manager's install that fails instead of changing the lockfile. */

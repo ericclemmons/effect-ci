@@ -44,6 +44,8 @@ export type ApprovalPrompt = (approval: PromptableApproval, signal: AbortSignal)
 export const environmentApprovalHandler = (
   environment: NodeJS.ProcessEnv = process.env,
   prompt?: ApprovalPrompt,
+  /** The command an agent reruns with the decision, such as `ci run deploy`. */
+  rerun = "ci run",
 ): CI.ApprovalHandler => {
   let queue: Promise<unknown> = Promise.resolve()
   return {
@@ -72,11 +74,17 @@ export const environmentApprovalHandler = (
         }
         process.stderr.write(`${approvalRequestMarker}${JSON.stringify(report)}\n`)
       }
-      return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
-        `No approval handler is available for ${request.stepId} (set ${approvalEnvironmentName(request.stepId)}=true to approve it)`))
+      return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable", hosted
+        ? `No approval handler is available for ${request.stepId}`
+        : agentApprovalHint(request, rerun)))
     }),
   }
 }
+
+/** What an agent (or CI) without a terminal sees: the question, and how to answer it. */
+export const agentApprovalHint = (request: PromptableApproval & { readonly stepId: string }, rerun: string): string =>
+  `${request.stepId} waits for approval: ${request.title}\n  ${request.summary.replace(/\n/g, "\n  ")}\n` +
+  `🤖 To approve, rerun with ${approvalEnvironmentName(request.stepId)}=approved ${rerun}, or EFFECT_CI_APPROVAL=approved for every step`
 
 export const printApprovalRequest = (approval: PromptableApproval): void => {
   console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
@@ -164,7 +172,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   return response?.ok ? decision : undefined
 }
 
-/** A local run's prompt: shown like `effect-ci push` shows a hosted request. */
+/** A local run's prompt: shown like `ci push` shows a hosted request. */
 export const terminalApprovalPrompt: ApprovalPrompt = (approval, signal) => {
   printApprovalRequest(approval)
   return promptApproval(approval, { signal })

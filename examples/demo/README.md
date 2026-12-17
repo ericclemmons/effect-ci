@@ -95,8 +95,8 @@ $ vp build
 ✓ build depends on install
 
 $ pnpm effect-ci run build        # 1.1s
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 ✓ build depends on install
 ```
 
@@ -165,17 +165,16 @@ remote: effect-ci: ✓ my-branch <commit>: checks passed
 
 Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
 waits for both, then asks you. Actions you yield one after another run in order.
-`reuse: true` marks lint as side-effect free, so the host can replay a pass
-(step 6):
+Lint is a `CI.check`, side-effect free, so the host can replay a pass (step 6):
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {19,28,30-34}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {3,14,16-20}")
 
 See the new graph:
 
 ```console frame="terminal"
 $ pnpm effect-ci plan
-○ checkout
-○ install depends on checkout
+○ install
+  $ pnpm install --frozen-lockfile
 ○ build depends on install
   $ pnpm build
 ○ lint depends on install
@@ -190,12 +189,10 @@ $ pnpm effect-ci plan
 
 ```mermaid
 flowchart LR
-  step_checkout["checkout"]
   step_install["install"]
   step_build["build"]
   step_lint["lint"]
   step_deploy["deploy"]
-  step_checkout --> step_install
   step_install --> step_build
   step_install --> step_lint
   step_build --> step_deploy
@@ -236,8 +233,8 @@ rejects, the same as `n`:
 ```console frame="terminal"
 $ pnpm effect-ci run
 $ vp lint --deny-warnings
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 Found 0 warnings and 0 errors.
 ⏸ Approval requested: Ship it?
   Lint and build passed.
@@ -273,8 +270,8 @@ Only the build reads it, so locally only `vp build` runs again:
 
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page" && pnpm effect-ci run
-$ vp lint --deny-warnings ◉ cache hit, replaying
-$ tsc -b ◉ cache hit, replaying
+$ vp lint --deny-warnings ⚡ cached
+$ tsc -b ⚡ cached
 $ vp build ○ cache miss: 'index.html' modified, executing
 ```
 

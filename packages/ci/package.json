@@ -20,7 +20,9 @@
     "./paths": "./src/paths.ts",
     "./vite-plus": "./src/vite-plus.ts",
     "./input-evidence": "./src/input-evidence.ts",
-    "./input-evidence-match": "./src/input-evidence-match.ts"
+    "./input-evidence-match": "./src/input-evidence-match.ts",
+    "./slack": "./src/slack.ts",
+    "./discord": "./src/discord.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
