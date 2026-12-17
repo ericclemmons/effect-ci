@@ -220,6 +220,10 @@ const pushTarget = (root: string, name: string, connection: ReturnType<typeof re
   return target
 }
 
+/** The host's Git remote: `origin` when it already points at the host, else `cloudflare`. */
+const hostRemoteName = (root: string, connection: ReturnType<typeof hostConnection>) =>
+  hostRemote(root, "origin", new URL(connection.remoteUrl).origin) ? "origin" : "cloudflare"
+
 const hostConnection = (cwd: string) => {
   const remote = remoteConnection(cwd)
   return { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
@@ -272,7 +276,7 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
 Push HEAD to your host and follow its CI run, which runs the commit in the host's
 container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
-cloudflare, added on first use). --env-file loads host settings from a file.`)
+origin when it points at the host, else cloudflare, added on first use). --env-file loads host settings from a file.`)
   const to = args[0] === "--to" ? args[1] : undefined
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
@@ -280,7 +284,7 @@ cloudflare, added on first use). --env-file loads host settings from a file.`)
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const connection = hostConnection(cwd)
-  const target = pushTarget(root, to ?? "cloudflare", connection, line => { if (format === "text") console.log(line) })
+  const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
   await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
@@ -306,8 +310,8 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge runs inside a Git repository")
   if (git(root, "status", "--porcelain"))
     throw new CliFailure("CI_BRANCH_DIRTY", ExitCode.usage, "You have uncommitted changes. Commit them, then ci merge.")
-  const name = values.to ?? "cloudflare"
   const connection = hostConnection(cwd)
+  const name = values.to ?? hostRemoteName(root, connection)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
   const remote = remoteHead(root, target, env)
