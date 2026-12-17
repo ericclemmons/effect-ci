@@ -41,8 +41,8 @@ export const useHostRemote = (root: string, name: string, hostOrigin: string, re
   return { remote, repo }
 }
 
-/** Git signs in to the host through `effect-ci git-credential` (installed for the
- * host's origin if it isn't yet), so `effect-ci push` and plain `git push` are one path. */
+/** Git signs in to the host through `ci git-credential` (installed for the
+ * host's origin if it isn't yet), so `ci push` and plain `git push` are one path. */
 export const hostGitEnvironment = (hostOrigin: string, install: (origin: string) => boolean = installGitCredentialHelper): NodeJS.ProcessEnv => {
   install(hostOrigin)
   return { ...process.env, GIT_TERMINAL_PROMPT: "0" }

@@ -6,7 +6,7 @@ import { installGitCredentialHelper } from "./git-credential.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 import { remoteOrigin } from "./remote-protocol.ts"
 
-/** Machine-level defaults written by `effect-ci login`; never project code. */
+/** Machine-level defaults written by `ci login`; never project code. */
 export const userConfigPath = (): string =>
   process.env.EFFECT_CI_CONFIG || join(homedir(), ".config", "effect-ci", "config.json")
 
@@ -52,11 +52,11 @@ export interface LoginDependencies {
   readonly installHelper?: (origin: string) => boolean
 }
 
-/** `effect-ci login [url]`: remember the host, sign in to its Access app, verify. */
+/** `ci login [url]`: remember the host, sign in to its Access app, verify. */
 export const runLogin = async (args: ReadonlyArray<string>, deps: LoginDependencies = {}): Promise<void> => {
   const log = deps.log ?? console.log
   if (args.includes("--help") || args.includes("-h")) {
-    log(`effect-ci login [url]   Sign in to an Effect CI host protected by Cloudflare Access
+    log(`ci login [url]   Sign in to an Effect CI host protected by Cloudflare Access
 
 The URL defaults to EFFECT_CI_REMOTE_URL (shell, .env, .env.local) or the last login.
 Uses \`cf access login\` (falls back to cloudflared). Agents can skip the browser by
@@ -64,9 +64,9 @@ setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token
     return
   }
   const positional = args.filter(arg => !arg.startsWith("-"))
-  if (positional.length > 1) throw new Error("Use effect-ci login [url]")
+  if (positional.length > 1) throw new Error("Use ci login [url]")
   const configured = positional[0] ?? process.env.EFFECT_CI_REMOTE_URL ?? readUserConfig(deps.configPath).remoteUrl
-  if (!configured) throw new Error("Use effect-ci login https://your-effect-ci-host")
+  if (!configured) throw new Error("Use ci login https://your-effect-ci-host")
   const url = remoteOrigin(configured)
   const origin = new URL(url).origin
   const service = Boolean(process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET)
@@ -94,7 +94,7 @@ setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token
   if (response.ok) {
     if ((deps.installHelper ?? installGitCredentialHelper)(origin))
       log(`git now signs in to ${origin} with effect-ci (credential.${origin}.helper)`)
-    log(`Signed in to ${origin}. Next: git push (or effect-ci push)`)
+    log(`Signed in to ${origin}. Next: git push (or ci push)`)
     return
   }
   throw new Error(response.status >= 300 && response.status < 400

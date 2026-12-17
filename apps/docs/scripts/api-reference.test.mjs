@@ -65,15 +65,15 @@ test("exports follow Effect casing: PascalCase types, classes, services and name
   assert.deepEqual(wrong, [], `Rename these exports:\n  ${wrong.join("\n  ")}`)
 })
 
-test("every effect-ci command and flag in --help is in the CLI README", () => {
+test("every ci command and flag in --help is in the CLI README", () => {
   const source = readFileSync(resolve(root, "packages/cli/src/index.ts"), "utf8")
   const help = source.match(/const help = \(workflowId: string\): string => `([\s\S]*?)`\n/)?.[1]
   assert.ok(help, "help text not found in packages/cli/src/index.ts")
   const readme = readFileSync(resolve(root, "packages/cli/README.md"), "utf8")
-  const commands = [...new Set([...help.matchAll(/^ {2}effect-ci ([a-z]+)\b/gm)].map(([, name]) => name))]
+  const commands = [...new Set([...help.matchAll(/^ {2}ci ([a-z]+)\b/gm)].map(([, name]) => name))]
   const flags = [...new Set([...help.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map(([flag]) => flag))]
   const missing = [
-    ...commands.filter(name => !new RegExp(`effect-ci ${name}\\b`).test(readme)).map(name => `effect-ci ${name}`),
+    ...commands.filter(name => !new RegExp(`(?<![\\w-])ci ${name}\\b`).test(readme)).map(name => `ci ${name}`),
     ...flags.filter(flag => !new RegExp(`${flag}(?![a-z-])`).test(readme)),
   ]
   assert.deepEqual(missing, [], `Document these in packages/cli/README.md:\n  ${missing.join("\n  ")}`)
