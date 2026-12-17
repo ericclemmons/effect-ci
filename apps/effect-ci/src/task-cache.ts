@@ -2,7 +2,7 @@
 // object store: R2 in a deployed host. Only the host's own runs write; anyone with access to
 // the host reads. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
 // "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
-// checks against its own inputs. Not wired into the host yet: it needs a bucket.
+// checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
 
 /** The object store: R2's `get`/`put`, reduced to bytes. */
 export interface TaskCacheStore {

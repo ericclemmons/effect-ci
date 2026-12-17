@@ -23,7 +23,7 @@ import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage,
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
 export { BranchCoordinator } from "@effect-ci/cloudflare";
-export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
+export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
@@ -57,12 +57,31 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_PACKAGE?: string;
   /** Containers one run's checks use at once. Default 20. */
   readonly EFFECT_CI_RUN_CONTAINERS?: string;
+  /** Vite+ task results (EFFECT_CI_TASK_CACHE=1 at deploy), served to runs at cache.ci. */
+  readonly TASK_CACHE?: R2Bucket;
 };
 
 /** How many of a run's checks run at once, each in its own Container. */
 const runContainers = (environment: Environment) => {
   const value = Number(environment.EFFECT_CI_RUN_CONTAINERS);
   return Number.isInteger(value) && value >= 1 && value <= 100 ? value : defaultRunContainers;
+};
+
+const defaultBranches = new Map<string, Promise<string>>();
+/** Vite+'s remote cache at cache.ci: every run reads; only a default-branch run writes,
+ * so a pull request's tasks never seed what main replays (TaskCacheOutbound). */
+const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+  if (!environment.TASK_CACHE) return {};
+  const repo = artifactsRepoName(environment, parameters.repository);
+  let branch = repo ? defaultBranches.get(repo) : undefined;
+  const binding = environment.ARTIFACTS;
+  if (repo && !branch && binding) {
+    branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
+    branch.catch(() => defaultBranches.delete(repo));
+    defaultBranches.set(repo, branch);
+  }
+  const write = branch !== undefined && parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: write ? "read-write" : "read" };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -262,6 +281,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
             ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
+        ...await taskCacheEnvironment(environment as unknown as Environment, parameters),
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},

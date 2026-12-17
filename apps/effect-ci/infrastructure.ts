@@ -213,7 +213,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
   const worker = yield* Cloudflare.Worker("Host", {
     name: profile.name, workersDev: true,
-    entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {} },
+    entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {}, TaskCacheOutbound: {} },
     main: source.kind === "prebuilt" ? join(source.template, "index.js") : join(source.app, "src/standalone-worker.ts"),
     ...(source.kind === "prebuilt" ? { bundle: false } : {}),
     compatibility: { date: "2026-10-07", flags: ["nodejs_compat"] },
@@ -231,6 +231,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
+      // Opt-in (EFFECT_CI_TASK_CACHE=1): Vite+ task results, served at cache.ci (task-cache.ts).
+      // Only the host writes it, for default-branch runs; every object expires after 30 days.
+      ...(process.env.EFFECT_CI_TASK_CACHE === "1" ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
+        name: `${profile.name}-cache`,
+        lifecycleRules: [{ id: "expire-30-days", deleteObjectsTransition: { condition: { type: "Age", maxAge: 30 * 24 * 60 * 60 } },
+          abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } } }],
+      }) } : {}),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
