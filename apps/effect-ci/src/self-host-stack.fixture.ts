@@ -13,9 +13,19 @@ const directory = mkdtempSync(join(tmpdir(), "effect-ci-stack-"));
 Object.assign(process.env, {
   ALCHEMY_DIR: directory, ALCHEMY_STATE_PASSPHRASE: "fixture-only",
   CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32),
-  EFFECT_CI_OPERATOR_EMAILS: "operator@example.invalid", EFFECT_CI_DEPLOY_CREDENTIALS: "false",
+  EFFECT_CI_OPERATOR_EMAILS: "operator@example.invalid", EFFECT_CI_TOKEN_ISSUER: "fixture-only",
 });
-globalThis.fetch = async () => { throw Error("Stack compilation must not call Cloudflare"); };
+// The token resources read the user and permission groups to compile their policies; nothing else may call Cloudflare.
+const user = { id: "1".repeat(32) };
+const groups = ["API Tokens Write", "Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
+  "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write", "Account Settings Read",
+].map((name, index) => ({ id: String(index).padStart(32, "0"), name, scopes: ["com.cloudflare.api.user", "com.cloudflare.api.account"] }));
+globalThis.fetch = async (input: string | URL | Request) => {
+  const { pathname } = new URL(input instanceof Request ? input.url : input);
+  const result = pathname === "/client/v4/user" ? user : pathname === "/client/v4/user/tokens/permission_groups" ? groups : undefined;
+  if (!result) throw Error(`Stack compilation must not call Cloudflare (${pathname})`);
+  return Response.json({ success: true, errors: [], messages: [], result });
+};
 try {
   const stack = await Effect.runPromise(hostStack({ kind: "source", app: fileURLToPath(new URL("..", import.meta.url)) }).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()),

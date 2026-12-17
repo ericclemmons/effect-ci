@@ -6,7 +6,7 @@ export const checkout = CI.action("prepare", function* () {
 export const test = CI.check("worker-tests", () => function* () {
   const workspace = yield* checkout()
   yield* workspace.exec("env -i PATH=/usr/local/bin:/usr/bin:/bin node --test worker.test.mjs")
-}, { reuse: { scope: "commit" } })
+})
 // Deliberately ordinary work: a signed test result must not skip the build.
 export const build = CI.action("build", () => function* () {
   yield* test()

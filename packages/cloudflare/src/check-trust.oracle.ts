@@ -20,7 +20,7 @@
  * source. It is found on GitHub under the commit it is attached to.
  *
  * For every request, runner identity, set of notes and set of enrollments,
- * `lookup` is true exactly when: the request is commit-scoped for a Git source
+ * `lookup` is true exactly when: the request is for a Git source
  * in the reader's repository whose revision is the event's, a 40-hex SHA; the
  * runner's identity names that repository, commit, workflow, step and command,
  * and is complete (non-empty workflow and step of at most 256 characters, a
@@ -101,7 +101,6 @@ interface TrustHistory {
   readonly via: "cache" | "direct" | "bytes"
   /** The runner identity's kind; only checks may be reused. */
   readonly kind: "check" | "action"
-  readonly scope: "commit" | "none"
   readonly source: "git" | "none"
   readonly sourceRepository: Bit
   readonly dotGit: boolean
@@ -137,7 +136,6 @@ const check = fc.record<Check>({ workflow: pick, step: pick, command: pick, poli
 const trustHistory: fc.Arbitrary<TrustHistory> = fc.record<TrustHistory>({
   via: weighted<TrustHistory["via"]>("cache", "direct", "bytes"),
   kind: weighted<TrustHistory["kind"]>("check", "action"),
-  scope: weighted<TrustHistory["scope"]>("commit", "none"),
   source: weighted<TrustHistory["source"]>("git", "none"),
   sourceRepository: bit, dotGit: fc.boolean(), sourceRevision: which, eventRevision: which,
   request: fc.record({ workflow: pick, step: pick, command: pick }),
@@ -205,7 +203,7 @@ const owed = (h: TrustHistory): Owed => {
   if (h.via === "bytes") return { bytes: h.identity && h.kind === "check" && complete(h.identity)
     ? new TextDecoder().decode(layout(identityOf(h.identity))) : "throws" }
   const miss = (reason: string, fetched: boolean): Owed => ({ hit: false, fetched, reasons: h.onMiss ? [reason] : null, record: "read-only" })
-  if (!(h.scope === "commit" && h.source === "git" && h.sourceRepository === 0 && h.sourceRevision === h.eventRevision &&
+  if (!(h.source === "git" && h.sourceRepository === 0 && h.sourceRevision === h.eventRevision &&
     h.sourceRevision !== 2)) return miss("source", false)
   if (h.identify === "throws") return miss("identity:exception", false)
   if (h.identify === "throws TypeError") return miss("identity:type-error", false)
@@ -297,7 +295,7 @@ const identifyFor = (h: TrustHistory) => async () => {
 const H = (overrides: Partial<TrustHistory>): TrustHistory => {
   const own: Fields = { repository: 0, revision: 0, workflow: 0, step: 0, command: 0, policy: 0, toolchain: 0, source: 0 }
   return {
-    via: "cache", kind: "check", scope: "commit", source: "git", sourceRepository: 0, dotGit: false, sourceRevision: 0, eventRevision: 0,
+    via: "cache", kind: "check", source: "git", sourceRepository: 0, dotGit: false, sourceRevision: 0, eventRevision: 0,
     request: { workflow: 0, step: 0, command: 0 }, identity: own, identify: "returns", noteAt: 0, fanout: false, signed: own,
     signer: 0, form: "signed", padding: "none", keyIdForm: "own",
     enrollments: [{ key: 0, keyKind: "public", repository: 0, checks: [{ workflow: 0, step: 0, command: 0, policy: 0 }], checksPad: "none", badId: "no" }],
@@ -317,7 +315,7 @@ const everywhere = (f: Partial<Fields>, r: Partial<TrustHistory["request"]> = f)
 oracleProperty({
   id: "check-trust/exact-evidence",
   law: {
-    statement: "For every request, runner identity, note and enrollment set, lookup is true exactly when the request is commit-scoped for a Git source in the reader's repository at the event's 40-hex revision; the runner's complete identity names that repository, commit, workflow, step and command; a note of at most 24,576 bytes is attached to that commit, is version 1 with a valid key id, exactly the nine identity fields equal to the runner's and a canonical Ed25519 signature over the documented byte layout; and the enrollments (at most 32, each with at most 32 checks, unique valid key ids) enroll that public key for this repository, workflow, step, command and policy. A request failing the source or identity condition makes no GitHub request; every miss reports one bounded reason naming its stage, a hit none; record makes no request; verifyEnrolledCheckEvidence returns exactly true or false by the same conditions and never throws; and hostedCheckBytes returns the documented layout [\"effect-ci-hosted-check\", 1, kind, repository, revision, workflowId, stepId, command, policyDigest, toolchainDigest, sourceDigest] for a complete check identity (an https repository of at most 512 characters with no credentials) and throws for anything else.",
+    statement: "For every request, runner identity, note and enrollment set, lookup is true exactly when the request is for a Git source in the reader's repository at the event's 40-hex revision; the runner's complete identity names that repository, commit, workflow, step and command; a note of at most 24,576 bytes is attached to that commit, is version 1 with a valid key id, exactly the nine identity fields equal to the runner's and a canonical Ed25519 signature over the documented byte layout; and the enrollments (at most 32, each with at most 32 checks, unique valid key ids) enroll that public key for this repository, workflow, step, command and policy. A request failing the source or identity condition makes no GitHub request; every miss reports one bounded reason naming its stage, a hit none; record makes no request; verifyEnrolledCheckEvidence returns exactly true or false by the same conditions and never throws; and hostedCheckBytes returns the documented layout [\"effect-ci-hosted-check\", 1, kind, repository, revision, workflowId, stepId, command, policyDigest, toolchainDigest, sourceDigest] for a complete check identity (an https repository of at most 512 characters with no credentials) and throws for anything else.",
     authority: "packages/cloudflare/src/trusted-runner-receipts.md § Boundaries: \"Exact-commit reuse only. Squash/rebase/integration commits require new evidence.\" check-evidence.ts: \"A valid signature alone does not authorize reuse\"; hostedCheckBytes: \"Stable versioned bytes for a separate, explicit local signer.\" check-evidence.test.ts and check-cache.test.ts: every input bound; enrolled signer cannot authorize another repository, workflow, check, command or policy; ambiguous and oversized enrollment misses; foreign/event-mismatched/non-Git identities fail before note retrieval; miss observations expose only bounded stages; record is read-only.",
     limits: "The fake GitHub is honest: tampered API replies are not generated. Revisions are SHA-1.",
   },
@@ -440,7 +438,7 @@ oracleProperty({
     })
     const request = {
       command: COMMANDS[h.request.command], workflowId: WORKFLOWS[h.request.workflow], stepId: STEPS[h.request.step],
-      policy: h.scope === "commit" ? { scope: "commit" } : {}, workspace: { root: "/lab" },
+      workspace: { root: "/lab" },
       event: { _tag: "Push", raw: { provider: "github" }, sha: REVISIONS[h.eventRevision], ...(h.source === "git" ? { source: { kind: "git",
         repository: REPOS[h.sourceRepository] + (h.dotGit ? ".git" : ""), revision: REVISIONS[h.sourceRevision] } } : {}) },
     } as unknown as CI.CheckCacheRequest

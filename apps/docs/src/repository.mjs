@@ -3,6 +3,7 @@ import { basename, dirname, extname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse } from "@babel/parser"
 import { instance as graphviz } from "@viz-js/viz"
+import { render as pele } from "pele"
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url))
 export const repository = "https://github.com/ericclemmons/effect-ci"
@@ -199,11 +200,20 @@ export function alertCallouts() {
   return (tree) => walk(tree)
 }
 
-// ```dot fences render as SVG at build time, as ```mermaid fences render in the browser.
+// ```dot fences render as SVG here. ```mermaid fences stay source for agents' Markdown;
+// the HTML draws them with Pele (see mermaidSvg).
 const viz = await graphviz()
 export function dotSvg(source) {
   const svg = viz.renderString(source, { format: "svg", graphAttributes: { bgcolor: "transparent" } })
   return svg.slice(svg.indexOf("<svg"))
+}
+
+/** Draws every `<pre class="mermaid">` in rendered HTML as Pele SVG, themed by globals.css. */
+export function mermaidSvg(html) {
+  return html.replace(/<pre class="mermaid">([\s\S]*?)<\/pre>/g, (_, escaped) => {
+    const source = escaped.replaceAll("&quot;", '"').replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&")
+    return `<figure class="mermaid">${pele(source).svg}</figure>`
+  })
 }
 
 export function repositoryMarkdown() {

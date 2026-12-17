@@ -14,7 +14,7 @@ test("default hosted runs build without requesting approval", async () => {
   const result = await plan()
 
   assert.deepEqual(result.plan.nodes.map((node) => node.id), ["checkout", "install", "build"])
-  assert.equal(result.plan.nodes.some((node) => node.approval), false)
+  assert.equal(result.plan.nodes.some((node) => node.approvals), false)
 })
 
 test("release requires build and approval; deployment remains echo-only", async () => {
@@ -22,7 +22,7 @@ test("release requires build and approval; deployment remains echo-only", async 
   const release = result.plan.nodes.find((node) => node.id === "release")!
 
   assert.deepEqual(release.dependencies, ["build"])
-  assert.ok(release.approval)
+  assert.deepEqual(release.approvals?.map((approval) => approval.after), [0])
   assert.deepEqual(release.commands.map((command) => command.command), ["echo npx cf deploy --prebuilt --mode production"])
 })
 
