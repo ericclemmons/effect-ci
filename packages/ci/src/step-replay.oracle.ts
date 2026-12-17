@@ -57,6 +57,9 @@
  * temporary directory, and reads an append-only log outside the checkout to see
  * which commands really ran.
  *
+ * A step may tolerate a command that fails: a failed command is never cached,
+ * so that step runs in full every time.
+ *
  * The histories give build two commands, the second reading what the first
  * wrote, an optional file and a folder that may be missing; two steps share one
  * body; the workflow imports a package, a folder index, an absolute path and
@@ -106,6 +109,8 @@ interface Run {
   readonly token: 0 | 1 | "unset"
   /** Which text .agents/helper.ts, imported through .agents/util/index.ts, has, or none. */
   readonly helper: 0 | 1 | "missing"
+  /** Whether check also runs a command that fails, which its body tolerates. */
+  readonly tolerate: boolean
   readonly force: boolean
   readonly approve: boolean
 }
@@ -120,6 +125,7 @@ const run: fc.Arbitrary<Run> = fc.record<Run>({
   env: fc.constantFrom<0 | 1 | "unset">(0, 0, 0, 1, "unset"),
   token: fc.constantFrom<0 | 1 | "unset">(0, 0, 1, "unset"),
   helper: fc.constantFrom<0 | 1 | "missing">(0, 0, 0, 1, "missing"),
+  tolerate: fc.constantFrom(false, false, false, true),
   force: fc.constantFrom(false, false, false, true),
   approve: fc.constantFrom(true, true, true, false),
 })
@@ -164,7 +170,7 @@ const owed = (h: ReplayHistory): Owed => {
     // So is the platform. The decoy is not in the graph.
     const shared = `${identity} helper=${r.helper} arch=${r.arch}`
     const key: Record<StepId, string> = {
-      install: "install", check: `check ${shared}`, recheck: `recheck ${shared}`,
+      install: "install", check: `check ${shared} tolerate=${r.tolerate}`, recheck: `recheck ${shared}`,
       build: `build ${shared}`, deploy: `deploy ${shared} body=${r.variant}`,
     }
     // The gate: each step's inputs as they are when it reaches its first own operation. Deploy
@@ -174,7 +180,9 @@ const owed = (h: ReplayHistory): Owed => {
       install: `b=${files.b}`, check: `a=${files.a}`, recheck: `a=${files.a}`,
       build: `a=${files.a} opt=${files.opt} extra=${files.extra}`, deploy: `dist=${files.a}`,
     }
-    const replays = (step: StepId) => step !== "install" && !r.force && identity !== undefined && record[key[step]] === inputs[step]
+    // A failed command is never cached, so a step that ran one (and tolerated it) never replays or records.
+    const cacheable = (step: StepId) => step !== "install" && !(step === "check" && r.tolerate)
+    const replays = (step: StepId) => cacheable(step) && !r.force && identity !== undefined && record[key[step]] === inputs[step]
     const executed: Array<string> = []
     const statuses = {} as Record<StepId, string>
     const output: Record<string, string> = {}
@@ -194,9 +202,10 @@ const owed = (h: ReplayHistory): Owed => {
         // CI.secret and CI.env each resolve one.
         if (step === "deploy") secrets += 2
         executed.push(step === "recheck" ? "check" : step)
+        if (step === "check" && r.tolerate) executed.push("failed check")
         statuses[step] = "complete"
         // An install writes node_modules: never recorded.
-        if (step !== "install" && identity !== undefined) record[key[step]] = inputs[step]
+        if (cacheable(step) && identity !== undefined) record[key[step]] = inputs[step]
       }
       if (step === "build") output.build = content(files.a)
       if (step === "build") errors.build = content(files.a)
@@ -246,6 +255,7 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (i > 0 && !r.force && r.edit === "opt" && !replayed.includes("build")) s.add("optional file changed")
     if (i > 0 && !r.force && r.edit === "extra" && !replayed.includes("build")) s.add("listed folder changed")
     if (replayed.includes("build") && r.fresh) s.add("build replayed on a fresh checkout")
+    if (r.tolerate && last?.tolerate && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("tolerated failure runs again")
   })
   return [...s]
 }
@@ -271,6 +281,12 @@ function* buildBody() {
 function* checkBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
   yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
+}
+function* checkBodyTolerant() {
+  const workspace = lab.ci.Workspace.local(lab.project)
+  yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
+  // A check that fails and is tolerated: it was never cached, so it must run every time.
+  yield* workspace.exec(`echo failed check >> '${lab.log}' && false`).pipe(Effect.ignore)
 }
 function* deployBody() {
   const output = yield* lab.build
@@ -338,7 +354,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       const build = ci.step("build", buildBody)
       Object.assign(lab, { ci, project, log, build })
       const install = ci.step("install", installBody)
-      const check = ci.step("check", checkBody)
+      const check = ci.step("check", r.tolerate ? checkBodyTolerant : checkBody)
       const recheck = ci.step("recheck", checkBody)
       const deploy = ci.step("deploy", r.variant ? deployBodyV2 : deployBody)
       let effect = ci.workflow("ship", function* () {
@@ -394,7 +410,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
 }
 
 const R = (o: Partial<Run> = {}): Run =>
-  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, force: false, approve: true, ...o })
+  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, tolerate: false, force: false, approve: true, ...o })
 const H = (...runs: ReadonlyArray<Partial<Run>>): ReplayHistory => ({ runs: runs.map(R) })
 
 oracleProperty({
@@ -413,7 +429,7 @@ oracleProperty({
       "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
       "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential",
       "platform changed", "helper removed or restored", "replay beside an unimported file", "optional file changed", "listed folder changed",
-      "build replayed on a fresh checkout"],
+      "build replayed on a fresh checkout", "tolerated failure runs again"],
     constructed: [
       { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
       { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
@@ -438,6 +454,8 @@ oracleProperty({
         build: (): ReplayHistory => H({ env: "unset" }, { env: "unset", token: 1 }) },
       { name: "no credential replays by account", enters: ["deploy replayed", "replay without a credential"],
         build: (): ReplayHistory => H({ token: "unset" }, { token: "unset" }) },
+      { name: "a tolerated failed command runs again", enters: ["tolerated failure runs again"],
+        build: (): ReplayHistory => H({ tolerate: true }, { tolerate: true }) },
       { name: "force asks again", enters: ["forced after a pass"], build: (): ReplayHistory => H({}, { force: true }) },
       { name: "a refusal keeps the last record", enters: ["approval refused", "replay after a refusal", "deploy replayed", "forced after a pass"],
         build: (): ReplayHistory => H({}, { force: true, approve: false }, {}) },
@@ -463,6 +481,9 @@ oracleProperty({
     { name: "replays after a helper changed", law: LAW, history: { constructed: "an edited helper runs every step" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"], approvals: 0, secrets: 0 } : r) } : o) },
+    { name: "replays a step whose command failed", law: LAW, history: { constructed: "a tolerated failed command runs again" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: r.executed.filter(step => step !== "check" && step !== "failed check").concat() } : r) } : o) },
     { name: "does not restore dist on a fresh checkout", law: LAW, history: { constructed: "a fresh checkout replays and restores dist" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, dist: null } : r) } : o) },

@@ -1116,6 +1116,8 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
         // The command started effect-ci, which can't cache inside a trace, and failed.
         if (error instanceof CommandError && existsSync(nested))
           return untraced(Effect.logWarning(`${command}: it started effect-ci, which can't cache inside a traced command, so running it again uncached`), true)
+        // A failed command is never cached: a step that tolerates it can't replay.
+        if (replay) replay.uncached = true
         return Effect.fail(error)
       }),
     )
