@@ -1,11 +1,19 @@
 # CLI
 
-`effect-ci` runs your project's checks where you are: a laptop, an agent
-sandbox, or your host's container.
+`ci` runs your project's checks where you are: a laptop, an agent
+sandbox, or your host's container. Install it globally once, and add it to each
+project so the project pins its version:
+
+```sh
+pnpm add --global effect-ci
+```
 
 ```sh
 pnpm add -D effect-ci
 ```
+
+The package installs two names for the same binary, `ci` and `effect-ci`. A
+global `ci` runs the project's own installed version.
 
 ## Run your project's checks
 
@@ -14,19 +22,19 @@ Vite+ task under `run.tasks` in `vite.config.ts`. Here is the Vite+ React
 Cloudflare template, unchanged:
 
 ```console
-$ effect-ci list
+$ ci list
 Workflow: walkthrough
 Run commands:
-  effect-ci run build
-  effect-ci run dev
-  effect-ci run lint
-  effect-ci run preview
+  ci run build
+  ci run dev
+  ci run lint
+  ci run preview
 ```
 
 Run the checks you want. Effect CI installs once, then runs them side by side:
 
 ```console
-$ effect-ci run lint build
+$ ci run lint build
 Lockfile is up to date, resolution step is skipped
 $ tsc -b
 $ vp lint
@@ -49,7 +57,7 @@ traces the files a script reads, so the next run replays unchanged scripts
 without input or output lists:
 
 ```console
-$ effect-ci run lint build
+$ ci run lint build
 $ vp lint ◉ cache hit, replaying
 $ tsc -b ◉ cache hit, replaying
 $ vp build ◉ cache hit, replaying
@@ -81,7 +89,7 @@ $ vp build ◉ cache hit, replaying
 ## Run one check
 
 ```console
-$ effect-ci run lint
+$ ci run lint
 $ vp lint ◉ cache hit, replaying
 …
 CI execution summary: walkthrough/lint
@@ -96,8 +104,8 @@ A run without a name runs your workflow's default export. A project without a
 workflow has none, so it asks for an action:
 
 ```console
-$ effect-ci run
-Error [CI_ACTION_REQUIRED]: Choose an action: effect-ci run <action>. Use effect-ci list to see available actions.
+$ ci run
+Error [CI_ACTION_REQUIRED]: Choose an action: ci run <action>. Use ci list to see available actions.
 ```
 
 The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow
@@ -106,10 +114,10 @@ when you need your own steps, order or conditions: see
 
 ## Plan without running
 
-`effect-ci plan` resolves the same graph and runs nothing:
+`ci plan` resolves the same graph and runs nothing:
 
 ```console
-$ effect-ci plan lint build
+$ ci plan lint build
 
 CI plan: walkthrough/lint+build
 Environment: development
@@ -129,7 +137,7 @@ Environment: development
 `--format=mermaid` prints a Mermaid flowchart, which GitHub and this site render:
 
 ```console
-$ effect-ci plan lint build --format=mermaid
+$ ci plan lint build --format=mermaid
 flowchart LR
   step_checkout["checkout"]
   step_install["install"]
@@ -154,7 +162,7 @@ flowchart LR
 `--format=dot` prints Graphviz DOT, which `dot -Tsvg` renders:
 
 ```console
-$ effect-ci plan lint build --format=dot
+$ ci plan lint build --format=dot
 digraph "walkthrough/lint+build" {
   "0" [label="checkout"];
   "1" [label="install"];
@@ -182,7 +190,7 @@ digraph "walkthrough/lint+build" {
 the flag.
 
 <details>
-<summary><code>effect-ci plan lint build --format=json</code></summary>
+<summary><code>ci plan lint build --format=json</code></summary>
 
 ```json
 {
@@ -258,16 +266,16 @@ Your [Effect CI host](../../apps/effect-ci/SELF-HOST.md) is a Git remote. Sign
 in once, then push. The push waits for the run and prints it:
 
 ```console
-$ effect-ci login https://<host>
+$ ci login https://<host>
 git now signs in to https://<host> with effect-ci (credential.https://<host>.helper)
-$ effect-ci push
+$ ci push
 remote: effect-ci: my-branch 5df4365: run https://<host>/runs/artifacts-my-app-5df4365…
 remote: effect-ci: ✓ my-branch 5df4365: checks passed
  * [new branch]      my-branch -> my-branch
 ```
 
 The first push adds the `cloudflare` remote. Plain `git push cloudflare my-branch`
-does the same after `effect-ci login`.
+does the same after `ci login`.
 
 ### Land on main
 
@@ -293,16 +301,34 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
  ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
-`effect-ci merge` lands the current branch the same way: a fast-forward, or one
-new commit with `--squash`. Checks that already passed replay from signed
-receipts.
+`ci merge` squashes the current branch into one commit and lands it on
+the default branch the same way. Checks that already passed replay from signed
+receipts. It refuses uncommitted changes. A branch you haven't pushed goes up
+with the merge, and its own run streams beside main's:
+
+```console
+$ ci merge
+Error [CI_BRANCH_DIRTY]: You have uncommitted changes. Commit them, then ci merge.
+
+$ git commit -am "feat: Retitle the page"
+$ ci merge
+remote: effect-ci: retitle 648c636: run https://<host>/runs/artifacts-app-648c636…
+remote: effect-ci: ✓ retitle 648c636: checks passed
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: checking 3094609 on main (e704650)
+remote: effect-ci: main 3094609: run https://<host>/runs/artifacts-app-3094609…
+remote: effect-ci: ✓ main 3094609: checks passed
+remote: effect-ci: ✓ main → 3094609
+```
+
+The branch's checks don't decide the merge; main's do.
 
 ### Approvals
 
 When a run reaches `approval.request(…)`, the push asks in your terminal:
 
 ```console
-$ effect-ci push
+$ ci push
 remote: effect-ci: release 99e6ae4: run https://<host>/runs/artifacts-my-app-99e6ae4…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
@@ -311,18 +337,20 @@ Ship it? [approve=y / reject=n / leave waiting=Enter] y
 remote: effect-ci: ✓ release 99e6ae4: checks passed
 ```
 
-A local `effect-ci run` asks the same question. Without a terminal it fails
+A local `ci run` asks the same question. Without a terminal it fails
 unless `EFFECT_CI_APPROVAL_<STEP>` or `EFFECT_CI_APPROVAL` answers:
 
 ```console
-$ effect-ci run deploy < /dev/null
-Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
+$ ci run < /dev/null
+Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
+  Lint and build passed.
+🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
 ```
 
 <details>
 <summary>How Git signs in to the host</summary>
 
-`effect-ci login` runs `cf access login` (or `cloudflared access login`) and
+`ci login` runs `cf access login` (or `cloudflared access login`) and
 makes `effect-ci` Git's credential helper for the host:
 
 ```ini
@@ -332,7 +360,7 @@ makes `effect-ci` Git's credential helper for the host:
 ```
 
 ```console
-$ printf 'protocol=https\nhost=<host>\n\n' | effect-ci git-credential get
+$ printf 'protocol=https\nhost=<host>\n\n' | ci git-credential get
 username=effect-ci
 password=eyJhbGciOiJSUzI1NiIs…        # your Access JWT for the host (cf access token)
 password_expiry_utc=1796893591
@@ -340,7 +368,7 @@ password_expiry_utc=1796893591
 
 | Signed in with | Password |
 | --- | --- |
-| `effect-ci login` (browser) | The Access session's JWT. An expired one signs in again from a terminal, never in CI. |
+| `ci login` (browser) | The Access session's JWT. An expired one signs in again from a terminal, never in CI. |
 | `CF_ACCESS_CLIENT_ID` + `CF_ACCESS_CLIENT_SECRET` | The JWT Access issues for the service token. Use this for agents. |
 | `CF_ACCESS_TOKEN` | That JWT. |
 | `EFFECT_CI_REMOTE_TOKEN` | The host API token. |
@@ -358,9 +386,9 @@ check. A laptop or agent run never does.
 Enroll the repository once, then wrap your deploy command:
 
 ```console
-$ effect-ci oidc --service https://<host>
-OIDC enabled for owner/my-app. Commit .cloudflare/ci/oidc.json, then use effect-ci oidc -- <deploy command>.
-$ effect-ci oidc -- pnpm exec cf deploy
+$ ci oidc --service https://<host>
+OIDC enabled for owner/my-app. Commit .cloudflare/ci/oidc.json, then use ci oidc -- <deploy command>.
+$ ci oidc -- pnpm exec cf deploy
 ```
 
 In GitHub Actions (with `id-token: write`) or a hosted run, the child command
@@ -372,33 +400,33 @@ the account and the most a project can get.
 
 | Command | Does |
 | --- | --- |
-| `effect-ci list` | List the actions you can run. |
-| `effect-ci run [actions…]` | Run the workflow, or the named actions, here. `--force` skips caches. `-v` logs step details; `-vv` adds debug. |
-| `effect-ci plan [actions…]` | Print the graph without running it. `--format=text\|json\|mermaid\|dot`. |
-| `effect-ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
-| `effect-ci login [url]` | Sign in to your host and make `effect-ci git-credential` Git's helper for it. |
-| `effect-ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
-| `effect-ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]` | Land this branch once it passed. |
-| `effect-ci doctor` | Check host access without starting a run. |
-| `effect-ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
-| `effect-ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
-| `effect-ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, after `cf auth login`. `--plan` previews it. |
-| `effect-ci --env-file <path> push\|merge\|doctor\|oidc` | Load host settings from a file. |
-| `effect-ci --version [-v]` | Print the version; `-v` shows which install runs. |
-| `effect-ci --no-local …` | Keep a global `effect-ci` instead of the project's installed one. |
+| `ci list` | List the actions you can run. |
+| `ci run [actions…]` | Run the workflow, or the named actions, here. `--force` skips caches. `-v` logs step details; `-vv` adds debug. |
+| `ci plan [actions…]` | Print the graph without running it. `--format=text\|json\|mermaid\|dot`. |
+| `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
+| `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. |
+| `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
+| `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch once it passed, pushing the branch with it. |
+| `ci doctor` | Check host access without starting a run. |
+| `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
+| `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
+| `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. `--plan` previews it. |
+| `ci --env-file <path> push\|merge\|doctor\|oidc` | Load host settings from a file. |
+| `ci --version [-v]` | Print the version; `-v` shows which install runs. |
+| `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
 
 Every command takes `--format=text|json`. Output is JSON when a coding agent
 runs the CLI (detected with `@vercel/detect-agent`, including `AI_AGENT`) and
 text otherwise.
 
-`effect-ci` finds `.agents/ci.ts` (or `.mts`, `.js`, `.mjs`) in the current
+`ci` finds `.agents/ci.ts` (or `.mts`, `.js`, `.mjs`) in the current
 directory or the nearest parent. Its default export is the workflow; its other
-exported actions and workflows run by name, such as `effect-ci run nightly`.
+exported actions and workflows run by name, such as `ci run nightly`.
 
 | Variable | Meaning |
 | --- | --- |
-| `EFFECT_CI_REMOTE_URL` | Host URL. Wins over profiles and `effect-ci login`. `--env-file` also reads the host's `EFFECT_CI_PUBLIC_URL`. |
-| `EFFECT_CI_CONFIG` | Where `effect-ci login` saves the host. Default `~/.config/effect-ci/config.json`. |
+| `EFFECT_CI_REMOTE_URL` | Host URL. Wins over profiles and `ci login`. `--env-file` also reads the host's `EFFECT_CI_PUBLIC_URL`. |
+| `EFFECT_CI_CONFIG` | Where `ci login` saves the host. Default `~/.config/effect-ci/config.json`. |
 | `EFFECT_CI_REMOTE_PROFILE` | Private remote profiles. Default `~/.config/effect-ci/remotes.json`. |
 | `EFFECT_CI_NO_LOCAL` | `1` does what `--no-local` does. |
 | `EFFECT_CI_REVISION` | Commit a local run reports. Default `GITHUB_SHA`. |

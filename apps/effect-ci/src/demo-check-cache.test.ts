@@ -72,7 +72,7 @@ for (const suite of [false, true])
           workflowId: "effect-ci-demo",
           stepId: suite ? "test" : "syntax",
           command: suite ? testCommand : syntaxCommand,
-          policy: { scope: "commit" },
+         
           workspace: CI.Workspace.remote("fixture", "/workspace/repository/test/fixtures/demo"),
           event: {
             _tag: "Dispatch",

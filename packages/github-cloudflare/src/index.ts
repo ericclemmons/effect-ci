@@ -218,7 +218,8 @@ const approvalHandler = (
   request: (request) => Effect.tryPromise({
     try: async () => {
       const url = await approvalUrl(environment, instanceId, request.requestId)
-      const name = request.id ? `${request.stepId}:${request.id}` : request.stepId
+      // Unique per approval, even when one step asks the same question twice.
+      const name = request.requestId.slice(request.workflowId.length + 1)
 
       // The pending request, on the run's event stream: whoever follows the run
       // (effect-ci push) can show it and answer it.
@@ -560,7 +561,9 @@ export const workflowEntrypoint = <A>(
         },
       })
       await Cloudflare.planWorkspaceFanout(runner, step, definition, runEvent)
-      const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(definition, {
+      // A Workflow replays run() after every wait, so a workflow's own notifiers would post again.
+      // The host posts its own durable run card instead.
+      const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(CI.workflow(definition.id, definition.effect), {
         ...(rerun ? { rerun } : {}),
         approval: approvalHandler(this.env, event.instanceId, step, (requestId, url) =>
           notify(`${requestId}:review`, () => {

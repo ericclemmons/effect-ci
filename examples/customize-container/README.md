@@ -63,7 +63,7 @@ pull request's own run uses the new image:
 | --- | --- |
 | Yes (unchanged Dockerfile, or a run built it in the last 14 days) | Runs in it at once |
 | No | Adds `build image-<hash>` and `push image-<hash>` steps, builds from its own checkout, then runs in the new image |
-| No, and the host has no deploy credentials | Fails: `This run needs image image-<hash> built from .agents/ci/Dockerfile, which the host doesn't have.` plus what to do |
+| No, and the host has no token issuer (deployed before setup created one) | Fails: `This run needs image image-<hash> built from .agents/ci/Dockerfile, which the host doesn't have.` plus what to do |
 
 A failed build prints `Retry: effect-ci push`.
 

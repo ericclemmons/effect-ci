@@ -8,8 +8,8 @@ test("setup names the host, its URL and the next commands", () => {
     "Agent token: /home/me/.config/effect-ci/effect-ci.env",
     "",
     "Next:",
-    "  effect-ci login https://effect-ci.example.workers.dev",
-    "  git push https://effect-ci.example.workers.dev/git/<repo>.git main    # or: effect-ci push",
+    "  ci login https://effect-ci.example.workers.dev",
+    "  git push https://effect-ci.example.workers.dev/git/<repo>.git main    # or: ci push",
   ].join("\n"))
 })
 

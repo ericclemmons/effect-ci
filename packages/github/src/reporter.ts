@@ -251,7 +251,7 @@ const planText = (value: WorkflowPlan): string =>
     .filter(
       (node) =>
         node.commands.length > 0 ||
-        node.approval ||
+        node.approvals?.length ||
         node.artifacts.length > 0 ||
         node.secrets.length > 0 ||
         node.condition ||
@@ -261,9 +261,9 @@ const planText = (value: WorkflowPlan): string =>
       const commands = node.commands
         .map((entry) => `$ ${entry.command}\n# cwd: ${entry.cwd}`)
         .join("\n\n")
-      const approval = node.approval
-        ? `**Approval:** ${node.approval.title}\n\n${node.approval.summary}`
-        : ""
+      const approval = (node.approvals ?? [])
+        .map((entry) => `**Approval:** ${entry.title}\n\n${entry.summary}`)
+        .join("\n\n")
       const metadata = [
         node.condition ? `**Condition:** \`${formatCondition(node.condition)}\`` : "",
         node.rollbackFor ? `**Rolls back:** \`${node.rollbackFor}\`` : "",

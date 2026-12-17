@@ -61,8 +61,8 @@ test("bare CLI and --help describe commands without initializing or executing an
   for (const args of [[], ["--help"]]) {
     const result = spawnSync(process.execPath, [bin, ...args], { cwd: root, encoding: "utf8" })
     assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stdout, /effect-ci plan --format=mermaid/)
-    assert.match(result.stdout, /effect-ci run lint/)
+    assert.match(result.stdout, /ci plan --format=mermaid/)
+    assert.match(result.stdout, /ci run lint/)
     assert.equal(existsSync(join(root, ".agents")), false)
     assert.equal(existsSync(join(root, "checked.txt")), false)
   }
@@ -148,7 +148,7 @@ test("Vite+ config tasks and arbitrary scripts are actions without executing the
   const listed = spawnSync(process.execPath, [bin, "list", "--agent"], { cwd: root, encoding: "utf8" })
   assert.equal(listed.status, 0, listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout).targets, ["build", "custom-check", "deploy", "dev", "lint", "release:preview"])
-  assert.ok(!JSON.parse(listed.stdout).commands.includes("effect-ci run"))
+  assert.ok(!JSON.parse(listed.stdout).commands.includes("ci run"))
   const planned = spawnSync(process.execPath, [bin, "plan", "build", "--agent"], { cwd: root, encoding: "utf8" })
   assert.equal(planned.status, 0, planned.stderr)
   const graph = spawnSync(process.execPath, [bin, "plan", "deploy", "--format=mermaid"], { cwd: root, encoding: "utf8" })
