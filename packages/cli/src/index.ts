@@ -959,6 +959,7 @@ export const main = async (
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.StepCacheRoot, () => root),
       Effect.provideService(CIInternal.WorkflowModule, () => workflowPath),
+      Effect.provideService(CIInternal.ApprovalReplay, CIInternal.localApprovalReplay(root, workflowPath)),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),

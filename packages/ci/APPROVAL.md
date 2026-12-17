@@ -42,21 +42,26 @@ own terms.
 
 ## Replay an earlier approval
 
-A host that passes `approvalReplay` remembers approvals. A rerun replays one
-when nothing before it ran in this run, the question is unchanged and the run
-isn't forced:
+A runner that provides the replay hook remembers approvals. A rerun replays
+one when everything before it replayed in this run, the question is unchanged
+and the run isn't forced:
 
 ```console
 $ ci run
-⚡ Ship it? previously approved
+Ship it? ⚡ previously approved
+…
+✓ Ship it? ⚡ previously approved depends on build
+✓ deploy if approved
 ```
+
+The approval keeps its own record; the rest of the step shows its own status.
 
 Any work that ran before it, a changed title, summary or label, or `--force`
 asks again. A refusal is never remembered: an unchanged retry asks again under
 the same request id. Asking the same question twice in one step gives each its
-own id (`…:Continue?`, then `…:Continue?#2`).
+own id: `<workflow>:<step>:1`, then `:2`, or the request's `id`.
 
-[Replay hook](./src/index.ts#symbol=ApprovalReplay "source")
+[Replay hook](./src/internal.ts#symbol=ApprovalReplay "source")
 
 ## Host wiring
 

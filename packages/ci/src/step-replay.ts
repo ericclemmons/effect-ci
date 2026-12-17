@@ -125,11 +125,11 @@ export const writeStep = (root: string, key: string, record: StepRecord): void =
   renameSync(`${path}.tmp`, path)
 }
 
-/** What identifies one approval request: see ApprovalReplayRequest in index.ts. */
+/** What identifies one approval: its stable id, a digest of every request field and the asking step's source. */
 export interface ApprovalIdentity {
-  readonly requestId: string
-  readonly digest: string
-  readonly source?: string | undefined
+  readonly id: string
+  readonly key: string
+  readonly source: string | undefined
 }
 
 /**
@@ -141,28 +141,23 @@ export const approvalStore = (root: string, workflowFile: string) => {
   const directory = join(root, ".effect-ci", "cache", "approvals")
   const key = (request: ApprovalIdentity) => Trace.accountKnown(process.env)
     ? sha256(JSON.stringify({
-      requestId: request.requestId, digest: request.digest, source: request.source ?? null,
+      id: request.id, key: request.key, source: request.source ?? null,
       modules: moduleGraph(workflowFile, root), env: Trace.keyedVariables(process.env), platform: `${process.platform}-${process.arch}`,
     }))
     : undefined
   return {
-    lookup: (request: ApprovalIdentity): { readonly decision: "approved"; readonly actor?: string } | undefined => {
+    approved: (request: ApprovalIdentity): boolean => {
       const name = key(request)
-      if (!name) return undefined
-      try {
-        const stored = JSON.parse(readFileSync(join(directory, `${name}.json`), "utf8")) as { decision?: string; actor?: string }
-        return stored.decision === "approved" ? { decision: "approved", ...(stored.actor ? { actor: stored.actor } : {}) } : undefined
-      } catch {
-        return undefined
-      }
+      return name !== undefined && existsSync(join(directory, `${name}.json`))
     },
-    record: (request: ApprovalIdentity, result: { readonly decision: string; readonly actor?: string | undefined }): void => {
+    /** Call only after an approval: a refusal is never written. */
+    remember: (request: ApprovalIdentity): void => {
       const name = key(request)
-      if (!name || result.decision !== "approved") return
+      if (!name) return
       Trace.ensureCacheDirectory(root)
       mkdirSync(directory, { recursive: true })
       const path = join(directory, `${name}.json`)
-      writeFileSync(`${path}.tmp`, JSON.stringify({ decision: "approved", ...(result.actor ? { actor: result.actor } : {}) }))
+      writeFileSync(`${path}.tmp`, JSON.stringify({ decision: "approved" }))
       renameSync(`${path}.tmp`, path)
     },
   }

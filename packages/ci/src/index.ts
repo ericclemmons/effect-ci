@@ -26,7 +26,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import {
   actionFactories, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
-  StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError,
+  StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -172,10 +172,10 @@ export interface PlannedCommand {
 
 /** An approval a step asked for, and where it falls among the step's commands. */
 export interface PlanApproval {
-  /** Stable request id: `<workflow>:<step>:<id or title>`, then `#2`, `#3` for repeats in one step. */
-  readonly requestId: string
-  /** Changes whenever the title, summary or labels change. */
-  readonly digest: string
+  /** Stable request id: `<workflow>:<step>:<request id>`, or its position in the step (1, 2, …). */
+  readonly id: string
+  /** A digest of the whole request: changes whenever any field of it changes. */
+  readonly key: string
   readonly title: string
   readonly summary: string
   /** How many of the step's commands ran before this approval. */
@@ -526,28 +526,9 @@ export interface ApprovalRuntimeRequest extends ApprovalRequest {
   readonly workflowId: string
 }
 
-export interface ApprovalReplayRequest {
-  readonly workflowId: string
-  readonly stepId: string
-  readonly requestId: string
-  readonly digest: string
-  /** The asking step's source: part of the approval's replay key. */
-  readonly source?: string | undefined
-  readonly event: Event
-}
-
-/**
- * Remembers approvals. The runtime calls `lookup` only when nothing before the
- * approval ran in this run and the run isn't forced, and calls `record` only
- * for an approval, never a refusal. An outage falls back to asking.
- */
-export interface ApprovalReplay {
-  readonly lookup: (request: ApprovalReplayRequest) => Effect.Effect<ApprovalResult | undefined, unknown>
-  readonly record: (request: ApprovalReplayRequest, result: ApprovalResult) => Effect.Effect<void, unknown>
-}
-
-const approvalDigest = (request: ApprovalRequest): string =>
-  createHash("sha256").update(JSON.stringify([request.title, request.summary, request.approveLabel ?? "", request.rejectLabel ?? ""]))
+// Every field of the request: a changed title, summary, label or anything added later asks again.
+const approvalKey = (request: ApprovalRequest): string =>
+  createHash("sha256").update(JSON.stringify(Object.entries(request).sort(([a], [b]) => a.localeCompare(b))))
     .digest("hex").slice(0, 16)
 
 /** Ask for approval here. The step splits: work before this line, the approval, then the rest. */
@@ -648,17 +629,6 @@ const ownReplay = Effect.gen(function* () {
   const scope = yield* StepEnvironment
   return scope?.stepId === (yield* CurrentStep) ? scope.replay : undefined
 })
-
-/** A local run remembers approvals beside its step records (see step-replay.ts). */
-const localApprovalStore = Effect.gen(function* () {
-  const directory = (yield* StepCacheRoot)()
-  const workflowFile = (yield* WorkflowModule)()
-  return directory && workflowFile ? StepReplay.approvalStore(Trace.cacheRoot(directory), workflowFile) : undefined
-})
-const localApprovalReplay: ApprovalReplay = {
-  lookup: (request) => Effect.map(localApprovalStore, store => store?.lookup(request)),
-  record: (request, result) => Effect.map(localApprovalStore, store => store?.record(request, result)),
-}
 
 /** Before a step's first own operation: replays the step when its inputs are unchanged. */
 const gateReplay = Effect.gen(function* () {
@@ -2144,7 +2114,6 @@ const makeRuntime = (
   force = false,
   coordinator?: StepCoordinator,
   allowsEnv = false,
-  approvalReplay?: ApprovalReplay,
 ) =>
   Effect.gen(function* () {
     const definitions = new Map<string, StepDefinition>()
@@ -2496,17 +2465,30 @@ const makeRuntime = (
       },
     })
 
-    // Every node this step depends on or follows, transitively, replayed instead of running.
-    const upstreamReplayed = (stepId: string): boolean => {
+    // Every node before this approval, as replay sees it: what the step depends on or
+    // follows (transitively), the step's own work so far, and its earlier approvals.
+    const upstreamOf = (stepId: string, node: RuntimeNode, title: string): ApprovalReplayInput["upstream"] => {
       const seen = new Set<string>()
-      const visit = (id: string): boolean => [...edges, ...afterEdges].every((edge) => {
-        const [from, to] = edge.split("->") as [string, string]
-        if (from !== id || seen.has(to)) return true
-        seen.add(to)
-        const status = nodes.get(to)?.status
-        return (status === "reused" || status === "verified") && visit(to)
-      })
-      return visit(stepId)
+      const upstream: Array<{ readonly id: string; readonly status: PlanNode["status"] }> = []
+      const visit = (id: string): void => {
+        for (const edge of [...edges, ...afterEdges]) {
+          const [from, to] = edge.split("->") as [string, string]
+          if (from === id && !seen.has(to)) {
+            seen.add(to)
+            upstream.push({ id: to, status: nodes.get(to)?.status ?? "planned" })
+            visit(to)
+          }
+        }
+      }
+      visit(stepId)
+      const since = node.approvals.at(-1)?.after ?? 0
+      if (node.commands.length > since) {
+        upstream.push({ id: `${stepId} before ${title}`, status: node.executedCommands === 0 ? "reused" : "complete" })
+      }
+      for (const earlier of node.approvals) {
+        upstream.push({ id: earlier.id, status: earlier.status === "reused" ? "reused" : "complete" })
+      }
+      return upstream
     }
 
     runtime = {
@@ -2801,17 +2783,22 @@ const makeRuntime = (
       restore: (stepId, checkpoint) => mode === "plan"
         ? Effect.succeed(checkpoint.workspace)
         : workspacePersistence.restore({ checkpoint, stepId, workflowId }),
-      requestApproval: (stepId, request) => Effect.suspend(() => {
+      requestApproval: (stepId, request) => Effect.gen(function* () {
         const node = nodes.get(stepId)
-        if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
+        if (!node) return yield* Effect.die(new Error(`Missing plan node for ${stepId}`))
 
-        // Repeats of one request in a step get #2, #3…, so each has its own stable identity.
-        const base = `${workflowId}:${stepId}:${request.id ?? request.title}`
-        const repeats = node.approvals.filter((approval) => approval.requestId.replace(/#\d+$/, "") === base).length
-        const requestId = repeats === 0 ? base : `${base}#${repeats + 1}`
+        const id = `${workflowId}:${stepId}:${request.id ?? node.approvals.length + 1}`
+        const replay = mode === "execute" ? yield* ApprovalReplay : undefined
+        const input: ApprovalReplayInput = {
+          stepId: node.kind === "approval" ? workflowId : stepId,
+          approval: { id, key: approvalKey(request), request },
+          source: definitions.get(stepId)?.source,
+          upstream: mode === "execute" ? upstreamOf(stepId, node, request.title) : [],
+          force,
+        }
         const approval: { -readonly [K in keyof PlanApproval]: PlanApproval[K] } = {
-          requestId,
-          digest: approvalDigest(request),
+          id,
+          key: input.approval.key,
           title: request.title,
           summary: request.summary,
           after: node.commands.length,
@@ -2819,90 +2806,66 @@ const makeRuntime = (
         }
         node.approvals.push(approval)
 
-        if (mode === "plan") {
-          return Effect.succeed({ decision: "approved" as const })
+        if (!replay) {
+          return { decision: "approved" as const }
         }
 
-        const replayRequest: ApprovalReplayRequest = { workflowId, stepId, requestId, digest: approval.digest, source: definitions.get(stepId)?.source, event }
-        // A replay needs every node before the approval to have replayed: any work that ran asks again.
-        // So does an earlier approval in this step: a new answer there asks here too.
-        const replayable = approvalReplay !== undefined && !force && node.executedCommands === 0 && upstreamReplayed(stepId) &&
-          node.approvals.every((earlier) => earlier === approval || earlier.status === "reused")
-        const previous = replayable
-          ? cacheOrElse(() => approvalReplay.lookup(replayRequest), undefined)
-          : Effect.undefined
-
-        return previous.pipe(Effect.flatMap((stored): Effect.Effect<ApprovalResult, ApprovalError> => {
-          if (stored?.decision === "approved") {
-            approval.status = "reused"
-            if (output === "inherit") process.stdout.write(`⚡ ${request.title} previously approved\n`)
-            return emitEvent({
-              type: "approval.resolved",
-              workflowId,
-              stepId,
-              requestId,
-              decision: "approved",
-              ...(stored.actor ? { actor: stored.actor } : {}),
-              replayed: true,
-              timestamp: new Date().toISOString(),
-            }).pipe(Effect.as(stored))
-          }
-
-          if (!approvalHandler) {
-            return Effect.fail(new ApprovalError(
-              stepId,
-              "unavailable",
-              `No approval handler is available for ${stepId}`,
-            ))
-          }
-
-          const requested = emitEvent({
-            type: "approval.requested",
+        if ((yield* replay.decide(input)) === "replay") {
+          approval.status = "reused"
+          if (output === "inherit") process.stdout.write(`${request.title} ⚡ previously approved\n`)
+          yield* emitEvent({
+            type: "approval.resolved",
             workflowId,
             stepId,
-            requestId,
-            approval: request,
+            requestId: id,
+            decision: "approved",
+            replayed: true,
             timestamp: new Date().toISOString(),
           })
+          return { decision: "approved" as const }
+        }
 
-          return requested.pipe(
-            Effect.andThen(approvalHandler.request({
-              ...request,
-              requestId,
-              stepId,
-              workflowId,
-            })),
-            Effect.mapError((error) => error instanceof ApprovalError
-              ? error
-              : new ApprovalError(stepId, "unavailable", String(error))),
-            Effect.flatMap((result) => {
-              approval.status = result.decision
-              const resolved = emitEvent({
-                type: "approval.resolved",
-                workflowId,
-                stepId,
-                requestId,
-                decision: result.decision,
-                ...(result.actor ? { actor: result.actor } : {}),
-                timestamp: new Date().toISOString(),
-              })
+        if (!approvalHandler) {
+          return yield* Effect.fail(new ApprovalError(
+            stepId,
+            "unavailable",
+            `No approval handler is available for ${stepId}`,
+          ))
+        }
 
-              // Only an approval is remembered: a refusal always asks again.
-              const remember = approvalReplay
-                ? cacheOrElse(() => approvalReplay.record(replayRequest, result), undefined)
-                : Effect.void
-              return resolved.pipe(
-                Effect.andThen(result.decision === "approved"
-                  ? remember.pipe(Effect.as(result))
-                  : Effect.fail(new ApprovalError(
-                    stepId,
-                    "rejected",
-                    `${stepId} was rejected${result.actor ? ` by ${result.actor}` : ""}`,
-                  ))),
-              )
-            }),
-          )
-        }))
+        yield* emitEvent({
+          type: "approval.requested",
+          workflowId,
+          stepId,
+          requestId: id,
+          approval: request,
+          timestamp: new Date().toISOString(),
+        })
+        const result = yield* approvalHandler.request({ ...request, requestId: id, stepId, workflowId }).pipe(
+          Effect.mapError((error) => error instanceof ApprovalError
+            ? error
+            : new ApprovalError(stepId, "unavailable", String(error))),
+        )
+        approval.status = result.decision
+        yield* emitEvent({
+          type: "approval.resolved",
+          workflowId,
+          stepId,
+          requestId: id,
+          decision: result.decision,
+          ...(result.actor ? { actor: result.actor } : {}),
+          timestamp: new Date().toISOString(),
+        })
+        if (result.decision !== "approved") {
+          return yield* Effect.fail(new ApprovalError(
+            stepId,
+            "rejected",
+            `${stepId} was rejected${result.actor ? ` by ${result.actor}` : ""}`,
+          ))
+        }
+        // Only an approval is remembered: a refusal always asks again.
+        yield* replay.approved(input)
+        return result
       }),
     }
 
@@ -2914,8 +2877,6 @@ export interface RunOptions {
   readonly coordinator?: StepCoordinator
   readonly actionExecutor?: ActionExecutor
   readonly approval?: ApprovalHandler
-  /** Remembers approvals so an unchanged rerun can replay one instead of asking again. */
-  readonly approvalReplay?: ApprovalReplay
   readonly ci?: boolean
   readonly executor?: CommandExecutor
   readonly env?: string
@@ -3079,7 +3040,6 @@ const interpret = <A>(
       options.force,
       options.coordinator,
       !!options.secrets?.allowEnv?.length,
-      options.approvalReplay ?? localApprovalReplay,
     )
     let workflowApprovals = 0
     const approval: ApprovalService = {

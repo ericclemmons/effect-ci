@@ -7,8 +7,9 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
-import type { ActionTarget, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+import type { ActionTarget, ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 export { uncached } from "./uncached.ts"
 
@@ -17,6 +18,8 @@ export { makeRuntimeObservers } from "./observers.ts"
 export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
+import * as StepReplay from "./step-replay.ts"
+import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Action factories `CI.action` created; `isAction` recognizes them. */
@@ -251,6 +254,45 @@ export const formatCondition = (condition: Condition): string => {
       return `(${condition.conditions.map(formatCondition).join(" or ")})`
     case "not":
       return `not (${formatCondition(condition.condition)})`
+  }
+}
+
+export interface ApprovalReplayInput {
+  /** The step that asked, or the workflow id for an approval in a workflow body. */
+  readonly stepId: string
+  readonly approval: { readonly id: string; readonly key: string; readonly request: ApprovalRequest }
+  /** The enclosing step's (or workflow body's) source, when the runner knows it. */
+  readonly source: string | undefined
+  /** Every node before the approval when it was asked: dependencies, the step's own work so far, earlier approvals. */
+  readonly upstream: ReadonlyArray<{ readonly id: string; readonly status: PlanNode["status"] }>
+  readonly force: boolean
+}
+
+/**
+ * Decides whether an approval replays an earlier one. The default always asks.
+ * `approved` is called only after an approval, never a refusal or an unavailable handler.
+ */
+export const ApprovalReplay = Context.Reference<{
+  readonly decide: (input: ApprovalReplayInput) => Effect.Effect<"replay" | "ask">
+  readonly approved: (input: ApprovalReplayInput) => Effect.Effect<void>
+}>("@effect-ci/ApprovalReplay", {
+  defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
+})
+
+/**
+ * A local run's approval replay (see step-replay.ts): an approval replays when the run isn't
+ * forced, every node before it replayed (or was verified from cache) and the same approval, asked
+ * by the same source in the same workflow and keyed variables, was approved before.
+ */
+export const localApprovalReplay = (root: string, workflowFile: string): typeof ApprovalReplay.Service => {
+  const store = StepReplay.approvalStore(Trace.cacheRoot(root), workflowFile)
+  const identity = (input: ApprovalReplayInput) => ({ id: input.approval.id, key: input.approval.key, source: input.source })
+  return {
+    decide: input => Effect.sync(() =>
+      !input.force && input.upstream.every(({ status }) => status === "reused" || status === "verified") && store.approved(identity(input))
+        ? "replay" as const
+        : "ask" as const),
+    approved: input => Effect.sync(() => store.remember(identity(input))),
   }
 }
 
