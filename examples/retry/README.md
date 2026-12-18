@@ -26,7 +26,13 @@ retry-specific:
 
 ## Run it
 
-```sh
-cd examples/retry
-effect-ci run
+```console
+$ cd examples/retry
+$ effect-ci run
+[flaky test] ↻ attempt 1 of 2 failed, retrying
+
+CI execution summary: retry
+Environment: development
+
+✓ flaky test
 ```
