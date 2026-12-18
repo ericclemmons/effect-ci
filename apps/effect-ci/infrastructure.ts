@@ -90,7 +90,7 @@ const ZeroTrustOrganization = Action("ZeroTrustOrganization", ({ accountId }: { 
   const existing = yield* Access.listOrganizationsForAccount({ accountId }).pipe(
     Effect.map(organization => organization.authDomain ? "exists" : "missing"),
     Effect.catchTag("OrganizationNotFound", () => Effect.succeed("missing")),
-    Effect.catch(() => Effect.succeed("unreadable")))
+    Effect.orElseSucceed(() => "unreadable"))
   if (existing === "missing") yield* Access.createOrganizationForAccount({ accountId })
   return existing
 }))
