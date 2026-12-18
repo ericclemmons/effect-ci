@@ -95,8 +95,8 @@ $ vp build
 ✓ build depends on install
 
 $ pnpm effect-ci run build        # 1.1s
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 ✓ build depends on install
 ```
 
@@ -233,8 +233,8 @@ rejects, the same as `n`:
 ```console frame="terminal"
 $ pnpm effect-ci run
 $ vp lint --deny-warnings
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 Found 0 warnings and 0 errors.
 ⏸ Approval requested: Ship it?
   Lint and build passed.
@@ -270,8 +270,8 @@ Only the build reads it, so locally only `vp build` runs again:
 
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page" && pnpm effect-ci run
-$ vp lint --deny-warnings ◉ cache hit, replaying
-$ tsc -b ◉ cache hit, replaying
+$ vp lint --deny-warnings ⚡ cached
+$ tsc -b ⚡ cached
 $ vp build ○ cache miss: 'index.html' modified, executing
 ```
 

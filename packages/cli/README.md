@@ -58,9 +58,9 @@ without input or output lists:
 
 ```console
 $ ci run lint build
-$ vp lint ◉ cache hit, replaying
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ vp lint ⚡ cached
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 …
 ```
 
@@ -90,7 +90,7 @@ $ vp build ◉ cache hit, replaying
 
 ```console
 $ ci run lint
-$ vp lint ◉ cache hit, replaying
+$ vp lint ⚡ cached
 …
 CI execution summary: walkthrough/lint
 Environment: development

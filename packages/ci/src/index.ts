@@ -34,7 +34,7 @@ import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { cacheLog, packageScript, untracedHits } from "./vite-plus.ts"
+import { cacheLog, packageScript, presentCacheHits, untracedHits } from "./vite-plus.ts"
 
 class WorkflowOperationError extends Error {
   readonly _tag = "WorkflowOperationError"
@@ -918,7 +918,7 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const vp = `PATH="$PWD/node_modules/.bin:$PATH" vp`
 
 /**
- * Runs a script or Vite+ task with `vp run -v`. A dry run first logs whether each step would
+ * Runs a script or Vite+ task with `vp run`. A dry run first logs whether each step would
  * hit the cache, and every change behind a miss; at Debug, also the cached run's inputs and
  * outputs. A forced run (`effect-ci run --force`) adds `--no-cache`, so every step runs.
  */
@@ -965,7 +965,7 @@ const vitePlusRun = (
       traced = false
     }
   }
-  const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run -v${flags} ${shellQuote(name)}`, {
+  const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { cache: false }),
     ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
   })
@@ -998,7 +998,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
     const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
     const changed = record && Trace.changedInput(root, record)
     if (record && changed === undefined) {
-      yield* Effect.logInfo(`${command}: cache hit, replaying`)
+      yield* Effect.logInfo(`${command} ⚡ cached`)
       Trace.restoreOutputs(root, record)
       return yield* runtime.execute(stepId, workspace, `cat ${shellQuote(`${base}.stdout`)}; cat ${shellQuote(`${base}.stderr`)} >&2`, shown)
     }
@@ -2556,8 +2556,8 @@ const makeRuntime = (
               commandIndex,
               onOutput: (stream, text) => {
                 if (output !== "inherit") return
-                if (stream === "stdout") process.stdout.write(text)
-                else process.stderr.write(text)
+                if (stream === "stdout") process.stdout.write(presentCacheHits(text))
+                else process.stderr.write(presentCacheHits(text))
               },
               options: {
                 ...(definitionOptions?.retries
