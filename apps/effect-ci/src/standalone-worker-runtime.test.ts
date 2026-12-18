@@ -76,6 +76,12 @@ test(
       assert.deepEqual(capabilities.authentication, ["api-token", "cloudflare-access-identity"]);
       assert.deepEqual(capabilities.artifacts, undefined, "no Artifacts binding, no push target");
       assert.equal((await request("/demo/capabilities", authenticated)).status, 404);
+      // A run ID the host never started is a 404, not a Worker exception.
+      for (const path of ["/runs/no-such-run", "/runs/no-such-run/events"]) {
+        const missing = await request(path, authenticated);
+        assert.equal(missing.status, 404, path);
+        assert.equal(await missing.text(), "No such run\n", path);
+      }
       // The signed-in homepage: JSON for agents, HTML for browsers, nothing without auth.
       assert.equal((await request("/")).status, 401);
       const home = await request("/", { headers: { ...authenticated.headers, accept: "application/json" } });
