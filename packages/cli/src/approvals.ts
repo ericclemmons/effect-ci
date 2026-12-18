@@ -1,6 +1,7 @@
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
+import { spawn } from "node:child_process"
 import { createInterface } from "node:readline/promises"
 import type { LocalApprovalLinks } from "./approval-links.ts"
 
@@ -33,6 +34,7 @@ export interface PromptableApproval {
   readonly summary: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
+  readonly command?: ReadonlyArray<string>
 }
 
 export type ApprovalPrompt = (approval: PromptableApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision>
@@ -61,9 +63,11 @@ export const environmentApprovalHandler = (
     return answer
   }
   return {
+    // Only on this machine: a hosted run (EFFECT_CI_HOSTED_APPROVALS) never runs one.
+    runsCommands: !hosted,
     ...(links && !hosted ? {
       links: (request: CI.ApprovalRuntimeRequest) => Effect.suspend(() => {
-        if (environmentDecision(environment, request.stepId)) return Effect.undefined
+        if (request.command || environmentDecision(environment, request.stepId)) return Effect.undefined
         return Effect.tryPromise({
           try: async () => {
             const host = await links()
@@ -80,7 +84,13 @@ export const environmentApprovalHandler = (
     } : {}),
     request: (request) => Effect.suspend(() => {
       const decision = environmentDecision(environment, request.stepId)
-      if (decision) return Effect.succeed({ decision })
+      if (request.command && (hosted || (!decision && !prompt))) {
+        // The command belongs to the approver, not to a container or an agent.
+        return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
+          `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}` +
+          (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentName(request.stepId)}=true`)))
+      }
+      if (decision) return runApprovalCommand(request, decision, environment)
       const host = linked.get(request.requestId)
       if (host) {
         return Effect.tryPromise({
@@ -112,7 +122,7 @@ export const environmentApprovalHandler = (
           try: (signal) => ask(request, signal),
           catch: (error) => new CI.ApprovalError(request.stepId, "unavailable",
             `Could not ask for approval of ${request.stepId}: ${error instanceof Error ? error.message : String(error)}`),
-        }).pipe(Effect.map((decision) => ({ decision })))
+        }).pipe(Effect.flatMap((decision) => runApprovalCommand(request, decision, environment)))
       }
       if (hosted) {
         const report: HostedApprovalRequest = {
@@ -135,7 +145,32 @@ export const agentApprovalHint = (request: PromptableApproval & { readonly stepI
   `🤖 To approve, rerun with ${approvalEnvironmentName(request.stepId)}=approved ${rerun}, or EFFECT_CI_APPROVAL=approved for every step`
 
 export const printApprovalRequest = (approval: PromptableApproval): void => {
-  console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}`)
+  console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}` +
+    (approval.command ? `\n  Approving runs: ${approval.command.join(" ")}` : ""))
+}
+
+/** An approved request with a command runs it here, attached to this terminal, without a
+ * shell (a stage id from a registry can't inject one) and without the secrets the
+ * workflow's steps get (EFFECT_CI_ENV). Everything else is the approver's own environment,
+ * such as their npm login. Its exit is the decision. */
+const runApprovalCommand = (
+  request: CI.ApprovalRuntimeRequest,
+  decision: CI.ApprovalDecision,
+  environment: NodeJS.ProcessEnv,
+): Effect.Effect<CI.ApprovalResult, CI.ApprovalError> => {
+  const [file, ...args] = request.command ?? []
+  if (!file || decision !== "approved") return Effect.succeed({ decision })
+  const command = [file, ...args].join(" ")
+  const env = { ...environment }
+  for (const name of environment.EFFECT_CI_ENV?.split(",") ?? []) delete env[name.trim()]
+  delete env.EFFECT_CI_ENV
+  return Effect.callback<CI.ApprovalResult, CI.ApprovalError>((resume) => {
+    const child = spawn(file, args, { stdio: "inherit", env })
+    child.once("error", (error) => resume(Effect.fail(new CI.ApprovalError(request.stepId, "unavailable", `${command}: ${error.message}`))))
+    child.once("close", (code) => resume(code === 0
+      ? Effect.succeed({ decision })
+      : Effect.fail(new CI.ApprovalError(request.stepId, "rejected", `${request.stepId} was not approved: ${command} exited ${code ?? 1}`))))
+  })
 }
 
 /** Ask in the terminal. With `waiting`, anything but an explicit answer leaves a

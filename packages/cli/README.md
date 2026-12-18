@@ -364,6 +364,11 @@ $ EFFECT_CI_APPROVAL_URL=https://<name>.trycloudflare.com ci run < /dev/null
 
 [Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)
 
+An approval with a `command` runs it in your terminal when you approve, so
+another system's 2FA prompt appears there
+([npm example](../../examples/npm-publish)). Without a terminal it prints the
+command for you to run.
+
 <details>
 <summary>How Git signs in to the host</summary>
 

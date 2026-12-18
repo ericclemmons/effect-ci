@@ -518,6 +518,13 @@ export interface ApprovalRequest {
   readonly id?: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
+  /**
+   * Another system's own approval, as argv: `["npm", "stage", "approve", id]`. Approving
+   * runs it as the approver, in their terminal, without a shell and without the step's
+   * `CI.env` secrets, so its prompts (2FA) appear there. A nonzero exit rejects. A handler
+   * that can't run it (no terminal, hosted) fails the request with the command to run.
+   */
+  readonly command?: ReadonlyArray<string>
 }
 
 export type ApprovalDecision = "approved" | "rejected"
@@ -545,6 +552,8 @@ export const approval = (request: ApprovalRequest): Effect.Effect<void, Approval
   Effect.flatMap(Approval, (service) => Effect.asVoid(service.request(request)))
 
 export interface ApprovalHandler {
+  /** Runs `ApprovalRequest.command` in the approver's terminal. Without it, a request with a command fails. */
+  readonly runsCommands?: boolean
   readonly request: (
     request: ApprovalRuntimeRequest,
   ) => Effect.Effect<ApprovalResult, unknown>
@@ -2877,8 +2886,15 @@ const makeRuntime = (
           ))
         }
 
+        // The command is the approval: only a host that runs it in the approver's terminal may answer.
+        if (request.command && !approvalHandler.runsCommands) {
+          return yield* Effect.fail(new ApprovalError(stepId, "unavailable",
+            `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}`))
+        }
+
         const runtimeRequest: ApprovalRuntimeRequest = { ...request, requestId: id, stepId, workflowId, key: input.approval.key }
-        const links = approvalHandler.links ? yield* approvalHandler.links(runtimeRequest) : undefined
+        // A phone can't answer another system's 2FA, so a request with a command gets no links.
+        const links = approvalHandler.links && !request.command ? yield* approvalHandler.links(runtimeRequest) : undefined
         yield* emitEvent({
           type: "approval.requested",
           workflowId,
