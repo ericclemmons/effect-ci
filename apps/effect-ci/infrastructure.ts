@@ -13,6 +13,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials"
 import * as Providers from "@effect-ci/alchemy-cloudflare"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
+import * as R2 from "@distilled.cloud/cloudflare/r2"
 import * as User from "@distilled.cloud/cloudflare/user"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -167,6 +168,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
   const { accountId } = yield* yield* CloudflareEnvironment
   const existing = yield* ExistingHost({ name: profile.name })
+  // R2 off on the account (10042): the host runs without the task cache.
+  const r2 = yield* R2.listBuckets({ accountId }).pipe(Effect.as(true), Effect.catchIf(error => (error as { code?: number }).code === 10042,
+    () => Effect.sync(() => (console.log("Task cache off: enable R2 at https://dash.cloudflare.com/?to=/:account/r2/overview, then rerun ci setup."), false))), Effect.orDie)
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   const access = yield* Cloudflare.Access.Application("Access", {
     applicationId: existing.accessId, name: profile.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
@@ -230,14 +234,16 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       RepositorySchedule: Cloudflare.DurableObject("RepositorySchedule", { storage: "sqlite" }),
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
+      // The approvals runs wait on, so each one-tap approval link answers once (approval-links.ts).
+      ApprovalStore: Cloudflare.DurableObject("ApprovalStore", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results and installed workspaces, served to runs at cache.ci. Only the host
       // writes it, for default-branch runs; every object expires 30 days after upload.
-      TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
+      ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
         lifecycleRules: [{ id: "expire-30-days", deleteObjectsTransition: { condition: { type: "Age", maxAge: 30 * 24 * 60 * 60 } },
           abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } } }],
-      }),
+      }) } : {}),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
@@ -256,6 +262,20 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     name: `${profile.name}-git`, type: "self_hosted", appLauncherVisible: false,
     domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
     policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
+  })
+  // A tap on an approval link comes from a phone or chat app, without an Access
+  // session; the Worker checks the link's signature and answers it once.
+  yield* Cloudflare.Access.Application("ApprovalAccess", {
+    name: `${profile.name}-approvals`, type: "self_hosted", appLauncherVisible: false,
+    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/approvals` }),
+    policies: [{ name: "host verifies approval links", decision: "bypass", include: [{ everyone: {} }] }],
+  })
+  yield* Providers.WriteOnceWorkerSecret("ApprovalLinkKeyBinding", {
+    scriptName: worker.workerName, name: "EFFECT_CI_APPROVAL_LINK_KEY", value: Redacted.make(`${randomUUID()}${randomUUID()}`),
+  })
+  yield* Providers.WriteOnceWorkerSecret("PublicUrlBinding", {
+    scriptName: worker.workerName, name: "EFFECT_CI_PUBLIC_URL",
+    value: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return Redacted.make(url) }),
   })
   // git-auth.ts accepts JWTs from this team only.
   const accessIssuer = yield* AccessIssuer({ url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), aud: access.aud })
