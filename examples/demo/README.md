@@ -456,22 +456,36 @@ $ git add .
 $ git commit -m "ci: Ship with approval"
 $ ci push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking 404de01 on main (9464444)
-remote: effect-ci: main 404de01: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
+remote: effect-ci: checking 543ab1d on main (d6e673d)
+remote: effect-ci: main 543ab1d: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…
+remote: effect-ci: $ vp lint
+remote: effect-ci: $ tsc -b && vp build
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
-remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…/approvals/…
+remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…
+remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…/approvals/hosted-ci%3Adeploy%3Adeploy
 Ship it? [y/n, Enter to answer later] y
-  Approved.
-remote: effect-ci: https://walkthrough.<subdomain>.workers.dev
-remote: effect-ci: ✓ main 404de01: checks passed
-remote: effect-ci: ✓ main → 404de01
-   9464444..404de01  main -> main
+remote: effect-ci: ✓ install
+remote: effect-ci: ✓ build depends on install
+remote: effect-ci: ✓ lint depends on install
+remote: effect-ci: ✓ Ship it? depends on build, lint
+remote: effect-ci: ✓ deploy if approved
+remote: effect-ci: │  Uploaded walkthrough (5.27 sec)
+remote: effect-ci: │  Deployed walkthrough triggers (1.57 sec)
+remote: effect-ci: │    https://walkthrough.<subdomain>.workers.dev
+remote: effect-ci: ◆  Deploy complete
+remote: effect-ci: ✓ main 543ab1d: checks passed
+remote: effect-ci: ✓ main → 543ab1d
+   d6e673d..543ab1d  HEAD -> main
 ```
 
 Open the URL. The page's **Name from API** button calls the Worker under
-`/api/`, and shows the name you set in step 4.
+`/api/`, and shows the name you set in step 4:
+
+```console frame="terminal"
+$ curl https://walkthrough.<subdomain>.workers.dev/api/
+{"name":"Walkthrough"}
+```
 
 While it waits, the host snapshots the workspace and frees the container. Press
 Enter to leave it waiting, and answer later from the **Run** link
@@ -561,19 +575,35 @@ yet. Your branch's checks don't need to pass first; main's do:
 $ git commit -am "feat: Retitle the page"
 $ ci merge
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking <commit> on main (404de01)
-remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…
+remote: effect-ci: checking 14382c8 on main (543ab1d)
+remote: effect-ci: main 14382c8: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-14382c8…
 remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
 Ship it? [y/n, Enter to answer later] y
-  Approved.
-remote: effect-ci: ✓ main <commit>: checks passed
-remote: effect-ci: ✓ main → <commit>
+remote: effect-ci: ✓ install
+remote: effect-ci: ✓ build depends on install
+remote: effect-ci: ✓ lint depends on install
+remote: effect-ci: ✓ Ship it? depends on build, lint
+remote: effect-ci: ✓ deploy if approved
+remote: effect-ci: │  ✨ Success! Uploaded 1 file (7 already uploaded) (0.83 sec)
+remote: effect-ci: │    https://walkthrough.<subdomain>.workers.dev
+remote: effect-ci: ✓ main 14382c8: checks passed
+remote: effect-ci: ✓ main → 14382c8
 ```
 
-Main gets one commit, named after the branch, listing its commits. Lint already
-passed on the host for these files, so it replays
-([receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)).
-To reuse signed passes outside the host, see [Reuse verified checks](../verification-evidence).
+Main gets one commit, named after the branch, listing its commits:
+
+```console frame="terminal"
+$ git fetch origin main
+$ git log -1 --format='%h %s%n%b' origin/main
+14382c8 retitle
+* feat: Retitle the page
+```
+
+Lint and build ran again on the merged commit, and only the changed page
+uploaded; the other 7 assets were already there. To reuse passes instead, see
+[receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)
+and [Reuse verified checks](../verification-evidence).
 
 ## 12. Roll back a failed deploy
 
