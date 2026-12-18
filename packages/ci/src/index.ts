@@ -1772,11 +1772,18 @@ export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupR
 export const step = <A>(
   id: string,
   body: StepBody<A>,
-  options: StepOptions & { readonly concurrency?: StepConcurrency } = {},
+  options: StepOptions & {
+    readonly concurrency?: StepConcurrency
+    /** A `CI.step` that reverses this one: it runs once if this step fails after its retries, or a later step fails. */
+    readonly rollback?: Effect.Effect<unknown, unknown, any>
+  } = {},
 ): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const { concurrency, ...policy } = options
+  const { concurrency, rollback, ...policy } = options
   validateStepOptions(id, policy)
-  const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}) })
+  const rollbackId = rollback ? actionIds.get(rollback as object) : undefined
+  if (rollback && !rollbackId) throw new Error(`Rollback for ${id} must be a CI step`)
+  const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
+    ...(rollback && rollbackId ? { rollback: { id: rollbackId, effect: rollback } } : {}) })
   stepDefinitions.add(effect)
   return effect
 }
@@ -2005,7 +2012,11 @@ const withStepPolicy = <A, E, R>(
       )
     : Schedule.spaced(retries.delay)
 
-  return timed.pipe(Effect.retry({ times: retries.limit, schedule }))
+  // Each failed attempt that will run again says so, so a retry is visible without -v.
+  const announced = timed.pipe(Effect.tapError(() => attempt <= retries.limit
+    ? Effect.logWarning(`↻ attempt ${attempt} of ${retries.limit + 1} failed, retrying`)
+    : Effect.void))
+  return announced.pipe(Effect.retry({ times: retries.limit, schedule }))
 }
 
 const makeRuntime = (
@@ -2490,7 +2501,7 @@ const makeRuntime = (
         })
         return true
       }),
-      execute: (stepId, workspace, command, execOptions) => {
+      execute: (stepId, workspace, command, execOptions) => Effect.suspend(() => {
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
@@ -2566,6 +2577,10 @@ const makeRuntime = (
               Effect.filterOrFail(result => result.exitCode === 0,
                 result => new CommandError(stepId, command, workspace.cwd, result.exitCode,
                   undefined, boundedCommandOutput(result.stdout, result.stderr))),
+              // Report the command as written, not the tracer or `vp run` wrapper that ran it.
+              Effect.mapError(error => error instanceof CommandError && execOptions?.[displayedCommand]
+                ? new CommandError(error.stepId, execOptions[displayedCommand], error.cwd, error.exitCode, error.details, error.output)
+                : error),
               Effect.tap((result) => checkCache && checkCacheRequest
                 ? cacheOrElse(() => checkCache.record(checkCacheRequest, result), undefined)
                 : Effect.void),
@@ -2596,7 +2611,7 @@ const makeRuntime = (
             )
           }),
         )
-      },
+      }),
       changed: (stepId, workspace, input) => Effect.suspend(() => {
         const patterns = pathPatterns(input)
         if (mode === "plan" || !workspaceChanges) return Effect.succeed(true)
