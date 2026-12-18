@@ -54,22 +54,22 @@ const host = () => {
   const refs = new Map([["refs/heads/main", base]]);
   const states = new Map<string, string>();
   const created: string[] = [];
-  /** Runs finish as soon as they start, unless held. */
-  let hold = false;
+  /** Runs finish as soon as they start, unless held running or waiting (for an approval). */
+  let hold: false | "running" | "waiting" = false;
   const verdict = (revision: string) => filesAt(revision).includes("broken.txt") ? "errored" : "complete";
   const workflow = {
     create: async ({ id, params }: { id: string; params: { revision: string } }) => {
       if (states.has(id)) throw Error("exists");
       created.push(id);
-      states.set(id, hold ? `running:${verdict(params.revision)}` : verdict(params.revision));
+      states.set(id, hold ? `${hold}:${verdict(params.revision)}` : verdict(params.revision));
     },
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
-      const status = states.get(id)!.startsWith("running") ? "running" : states.get(id);
+      const status = states.get(id)!.split(":")[0];
       return { status: async () => ({ status, ...(status === "complete" ? { output: {} } : {}) }) };
     },
   } as unknown as Workflow<never>;
-  const release = () => { hold = false; for (const [id, state] of states) if (state.startsWith("running:")) states.set(id, state.slice(8)); };
+  const release = () => { hold = false; for (const [id, state] of states) if (state.includes(":")) states.set(id, state.slice(state.indexOf(":") + 1)); };
   const ARTIFACTS = {
     get: async () => ({
       info: async () => ({ remote, defaultBranch: "main" }),
@@ -166,7 +166,7 @@ const host = () => {
     const report = readPkts(reportBytes).lines.map(line => new TextDecoder().decode(line).trimEnd());
     return { progress, report };
   };
-  const queue = memoryQueues({ environment, workflow, index });
+  const queue = memoryQueues({ environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}` });
   const dispatch = async (after: string) => {
     const before = refs.get("refs/heads/main")!;
     refs.set("refs/heads/main", after);
@@ -180,7 +180,7 @@ const host = () => {
     return messages;
   };
   return { refs, states, created, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
-    holdRuns: () => { hold = true; }, restore: () => { globalThis.fetch = realFetch; } };
+    holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
 const concat = (...parts: Uint8Array[]) => {
@@ -244,6 +244,29 @@ test("ten agents push at once: all land in the order they queued, a broken one i
   // The ones stacked on the broken commit were rebuilt without it.
   assert.ok(results[5]!.progress.filter(line => line.includes("rebased")).length >= 2, results[5]!.progress.join("\n"));
   assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
+});
+
+test("a run waiting for approval at the front: pushes behind it hear why they wait, and a re-push joins its entry", async t => {
+  const { refs, created, commit, push, history, holdForApproval, release, restore } = host();
+  t.after(restore);
+  holdForApproval();
+  const next = commit(base, { "next.txt": 900 }, "next");
+  const first = push("refs/heads/main", base, fresh);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  // The same commit again (a pusher who gave up and retried), then another agent's commit.
+  const again = push("refs/heads/main", base, fresh);
+  const behind = push("refs/heads/main", base, next);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [a, b, c] = await Promise.all([first, again, behind]);
+  for (const result of [a, b, c]) assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
+  assert.deepEqual(history(), ["next", "fresh", "base"]);
+  assert.deepEqual(created, [artifactsRunId("walkthrough", fresh), artifactsRunId("walkthrough", refs.get("refs/heads/main")!)],
+    "the re-push started no run of its own");
+  assert.deepEqual(b.progress.filter(line => line.includes("queued for main")), ["effect-ci: queued for main: first in line"], b.progress.join("\n"));
+  const waiting = `effect-ci: waiting: ${fresh.slice(0, 7)} ahead waits for approval at https://host.invalid/runs/${artifactsRunId("walkthrough", fresh)}`;
+  assert.equal(c.progress.filter(line => line === waiting).length, 1, c.progress.join("\n"));
+  assert.ok(!a.progress.includes(waiting), a.progress.join("\n"));
 });
 
 test("a real conflict with the queue ahead: ng with the path, and the queue moves on", async t => {
