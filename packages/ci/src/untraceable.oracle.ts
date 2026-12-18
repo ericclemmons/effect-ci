@@ -80,7 +80,7 @@ interface Run {
   readonly input: 0 | 1
   /** Which version of tool is on PATH: 0 and 1 break under the tracer, 2 doesn't. */
   readonly tool: 0 | 1 | 2
-  /** Which tracer: the same binary behind a different wrapper is a different tracer. */
+  /** Which tracer, upgraded in place: the same binary behind a wrapper whose text differs. */
   readonly tracer: 0 | 1
   readonly force: boolean
 }
@@ -234,19 +234,19 @@ const driver = async (h: UntraceableHistory, observe: (checkpoint: string, value
     const workflowFile = join(project, ".agents/ci.ts")
     writeFileSync(workflowFile, `export default "nested"\n`)
     execFileSync("git", ["init", "-q"], { cwd: project })
-    // Two tracers: the same binary behind two different wrapper scripts.
+    // One tracer path, upgraded in place: the same binary behind a wrapper whose text is its version.
     const real = trace.traceBinary()!
-    const tracers = [0, 1].map(version => {
-      const path = join(root, `tracer-${version}`)
-      writeFileSync(path, `#!/bin/sh\n# tracer version ${version}\nexec '${real}' "$@"\n`)
-      chmodSync(path, 0o755)
-      return path
-    })
-    process.env.PATH = `${bin}:${savedPath}`
+    const tracer = join(root, "tracer")
+    // Folders named like the programs, earlier on PATH: the shell skips them, and so must the identity.
+    const shadow = join(root, "shadow")
+    for (const name of ["tool", "vp", "vpr"]) mkdirSync(join(shadow, name), { recursive: true })
+    process.env.PATH = `${shadow}:${bin}:${savedPath}`
     const [ci, internal] = await Promise.all([import("./index.ts"), import("./internal.ts") as Promise<typeof Internal>])
     const runs: Array<RunOwed> = []
     for (const r of h.runs) {
       writeFileSync(join(project, "in.txt"), `${r.input}\n`)
+      writeFileSync(tracer, `#!/bin/sh\n# tracer version ${r.tracer}\nexec '${real}' "$@"\n`)
+      chmodSync(tracer, 0o755)
       writeFileSync(join(bin, "tool"), tool(r.tool, log))
       chmodSync(join(bin, "tool"), 0o755)
       const version = (v: number) => JSON.stringify({ name: "vite-plus", version: v ? "1.10.0" : "1.8.0" })
@@ -269,7 +269,7 @@ const driver = async (h: UntraceableHistory, observe: (checkpoint: string, value
       const effect = ci.workflow("nested", function* () {
         yield* nested
       }).effect.pipe(
-        Effect.provideService(internal.TraceBinary, () => tracers[r.tracer]),
+        Effect.provideService(internal.TraceBinary, () => tracer),
         Effect.provideService(internal.StepCacheRoot, () => project),
         Effect.provideService(internal.WorkflowModule, () => workflowFile),
         Effect.provide(Logger.layer([Logger.make(options => {
@@ -316,7 +316,7 @@ oracleProperty({
   law: {
     statement: "For every sequence of local runs (a command that visibly starts a cached Vite+ task, `vp run` or `vpr` without --no-cache, itself or through the package script it runs, with the project's Vite+ at 1.9 or earlier or at 1.10 or later; a command that starts such a task without showing it; edits to the file the command reads; upgrades of the program the command starts, one version breaking under the tracer and another not; upgrades of the tracer; --force), the command executes exactly once in each run that doesn't replay its step. On macOS, a command that visibly starts a cached Vite+ task with Vite+ 1.9 or earlier (for a vp started by path, relative to the command's directory, that package's version; otherwise the project's) is known untraceable before it runs: it runs untraced, never fails because of the tracer, the run says `not cached (untraceable)`, and its step never records; with Vite+ 1.10 or later it is traced. Any other command runs untraced, and the run says `not cached (untraceable)`, exactly when an earlier run found this command untraceable with the same resolved program (path and binary hash) and the same tracer (binary hash); a forced run honors that too. Otherwise it runs traced; when the trace breaks, that attempt's result stands and is never retried in the same run, the run says `not cached (untraceable)`, and the command is remembered as untraceable under that program and tracer. A run that executed the command untraced never records its step.",
     authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-17, via the effect-ci Manager: \"detect known untraceability before execution and run once untraced. If tracing fails partway, preserve that attempt's result; never retry automatically. Show `not cached (untraceable)`. Key the record by resolved program and version or binary hash, and tracer identity/version, so either upgrade triggers a fresh tracing check. Calibrate exactly one execution per run and upgrade rechecking.\" Same day: \"since nested effect-ci and Vite+ cached-task cases are known untraceable, add pre-execution detection for them so the first run does not fail … If reliable detection isn't possible for a case, prove it with a runnable probe and report it as a limit.\" Probe: an effect-ci started inside a traced command traces and replays (it runs its own commands uncached), so it is not untraceable; a cold cached `vp run` under the tracer fails with os error 22 with Vite+ 1.8.0 on macOS. Whole-step law (step-replay.oracle.ts): a step replays only from a pass whose every command was traced.",
-    limits: "Detection reads the command text and, through one package-script lookup per level (up to 3), the scripts it runs; a program that starts a cached Vite+ task without showing it (a shell script, a Node file) is found only after it breaks once. A Vite+ version that can't be read counts as 1.9 or earlier. Linux is not generated (its tracer lets the task start). The program is the command's first word (after variable assignments) found on PATH; a builtin or a program not on PATH is keyed by name. Its version is its file's hash, not what that file loads. An upgrade of a traceable program does not invalidate its step's record. The tracer refusing to start inside another trace is not generated. One platform's tracer.",
+    limits: "Detection reads the command text and, through one package-script lookup per level (up to 3), the scripts it runs; a program that starts a cached Vite+ task without showing it (a shell script, a Node file) is found only after it breaks once. A Vite+ version that can't be read counts as 1.9 or earlier. Linux is not generated (its tracer lets the task start). The program is the command's first word (after variable assignments): the first file of that name on PATH (folders skipped); a builtin or a program not on PATH is keyed by the command alone. Its version is its file's hash, not what that file loads; within one process the hash is remembered while the file's size and modification time stay the same. An upgrade of a traceable program does not invalidate its step's record. The tracer refusing to start inside another trace is not generated. One platform's tracer.",
   },
   owns: ["src/trace.ts#untraceableKey", "src/index.ts#traceRun", "src/vite-plus.ts#knownUntraceable"],
   timeout: 600_000,

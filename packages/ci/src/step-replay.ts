@@ -51,17 +51,17 @@ export const stepKey = (stepId: string, source: string, modules: string, env: No
     : undefined
 
 /** The record of a step's segment: 0 before its first approval, n after its nth. */
-export const segmentKey = (key: string, segment: number): string => segment === 0 ? key : sha256(`${key}#${segment}`)
+export const segmentKey = (key: string, segment: number): string => sha256(`${key}#${segment}`)
 
 const specifiers = /(?:^|[\s;])(?:import|export)\s[^'"`;]*?from\s*["']([^"']+)["']|(?:^|[\s;])import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
 const extensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", "/index.ts", "/index.js"]
 
 /**
  * The digest of a workflow file and every local file it imports, transitively. Package imports are
- * not followed. A local import that doesn't resolve counts as missing.
+ * not followed. A local import that doesn't resolve adds nothing until it exists.
  */
 export const moduleGraph = (entry: string, root: string): string => {
-  const files = new Map<string, string | null>()
+  const files = new Map<string, string>()
   const visit = (path: string) => {
     const key = relative(root, path)
     if (files.has(key)) return
@@ -69,7 +69,7 @@ export const moduleGraph = (entry: string, root: string): string => {
     try {
       text = readFileSync(path, "utf8")
     } catch {
-      files.set(key, null)
+      // Missing: it adds nothing, so creating it later changes the graph.
       return
     }
     files.set(key, sha256(text))
@@ -82,7 +82,7 @@ export const moduleGraph = (entry: string, root: string): string => {
     }
   }
   visit(resolve(entry))
-  return sha256(JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)))
+  return sha256(JSON.stringify([...files.keys()].sort().map(key => [key, files.get(key)])))
 }
 
 /**
@@ -95,7 +95,8 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   const dirs: Record<string, string | null> = {}
   const outputs: Record<string, string> = {}
   const folders = new Set<string>()
-  const written = (path: string) => path in outputs || folders.has(path) || [...folders].some(folder => path.startsWith(`${folder}/`))
+  // Every file inside a folder a command made is one of its outputs (see Trace.recordRun).
+  const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
     if (!record || record.untraceable || commandRoot !== root) return undefined
     for (const [path, digest] of Object.entries(record.files)) if (!(path in files) && !written(path)) files[path] = digest
@@ -156,9 +157,8 @@ export const approvalStore = (root: string, workflowFile: string) => {
       if (!name) return
       Trace.ensureCacheDirectory(root)
       mkdirSync(directory, { recursive: true })
-      const path = join(directory, `${name}.json`)
-      writeFileSync(`${path}.tmp`, JSON.stringify({ decision: "approved" }))
-      renameSync(`${path}.tmp`, path)
+      // The file is the approval: its name holds everything that identifies it.
+      writeFileSync(join(directory, `${name}.json`), "")
     },
   }
 }

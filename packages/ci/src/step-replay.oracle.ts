@@ -61,7 +61,8 @@
  * so that step runs in full every time.
  *
  * The histories give build two commands, the second reading what the first
- * wrote, an optional file and a folder that may be missing; two steps share one
+ * wrote (including a folder it unpacked with tar, whose writes the macOS
+ * tracer doesn't see), an optional file and a folder that may be missing; two steps share one
  * body; the workflow imports a package, a folder index, an absolute path and
  * itself back; and a run may see another platform.
  *
@@ -273,10 +274,11 @@ function* installBody() {
 function* buildBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
   // Like Vite, it also writes its own cache under node_modules: not an install. It makes two
-  // folders, one left empty, and a temporary file it deletes.
-  yield* workspace.exec(`rm -rf dist/empty dist/gen && mkdir -p dist/empty dist/gen node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
+  // folders, one left empty, and a temporary file it deletes. It unpacks dist/pkg with tar, whose
+  // writes the macOS tracer doesn't see.
+  yield* workspace.exec(`rm -rf dist/empty dist/gen dist/pkg && mkdir -p dist/empty dist/gen dist/pkg node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && (cd src && tar -cf - a.txt) | tar -xf - -C dist/pkg && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
   // Reads what the first command wrote, an optional file, and lists a folder that may be missing.
-  return yield* workspace.exec(`cat dist/out.txt >&2 && ls dist/gen > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`)
+  return yield* workspace.exec(`cat dist/out.txt >&2 && ls dist/gen > /dev/null && cat dist/gen/x dist/pkg/a.txt > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`)
 }
 function* checkBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
@@ -295,7 +297,7 @@ function* deployBody() {
   // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
   yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
-  return yield* output.exec(`cat dist/out.txt && echo deploy >> '${lab.log}'`)
+  return yield* output.exec(`cat dist/pkg/a.txt > /dev/null && cat dist/out.txt && echo deploy >> '${lab.log}'`)
 }
 function* deployBodyV2() {
   const output = yield* lab.build
@@ -304,7 +306,7 @@ function* deployBodyV2() {
   // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
   yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
-  return yield* output.exec(`printf 'v2 ' && cat dist/out.txt && echo deploy >> '${lab.log}'`)
+  return yield* output.exec(`cat dist/pkg/a.txt > /dev/null && printf 'v2 ' && cat dist/out.txt && echo deploy >> '${lab.log}'`)
 }
 
 const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unknown) => void) => {
@@ -437,6 +439,10 @@ oracleProperty({
       { name: "an edit no step's command reads", enters: ["deploy replayed", "replay beside an unrelated edit"],
         build: (): ReplayHistory => H({}, { edit: "b", value: 1 }) },
       { name: "an edited input runs build and deploy", enters: [], build: (): ReplayHistory => H({}, { edit: "a", value: 1 }) },
+      // The recording run finds dist/ already there, so only build's own folders are new: what the
+      // second command reads in them is an output on the fresh checkout, not an input.
+      { name: "a fresh checkout replays a build recorded over an existing dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
+        build: (): ReplayHistory => H({}, { edit: "a", value: 1 }, { fresh: true }) },
       { name: "an edited deploy body", enters: ["dependency replayed, step runs", "body changed"], build: (): ReplayHistory => H({}, { variant: 1 }) },
       { name: "a changed keyed variable", enters: ["keyed variable changed"], build: (): ReplayHistory => H({}, { env: 1 }) },
       { name: "another platform runs every step", enters: ["platform changed"], build: (): ReplayHistory => H({}, { arch: 1 }) },

@@ -63,17 +63,17 @@ const binaryHash = (path: string): string | undefined => {
 
 /**
  * The program a shell command starts: its first word after variable assignments, found on PATH
- * (or relative to `cwd`), as its real path and binary hash. A builtin or a program not found is
- * its name.
+ * (or relative to `cwd`), as its real path and binary hash. Undefined for a builtin or a program
+ * not found: the command alone keys it.
  */
-export const programIdentity = (command: string, cwd: string, env: NodeJS.ProcessEnv): string => {
+export const programIdentity = (command: string, cwd: string, env: NodeJS.ProcessEnv): string | undefined => {
   const [name = ""] = command.trim().split(/\s+/).filter(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))
   const candidates = name.includes("/")
     ? [resolve(cwd, name)]
     : (env.PATH ?? "").split(":").filter(Boolean).map(directory => join(resolve(cwd, directory), name))
   for (const candidate of candidates) {
     try {
-      if (!statSync(candidate).isFile()) continue
+      // A folder or a missing file has no hash: try the next directory.
       const path = realpathSync(candidate)
       const digest = binaryHash(path)
       if (digest) return `${path}@${digest}`
@@ -81,7 +81,7 @@ export const programIdentity = (command: string, cwd: string, env: NodeJS.Proces
       // Not here: try the next directory.
     }
   }
-  return name
+  return undefined
 }
 
 /**
@@ -306,6 +306,14 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
+  // Everything inside a folder the command made is its output: tools such as tar, ditto, rsync and
+  // `cp -c` write files the macOS tracer doesn't see.
+  const made = (path: string): Array<string> => readdirSync(join(root, path), { withFileTypes: true })
+    .flatMap(entry => {
+      const child = `${path}/${entry.name}`
+      return toolCache(child) ? [] : entry.isDirectory() ? [child, ...made(child)] : [child]
+    })
+  for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory()) for (const child of made(path)) writes.add(child)
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute)) continue
