@@ -614,7 +614,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** The host's snapshot ledger (instance `snapshots:v1`): when each snapshot was taken or last
    * restored. Snapshots are kept only while they're reused; the host deletes `dueSnapshots`. */
   private snapshotLedger() {
-    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+    // No exports (a test harness's context): no ledger, so nothing is recorded or swept.
+    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace<WorkspaceContainer> } | undefined)?.WorkspaceContainer
     return namespace?.get(namespace.idFromName(snapshotLedgerName))
   }
 
