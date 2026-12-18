@@ -1,10 +1,27 @@
 name: GitHub runner OIDC
 on:
   pull_request:
+    paths:
+      - .github/actions/cloudflare-auth/**
+      - apps/github-actions-runner/**
+      - examples/oidc-*/**
+      - pnpm-lock.yaml
+      - .github/workflows/oidc-tests.yml
   push:
     branches: [main]
+    paths:
+      - .github/actions/cloudflare-auth/**
+      - apps/github-actions-runner/**
+      - examples/oidc-*/**
+      - pnpm-lock.yaml
+      - .github/workflows/oidc-tests.yml
 permissions:
   contents: read
+# A new push to a pull request cancels its older runs. On main, the running
+# run finishes and only the newest waiting one runs after it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   local-proof:
     runs-on: ubuntu-latest
