@@ -1,13 +1,24 @@
 name: GitHub Actions / Recipe checks
 
+# About 250 jobs per run, so it runs on main. Pull requests get the Effect CI /
+# Monorepo checks; one that changes this file runs it too.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/e2e.yml
   push:
     branches: [main, codex/oidc-runner-integration]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels its older runs. On main, the running
+# run finishes and only the newest waiting one runs after it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The hosted runner image ships a Docker Hub login that Docker Hub rejects
 # (401, then 429 lockouts), and Docker sends it on every public pull. A
