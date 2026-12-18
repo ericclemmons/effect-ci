@@ -100,6 +100,9 @@ test(
       // The repository browser needs a sign-in and the host's Artifacts namespace.
       assert.equal((await request("/repos")).status, 401);
       assert.equal((await request("/repos", authenticated)).status, 404, "no Artifacts binding, no repositories");
+      // Each commit's checks: signed in, with full hashes.
+      assert.equal((await request("/api/checks?repo=app&commits=" + "a".repeat(40))).status, 401);
+      assert.equal((await request("/api/checks?repo=app&commits=main", authenticated)).status, 400);
       // No GitHub App, OIDC enrollment or deploy-token broker on a standalone host.
       for (const path of ["/webhooks/github", "/api/oidc/repositories", "/oidc/repositories", "/token"])
         assert.equal((await request(path, { ...authenticated, method: "POST", body: "{}" })).status, 404, path);

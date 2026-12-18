@@ -19,6 +19,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { isRepoBrowserRoute, repoBrowser } from "./repo-browser.ts";
+import { checksRoute } from "./commit-checks.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
@@ -197,6 +198,11 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/" && request.method === "GET") {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
       return hostHome(request, environment.EFFECT_CI_CLI_VERSION);
+    }
+    // Each commit's run and checks, for the repository browser's commit list (commit-checks.ts).
+    if (path === "/api/checks" && request.method === "GET") {
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
+      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports));
     }
     // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
     if (isRepoBrowserRoute(path)) {

@@ -3,6 +3,8 @@ import { Text } from "@cloudflare/kumo";
 import { useEffect, useState } from "react";
 // Installed with `kumo add Artifacts` from @cloudflare/kumo 2.22.0.
 import { Artifacts, formatLocation, parseLocation, type ArtifactsLocation } from "./components/kumo/artifacts/artifacts";
+import { ArtifactsSlotsContext } from "./components/kumo/artifacts/artifacts-slots";
+import { effectCISlots } from "./checks";
 
 /** The host writes its Artifacts namespace into the page (repo-browser.ts). */
 const namespace = document.querySelector<HTMLMetaElement>('meta[name="effect-ci-namespace"]')?.content ?? "";
@@ -43,7 +45,9 @@ export function App() {
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
         <ArtifactsProvider baseUrl="/api/artifacts" namespace={namespace}>
-          <Repos />
+          <ArtifactsSlotsContext.Provider value={effectCISlots}>
+            <Repos />
+          </ArtifactsSlotsContext.Provider>
         </ArtifactsProvider>
       </main>
     </div>
