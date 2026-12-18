@@ -1052,7 +1052,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const key = Trace.traceKey(root, cwd, command)
     // Known before it runs: from the command itself, or because an earlier run found it untraceable
     // with this program and tracer. A forced run honors both: untraceability is not a cached result.
-    const untraceable = Trace.untraceableKey(key, command, cwd, env, tracer)
+    const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
     const known = knownUntraceable(cwd, command)
     if (known || Trace.foundUntraceable(root, untraceable)) {
       yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)

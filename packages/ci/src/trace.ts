@@ -82,11 +82,12 @@ export const programIdentity = (command: string, cwd: string, env: NodeJS.Proces
 }
 
 /**
- * Where a command found untraceable is remembered: its trace key, the program it starts and the
- * tracer. An upgrade of either is a new key, so the command is traced again.
+ * Where a command found untraceable is remembered: the command and its directory, the program it
+ * starts and the tracer. An upgrade of either is a new key, so the command is traced again. Keyed
+ * variables and the platform key its step, not this: another platform runs other binaries anyway.
  */
-export const untraceableKey = (key: string, command: string, cwd: string, env: NodeJS.ProcessEnv, tracer: string): string =>
-  sha256(JSON.stringify({ key, program: programIdentity(command, cwd, env), tracer: binaryHash(tracer) ?? tracer }))
+export const untraceableKey = (root: string, cwd: string, command: string, env: NodeJS.ProcessEnv, tracer: string): string =>
+  sha256(JSON.stringify({ command, cwd: relative(root, cwd), program: programIdentity(command, cwd, env), tracer: binaryHash(tracer) ?? tracer }))
 
 /** Remembers that a command can't run traced, under its `untraceableKey`: the file is the record. */
 export const rememberUntraceable = (root: string, key: string): void =>
@@ -205,10 +206,7 @@ export const ensureCacheDirectory = (root: string, folder: "trace" | "steps" | "
   return directory
 }
 
-/**
- * A command's own key: its text, directory and platform. Keyed variables belong to the step's key
- * (see step-replay.ts), not here: whether a command can run traced doesn't depend on them.
- */
+/** A command's own key, for its last record: its text, directory and platform. */
 export const traceKey = (root: string, cwd: string, command: string): string =>
   sha256(JSON.stringify({ command, cwd: relative(root, cwd), platform: `${process.platform}-${process.arch}` }))
 
