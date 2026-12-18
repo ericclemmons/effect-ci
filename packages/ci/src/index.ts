@@ -2679,7 +2679,7 @@ const makeRuntime = (
         })
         return true
       }),
-      execute: (stepId, workspace, command, execOptions) => {
+      execute: (stepId, workspace, command, execOptions) => Effect.suspend(() => {
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
@@ -2789,7 +2789,7 @@ const makeRuntime = (
             )
           }),
         )
-      },
+      }),
       changed: (stepId, workspace, input) => Effect.suspend(() => {
         const patterns = pathPatterns(input)
         if (mode === "plan" || !workspaceChanges) return Effect.succeed(true)
