@@ -15,6 +15,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
+import { isRepoBrowserRoute, repoBrowser } from "./repo-browser.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
@@ -146,12 +147,18 @@ async function route(request: Request, environment: Environment, context: Execut
       const namespace = (context.exports as unknown as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator;
       return Response.json(await Cloudflare.branchCoordinator(namespace, repository, branch).timeline());
     }
+    const token = environment.EFFECT_CI_API_TOKEN;
+    const signedIn = access || Boolean(token && request.headers.get("authorization") === `Bearer ${token}`);
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
-      const token = environment.EFFECT_CI_API_TOKEN;
-      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
-        return new Response("Unauthorized", { status: 401 });
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
       return hostHome(request, environment.EFFECT_CI_CLI_VERSION);
+    }
+    // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
+    if (isRepoBrowserRoute(path)) {
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
+      if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
     }
     return new Response("Not found", { status: 404 });
   }

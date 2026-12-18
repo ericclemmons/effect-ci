@@ -22,6 +22,16 @@ test(
       external: ["cloudflare:workers", "node:*"],
       conditions: ["workerd", "import"],
       metafile: true,
+      // The built repository browser (repo-browser/dist/page.txt) is not part of this test.
+      plugins: [{
+        name: "repo-browser-page",
+        setup(build: { onResolve: Function; onLoad: Function }) {
+          build.onResolve({ filter: /repo-browser\/dist\/page\.txt$/ }, () => ({ path: "page.txt", namespace: "repo-browser" }));
+          build.onLoad({ filter: /.*/, namespace: "repo-browser" }, () => ({
+            loader: "text", contents: JSON.stringify({ html: "<meta content=\"__EFFECT_CI_NAMESPACE__\">", files: {} }),
+          }));
+        },
+      }],
     });
     const code = output.outputFiles[0].text;
     assert.deepEqual(
@@ -74,12 +84,16 @@ test(
         host: "acme.invalid", url: "https://acme.invalid", version: "9.8.7", status: "ready",
         nextSteps: ["effect-ci login https://acme.invalid", "effect-ci push"],
         docs: "https://effect-ci-docs.ericclemmons.workers.dev/walkthrough/",
+        repositories: "https://acme.invalid/repos",
       });
       const page = await request("/", { headers: { ...authenticated.headers, accept: "text/html" } });
       assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
       const html = await page.text();
       for (const text of ["acme.invalid", "effect-ci 9.8.7", "ready", "effect-ci login https://acme.invalid", "effect-ci push",
         "https://effect-ci-docs.ericclemmons.workers.dev/walkthrough/"]) assert.ok(html.includes(text), text);
+      // The repository browser needs a sign-in and the host's Artifacts namespace.
+      assert.equal((await request("/repos")).status, 401);
+      assert.equal((await request("/repos", authenticated)).status, 404, "no Artifacts binding, no repositories");
       // No GitHub App, OIDC enrollment or deploy-token broker on a standalone host.
       for (const path of ["/webhooks/github", "/api/oidc/repositories", "/oidc/repositories", "/token"])
         assert.equal((await request(path, { ...authenticated, method: "POST", body: "{}" })).status, 404, path);
@@ -94,7 +108,7 @@ test(
         exports: { EffectCIWorkflow: { type: "workflow", name: "acme-open-workflow" } } } }],
     });
     try {
-      for (const path of ["/capabilities", "/runs", "/git/app.git/info/refs", "/"]) {
+      for (const path of ["/capabilities", "/runs", "/git/app.git/info/refs", "/", "/repos", "/api/artifacts/namespaces/effect-ci/repos"]) {
         const response = await open.dispatchFetch("https://acme.invalid" + path);
         assert.equal(response.status, 401, path);
         // Git clients get the credential-helper hint; everything else the Access message.
