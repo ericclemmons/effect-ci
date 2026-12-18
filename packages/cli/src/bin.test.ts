@@ -66,6 +66,10 @@ test("run without a target still executes the default workflow", () => {
   assert.equal(output.ok, true)
   assert.equal(output.workflow, "exported-actions")
   assert.ok(output.plan.nodes.some((node: { id: string }) => node.id === "check"))
+  // A run lists each command it ran once, as its plan does.
+  const commands = (plan: { nodes: Array<{ id: string; commands: Array<{ command: string }> }> }) =>
+    plan.nodes.map((node) => [node.id, node.commands.map((entry) => entry.command)])
+  assert.deepEqual(commands(output.plan), commands(JSON.parse(run(["plan", "--format=json"], example).stdout).plan))
 })
 
 test("explicit agent mode prints JSON while explicit format takes precedence", () => {

@@ -30,8 +30,6 @@ import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
 export { RepositorySchedule } from "./repository-schedule-object.ts";
-export { ApprovalStore } from "./approval-links.ts";
-import { answerApprovalLink, sendApprovalLinks, type ApprovalLinksEnvironment } from "./approval-links.ts";
 import { scheduleAlarm, type RepositorySchedule } from "./repository-schedule-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
 import { mergeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
@@ -47,7 +45,7 @@ const ci = GitHubCloudflare.worker({
   remoteAuthentication: ["api-token", "cloudflare-access-identity"],
 });
 
-type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & ApprovalLinksEnvironment & {
+type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & {
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
@@ -127,8 +125,6 @@ async function route(request: Request, environment: Environment, context: Execut
         },
       });
     }
-    // A tap on an approval link from a phone or chat: no Access session, the signed link answers once.
-    if (path.startsWith("/approvals/")) return answerApprovalLink(request, environment, context.exports, effectCIWorkflow(context));
     // Fail closed: without Access in front (or an explicitly configured API
     // token), this host serves nothing, rather than an open CI endpoint.
     if (!access && !environment.EFFECT_CI_API_TOKEN)
@@ -253,8 +249,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       });
     },
     remoteGitHubCheckout: true,
-    // One-tap approval links to the host's ntfy topic and Google Chat space.
-    approvalRequested: sendApprovalLinks,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
     slackCommandOutput: "failed",
