@@ -78,7 +78,7 @@ import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
 import * as fc from "fast-check"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type * as CI from "./index.ts"
@@ -117,6 +117,8 @@ interface Run {
   readonly tolerate: boolean
   readonly force: boolean
   readonly approve: boolean
+  /** The tracer reports every trace in the run incomplete (its tracking channel ran out of capacity). */
+  readonly incomplete: boolean
 }
 interface ReplayHistory { readonly runs: ReadonlyArray<Run> }
 
@@ -132,6 +134,7 @@ const run: fc.Arbitrary<Run> = fc.record<Run>({
   tolerate: fc.constantFrom(false, false, false, true),
   force: fc.constantFrom(false, false, false, true),
   approve: fc.constantFrom(true, true, true, false),
+  incomplete: fc.constantFrom(false, false, false, false, true),
 })
 const replayHistory: fc.Arbitrary<ReplayHistory> = fc.record({ runs: fc.array(run, { minLength: 1, maxLength: 4 }) })
 
@@ -218,8 +221,8 @@ const owed = (h: ReplayHistory): Owed => {
         if (step === "check" && r.tolerate) executed.push("failed check")
         statuses[step] = "complete"
         if (step === "build") stamp = true
-        // An install writes node_modules: never recorded.
-        if (cacheable(step) && identity !== undefined) record[key[step]] = inputs[step]
+        // An install writes node_modules: never recorded. Nor is a step whose trace was incomplete.
+        if (cacheable(step) && identity !== undefined && !r.incomplete) record[key[step]] = inputs[step]
       }
       if (step === "build") output.build = content(files.a)
       if (step === "build") errors.build = content(files.a)
@@ -272,6 +275,8 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (i > 0 && !r.force && r.edit === "extra" && !replayed.includes("build")) s.add("listed folder changed")
     if (replayed.includes("build") && r.fresh) s.add("build replayed on a fresh checkout")
     if (r.tolerate && last?.tolerate && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("tolerated failure runs again")
+    if (r.incomplete && !r.force && e.runs[i + 1] && h.runs[i + 1]!.edit === "none" && !h.runs[i + 1]!.force && e.replayed[i]!.length === 0 && e.replayed[i + 1]!.length === 0) s.add("an incomplete trace never records")
+    if (r.incomplete && e.replayed[i]!.includes("deploy")) s.add("an incomplete run still replays")
     if (replayed.includes("check") && r.edit === "lock" && h.runs.slice(0, i).some(run => run.edit === "lock" && run.value)) s.add("lockfile edited beside a tool cache read")
   })
   return [...s]
@@ -366,7 +371,11 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
     mkdirSync(join(project, ".agents/util"))
     writeFileSync(join(project, ".agents/util/index.ts"),
       `import { value } from "${join(project, ".agents/helper.ts")}"\nimport "../ci.ts"\nexport { value }\n`)
-    const tracer = trace.traceBinary()
+    const real = trace.traceBinary()!
+    // The real tracer, then its run file marked incomplete, the way it reports a full tracking channel.
+    const incomplete = join(root, "incomplete-tracer")
+    writeFileSync(incomplete, `#!/bin/sh\n'${real}' "$@"\nstatus=$?\nperl -pi -e 's/"incomplete":null/"incomplete":"the tracking channel ran out of capacity"/' "$1"\nexit $status\n`)
+    chmodSync(incomplete, 0o755)
     execFileSync("git", ["init", "-q"], { cwd: project })
     const [ci, internal] = await Promise.all([
       import("./index.ts"), import("./internal.ts") as Promise<typeof Internal & { StepCacheRoot?: typeof Internal.TraceBinary; WorkflowModule?: typeof Internal.TraceBinary }>,
@@ -403,7 +412,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
         yield* recheck
         return yield* deploy
       }).effect.pipe(
-        Effect.provideService(internal.TraceBinary, () => tracer),
+        Effect.provideService(internal.TraceBinary, () => r.incomplete ? incomplete : real),
         Effect.provide(Logger.layer([Logger.make(options => {
           const parts = Array.isArray(options.message) ? options.message : [options.message]
           const message = parts.map(String).join(" ")
@@ -458,13 +467,13 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
 }
 
 const R = (o: Partial<Run> = {}): Run =>
-  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, tolerate: false, force: false, approve: true, ...o })
+  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, tolerate: false, force: false, approve: true, incomplete: false, ...o })
 const H = (...runs: ReadonlyArray<Partial<Run>>): ReplayHistory => ({ runs: runs.map(R) })
 
 oracleProperty({
   id: "step-replay/whole-step",
   law: {
-    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, an edited file the workflow imports, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable, a credential (a CLOUDFLARE_* name ending in TOKEN, SECRET, PASSWORD or KEY) set, unset or rotated, CLOUDFLARE_ACCOUNT_ID set, changed or unset, --force, approvals granted or refused), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source, workflow module graph (the workflow file and every local file it imports, transitively) and keyed variables (a credential counts by its name and CLOUDFLARE_ACCOUNT_ID, never its value; with a credential set and no CLOUDFLARE_ACCOUNT_ID the account is unknown and no step replays or records), every command in it was traced and cached, and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`. A step that asks for an approval is never replayed whole across it: the approval is its own implicit step (see step-replay/implicit-approval), and only the work after the step's last approval replays, by these rules, decided at its first own operation after the approval and reported on the step's own line as `⚡ cached`. Otherwise it runs in full; a changed file in the module graph runs every step, those that never use it included. A forced run never replays and records its pass. A step that installs into node_modules always runs; a tool's own cache there (node_modules/.vite, .vite-temp, .cache) is not an install, an input or an output. A refused approval fails the step and keeps its last record.",
+    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, an edited file the workflow imports, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable, a credential (a CLOUDFLARE_* name ending in TOKEN, SECRET, PASSWORD or KEY) set, unset or rotated, CLOUDFLARE_ACCOUNT_ID set, changed or unset, --force, approvals granted or refused, a tracer that reports a run's traces incomplete), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source, workflow module graph (the workflow file and every local file it imports, transitively) and keyed variables (a credential counts by its name and CLOUDFLARE_ACCOUNT_ID, never its value; with a credential set and no CLOUDFLARE_ACCOUNT_ID the account is unknown and no step replays or records), every command in it was traced and cached (a trace the tracer reports incomplete is not cached), and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`. A step that asks for an approval is never replayed whole across it: the approval is its own implicit step (see step-replay/implicit-approval), and only the work after the step's last approval replays, by these rules, decided at its first own operation after the approval and reported on the step's own line as `⚡ cached`. Otherwise it runs in full; a changed file in the module graph runs every step, those that never use it included. A forced run never replays and records its pass. A step that installs into node_modules always runs; a tool's own cache there (node_modules/.vite, .vite-temp, .cache) is not an install, an input or an output. A refused approval fails the step and keeps its last record.",
     authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: \"when traced inputs match, replay the entire step, including skipping approval and CI.env; show `deploy ⚡ cached (previously approved)`. `--force` executes every step including approval.\" Superseded for the approval by Eric's decision, 2026-12-16: every approval is its own implicit step and plan node; the enclosing step is never replayed whole across it; the approval shows `⚡ previously approved` on its own node and the continuation reports its own status. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: the decision is at the first own operation after the initial dependencies; the key includes the step body source and the workflow module graph (the workflow file and transitive imports), so changing any helper invalidates every step; later dependencies stay outside the comparison; a successful forced run records. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: key a credential by its variable name plus the resolved account identity (an explicit CLOUDFLARE_ACCOUNT_ID), never the secret; rotation within the same account can replay, a different account must execute; when the account can't be established, don't assume it matches. Named tool caches under node_modules may be ignored; dependency installs still prevent replay. Shape A design (effect-composition.md): \"The runner replays any step whose traced inputs are unchanged … `cf deploy` replays the same way when the build output is unchanged.\" packages/ci/WORKSPACE.md § exec: an install always runs.",
     limits: "Dependencies a step yields after its first own operation are not compared before the decision. Package imports (node_modules) are not part of the module graph. A deploy target changed outside the checkout is not seen. Vite+ package scripts and remote runners are not generated. One platform's tracer.",
   },
@@ -477,7 +486,8 @@ oracleProperty({
       "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
       "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential",
       "platform changed", "helper removed or restored", "replay beside an unimported file", "optional file changed", "listed folder changed",
-      "build replayed on a fresh checkout", "tolerated failure runs again", "lockfile edited beside a tool cache read"],
+      "build replayed on a fresh checkout", "tolerated failure runs again", "lockfile edited beside a tool cache read",
+      "an incomplete trace never records", "an incomplete run still replays"],
     constructed: [
       { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
       { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
@@ -512,6 +522,10 @@ oracleProperty({
       // not an installed dependency, so the lockfile is never its input.
       { name: "a lockfile edit beside a tool cache read replays", enters: ["deploy replayed", "lockfile edited beside a tool cache read"],
         build: (): ReplayHistory => H({ edit: "lock", value: 1 }, { edit: "a", value: 1 }, { edit: "lock", value: 2 }) },
+      { name: "an incomplete trace never records", enters: ["an incomplete trace never records"],
+        build: (): ReplayHistory => H({ incomplete: true }, {}) },
+      { name: "an incomplete run still replays a complete record", enters: ["deploy replayed", "an incomplete run still replays"],
+        build: (): ReplayHistory => H({}, { incomplete: true }, {}) },
       { name: "force asks again", enters: ["forced after a pass"], build: (): ReplayHistory => H({}, { force: true }) },
       { name: "a refusal keeps the last record", enters: ["approval refused", "replay after a refusal", "deploy replayed", "forced after a pass"],
         build: (): ReplayHistory => H({}, { force: true, approve: false }, {}) },
@@ -549,6 +563,9 @@ oracleProperty({
     { name: "runs check after a lockfile edit", law: LAW, history: { constructed: "a lockfile edit beside a tool cache read replays" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 2 ? { ...r, executed: ["install", "check", ...r.executed.slice(1)] } : r) } : o) },
+    { name: "records an incomplete trace", law: LAW, history: { constructed: "an incomplete trace never records" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"], approvals: 1, secrets: 0 } : r) } : o) },
     { name: "does not restore dist on a fresh checkout", law: LAW, history: { constructed: "a fresh checkout replays and restores dist" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, dist: null } : r) } : o) },
