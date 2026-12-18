@@ -98,23 +98,21 @@ const prefixed = (step: WorkflowStep, prefix: string): WorkflowStep => {
 }
 
 const imageWorkflow = (image: string) => {
-  const checkout = CI.action("checkout", function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source
-    return function* () {
-      return yield* source.checkout()
-    }
+    return yield* source.checkout()
   })
-  const build = CI.action("build image", function* () {
-    const repository = yield* checkout()
+  const build = CI.step("build image", function* () {
+    const repository = yield* checkout
     // The context is the repository root: the Dockerfile COPYs the lockfile (and its image name hashes it).
-    return () => repository.exec(`start=$(date +%s); docker build --platform linux/amd64 --file .cloudflare/ci/Dockerfile --tag effect-replay/${image} . ` +
+    return yield* repository.exec(`start=$(date +%s); docker build --platform linux/amd64 --file .cloudflare/ci/Dockerfile --tag effect-replay/${image} . ` +
       ">/tmp/build.log 2>&1 || { tail -c 4000 /tmp/build.log; exit 1; }; " +
       `echo "REPLAY_BUILD seconds=$(( $(date +%s) - start )) bytes=$(docker image inspect --format '{{.Size}}' effect-replay/${image})"; ` +
       "grep -E 'DONE|pnpm-store|/images' /tmp/build.log | tail -c 600")
   }, { timeout: "60 minutes" })
-  const push = CI.action("push image", function* () {
-    const repository = yield* build()
-    return () => repository.exec([
+  const push = CI.step("push image", function* () {
+    const repository = yield* build
+    return yield* repository.exec([
       "set -eu", 'export DOCKER_CONFIG="$(mktemp -d)"', 'trap \'rm -rf "$DOCKER_CONFIG"\' EXIT',
       'printf %s "$REGISTRY_PASSWORD" | docker login registry.cloudflare.com --username "$REGISTRY_USER" --password-stdin >/dev/null',
       `docker tag effect-replay/${image} "$REGISTRY_REPOSITORY:${image}"`,
@@ -122,7 +120,7 @@ const imageWorkflow = (image: string) => {
       "tail -3 /tmp/push.log",
     ].join("\n"))
   }, { timeout: "30 minutes" })
-  return CI.workflow(`build ${image}`, () => push())
+  return CI.workflow(`build ${image}`, () => push)
 }
 
 /** One replayed commit: the source is the Artifacts repository, read through the

@@ -14,25 +14,23 @@ export const install = "pnpm install --offline --frozen-lockfile --store-dir /pn
 export const checks = ["typecheck", "test", "format", "bundle"] as const
 
 export const imageFanout = (shape: Shape) => {
-  const checkout = CI.action("checkout", function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source
-    return function* () {
-      return yield* source.checkout()
-    }
+    return yield* source.checkout()
   })
-  const installed = CI.action("install", function* () {
-    const workspace = yield* checkout()
-    return () => workspace.exec(install)
+  const installed = CI.step("install", function* () {
+    const workspace = yield* checkout
+    return yield* workspace.exec(install)
   })
   return CI.workflow("image-fanout", function* () {
     for (const check of checks)
       yield* CI.check(check, shape === "image"
         ? function* () {
-          const workspace = yield* checkout()
+          const workspace = yield* checkout
           return () => Effect.asVoid(workspace.exec(`${install} && pnpm ${check}`))
         }
         : function* () {
-          const workspace = yield* installed()
+          const workspace = yield* installed
           return () => Effect.asVoid(workspace.exec(`pnpm ${check}`))
         })()
   })

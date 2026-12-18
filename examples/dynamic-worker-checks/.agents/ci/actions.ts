@@ -6,14 +6,14 @@ class ActionsError extends Error {
   readonly _tag = "ActionsError"
 }
 
-export const checkout = CI.action("checkout", function* () {
+export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
 export const format = CI.check("format source", () => function* () {
-  const workspace = yield* checkout()
+  const workspace = yield* checkout
   const path = "app/src/index.ts"
   const source = yield* workspace.readFile(path)
 

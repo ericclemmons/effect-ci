@@ -1,8 +1,8 @@
 import * as CI from "effect-ci";
 
-export const build = CI.action("build", function* () {
+export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;
-  return () => workspace.exec("pnpm build");
+  return yield* workspace.exec("pnpm build");
 });
 
 export default CI.workflow("walkthrough", function* () {
@@ -14,5 +14,5 @@ export default CI.workflow("walkthrough", function* () {
     changes.paths.every((path) => path.endsWith(".md"))
   )
     return;
-  return yield* build();
+  return yield* build;
 });

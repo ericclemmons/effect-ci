@@ -1,15 +1,13 @@
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
-export const checkout = CI.action("workspace checkout", function* () {
+export const checkout = CI.step("workspace checkout", function* () {
   const source = yield* CI.Source
-  return function* () {
-    return yield* source.checkout({ directory: "app" })
-  }
+  return yield* source.checkout({ directory: "app" })
 })
 
 export const inspect = CI.check("inspect files", () => function* () {
-  const workspace = yield* checkout()
+  const workspace = yield* checkout
   if (!(yield* workspace.exists("input.txt"))) {
     return yield* Effect.fail(new Error("input.txt is required"))
   }
@@ -19,8 +17,8 @@ export const inspect = CI.check("inspect files", () => function* () {
   }
 })
 
-export const restore = CI.action("restore checkpoint", () => function* () {
-  const workspace = yield* checkout()
+export const restore = CI.step("restore checkpoint", function* () {
+  const workspace = yield* checkout
   const saved = yield* workspace.checkpoint("before-edit")
   yield* workspace.exec("printf changed > input.txt")
   const restored = yield* saved.restore()
@@ -30,7 +28,7 @@ export const restore = CI.action("restore checkpoint", () => function* () {
   return restored
 })
 
-export const compare = CI.action<CI.SourceChanges>("source comparison", function* () {
+export const compare = CI.step<CI.SourceChanges>("source comparison", function* () {
   const source = yield* CI.Source
-  return () => source.changes()
+  return yield* source.changes()
 })

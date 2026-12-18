@@ -1,17 +1,15 @@
 import * as CI from "@effect-ci/ci"
 
-export const checkout = CI.action("checkout", function* () {
+export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
 
-  return function* () {
-    const workspace = yield* source.checkout()
+  const workspace = yield* source.checkout()
 
-    return workspace.directory("app")
-  }
+  return workspace.directory("app")
 })
 
-export const build = CI.action("build python package", () => function* () {
-  const workspace = yield* checkout()
+export const build = CI.step("build python package", function* () {
+  const workspace = yield* checkout
 
   return yield* workspace.exec("python3 -m build --no-isolation")
 })

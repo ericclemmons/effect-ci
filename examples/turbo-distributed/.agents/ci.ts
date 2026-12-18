@@ -3,22 +3,20 @@ import { makeSnapshotRunner } from "@effect-ci/local-container/snapshots"
 
 export const local = ({ root }: { readonly root: string }) => makeSnapshotRunner({ root, paths: ["app"] })
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return function* () {
-    return (yield* source.checkout()).directory("app")
-  }
+  return (yield* source.checkout()).directory("app")
 })
 
-const install = CI.action("install", function* () {
-  const workspace = yield* checkout()
-  return () => workspace.exec("npm ci")
+const install = CI.step("install", function* () {
+  const workspace = yield* checkout
+  return yield* workspace.exec("npm ci")
 })
 
 export default CI.workflow("turbo-distributed", function* () {
-  return yield* CI.action("Turbo CI", function* () {
-    const workspace = yield* install()
+  return yield* CI.step("Turbo CI", function* () {
+    const workspace = yield* install
     const turbo = yield* CI.Toolchain.turbo(workspace)
-    return () => turbo.tags("ci")
-  })()
+    return yield* turbo.tags("ci")
+  })
 })

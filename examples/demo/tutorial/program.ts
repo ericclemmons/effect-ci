@@ -18,18 +18,16 @@ export interface DemoDelivery<Receipt> {
 
 /** One authored graph for local output comparison and the hosted showcase. */
 export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
-  const checkout = CI.action("checkout", function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
-    return () => source.checkout();
+    return yield* source.checkout();
   });
-  const install = CI.action("install", function* () {
-    const workspace = yield* checkout();
-    return function* () {
-      if (delivery.beforeInstall) yield* delivery.beforeInstall(workspace);
-      return yield* workspace.exec("pnpm install --frozen-lockfile");
-    };
+  const install = CI.step("install", function* () {
+    const workspace = yield* checkout;
+    if (delivery.beforeInstall) yield* delivery.beforeInstall(workspace);
+    return yield* workspace.exec("pnpm install --frozen-lockfile");
   });
-  const prepared = () => (delivery.install ? install() : checkout());
+  const prepared = () => (delivery.install ? install : checkout);
   const lint = CI.check("lint", function* () {
     const source = yield* CI.Source;
     return function* () {
@@ -48,27 +46,25 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     yield* lint();
     yield* test();
   }
-  const build = CI.action("build", function* () {
+  const build = CI.step("build", function* () {
     yield* validate();
     const workspace = yield* prepared();
-    return () => workspace.exec("pnpm build");
+    return yield* workspace.exec("pnpm build");
   });
-  const deploy = CI.action<Receipt>(
+  const deploy = CI.step<Receipt>(
     delivery.publishStep,
     function* () {
-      const workspace = yield* build();
-      return () => delivery.publish(workspace);
+      const workspace = yield* build;
+      return yield* delivery.publish(workspace);
     },
     { retries: { limit: 0, delay: "1 second" } },
   );
-  const release = CI.action<Receipt>(
+  const release = CI.step<Receipt>(
     "progressive rollout",
     function* () {
-      const receipt = yield* deploy();
-      return function* () {
-        yield* delivery.release!(receipt);
-        return receipt;
-      };
+      const receipt = yield* deploy;
+      yield* delivery.release!(receipt);
+      return receipt;
     },
     { retries: { limit: 0, delay: "1 second" } },
   );
@@ -87,10 +83,10 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
         changes.paths.every((path) => path.endsWith(".md"))
       )
         return;
-      const workspace = yield* build();
+      const workspace = yield* build;
       if (!(yield* workspace.changed("dist/**"))) return;
-      if (delivery.release) return yield* release();
-      return yield* deploy();
+      if (delivery.release) return yield* release;
+      return yield* deploy;
     }),
   };
 }

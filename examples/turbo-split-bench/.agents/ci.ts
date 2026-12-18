@@ -31,39 +31,37 @@ const tasks = "build test typecheck"
 
 export const benchWorkflow = (options: BenchOptions) => {
   if (!Number.isInteger(options.packages) || !Number.isInteger(options.modules)) throw Error("Invalid bench size")
-  const checkout = CI.action("checkout", function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source
-    return function* () {
-      return yield* source.checkout()
-    }
+    return yield* source.checkout()
   })
   // Generation is deterministic (seeded), so every mode builds the same files.
-  const install = CI.action("install", function* () {
-    const workspace = yield* checkout()
-    return () => workspace.exec(
+  const install = CI.step("install", function* () {
+    const workspace = yield* checkout
+    return yield* workspace.exec(
       `node scripts/generate.mjs --out app --packages ${options.packages} --modules ${options.modules} && ` +
       "cd app && npm install --no-audit --no-fund --loglevel=error")
   })
 
   if (options.mode === "single") {
     return CI.workflow(`turbo-split-bench-single`, function* () {
-      return yield* CI.action("turbo run", function* () {
-        const workspace = yield* install()
-        return () => workspace.directory("app").exec(
+      return yield* CI.step("turbo run", function* () {
+        const workspace = yield* install
+        return yield* workspace.directory("app").exec(
           // Only the analysis reaches stdout: hosts keep the first kilobyte of output.
           `${turbo} run ${tasks} --cache=local:rw --cache-dir=.effect-ci/turbo/cache --summarize > turbo.log 2>&1 ` +
           "|| { tail -c 4000 turbo.log; exit 1; }; node ../scripts/analyze.mjs .turbo/runs/*.json --json")
-      })()
+      })
     })
   }
 
   if (options.mode === "split") {
     return CI.workflow(`turbo-split-bench-split`, function* () {
-      return yield* CI.action("Turbo CI", function* () {
-        const workspace = yield* install()
+      return yield* CI.step("Turbo CI", function* () {
+        const workspace = yield* install
         const toolchain = yield* CI.Toolchain.turbo(workspace.directory("app"))
-        return () => toolchain.tags("ci")
-      })()
+        return yield* toolchain.tags("ci")
+      })
     })
   }
 
@@ -73,15 +71,15 @@ export const benchWorkflow = (options: BenchOptions) => {
   if (!cacheUrl || !team || !/^[a-z0-9-]{1,64}$/.test(team)) throw Error("split-remote-cache needs cacheUrl and team")
   const remote = `TURBO_API=${cacheUrl} TURBO_TEAM=${team} TURBO_TOKEN=bench ${turbo}`
   return CI.workflow(`turbo-split-bench-remote`, function* () {
-    const plan = CI.action("turbo plan", function* () {
-      const workspace = yield* install()
-      return () => workspace.directory("app").exec(
+    const plan = CI.step("turbo plan", function* () {
+      const workspace = yield* install
+      return yield* workspace.directory("app").exec(
         `${turbo} run ${tasks} --dry=json > .turbo-plan.json && node -e '` +
         `const p=require("./.turbo-plan.json");require("fs").writeFileSync(".turbo-graph.json",` +
         `JSON.stringify(p.tasks.map(t=>[t.taskId,t.dependencies])))'`)
     })
     return yield* Effect.gen(function* () {
-      const planned = yield* plan()
+      const planned = yield* plan
       if ((yield* CI.executionMode) === "plan") return planned
       const body = yield* planned.readFile(".turbo-graph.json")
       if (!body) return yield* Effect.fail(Error("Turbo did not produce a task graph"))
@@ -101,10 +99,13 @@ export const benchWorkflow = (options: BenchOptions) => {
             yield* CI.all(parents.map(parent => parent()))
             return () => Effect.asVoid(planned.exec(command))
           })
-          : CI.action(`task:${id}`, function* () {
-            yield* CI.all(parents.map(parent => parent()))
-            return () => planned.exec(command)
-          })
+          : (() => {
+            const task = CI.step(`task:${id}`, function* () {
+              yield* CI.all(parents.map(parent => parent()))
+              return yield* planned.exec(command)
+            })
+            return () => task
+          })()
         factories.set(id, run)
         return run
       }

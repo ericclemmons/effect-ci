@@ -9,30 +9,26 @@ export const test = CI.check("test", function* () {
   }
 })
 
-export const build = CI.action("build", function* () {
+export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace
 
-  return function* () {
-    return yield* workspace.exec("npm run build")
-  }
+  return yield* workspace.exec("npm run build")
 })
 
-const deploy = CI.action("deploy", function* () {
-  return function* (workspace: CI.Workspace) {
-    return yield* workspace.exec("npm run deploy")
-  }
+const deploy = CI.step("deploy", function* () {
+  const [, workspace] = yield* CI.all([test(), build])
+
+  return yield* workspace.exec("npm run deploy")
 })
 
 export const schedule = "0 3 * * *"
 
 export const nightly = CI.workflow("nightly", function* () {
-  yield* CI.all([test(), build()])
+  yield* CI.all([test(), build])
 })
 
 const release = CI.workflow("release", function* () {
-  const [, workspace] = yield* CI.all([test(), build()])
-
-  yield* deploy(workspace)
+  yield* deploy
 })
 
 export default CI.workflow("ci", function* ({ event }) {

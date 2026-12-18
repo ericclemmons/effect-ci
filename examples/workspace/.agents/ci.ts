@@ -9,6 +9,6 @@ export { compare, inspect, restore } from "./ci/actions.ts"
 
 export default CI.workflow("workspace", function* () {
   yield* actions.inspect()
-  yield* actions.compare()
-  return yield* actions.restore()
+  yield* actions.compare
+  return yield* actions.restore
 })

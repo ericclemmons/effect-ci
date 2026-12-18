@@ -29,7 +29,7 @@ without changing the other's files or the prepared workspace:
 
 Create one check per branch:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L30-L31 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L28-L29 "source")
 
 ## Run the branches in parallel
 

@@ -26,7 +26,7 @@ production service.
 
 The checkout, install, and build actions it depends on are ordinary:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L25 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L19 "source")
 
 ## Define the workflow
 

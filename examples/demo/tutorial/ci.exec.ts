@@ -1,10 +1,10 @@
 import * as CI from "effect-ci";
 
-export const build = CI.action("build", function* () {
+export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;
-  return () => workspace.exec("pnpm exec tsc -b && pnpm exec vp build");
+  return yield* workspace.exec("pnpm exec tsc -b && pnpm exec vp build");
 });
 
 export default CI.workflow("walkthrough", function* () {
-  return yield* build();
+  return yield* build;
 });

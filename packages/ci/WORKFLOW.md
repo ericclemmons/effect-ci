@@ -110,7 +110,7 @@ same order. A record works too: `CI.all({ test: test(), build: build() })`
 returns `{ test, build }`. Whatever you yield next waits for all of them, so
 the result can gate a deploy:
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source {2,4}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=deploy "source {2}")
 
 `CI.all` lets every action finish, then fails with every failure. Here `test`
 and `build` both fail, and `deploy` never starts:

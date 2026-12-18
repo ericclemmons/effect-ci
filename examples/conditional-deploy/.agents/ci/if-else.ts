@@ -11,6 +11,6 @@ export default CI.workflow("conditional-deploy-if", function* () {
 
   // When nothing changed, the run has no deploy and no checkout.
   if (changed) {
-    yield* actions.deploy()
+    yield* actions.deploy
   }
 })

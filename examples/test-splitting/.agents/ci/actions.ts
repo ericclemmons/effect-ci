@@ -5,12 +5,10 @@ class ActionsError extends Error {
   readonly _tag = "ActionsError"
 }
 
-export const checkout = CI.action("checkout", function* () {
+export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return function* () {
-    const workspace = yield* source.checkout()
-    return workspace.directory("app")
-  }
+  const workspace = yield* source.checkout()
+  return workspace.directory("app")
 })
 
 interface ShardReport {
@@ -22,10 +20,10 @@ interface ShardReport {
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
 
 // Distinct definitions matter: the runtime memoizes by action ID, not arguments.
-export const shards = [0, 1].map((index) => CI.action<ShardReport>(
+export const shards = [0, 1].map((index) => CI.step<ShardReport>(
   `test shard ${index}/2`,
-  () => function* () {
-    const workspace = yield* checkout()
+  function* () {
+    const workspace = yield* checkout
     const tested = yield* workspace.exec(`node scripts/run-shard.mjs ${index} 2`)
     if ((yield* CI.executionMode) === "plan") return { index, total: 2, results: [] }
     const report = yield* tested.readFile(`reports/shard-${index}.json`)
@@ -34,9 +32,9 @@ export const shards = [0, 1].map((index) => CI.action<ShardReport>(
   },
 ))
 
-export const verifyReports = CI.action("verify shard reports", () => function* () {
+export const verifyReports = CI.step("verify shard reports", function* () {
   const reports: ShardReport[] = []
-  for (const shard of shards) reports.push(yield* shard())
-  const workspace = yield* checkout()
+  for (const shard of shards) reports.push(yield* shard)
+  const workspace = yield* checkout
   return yield* workspace.exec(`node scripts/verify-reports.mjs ${shellQuote(JSON.stringify(reports))}`)
 })

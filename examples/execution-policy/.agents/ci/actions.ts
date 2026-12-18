@@ -13,7 +13,7 @@ export const resetAttempts = (): void => {
 
 export const attemptCount = (): number => attempts
 
-export const flaky = CI.action<void>("flaky", () => function* () {
+export const flaky = CI.step<void>("flaky", function* () {
   attempts++
 
   const attempt = yield* CI.Attempt
@@ -24,21 +24,21 @@ export const flaky = CI.action<void>("flaky", () => function* () {
   retries: { limit: 2, delay: 0, backoff: "constant" },
 })
 
-export const slow = CI.action<void>("slow", () => () =>
+export const slow = CI.step<void>("slow", () =>
   Effect.sleep("100 millis").pipe(Effect.asVoid), {
   timeout: 5,
 })
 
-const checkout = CI.action("timeout checkout", function* () {
+const checkout = CI.step("timeout checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
-export const hangingCommand = CI.action("hanging command", function* () {
-  const workspace = yield* checkout()
+export const hangingCommand = CI.step("hanging command", function* () {
+  const workspace = yield* checkout
 
-  return () => workspace.exec("sleep 10")
+  return yield* workspace.exec("sleep 10")
 }, {
   timeout: 25,
 })
