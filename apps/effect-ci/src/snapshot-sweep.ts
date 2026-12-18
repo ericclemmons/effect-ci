@@ -27,25 +27,25 @@ export const deleteSnapshots = async (target: SnapshotApi, ids: ReadonlyArray<st
   return gone;
 };
 
-/** Every snapshot on the account whose Container application no longer exists. */
-export const orphanSnapshots = async (target: SnapshotApi): Promise<ReadonlyArray<{ readonly id: string; readonly parent?: string }>> => {
+interface Snapshot { readonly id: string; readonly application_id: string; readonly parent_snapshot_id?: string | null; readonly created_at: string }
+
+/** Every snapshot on the account, and the Container applications that exist. */
+export const listSnapshots = async (target: SnapshotApi) => {
   const applications = await call(target, "/applications");
   if (!applications.ok || !Array.isArray(applications.body.result)) throw Error(`Container applications list failed (${applications.status})`);
-  const live = new Set((applications.body.result as ReadonlyArray<{ id: string }>).map(application => application.id));
-  const orphans: Array<{ id: string; parent?: string }> = [];
+  const snapshots: Array<Snapshot> = [];
   for (let token = ""; ;) {
     const page = await call(target, `/snapshots?per_page=1000${token ? `&page_token=${encodeURIComponent(token)}` : ""}`);
     if (!page.ok || !Array.isArray(page.body.result)) throw Error(`Container snapshots list failed (${page.status})`);
-    for (const snapshot of page.body.result as ReadonlyArray<{ id: string; application_id: string; parent_snapshot_id?: string | null }>)
-      if (!live.has(snapshot.application_id)) orphans.push({ id: snapshot.id, ...(snapshot.parent_snapshot_id ? { parent: snapshot.parent_snapshot_id } : {}) });
+    snapshots.push(...page.body.result as ReadonlyArray<Snapshot>);
     token = page.body.result_info?.next_page_token ?? "";
-    if (!token) return orphans;
+    if (!token) return { applications: applications.body.result as ReadonlyArray<{ id: string; name: string }>, snapshots };
   }
 };
 
-/** Deletes orphans children first: a parent is deleted only once it has no children left. */
-export const deleteOrphans = async (target: SnapshotApi): Promise<number> => {
-  let remaining = await orphanSnapshots(target);
+/** Deletes snapshots children first: a parent is deleted only once it has no children left. */
+export const deleteTree = async (target: SnapshotApi, snapshots: ReadonlyArray<Snapshot>): Promise<number> => {
+  let remaining = snapshots.map(snapshot => ({ id: snapshot.id, ...(snapshot.parent_snapshot_id ? { parent: snapshot.parent_snapshot_id } : {}) }));
   let deleted = 0;
   while (remaining.length) {
     const parents = new Set(remaining.flatMap(snapshot => snapshot.parent ? [snapshot.parent] : []));

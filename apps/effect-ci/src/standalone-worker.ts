@@ -12,7 +12,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArti
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
-import { deleteOrphans, deleteSnapshots } from "./snapshot-sweep.ts";
+import { deleteSnapshots, deleteTree, listSnapshots } from "./snapshot-sweep.ts";
 import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
@@ -115,7 +115,15 @@ const sweepSnapshots = async (environment: Environment) => {
     const due = await store.dueSnapshots(Date.now());
     const gone = await deleteSnapshots(target, due);
     await store.forgetSnapshots(gone);
-    console.info("[snapshots] swept", { due: due.length, deleted: gone.length, orphans: await deleteOrphans(target) });
+    // Orphans: snapshots of a Container application that no longer exists. And the host's own
+    // (`<host>-workspace`) the ledger never recorded, once they're 24 hours old.
+    const { applications, snapshots } = await listSnapshots(target);
+    const live = new Set(applications.map(application => application.id));
+    const own = applications.find(application => application.name === `${environment.EFFECT_CI_HOST_NAME || "effect-ci"}-workspace`)?.id;
+    const old = snapshots.filter(snapshot => snapshot.application_id === own && Date.parse(snapshot.created_at) < Date.now() - 86_400_000);
+    const untracked = new Set(await store.untrackedSnapshots(old.map(snapshot => snapshot.id)));
+    const orphans = snapshots.filter(snapshot => !live.has(snapshot.application_id) || untracked.has(snapshot.id));
+    console.info("[snapshots] swept", { due: due.length, deleted: gone.length, orphans: await deleteTree(target, orphans) });
   } finally {
     await revokeRunCredentials(environment, sweep);
   }

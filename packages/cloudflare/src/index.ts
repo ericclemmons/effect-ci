@@ -647,6 +647,16 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return [...entries].filter(([, entry]) => entry.at + entry.keepMs <= now).map(([key]) => key.slice("snapshot:".length))
   }
 
+  /** The ids the ledger has never recorded (taken before it existed). */
+  async untrackedSnapshots(ids: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+    const untracked: Array<string> = []
+    for (let i = 0; i < ids.length; i += 128) {
+      const known = await this.ctx.storage.get(ids.slice(i, i + 128).map(id => `snapshot:${id}`))
+      untracked.push(...ids.slice(i, i + 128).filter(id => !known.has(`snapshot:${id}`)))
+    }
+    return untracked
+  }
+
   async forgetSnapshots(ids: ReadonlyArray<string>): Promise<void> {
     for (let i = 0; i < ids.length; i += 128) await this.ctx.storage.delete(ids.slice(i, i + 128).map(id => `snapshot:${id}`))
   }
