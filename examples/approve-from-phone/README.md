@@ -135,7 +135,22 @@ as before.
 The answer names where it came from (`approved from ntfy`). That name comes from
 the link and is not verified.
 
-Runs on your Cloudflare host do not run workflow notifiers yet.
+## On your Cloudflare host
+
+A run on your host (`ci push`, `git push`) sends the links itself, from the
+host's own secrets, wherever the workflow's notifiers say:
+
+| Host secret | Sends |
+| --- | --- |
+| `NTFY_TOPIC` (`NTFY_SERVER`, `NTFY_TOKEN` optional) | The ntfy push with one-tap Approve and Reject |
+| `GOOGLE_CHAT_WEBHOOK_URL` | The Google Chat card |
+
+The host keeps each pending approval in its `ApprovalStore` Durable Object, so a
+link answers once even when two people tap at the same moment. Its links last
+as long as the run waits: 7 days. Cloudflare Access skips `/approvals/*`, because
+a phone's tap has no Access session; the signed link is the permission.
+`EFFECT_CI_APPROVAL_LINK_KEY` (the signing key) and `EFFECT_CI_PUBLIC_URL` are
+set by `ci setup`.
 
 ## Run your own ntfy server
 
