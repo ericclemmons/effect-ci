@@ -64,7 +64,7 @@ test("the pnpm recipe exposes useful goals, not its internal setup", () => {
 test("pnpm runs one install and stops at the first failed script", async () => {
   for (const failed of ["test", "lint"]) {
     const commands: string[] = []
-    const run = () => CI.runPromise(CI.workflow("recipe-goals", () => build()), {
+    const run = () => CI.runPromise(CI.workflow("recipe-goals", function* () { yield* build }), {
       output: "silent",
       source: { checkout: Effect.sync(() => CI.Workspace.local(resolve("examples/node-pnpm"))) },
       executor: { execute: request => {
