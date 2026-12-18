@@ -21,18 +21,15 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build");
 });
 
-const deploy = CI.step<DirectoryDeploymentReceipt | undefined>(
-  "publish local site",
-  function* () {
-    const workspace = yield* build;
-    const approval = yield* CI.Approval;
-    yield* approval.request({
-      title: "Publish the walkthrough?",
-      summary: "The build passed and its output changed.",
-    });
-    return yield* site.publish(workspace);
-  },
-);
+const deploy = CI.step<DirectoryDeploymentReceipt | undefined>("publish local site", function* () {
+  const workspace = yield* build;
+  const approval = yield* CI.Approval;
+  yield* approval.request({
+    title: "Publish the walkthrough?",
+    summary: "The build passed and its output changed.",
+  });
+  return yield* site.publish(workspace);
+});
 
 export default CI.workflow("walkthrough", function* () {
   const source = yield* CI.Source;

@@ -24,7 +24,7 @@ add Effect CI to [an existing app](./zero-config).
 
 [Execution evidence](./COVERAGE.md) distinguishes local examples from verified hosted runs.
 
-## CI.step
+## CI.action
 
 [API](../packages/ci/ACTION.md)
 

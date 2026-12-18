@@ -16,13 +16,10 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build");
 });
 
-const deploy = CI.step<DirectoryDeploymentReceipt | undefined>(
-  "publish local site",
-  function* () {
-    const workspace = yield* build;
-    return yield* site.publish(workspace);
-  },
-);
+const deploy = CI.step<DirectoryDeploymentReceipt | undefined>("publish local site", function* () {
+  const workspace = yield* build;
+  return yield* site.publish(workspace);
+});
 
 export default CI.workflow("walkthrough", function* () {
   const source = yield* CI.Source;

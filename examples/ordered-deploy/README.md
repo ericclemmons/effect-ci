@@ -35,7 +35,7 @@ Deploy the backend from the build output. The frontend deployment calls
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deployBackend "source")
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deployFrontend "source 'yield* deployBackend()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deployFrontend "source 'yield* deployBackend'")
 
 Export one aggregate deploy action that calls the two deployments in order:
 

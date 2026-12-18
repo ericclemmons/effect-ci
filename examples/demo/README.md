@@ -167,7 +167,7 @@ Create `.agents/ci.ts`. `CI.all` runs lint and build side by side; deploy
 waits for both, then asks you. Actions you yield one after another run in order.
 Lint is a `CI.check`, side-effect free, so the host can replay a pass (step 6):
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {3,14,16-20}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {3,14,15-19}")
 
 See the new graph:
 
