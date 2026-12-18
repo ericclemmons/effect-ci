@@ -12,6 +12,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArti
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
+import { deleteOrphans, deleteSnapshots } from "./snapshot-sweep.ts";
 import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
@@ -96,6 +97,28 @@ export default {
     headers.set("server-timing", [response.headers.get("server-timing"), total].filter(Boolean).join(", "));
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   },
+  /** The cron trigger: delete snapshots no run reuses (snapshot-sweep.ts). */
+  async scheduled(_controller: ScheduledController, environment: Environment, context: ExecutionContext) {
+    context.waitUntil(sweepSnapshots(environment));
+  },
+};
+
+/** Deletes the ledger's due snapshots and every orphan with a short-lived Containers token.
+ * A host without the token issuer can't delete; it only logs. */
+const sweepSnapshots = async (environment: Environment) => {
+  if (!deployCredentialsEnabled(environment)) return console.warn("[snapshots] no token issuer; nothing deleted");
+  const sweep = `snapshot-sweep-${Date.now()}`;
+  try {
+    const target = { accountId: environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!, token: await imageToken(environment, sweep) };
+    const ledger = (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
+    const store = ledger.get(ledger.idFromName(Cloudflare.snapshotLedgerName));
+    const due = await store.dueSnapshots(Date.now());
+    const gone = await deleteSnapshots(target, due);
+    await store.forgetSnapshots(gone);
+    console.info("[snapshots] swept", { due: due.length, deleted: gone.length, orphans: await deleteOrphans(target) });
+  } finally {
+    await revokeRunCredentials(environment, sweep);
+  }
 };
 
 async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
