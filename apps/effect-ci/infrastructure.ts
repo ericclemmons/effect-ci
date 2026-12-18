@@ -13,6 +13,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials"
 import * as Providers from "@effect-ci/alchemy-cloudflare"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
+import * as R2 from "@distilled.cloud/cloudflare/r2"
 import * as User from "@distilled.cloud/cloudflare/user"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -165,7 +166,7 @@ const issuerUser = (token: string) => Effect.tryPromise(async () => {
 /** Account permissions a host deploy needs (the CI deploy token's scope). */
 const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write",
-  "Account Settings Read"]
+  "Workers R2 Storage Write", "Account Settings Read"]
 
 /** `EFFECT_CI_STATE_STORE=cloudflare` keeps deployment state in the account's
  * Cloudflare State Store (a Worker plus Secrets Store), so CI can deploy the host
@@ -188,6 +189,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   const { accountId } = yield* yield* CloudflareEnvironment
   const existing = yield* ExistingHost({ name: profile.name })
   yield* ZeroTrustOrganization({ accountId })
+  // R2 off on the account (10042): the host runs without the task cache.
+  const r2 = yield* R2.listBuckets({ accountId }).pipe(Effect.as(true), Effect.catchIf(error => (error as { code?: number }).code === 10042,
+    () => Effect.sync(() => (console.log("Task cache off: enable R2 at https://dash.cloudflare.com/?to=/:account/r2/overview, then rerun ci setup."), false))), Effect.orDie)
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   const access = yield* Cloudflare.Access.Application("Access", {
     applicationId: existing.accessId, name: profile.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
@@ -234,7 +238,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
   const worker = yield* Cloudflare.Worker("Host", {
     name: profile.name, workersDev: true,
-    entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {} },
+    entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {}, TaskCacheOutbound: {} },
     main: source.kind === "prebuilt" ? join(source.template, "index.js") : join(source.app, "src/standalone-worker.ts"),
     ...(source.kind === "prebuilt" ? { bundle: false } : {}),
     compatibility: { date: "2026-10-07", flags: ["nodejs_compat"] },
@@ -252,6 +256,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
+      // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
+      // writes it, for default-branch runs; every object expires 30 days after upload.
+      ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
+        name: `${profile.name}-cache`,
+        lifecycleRules: [{ id: "expire-30-days", deleteObjectsTransition: { condition: { type: "Age", maxAge: 30 * 24 * 60 * 60 } },
+          abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } } }],
+      }) } : {}),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",

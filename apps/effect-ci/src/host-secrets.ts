@@ -14,11 +14,12 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
+import { taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 const prefix = "EFFECT_CI_SECRET_";
 
-export interface HostSecretsEnvironment { readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string }
+export interface HostSecretsEnvironment { readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket }
 
 /** `{ NAME: value }` for every `EFFECT_CI_SECRET_NAME` Worker secret. */
 export const hostSecrets = (environment: object): Record<string, string> =>
@@ -48,6 +49,19 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 const installInputs = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package-lock.json", "npm-shrinkwrap.json",
   "yarn.lock", "bun.lock", "bun.lockb", ".npmrc"]);
 
+/** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket.
+ * `write` is the host's per-command grant (WorkspaceContainer.configureOutbound). */
+export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: boolean }> {
+  override fetch(request: Request): Promise<Response> {
+    const bucket = this.env.TASK_CACHE;
+    if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
+    return taskCacheRequest(request, new URL(request.url).pathname, {
+      get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
+      put: async (name, bytes) => { await bucket.put(name, bytes); },
+    }, this.ctx.props.write === true);
+  }
+}
+
 export class WorkspaceContainer extends Base {
   /** A commit's installed workspace: its root lockfile and install inputs, read from Artifacts
    * before its container starts. The install command checks every manifest itself. */
@@ -69,9 +83,12 @@ export class WorkspaceContainer extends Base {
     return [...Object.values(hostSecrets(environment)),
       ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
   }
-  protected override async configureOutbound(): Promise<void> {
-    await super.configureOutbound();
-    const outbound = (this.ctx.exports as unknown as { CredentialOutbound: (options?: object) => Fetcher }).CredentialOutbound({});
-    await this.ctx.container!.interceptOutboundHttp("credential.ci", outbound);
+  protected override async configureOutbound(environment?: Record<string, string>): Promise<void> {
+    await super.configureOutbound(environment);
+    const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound", (options?: object) => Fetcher>;
+    await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
+    // Reads for every command; stores only when the host's environment for this one says so.
+    if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
+      exports.TaskCacheOutbound({ props: { write: environment?.VP_REMOTE_CACHE === "read-write" } }));
   }
 }

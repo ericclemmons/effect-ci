@@ -27,7 +27,7 @@ import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage,
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
 export { BranchCoordinator } from "@effect-ci/cloudflare";
-export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
+export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
@@ -61,6 +61,8 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_PACKAGE?: string;
   /** Containers one run's checks use at once. Default 20. */
   readonly EFFECT_CI_RUN_CONTAINERS?: string;
+  /** Vite+ task results (`<worker>-cache`, created by setup), served to runs at cache.ci. */
+  readonly TASK_CACHE?: R2Bucket;
 };
 
 /** How many of a run's checks run at once, each in its own Container. */
@@ -70,7 +72,7 @@ const runContainers = (environment: Environment) => {
 };
 
 const defaultBranches = new Map<string, Promise<string>>();
-/** Whether a run is on its repository's default branch: only those save installed workspaces. */
+/** Whether a run is on its repository's default branch: only those save installed workspaces and write the task cache. */
 const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const binding = environment.ARTIFACTS;
@@ -82,6 +84,13 @@ const defaultBranchRun = async (environment: Environment, parameters: GitHubClou
     defaultBranches.set(repo, branch);
   }
   return parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
+};
+
+/** Vite+'s remote cache at cache.ci: every run reads; only a default-branch run writes,
+ * so a pull request's tasks never seed what main replays (TaskCacheOutbound). */
+const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+  if (!environment.TASK_CACHE) return {};
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: await defaultBranchRun(environment, parameters) ? "read-write" : "read" };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -333,6 +342,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
             ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }) },
           [...Object.keys(hostSecrets(environment)), "CLOUDFLARE_API_TOKEN"]),
+        ...await taskCacheEnvironment(environment as unknown as Environment, parameters),
         ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
