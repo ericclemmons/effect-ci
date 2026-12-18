@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
+import { execFileSync } from "node:child_process"
 import { createPrivateKey, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -71,6 +72,12 @@ export const prepareDeployment = async () => {
   return login
 }
 
+/** Build the repository browser (repo-browser/) the Worker serves at /repos.
+ * Packaged hosts ship it built inside host/index.js. */
+export const buildRepoBrowser = (app: string) =>
+  execFileSync(process.execPath, [join(app, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "repo-browser/vite.config.ts"), "--logLevel", "warn"],
+    { cwd: app, stdio: ["ignore", "inherit", "inherit"] })
+
 // Discover the existing Access application once when adopting a host.
 const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment
@@ -80,6 +87,19 @@ const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
     if (matches.length > 1) throw Error("Multiple Access applications have the host name")
     return { accessId: matches[0]?.id ?? undefined }
   })
+}))
+
+// Access applications need the account's Zero Trust organization. A fresh account has
+// none, so create it (Cloudflare picks its team domain); an existing one is left as it is.
+// A token that can't read organizations (CI's deploy token) deploys a host whose
+// organization already exists, so it leaves it alone too.
+const ZeroTrustOrganization = Action("ZeroTrustOrganization", ({ accountId }: { accountId: string }) => Effect.gen(function* () {
+  const existing = yield* Access.listOrganizationsForAccount({ accountId }).pipe(
+    Effect.map(organization => organization.authDomain ? "exists" : "missing"),
+    Effect.catchTag("OrganizationNotFound", () => Effect.succeed("missing")),
+    Effect.orElseSucceed(() => "unreadable"))
+  if (existing === "missing") yield* Access.createOrganizationForAccount({ accountId })
+  return existing
 }))
 
 const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clientSecret }: {
@@ -167,6 +187,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
   const { accountId } = yield* yield* CloudflareEnvironment
   const existing = yield* ExistingHost({ name: profile.name })
+  yield* ZeroTrustOrganization({ accountId })
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   const access = yield* Cloudflare.Access.Application("Access", {
     applicationId: existing.accessId, name: profile.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
@@ -263,8 +284,15 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // The custom resources own registration; these bindings only link the classes.
   yield* worker.bind("EffectCIWorkflow", { bindings: [{ type: "workflow", name: "EffectCIWorkflow", workflowName: profile.name, className: "EffectCIWorkflow" }] })
   yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
-  yield* run.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
-  yield* push.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
+  // The secrets runs get (host-secrets.ts), copied from the environment `ci setup` runs in,
+  // e.g. `EFFECT_CI_SECRET_GITHUB_TOKEN=… ci setup`. Runs pin the version that holds them.
+  const secrets = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
+    value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : []))
+  const versionId = Object.keys(secrets).length
+    ? (yield* Providers.WorkerSecrets("RunSecrets", { scriptName: worker.workerName, versionId: worker.versionId, secrets })).versionId
+    : worker.versionId
+  yield* run.bind("host", { scriptName: worker.workerName, versionId })
+  yield* push.bind("host", { scriptName: worker.workerName, versionId })
   yield* Providers.WorkerEventTriggers("PushEvents", {
     scriptName: worker.workerName,
     triggers: [{ type: "cf.artifacts.repo.pushed", filter: { namespace: profile.artifactsNamespace },
@@ -293,6 +321,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
   await prepareDeployment()
+  if (source.kind === "source") buildRepoBrowser(source.app)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
       operation: "deploy", adopt: options.adopt })

@@ -58,9 +58,9 @@ without input or output lists:
 
 ```console
 $ ci run lint build
-$ vp lint ◉ cache hit, replaying
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ vp lint ⚡ cached
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 …
 ```
 
@@ -90,7 +90,7 @@ $ vp build ◉ cache hit, replaying
 
 ```console
 $ ci run lint
-$ vp lint ◉ cache hit, replaying
+$ vp lint ⚡ cached
 …
 CI execution summary: walkthrough/lint
 Environment: development
@@ -101,11 +101,11 @@ Environment: development
 ```
 
 A run without a name runs your workflow's default export. A project without a
-workflow has none, so it asks for an action:
+workflow has none, so it asks for a step:
 
 ```console
 $ ci run
-Error [CI_ACTION_REQUIRED]: Choose an action: ci run <action>. Use ci list to see available actions.
+Error [CI_STEP_REQUIRED]: Choose a step: ci run <step>. Use ci list to see available steps.
 ```
 
 The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow
@@ -363,6 +363,11 @@ $ EFFECT_CI_APPROVAL_URL=https://<name>.trycloudflare.com ci run < /dev/null
 ```
 
 [Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)
+
+An approval with a `command` runs it in your terminal when you approve, so
+another system's 2FA prompt appears there
+([npm example](../../examples/npm-publish)). Without a terminal it prints the
+command for you to run.
 
 <details>
 <summary>How Git signs in to the host</summary>

@@ -5,3 +5,5 @@
 .env.production.local
 access/*.json
 !access/*.example.json
+
+repo-browser/dist/

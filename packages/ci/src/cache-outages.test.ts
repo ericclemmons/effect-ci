@@ -17,11 +17,11 @@ for (const store of ["result", "check"] as const) {
     test(`${store} ${operation} outages execute normally without fabricating reuse`, async () => {
       for (const kind of ["typed", "throw", "defect"]) {
         let bodies = 0, commands = 0, records = 0;
-        const check = CI.check("test", () => function* () {
+        const check = CI.step("test", function* () {
           bodies++;
           yield* CI.Workspace.local("/fixture").exec("pnpm test");
-        });
-        const result = await CI.runPromise(CI.workflow("cache-outage", () => check()), {
+        }).pipe(CI.check);
+        const result = await CI.runPromise(CI.workflow("cache-outage", () => check), {
           output: "silent",
           executor: { execute: () => Effect.sync(() => {
             commands++;
@@ -43,11 +43,11 @@ for (const store of ["result", "check"] as const) {
 
     test(`${store} ${operation} interruption is not converted to a miss or success`, async () => {
       let bodies = 0, commands = 0;
-      const check = CI.check("test", () => function* () {
+      const check = CI.step("test", function* () {
         bodies++;
         yield* CI.Workspace.local("/fixture").exec("pnpm test");
-      });
-      const result = await Effect.runPromiseExit(CI.run(CI.workflow("cache-interrupt", () => check()), {
+      }).pipe(CI.check);
+      const result = await Effect.runPromiseExit(CI.run(CI.workflow("cache-interrupt", () => check), {
         output: "silent",
         executor: { execute: () => Effect.sync(() => { commands++; return { exitCode: 0, stdout: "", stderr: "" }; }) },
         ...(store === "result" ? { stepResultCache: {
@@ -69,14 +69,14 @@ for (const store of ["result", "check"] as const) {
 test("cache write outages cannot unwind completed business actions", async () => {
   for (const store of ["result", "check"] as const) {
     let rollbacks = 0;
-    const rollback = CI.action<void>("undo prepare", () => function* () { rollbacks++; });
-    const prepare = CI.action<void>("prepare", () => function* () {}, { rollback });
-    const check = CI.check("test", () => function* () {
+    const rollback = CI.step<void>("undo prepare", function* () { rollbacks++; });
+    const prepare = CI.step<void>("prepare", function* () {}).pipe(CI.rollback(rollback));
+    const check = CI.step("test", function* () {
       yield* CI.Workspace.local("/fixture").exec("pnpm test");
-    });
+    }).pipe(CI.check);
     const result = await CI.runPromise(CI.workflow("cache-not-business", function* () {
-      yield* prepare();
-      yield* check();
+      yield* prepare;
+      yield* check;
       return "done";
     }), {
       output: "silent",

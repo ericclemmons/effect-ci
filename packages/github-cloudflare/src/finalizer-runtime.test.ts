@@ -26,7 +26,7 @@ test(
       if(url.includes('/chat.getPermalink?'))return Response.json({ok:false});
       const body=JSON.parse(init.body);messages.push({url,body});if(failedSummary&&body.ts==='123.000001')throw Error('private-summary-error');if(failedObservation&&body.text==='Settling status')throw Error('private-upstream-error');if(lostReply&&body.thread_ts)return Response.json({ok:true});return Response.json({ok:!missingCard&&!(failedNotice&&body.text==='Release still running'),ts:body.ts||(body.thread_ts?'123.'+String(++threadCount).padStart(6,'0'):'123.456')});};
     export class WorkspaceContainer extends DurableObject{}
-    const make=(failBuild=false)=>{const build=CI.action('build',()=>function*(){if(failBuild)throw Error('Build fixture failed');return {version:'candidate-1'};});return CI.workflow('release-fixture',function*(){return yield*build();});};
+    const make=(failBuild=false)=>{const build=CI.step('build',function*(){if(failBuild)throw Error('Build fixture failed');return {version:'candidate-1'};});return CI.workflow('release-fixture',function*(){return yield*build;});};
     const options=(fail=false)=>({cache:false,finalize:async(ctx)=>{
       finalizations.push({value:ctx.value,phase:ctx.card.snapshot().phase,instance:ctx.instanceId});
       await ctx.step.do('release:validate',{retries:{limit:0,delay:'1 second'}},async()=>{if(ctx.value.version!=='candidate-1')throw Error('Wrong candidate');return {validated:true};});

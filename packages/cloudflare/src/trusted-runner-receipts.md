@@ -57,7 +57,7 @@ Deployments and approvals are never cached successes.
 ## Durable step results
 
 `StepResultCache` is a host adapter at the completed-step boundary. Lookup happens
-before action construction, so an eligible hit can return the saved result
+before the step's body runs, so an eligible hit can return the saved result
 without recreating its prerequisites. Record happens after successful execution
 and workspace commit. Planning never reads/writes this store. Provider failures
 miss; failed execution or commit cannot record a success. Rollback-bearing actions

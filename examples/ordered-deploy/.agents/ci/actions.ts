@@ -1,18 +1,18 @@
 import * as CI from "@effect-ci/ci"
 
-export const checkout = CI.action("checkout", function* () {
+export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
-export const install = CI.action("install", () => function* () {
-  const workspace = yield* checkout()
-  return yield* workspace.exec("npm ci", { cache: false })
+export const install = CI.step("install", function* () {
+  const workspace = yield* checkout
+  return yield* workspace.exec("npm ci")
 })
 
-export const build = CI.action("build applications", () => function* () {
-  let workspace = yield* install()
+export const build = CI.step("build applications", function* () {
+  let workspace = yield* install
 
   workspace = yield* workspace.exec(
     "cd apps/backend && npx cf build --mode production",
@@ -23,26 +23,24 @@ export const build = CI.action("build applications", () => function* () {
   )
 })
 
-const deployBackend = CI.action("deploy backend", () => function* () {
-  const workspace = yield* build()
+const deployBackend = CI.step("deploy backend", function* () {
+  const workspace = yield* build
 
   return yield* workspace.exec(
     "cd apps/backend && npx cf deploy --prebuilt --mode production --dry-run",
-    { cache: false },
   )
 })
 
-const deployFrontend = CI.action("deploy frontend", () => function* () {
-  const workspace = yield* deployBackend()
+const deployFrontend = CI.step("deploy frontend", function* () {
+  const workspace = yield* deployBackend
 
   return yield* workspace.exec(
     "cd apps/frontend && npx cf deploy --prebuilt --mode production --dry-run",
-    { cache: false },
   )
 })
 
-export const deploy = CI.action("deploy", () => function* () {
-  yield* deployBackend()
+export const deploy = CI.step("deploy", function* () {
+  yield* deployBackend
 
-  return yield* deployFrontend()
+  return yield* deployFrontend
 })

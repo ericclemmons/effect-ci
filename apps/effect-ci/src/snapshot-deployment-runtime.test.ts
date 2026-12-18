@@ -42,9 +42,9 @@ test("snapshot-backed changed compares output with successful deployed state acr
       async fetch(){return new Response(await this.ctx.storage.get('body')??'not deployed')}
     }
     export const OutputWorkflow=workflowEntrypoint(params=>{
-      const build=CI.action('build',()=>function*(){return CI.Workspace.remote(params.runId,'/workspace/repository',{provider:'cloudflare-container',value:params.snapshot})});
-      const deploy=CI.action('deploy',()=>function*(){return yield* build()});
-      return CI.workflow('native-output-selection',function*(){const output=yield* build();if(yield* output.changed('dist/**'))return yield* deploy();return output});
+      const build=CI.step('build',function*(){return CI.Workspace.remote(params.runId,'/workspace/repository',{provider:'cloudflare-container',value:params.snapshot})});
+      const deploy=CI.step('deploy',function*(){return yield* build});
+      return CI.workflow('native-output-selection',function*(){const output=yield* build;if(yield* output.changed('dist/**'))return yield* deploy;return output});
     },{workspaceChanges:(_env,{runner,exports})=>snapshotDeployment({destination:'site/production',configuration:'site-v2',patterns:['dist/**'],runner,
       baselines:exports.SnapshotDeploymentBaselines.getByName('baselines'),verifyCurrent:request=>exports.Site.getByName('site').matches(request)}).changes});
     export default {async fetch(request,env,ctx){
@@ -81,10 +81,10 @@ test("snapshot-backed changed compares output with successful deployed state acr
         const exit=await Effect.runPromiseExit(CI.run(CI.workflow('cancel-record',()=>canceled.recordSuccessful(workspace,'unused')),{output:'silent'}));
         return Response.json({interrupted:Exit.isFailure(exit)&&Cause.hasInterrupts(exit.cause)});
       }
-      const build=CI.action('build',()=>function*(){return workspace});
+      const build=CI.step('build',function*(){return workspace});
       let recorded;
-      const deploy=CI.action('deploy',()=>function*(){
-        const output=yield* build();
+      const deploy=CI.step('deploy',function*(){
+        const output=yield* build;
         if(url.searchParams.has('fail'))throw Error('Actual deployment refused');
         const receipt=yield* Effect.tryPromise(()=>site.publish(body,configuration));
         let recordOutput=output;
@@ -95,8 +95,8 @@ test("snapshot-backed changed compares output with successful deployed state acr
         recorded=yield* destination.recordSuccessful(recordOutput,receipt);return output;
       });
       const workflow=CI.workflow('snapshot-site',function*(){
-        const output=yield* build();
-        if(yield* output.changed('dist/**'))return yield* deploy();return output;
+        const output=yield* build;
+        if(yield* output.changed('dist/**'))return yield* deploy;return output;
       });
       try{const result=await CI.runPromise(workflow,{output:'silent',workspaceChanges:destination.changes});return Response.json({nodes:result.plan.nodes.map(n=>n.id),recorded})}
       catch{return Response.json({failed:true},{status:409})}

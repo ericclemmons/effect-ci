@@ -1,5 +1,4 @@
 import * as CI from "@effect-ci/ci"
-import * as Effect from "effect/Effect"
 
 /** How each check gets its installed workspace.
  * - `image`: each check forks from the checkout and installs from the image's
@@ -14,26 +13,24 @@ export const install = "pnpm install --offline --frozen-lockfile --store-dir /pn
 export const checks = ["typecheck", "test", "format", "bundle"] as const
 
 export const imageFanout = (shape: Shape) => {
-  const checkout = CI.action("checkout", function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source
-    return function* () {
-      return yield* source.checkout()
-    }
+    return yield* source.checkout()
   })
-  const installed = CI.action("install", function* () {
-    const workspace = yield* checkout()
-    return () => workspace.exec(install, { cache: false })
+  const installed = CI.step("install", function* () {
+    const workspace = yield* checkout
+    return yield* workspace.exec(install)
   })
   return CI.workflow("image-fanout", function* () {
     for (const check of checks)
-      yield* CI.check(check, shape === "image"
+      yield* CI.step(check, shape === "image"
         ? function* () {
-          const workspace = yield* checkout()
-          return () => Effect.asVoid(workspace.exec(`${install} && pnpm ${check}`, { cache: false }))
+          const workspace = yield* checkout
+          return yield* workspace.exec(`${install} && pnpm ${check}`)
         }
         : function* () {
-          const workspace = yield* installed()
-          return () => Effect.asVoid(workspace.exec(`pnpm ${check}`, { cache: false }))
-        })()
+          const workspace = yield* installed
+          return yield* workspace.exec(`pnpm ${check}`)
+        }).pipe(CI.check)
   })
 }

@@ -15,7 +15,7 @@ format, and test each need install; build needs test:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=test "source")
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'yield* test()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'yield* test'")
 
 Checkout, install, lint, and format follow the same shape. See the
 [full actions file](./.agents/ci/actions.ts).

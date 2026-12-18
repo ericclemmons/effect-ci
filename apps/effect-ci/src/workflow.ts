@@ -2,8 +2,8 @@ import * as CI from "@effect-ci/ci"
 
 import { build } from "./actions.ts"
 
-const release = CI.action("release", () => function* () {
-  const workspace = yield* build()
+const release = CI.step("release", function* () {
+  const workspace = yield* build
   const approval = yield* CI.Approval
 
   yield* approval.request({
@@ -19,12 +19,12 @@ export default CI.workflow("hosted-ci", function* () {
   const target = (event.raw.payload as { readonly target?: unknown } | undefined)?.target
 
   if (target === "release") {
-    return yield* release()
+    return yield* release
   }
 
   if (target !== undefined && target !== "build") {
     throw new Error("Unknown hosted target; choose build or release")
   }
 
-  return yield* build()
+  return yield* build
 })

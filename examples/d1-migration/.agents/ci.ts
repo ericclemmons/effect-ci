@@ -8,7 +8,7 @@ const workflow = CI.workflow("d1-migration", function* () {
       CI.Condition.event("PullRequest", "Dispatch"),
       CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
     ),
-    actions.deploy(),
+    actions.deploy,
   )
 })
 

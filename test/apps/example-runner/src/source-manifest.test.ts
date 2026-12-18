@@ -13,8 +13,8 @@ test("hosted inference pins discovery to the requested source and shares the CLI
     return Response.json({ name: "fixture", scripts: { lint: "node --check src.js", build: "node build.js", deploy: "node deploy.js" } })
   })
   const inferred = CI.fromPackageJson(manifest)
-  assert.deepEqual(Object.keys(inferred.actions), ["lint", "build", "deploy"])
-  await assert.rejects(CI.runPromise(inferred.workflow, { output: "silent" }), /require an explicit action/)
+  assert.deepEqual(Object.keys(inferred.steps), ["lint", "build", "deploy"])
+  await assert.rejects(CI.runPromise(inferred.workflow, { output: "silent" }), /require an explicit step/)
   const result = await CI.runPromise(inferred.workflow, { mode: "plan", output: "silent" })
   assert.deepEqual(result.plan.nodes.map((node) => node.id), ["checkout", "install", "build", "deploy", "lint"])
   // Scripts are independent goals; none is ordered after another.

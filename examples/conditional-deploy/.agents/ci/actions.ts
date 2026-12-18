@@ -1,13 +1,13 @@
 import * as CI from "@effect-ci/ci"
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
-export const deploy = CI.action("deploy", () => function* () {
-  const workspace = yield* checkout()
+export const deploy = CI.step("deploy", function* () {
+  const workspace = yield* checkout
 
   return yield* workspace.exec("echo deploy")
 })

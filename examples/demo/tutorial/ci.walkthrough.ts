@@ -4,7 +4,7 @@ export const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace;
 
   yield* workspace.exec("pnpm lint");
-});
+}).pipe(CI.check);
 
 export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;
@@ -22,7 +22,7 @@ export const deploy = CI.step("deploy", function* () {
   });
   // The commands after this line get process.env.CLOUDFLARE_API_TOKEN.
   yield* CI.secret("CLOUDFLARE_API_TOKEN");
-  yield* workspace.exec("cf deploy --prebuilt");
+  yield* workspace.exec("pnpm exec cf deploy --prebuilt");
 });
 
 export default CI.workflow("walkthrough", function* () {

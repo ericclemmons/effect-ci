@@ -7,28 +7,28 @@ export const commands = {
   build: "pnpm build",
 }
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
-const install = CI.action("install", () => function* () {
-  const workspace = yield* checkout()
-  return yield* workspace.exec(commands.install, { cache: false })
+const install = CI.step("install", function* () {
+  const workspace = yield* checkout
+  return yield* workspace.exec(commands.install)
 })
 
-export const lint = CI.action("lint", () => function* () {
-  const workspace = yield* install()
+export const lint = CI.step("lint", function* () {
+  const workspace = yield* install
   return yield* workspace.exec(commands.lint)
 })
 
-export const test = CI.action("test", function* () {
-  const workspace = yield* lint()
-  return () => workspace.exec(commands.test)
+export const test = CI.step("test", function* () {
+  const workspace = yield* lint
+  return yield* workspace.exec(commands.test)
 })
 
-export const build = CI.action("build", function* () {
-  const workspace = yield* test()
-  return () => workspace.exec(commands.build)
+export const build = CI.step("build", function* () {
+  const workspace = yield* test
+  return yield* workspace.exec(commands.build)
 })

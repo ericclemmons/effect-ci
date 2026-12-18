@@ -6,11 +6,11 @@ import * as Effect from "effect/Effect"
 test("an ordinary workspace.changed branch uses the selected deployment provider", async () => {
   const workspace = CI.Workspace.local("/project")
   let deployments = 0
-  const build = CI.action("build", () => function* () { return workspace })
-  const deploy = CI.action<void>("deploy", () => function* () { deployments++ })
+  const build = CI.step("build", function* () { return workspace })
+  const deploy = CI.step<void>("deploy", function* () { deployments++ })
   const workflow = CI.workflow("output-change", function* () {
-    const output = yield* build()
-    if (yield* output.changed("dist/**")) yield* deploy()
+    const output = yield* build
+    if (yield* output.changed("dist/**")) yield* deploy
   })
   const result = await CI.runPromise(workflow, { output: "silent", workspaceChanges: {
     changed: request => {

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
+import { uncached } from "./uncached.ts"
 import { turboBridge, type TurboBridgeRequest, type TurboFile, type TurboPlan, type TurboTask } from "./turbo-bridge.ts"
 
 class TurboError extends Error {
@@ -9,7 +10,7 @@ class TurboError extends Error {
   }
 }
 
-type TurboAction = ReturnType<typeof CI.action<CI.Workspace>>
+type TurboAction = ReturnType<typeof CI.step<CI.Workspace>>
 
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const command = (request: TurboBridgeRequest) =>
@@ -91,12 +92,12 @@ export const makeTurboToolchain = <Environment>(
     }
     const prefix = `${namespace}:turbo:${JSON.stringify([...new Set(tags)].sort())}`
     const planFile = ".effect-ci/turbo/plan.json"
-    const discover = CI.action(`${prefix}:plan`, function* () {
+    const discover = CI.step(`${prefix}:plan`, function* () {
       yield* prerequisites
-      return () => workspace.exec(command({ operation: "plan", file: planFile, tags }), { cache: false })
+      return yield* workspace.exec(command({ operation: "plan", file: planFile, tags }), { [uncached]: true })
     })
     return Effect.gen(function* () {
-      const planned = yield* discover()
+      const planned = yield* discover
       if ((yield* CI.executionMode) === "plan") return planned
       const body = yield* planned.readFile(planFile)
       if (!body) return yield* Effect.fail(Error("Native Turbo did not produce a task plan"))
@@ -104,10 +105,10 @@ export const makeTurboToolchain = <Environment>(
       // Only a runner whose revisions start new workspaces can split the graph. One
       // workspace (a directory, one Container) runs it with Turbo's own scheduler.
       if (planned.kind !== "remote" || !planned.revision) {
-        return yield* CI.action(`${prefix}:run`, function* () {
-          yield* discover()
-          return () => planned.exec(command({ operation: "all", file: planFile, tasks: plan.tasks.map(task => task.taskId) }), { cache: false })
-        })()
+        return yield* CI.step(`${prefix}:run`, function* () {
+          yield* discover
+          return yield* planned.exec(command({ operation: "all", file: planFile, tasks: plan.tasks.map(task => task.taskId) }), { [uncached]: true })
+        })
       }
       const hashes = Object.fromEntries(plan.tasks.map(task => [task.taskId, task.hash]))
       const tasks = new Map(plan.tasks.map(task => [task.taskId, task]))
@@ -127,26 +128,26 @@ export const makeTurboToolchain = <Environment>(
         if (existing) return existing
         const task = tasks.get(id)!
         const parents = task.dependencies.map(dependency => ({ task: tasks.get(dependency)!, run: factory(dependency) }))
-        const run = CI.action(`${prefix}:${id}`, function* () {
-          if (!parents.length) yield* discover()
+        const run = CI.step(`${prefix}:${id}`, function* () {
+          if (!parents.length) yield* discover
           // This graph exists only at execution time, so plan discovery cannot
           // start it early. Start the memoized parents together; read them below.
-          yield* Effect.forEach(parents, parent => Effect.exit(parent.run()), { concurrency: "unbounded", discard: true })
-          const results = yield* Effect.forEach(parents, parent => parent.run())
+          yield* Effect.forEach(parents, parent => Effect.exit(parent.run), { concurrency: "unbounded", discard: true })
+          const results = yield* Effect.forEach(parents, parent => parent.run)
           const files = yield* filesFrom(parents.map((parent, index) => ({ task: parent.task, workspace: results[index]! })))
-          return () => planned.exec(command({
+          return yield* planned.exec(command({
             operation: "run", file: resultFile(task), task, hashes, files,
-          }), { cache: false })
+          }), { [uncached]: true })
         })
         factories.set(id, run)
         return run
       }
       const dependencies = new Set(plan.tasks.flatMap(task => task.dependencies))
       const sinks = plan.tasks.filter(task => !dependencies.has(task.taskId))
-      yield* Effect.forEach(sinks, task => Effect.exit(factory(task.taskId)()), { concurrency: "unbounded", discard: true })
-      const outputs = yield* Effect.forEach(sinks, task => factory(task.taskId)())
+      yield* Effect.forEach(sinks, task => Effect.exit(factory(task.taskId)), { concurrency: "unbounded", discard: true })
+      const outputs = yield* Effect.forEach(sinks, task => factory(task.taskId))
       const files = yield* filesFrom(sinks.map((task, index) => ({ task, workspace: outputs[index]! })))
-      return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { cache: false })
+      return yield* planned.exec(command({ operation: "restore", file: planFile, files }), { [uncached]: true })
     })
   }),
 })

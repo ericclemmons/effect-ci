@@ -11,43 +11,39 @@ export class SiteHost extends Context.Service<
     verify: (site: Site) => Effect.Effect<string, Error>;
   }
 >()("containerless-site/SiteHost") {}
-const checkout = CI.action<Files>(
+const checkout = CI.step<Files>(
   "checkout from GitHub",
-  () =>
-    function* () {
+  function* () {
       if ((yield* CI.executionMode) === "plan") return {};
       return yield* (yield* SiteHost).checkout;
     },
 );
-const build = CI.action<Files>(
+const build = CI.step<Files>(
   "build in Dynamic Worker",
-  () =>
-    function* () {
-      const source = yield* checkout();
+  function* () {
+      const source = yield* checkout;
       if ((yield* CI.executionMode) === "plan") return {};
       return yield* (yield* SiteHost).build(source);
     },
 );
-const publish = CI.action<Site>(
+const publish = CI.step<Site>(
   "publish immutable site",
-  () =>
-    function* () {
-      const source = yield* checkout();
-      const assets = yield* build();
+  function* () {
+      const source = yield* checkout;
+      const assets = yield* build;
       if ((yield* CI.executionMode) === "plan")
         return { revision: "", sourceDigest: "", assetDigest: "", assets: {} };
       return yield* (yield* SiteHost).publish(source, assets);
     },
 );
-const verify = CI.action<string>(
+const verify = CI.step<string>(
   "verify served site",
-  () =>
-    function* () {
-      const site = yield* publish();
+  function* () {
+      const site = yield* publish;
       if ((yield* CI.executionMode) === "plan") return "";
       return yield* (yield* SiteHost).verify(site);
     },
 );
 export default CI.workflow("containerless-site", function* () {
-  return yield* verify();
+  return yield* verify;
 });

@@ -6,16 +6,16 @@ import * as Effect from "effect/Effect"
 test("a completed workspace result supplies artifacts to a later run without rebuilding prerequisites", async () => {
   let preparations = 0, builds = 0, publishes = 0, owner = "first"
   let stored: CI.WorkspaceCheckpointHandle | undefined
-  const prepare = CI.action("install", () => function* () {
+  const prepare = CI.step("install", function* () {
     preparations++
     return CI.Workspace.remote(owner, "/workspace/repository")
   })
-  const build = CI.action("build", function* () {
-    const workspace = yield* prepare()
-    return function* () { builds++; return workspace }
+  const build = CI.step("build", function* () {
+    const workspace = yield* prepare
+    builds++; return workspace
   })
-  const publish = CI.action<string | undefined>("publish", () => function* () {
-    const workspace = yield* build()
+  const publish = CI.step<string | undefined>("publish", function* () {
+    const workspace = yield* build
     publishes++
     return yield* workspace.readFile("dist/app.js")
   })
@@ -30,7 +30,7 @@ test("a completed workspace result supplies artifacts to a later run without reb
     }),
   }
   for (owner of ["first", "second"]) {
-    const result = await CI.runPromise(CI.workflow("artifact-result", () => publish()), {
+    const result = await CI.runPromise(CI.workflow("artifact-result", () => publish), {
       output: "silent", stepResultCache: cache,
       workspacePersistence: {
         commit: request => Effect.succeed(request.workspace.withRevision({ provider: "test", value: request.stepId === "build" ? "completed-build-snapshot" : "install-snapshot" })),
@@ -51,12 +51,12 @@ test("a completed workspace result supplies artifacts to a later run without reb
 test("lookup/record outages are misses; failed execution or failed commit never records a completed result", async () => {
   let records = 0, bodies = 0
   for (const failure of ["lookup", "body", "commit", "record"] as const) {
-    const action = CI.action("build", () => function* () {
+    const action = CI.step("build", function* () {
       bodies++
       if (failure === "body") throw Error("build failed")
       return CI.Workspace.local("/fixture")
     })
-    const run = () => CI.runPromise(CI.workflow("failures", () => action()), {
+    const run = () => CI.runPromise(CI.workflow("failures", () => action), {
       output: "silent",
       stepResultCache: {
         lookup: () => failure === "lookup" ? Effect.fail(Error("store offline")) : Effect.undefined,
@@ -73,8 +73,8 @@ test("lookup/record outages are misses; failed execution or failed commit never 
 
 test("undefined is a reusable result; planning never consults or writes the store", async () => {
   let bodies = 0, reads = 0, writes = 0
-  const action = CI.action<void>("check", () => function* () { bodies++; return undefined })
-  const workflow = CI.workflow("void-result", () => action())
+  const action = CI.step<void>("check", function* () { bodies++; return undefined })
+  const workflow = CI.workflow("void-result", () => action)
   const cache: CI.StepResultCache = { lookup: () => Effect.sync(() => { reads++; return { value: undefined } }),
     record: () => Effect.sync(() => { writes++ }) }
   const run = await CI.runPromise(workflow, { output: "silent", stepResultCache: cache })

@@ -36,14 +36,18 @@ Environment: development
 ○ build depends on test
   $ pnpm build`,
   hit: `$ effect-ci run build -v
-[lint] pnpm lint: cache hit, replaying
-[test] pnpm test: cache hit, replaying
-[build] pnpm build: cache hit, replaying
+[lint] pnpm lint ⚡ cached
+[test] pnpm test ⚡ cached
+[build] pnpm build ⚡ cached
+
+✓ lint ⚡ cached depends on install
+✓ test ⚡ cached depends on lint
+✓ build ⚡ cached depends on test
 
 $ echo '// edit' >> src/index.js && effect-ci run build -v
-[lint] pnpm lint: cache miss, 'examples/node-pnpm/src/index.js' changed
-[test] pnpm test: cache miss, 'examples/node-pnpm/src/index.js' changed
-[build] pnpm build: cache miss, 'examples/node-pnpm/src/index.js' changed`,
+[lint] cache miss, 'examples/node-pnpm/src/index.js' changed
+[test] cache miss, 'examples/node-pnpm/src/index.js' changed
+[build] cache miss, 'examples/node-pnpm/src/index.js' changed`,
   mermaid: `$ effect-ci plan build --format=mermaid
 flowchart LR
   step_checkout["checkout"]

@@ -39,10 +39,18 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   };
   run("pnpm", ["install", "--prefer-offline"]);
   run("pnpm", ["check"]);
-  // Use the published CLI and SDK, as the walkthrough does, at the version
-  // this checkout releases. No link back into the monorepo's sources.
-  const { version } = JSON.parse(readFileSync(resolve("packages/effect-ci/package.json"), "utf8"));
-  run("pnpm", ["add", "-D", `effect-ci@${version}`]);
+  // Install the package this checkout releases, packed as npm would publish it,
+  // as the walkthrough installs effect-ci. No link back into the monorepo's sources.
+  const packageRoot = resolve("packages/effect-ci");
+  const pack = (args: string[]) => {
+    const result = spawnSync("pnpm", args, { cwd: packageRoot, encoding: "utf8", timeout: 90_000, maxBuffer: 4 * 1024 * 1024 });
+    assert.equal(result.status, 0, result.stdout + result.stderr + String(result.error ?? ""));
+  };
+  pack(["exec", "node", "build.ts"]);
+  const packed = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-tutorial-package-")));
+  pack(["pack", "--pack-destination", packed]);
+  const [tarball] = readdirSync(packed).filter(name => name.endsWith(".tgz"));
+  run("pnpm", ["add", "-D", join(packed, tarball!)]);
   run("git", ["init", "--initial-branch=main"]);
   run("git", ["config", "user.name", "Local tutorial test"]);
   run("git", ["config", "user.email", "tutorial@example.invalid"]);

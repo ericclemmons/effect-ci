@@ -20,9 +20,9 @@ const tracking = () => {
   return { executor, overlaps, order }
 }
 
-const checkout = CI.action("checkout", () => function* () { return CI.Workspace.local("/repo") })
-const command = (id: string) => CI.action(id, () => function* () {
-  const workspace = yield* checkout()
+const checkout = CI.step("checkout", function* () { return CI.Workspace.local("/repo") })
+const command = (id: string) => CI.step(id, function* () {
+  const workspace = yield* checkout
   return yield* workspace.exec(id)
 })
 
@@ -31,9 +31,9 @@ const edges = (plan: CI.WorkflowPlan) => Object.fromEntries(plan.nodes.map(node 
 test("actions yielded one after another run in order, and the plan shows it", async () => {
   const lint = command("lint"), typecheck = command("typecheck"), test = command("test")
   const workflow = CI.workflow("checks", function* () {
-    yield* lint()
-    yield* typecheck()
-    yield* test()
+    yield* lint
+    yield* typecheck
+    yield* test
   })
   const { executor, overlaps, order } = tracking()
   const run = await CI.runPromise(workflow, { output: "silent", executor })
@@ -53,8 +53,8 @@ test("actions yielded one after another run in order, and the plan shows it", as
 test("Effect.all runs actions concurrently as siblings; what follows waits for all of them", async () => {
   const lint = command("lint"), typecheck = command("typecheck"), deploy = command("deploy")
   const workflow = CI.workflow("checks", function* () {
-    yield* Effect.all([lint(), typecheck()], { concurrency: "unbounded" })
-    yield* deploy()
+    yield* Effect.all([lint, typecheck], { concurrency: "unbounded" })
+    yield* deploy
   })
   const { executor, overlaps, order } = tracking()
   const run = await CI.runPromise(workflow, { output: "silent", executor })
@@ -74,13 +74,13 @@ test("Effect.all runs actions concurrently as siblings; what follows waits for a
 
 test("an action's definition orders its prerequisites the same way", async () => {
   const lint = command("lint"), build = command("build"), test = command("test")
-  const release = CI.action("release", function* () {
-    yield* lint()
-    const [workspace] = yield* Effect.all([build(), test()], { concurrency: "unbounded" })
-    return () => workspace.exec("release")
+  const release = CI.step("release", function* () {
+    yield* lint
+    const [workspace] = yield* Effect.all([build, test], { concurrency: "unbounded" })
+    return yield* workspace.exec("release")
   })
   const { executor, overlaps, order } = tracking()
-  const run = await CI.runPromise(CI.workflow("release", () => release()), { output: "silent", executor })
+  const run = await CI.runPromise(CI.workflow("release", () => release), { output: "silent", executor })
   assert.deepEqual([...overlaps], ["build + test"])
   assert.ok(order.indexOf("start build") > order.indexOf("end lint"))
   assert.deepEqual(edges(run.plan).release, { dependencies: ["build", "lint", "test"], after: [] })
@@ -114,20 +114,20 @@ test("actions see the services the runner provides on the workflow", async () =>
   const Runner = Context.Reference<string>("test/Runner", { defaultValue: () => "missing" })
   const seen: Record<string, string> = {}
   const logged: string[] = []
-  const command = (id: string) => CI.action<void>(id, () => function* () {
-    yield* checkout()
+  const command = (id: string) => CI.step<void>(id, function* () {
+    yield* checkout
     yield* Effect.sleep(20)
     seen[id] = yield* Runner
     yield* Effect.logInfo(id)
   })
   const lint = command("lint"), build = command("build")
-  const deploy = CI.action<void>("deploy", function* () {
-    yield* build()
-    return function* () { seen.deploy = yield* Runner }
+  const deploy = CI.step<void>("deploy", function* () {
+    yield* build
+    seen.deploy = yield* Runner
   })
   const workflow = CI.workflow("provided", function* () {
-    yield* lint()
-    yield* deploy()
+    yield* lint
+    yield* deploy
   })
   await CI.runPromise({ ...workflow, effect: workflow.effect.pipe(
     Effect.provideService(Runner, "provided"),
@@ -139,11 +139,11 @@ test("actions see the services the runner provides on the workflow", async () =>
 
 test("a failed check stops what the workflow yields after it", async () => {
   let deployed = false
-  const lint = CI.check("lint", () => function* () {
+  const lint = CI.step("lint", function* () {
     if ((yield* CI.executionMode) === "execute") return yield* Effect.fail(Error("lint failed"))
-  })
-  const deploy = CI.action<void>("deploy", () => function* () { if ((yield* CI.executionMode) === "execute") deployed = true })
-  const workflow = CI.workflow("gate", function* () { yield* lint(); yield* deploy() })
+  }).pipe(CI.check)
+  const deploy = CI.step<void>("deploy", function* () { if ((yield* CI.executionMode) === "execute") deployed = true })
+  const workflow = CI.workflow("gate", function* () { yield* lint; yield* deploy })
   await assert.rejects(CI.runPromise(workflow, { output: "silent" }), /lint failed/)
   assert.equal(deployed, false)
   const planned = await CI.runPromise(workflow, { mode: "plan", output: "silent" })

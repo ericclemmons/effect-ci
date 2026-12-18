@@ -102,18 +102,16 @@ export class RerunProof extends WorkflowEntrypoint {
           if (!previous || selected.length) throw Error("Loss probe requires unchanged, available dependencies");
           selected.push("bundle"); reasons.bundle = "explicit fixed idempotent filesystem-loss probe";
         }
-        const leaf = (name: "left" | "right") => CI.action(name, () => function* () {
+        const leaf = (name: "left" | "right") => CI.step(name, function* () {
           return yield* base.exec(`cp ${name}.txt input.txt && node task.mjs leaf`);
         });
         const left = leaf("left"), right = leaf("right");
-        const bundle = CI.action("bundle", function* () {
-          const a = yield* left(), b = yield* right();
-          return function* () {
-            const x = requireValue(yield* a.readFile("output.txt"), "Missing left output"), y = requireValue(yield* b.readFile("output.txt"), "Missing right output");
-            return yield* base.exec(`node -e 'const f=require("node:fs");f.writeFileSync("left.txt",Buffer.from("${btoa(x)}","base64"));f.writeFileSync("right.txt",Buffer.from("${btoa(y)}","base64"))' && node task.mjs bundle`);
-          };
+        const bundle = CI.step("bundle", function* () {
+          const a = yield* left, b = yield* right;
+          const x = requireValue(yield* a.readFile("output.txt"), "Missing left output"), y = requireValue(yield* b.readFile("output.txt"), "Missing right output");
+          return yield* base.exec(`node -e 'const f=require("node:fs");f.writeFileSync("left.txt",Buffer.from("${btoa(x)}","base64"));f.writeFileSync("right.txt",Buffer.from("${btoa(y)}","base64"))' && node task.mjs bundle`);
         });
-        const result = await CI.runPromise(CI.workflow("native-source-reruns", () => bundle()), {
+        const result = await CI.runPromise(CI.workflow("native-source-reruns", () => bundle), {
           output: "silent", ci: true,
           executor: loseUnpublishedBundle ? { execute: request => runner.executor.execute(request).pipe(Effect.tap(() =>
             request.stepId === "bundle" ? Effect.promise(() => scoped.do("fault:stop-unpublished-bundle", () =>

@@ -13,7 +13,7 @@ export default CI.workflow("node-pnpm", function* ({ event }) {
 function* run() {
   const source = yield* CI.Source
   const checkout = yield* CI.step("checkout", source.checkout())
-  const workspace = yield* CI.step("install", checkout.exec(commands.install, { cache: false }))
+  const workspace = yield* CI.step("install", checkout.exec(commands.install))
   yield* CI.step("lint", workspace.exec(commands.lint))
   yield* CI.step("test", workspace.exec(commands.test))
   return yield* CI.step("build", workspace.exec(commands.build))

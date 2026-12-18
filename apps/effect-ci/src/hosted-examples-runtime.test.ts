@@ -95,7 +95,7 @@ test(
       }
       // Stand-in for the root workflow: the real one needs Docker and deploy credentials.
       export const EffectCIWorkflow=GitHubCloudflare.workflowEntrypoint(
-        CI.workflow('monorepo',function*(){yield*CI.action('check',()=>function*(){return 'ok';})();}),
+        CI.workflow('monorepo',function*(){yield*CI.step('check',function*(){return 'ok';});}),
         {cache:false,notificationChannels:()=>({})});
       const ci=GitHubCloudflare.worker({githubRun:monorepoGitHubRun,githubCheckSuiteRuns:hostedExampleRuns});
       export default{async fetch(request,env,ctx){
