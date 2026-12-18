@@ -5,7 +5,7 @@
  * which mode, whether the run passes, and whether it says why it didn't cache.
  *
  * ```ts
- * effect-ci run            // → vp run --cache lint with Vite+ 1.8 on macOS: known before it runs, once untraced, "not cached (untraceable)"
+ * effect-ci run            // → vp run --cache lint with Vite+ 1.8: known before it runs, once untraced, "not cached (untraceable)"
  * effect-ci run            // → tool hides a cached Vite+ task and fails under the tracer: the failure stands, "not cached (untraceable)", remembered
  * effect-ci run            // → tool runs once, untraced, "not cached (untraceable)"
  * (upgrade tool or the tracer)
@@ -83,9 +83,11 @@ interface Run {
   /** Which tracer, upgraded in place: the same binary behind a wrapper whose text differs. */
   readonly tracer: 0 | 1
   readonly force: boolean
+  /** The platform the run reports: Vite+ 1.9 and earlier breaks under the tracer on both. */
+  readonly platform: "darwin" | "linux"
 }
 interface UntraceableHistory { readonly runs: ReadonlyArray<Run> }
-type Kind = "tool" | "vp" | "vpr" | "script" | "nocache" | "path"
+type Kind = "tool" | "vp" | "vpr" | "script" | "nocache" | "path" | "declared"
 const commands: Record<Kind, string> = {
   tool: "tool in.txt",
   vp: "vp run --cache lint",
@@ -93,17 +95,19 @@ const commands: Record<Kind, string> = {
   script: "npm run check",
   nocache: "vp run --no-cache lint",
   path: "vendor/vite-plus/bin/vp run --cache lint",
+  declared: "tool in.txt, with { trace: false }",
 }
 /** Starts a cached Vite+ task in a way the command or its package script shows. */
-const visiblyCached = (kind: Kind) => kind !== "tool" && kind !== "nocache"
+const visiblyCached = (kind: Kind) => kind !== "tool" && kind !== "nocache" && kind !== "declared"
 
 const run: fc.Arbitrary<Run> = fc.record<Run>({
-  kind: fc.constantFrom<Kind>("tool", "tool", "vp", "vpr", "script", "nocache", "path"),
+  kind: fc.constantFrom<Kind>("tool", "tool", "vp", "vpr", "script", "nocache", "path", "declared"),
   vp: fc.constantFrom<0 | 1>(0, 0, 1),
   input: fc.constantFrom<0 | 1>(0, 0, 1),
   tool: fc.constantFrom<0 | 1 | 2>(0, 0, 0, 1, 2),
   tracer: fc.constantFrom<0 | 1>(0, 0, 0, 1),
   force: fc.constantFrom(false, false, false, true),
+  platform: fc.constantFrom<"darwin" | "linux">("darwin", "darwin", "linux"),
 })
 const untraceableHistory: fc.Arbitrary<UntraceableHistory> = fc.record({ runs: fc.array(run, { minLength: 1, maxLength: 5 }) })
 
@@ -132,7 +136,7 @@ const owed = (h: UntraceableHistory): Owed => {
     if (!r.force && recorded[r.kind] === r.input) {
       runs.push({ executions: [], conclusion: "success", untraceable: false, status: "reused" })
       modes.push("replayed")
-    } else if (visiblyCached(r.kind) && r.vp === 0) {
+    } else if (r.kind === "declared" || (visiblyCached(r.kind) && r.vp === 0)) {
       // Known from the command and the project's Vite+, before it runs: one untraced execution.
       runs.push({ executions: ["untraced"], conclusion: "success", untraceable: true, status: "complete" })
       modes.push("detected")
@@ -170,6 +174,8 @@ const states = (h: UntraceableHistory, e: Owed): Array<string> => {
     if (mode === "replayed") s.add("replay from a traced pass")
     if (mode === "detected" && !e.modes.slice(0, i).includes("detected")) s.add("known before execution runs once untraced")
     if (mode === "detected" && r.force) s.add("forced run honors detection")
+    if (mode === "detected" && r.platform === "linux") s.add("known untraceable on Linux")
+    if (mode === "detected" && r.kind === "declared") s.add("declared untraceable runs once untraced")
     if (visiblyCached(r.kind) && mode === "traced" && e.modes.slice(0, i).includes("detected")) s.add("Vite+ upgrade traces again")
     if (mode === "detected" && last && visiblyCached(last.kind) && last.vp === 1) s.add("Vite+ downgrade is known again")
     if (mode === "detected" && r.kind === "vpr") s.add("vpr is known untraceable")
@@ -194,10 +200,11 @@ const bodies: Record<Kind, () => Generator<any, unknown, any>> = {
   *script() { return yield* lab.ci.Workspace.local(lab.project).exec("npm run check") },
   *nocache() { return yield* lab.ci.Workspace.local(lab.project).exec("vp run --no-cache lint") },
   *path() { return yield* lab.ci.Workspace.local(lab.project).exec("vendor/vite-plus/bin/vp run --cache lint") },
+  *declared() { return yield* lab.ci.Workspace.local(lab.project).exec("tool in.txt", { trace: false }) },
 }
 
 /**
- * A vp whose cached task can't start inside a trace before Vite+ 1.10, as on macOS. Its version is
+ * A vp whose cached task can't start inside a trace before Vite+ 1.10, as on macOS and Linux. Its version is
  * its own package's, else the project's.
  */
 const vp = (log: string) => `#!/bin/sh
@@ -225,6 +232,7 @@ const driver = async (h: UntraceableHistory, observe: (checkpoint: string, value
   const project = join(root, "project"), log = join(root, "log"), bin = join(root, "bin")
   const trace = await import("./trace.ts") as typeof Trace
   const savedPath = process.env.PATH
+  const savedPlatform = process.platform
   try {
     mkdirSync(project, { recursive: true })
     mkdirSync(bin)
@@ -277,6 +285,8 @@ const driver = async (h: UntraceableHistory, observe: (checkpoint: string, value
           messages.push(parts.map(String).join(" "))
         })])),
       )
+      // Each run reports its platform. The project's tools are fakes, so only effect-ci reads it.
+      Object.defineProperty(process, "platform", { value: r.platform, configurable: true })
       const before = readFileSync(log, "utf8").split("\n").filter(Boolean).length
       const statuses: Record<string, string> = {}
       let conclusion: RunOwed["conclusion"] = "success"
@@ -300,12 +310,13 @@ const driver = async (h: UntraceableHistory, observe: (checkpoint: string, value
     }
     observe("runs", runs)
   } finally {
+    Object.defineProperty(process, "platform", { value: savedPlatform, configurable: true })
     process.env.PATH = savedPath
     rmSync(root, { recursive: true, force: true })
   }
 }
 
-const R = (o: Partial<Run> = {}): Run => ({ kind: "tool", vp: 0, input: 0, tool: 0, tracer: 0, force: false, ...o })
+const R = (o: Partial<Run> = {}): Run => ({ kind: "tool", vp: 0, input: 0, tool: 0, tracer: 0, force: false, platform: "darwin", ...o })
 const H = (...runs: ReadonlyArray<Partial<Run>>): UntraceableHistory => ({ runs: runs.map(R) })
 
 const at = (index: number, change: (r: RunOwed) => RunOwed) => (trace: ReadonlyArray<Observation>) => trace.map(o => o.checkpoint === "runs"
@@ -314,9 +325,9 @@ const at = (index: number, change: (r: RunOwed) => RunOwed) => (trace: ReadonlyA
 oracleProperty({
   id: "step-replay/untraceable",
   law: {
-    statement: "For every sequence of local runs (a command that visibly starts a cached Vite+ task, `vp run` or `vpr` without --no-cache, itself or through the package script it runs, with the project's Vite+ at 1.9 or earlier or at 1.10 or later; a command that starts such a task without showing it; edits to the file the command reads; upgrades of the program the command starts, one version breaking under the tracer and another not; upgrades of the tracer; --force), the command executes exactly once in each run that doesn't replay its step. On macOS, a command that visibly starts a cached Vite+ task with Vite+ 1.9 or earlier (for a vp started by path, relative to the command's directory, that package's version; otherwise the project's) is known untraceable before it runs: it runs untraced, never fails because of the tracer, the run says `not cached (untraceable)`, and its step never records; with Vite+ 1.10 or later it is traced. Any other command runs untraced, and the run says `not cached (untraceable)`, exactly when an earlier run found this command untraceable with the same resolved program (path and binary hash) and the same tracer (binary hash); a forced run honors that too. Otherwise it runs traced; when the trace breaks, that attempt's result stands and is never retried in the same run, the run says `not cached (untraceable)`, and the command is remembered as untraceable under that program and tracer. A run that executed the command untraced never records its step.",
-    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-17, via the effect-ci Manager: \"detect known untraceability before execution and run once untraced. If tracing fails partway, preserve that attempt's result; never retry automatically. Show `not cached (untraceable)`. Key the record by resolved program and version or binary hash, and tracer identity/version, so either upgrade triggers a fresh tracing check. Calibrate exactly one execution per run and upgrade rechecking.\" Same day: \"since nested effect-ci and Vite+ cached-task cases are known untraceable, add pre-execution detection for them so the first run does not fail … If reliable detection isn't possible for a case, prove it with a runnable probe and report it as a limit.\" Probe: an effect-ci started inside a traced command traces and replays (it runs its own commands uncached), so it is not untraceable; a cold cached `vp run` under the tracer fails with os error 22 with Vite+ 1.8.0 on macOS. Whole-step law (step-replay.oracle.ts): a step replays only from a pass whose every command was traced.",
-    limits: "Detection reads the command text and, through one package-script lookup per level (up to 3), the scripts it runs; a program that starts a cached Vite+ task without showing it (a shell script, a Node file) is found only after it breaks once. A Vite+ version that can't be read counts as 1.9 or earlier. Linux is not generated (its tracer lets the task start). The program is the command's first word (after variable assignments): the first file of that name on PATH (folders skipped); a builtin or a program not on PATH is keyed by the command alone. Its version is its file's hash, not what that file loads; within one process the hash is remembered while the file's size and modification time stay the same. An upgrade of a traceable program does not invalidate its step's record. The tracer refusing to start inside another trace is not generated. One platform's tracer.",
+    statement: "For every sequence of local runs (a command the workflow runs with `{ trace: false }`; a command that visibly starts a cached Vite+ task, `vp run` or `vpr` without --no-cache, itself or through the package script it runs, with the project's Vite+ at 1.9 or earlier or at 1.10 or later; a command that starts such a task without showing it; edits to the file the command reads; upgrades of the program the command starts, one version breaking under the tracer and another not; upgrades of the tracer; --force), the command executes exactly once in each run that doesn't replay its step. On macOS and Linux, a command that visibly starts a cached Vite+ task with Vite+ 1.9 or earlier (for a vp started by path, relative to the command's directory, that package's version; otherwise the project's) is known untraceable before it runs, and so is a command the workflow runs with `{ trace: false }`, on every run: it runs untraced, never fails because of the tracer, the run says `not cached (untraceable)`, and its step never records; with Vite+ 1.10 or later it is traced. Any other command runs untraced, and the run says `not cached (untraceable)`, exactly when an earlier run found this command untraceable with the same resolved program (path and binary hash) and the same tracer (binary hash); a forced run honors that too. Otherwise it runs traced; when the trace breaks, that attempt's result stands and is never retried in the same run, the run says `not cached (untraceable)`, and the command is remembered as untraceable under that program and tracer. A run that executed the command untraced never records its step.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-17, via the effect-ci Manager: \"detect known untraceability before execution and run once untraced. If tracing fails partway, preserve that attempt's result; never retry automatically. Show `not cached (untraceable)`. Key the record by resolved program and version or binary hash, and tracer identity/version, so either upgrade triggers a fresh tracing check. Calibrate exactly one execution per run and upgrade rechecking.\" Same day: \"since nested effect-ci and Vite+ cached-task cases are known untraceable, add pre-execution detection for them so the first run does not fail … If reliable detection isn't possible for a case, prove it with a runnable probe and report it as a limit.\" Probe: an effect-ci started inside a traced command traces and replays (it runs its own commands uncached), so it is not untraceable; a cold cached `vp run` under the tracer fails with os error 22 with Vite+ 1.8.0 on macOS, and on Linux in GitHub Actions (effect-ci#613's 'test and build tutorial' check: `pnpm build` → `pnpm typecheck` → `vp lint`, 2026-12-17). Whole-step law (step-replay.oracle.ts): a step replays only from a pass whose every command was traced.",
+    limits: "Detection reads the command text and, through one package-script lookup per level (up to 3), the scripts it runs; a program that starts a cached Vite+ task without showing it (a shell script, a Node file) is found only after it breaks once. A Vite+ version that can't be read counts as 1.9 or earlier. A Linux run is the reported platform under the macOS tracer: it observes effect-ci's detection, not Linux's tracer. The program is the command's first word (after variable assignments): the first file of that name on PATH (folders skipped); a builtin or a program not on PATH is keyed by the command alone. Its version is its file's hash, not what that file loads; within one process the hash is remembered while the file's size and modification time stay the same. An upgrade of a traceable program does not invalidate its step's record. The tracer refusing to start inside another trace is not generated. One platform's tracer.",
   },
   owns: ["src/trace.ts#untraceableKey", "src/index.ts#traceRun", "src/vite-plus.ts#knownUntraceable"],
   timeout: 600_000,
@@ -327,7 +338,8 @@ oracleProperty({
       "tool upgrade rechecks", "tracer upgrade rechecks", "upgrade to a traceable tool caches", "replay from a traced pass",
       "known before execution runs once untraced", "forced run honors detection", "Vite+ upgrade traces again", "Vite+ downgrade is known again",
       "vpr is known untraceable", "a package script's cached vp run is known untraceable", "vp run --no-cache is traced",
-      "a vp by path is judged by its own version", "a vp by path at 1.10 is traced"],
+      "a vp by path is judged by its own version", "a vp by path at 1.10 is traced", "known untraceable on Linux",
+      "declared untraceable runs once untraced"],
     constructed: [
       { name: "a broken trace stands, then runs once untraced", enters: ["trace breaks and is remembered", "known untraceable runs once untraced"],
         build: (): UntraceableHistory => H({}, {}) },
@@ -344,6 +356,10 @@ oracleProperty({
       { name: "every visible form of a cached Vite+ task", enters: ["vpr is known untraceable", "a package script's cached vp run is known untraceable",
         "vp run --no-cache is traced", "a vp by path is judged by its own version", "a vp by path at 1.10 is traced"],
         build: (): UntraceableHistory => H({ kind: "vpr" }, { kind: "script" }, { kind: "nocache" }, { kind: "path" }, { kind: "path", vp: 1 }) },
+      { name: "a cached Vite+ task on Linux never fails its first run", enters: ["known before execution runs once untraced", "known untraceable on Linux"],
+        build: (): UntraceableHistory => H({ kind: "vp", platform: "linux" }) },
+      { name: "a command the workflow runs with trace: false", enters: ["declared untraceable runs once untraced"],
+        build: (): UntraceableHistory => H({ kind: "declared" }, { kind: "declared", tool: 2 }) },
       { name: "a fixed tool is traced and replays", enters: ["trace breaks and is remembered", "upgrade to a traceable tool caches", "replay from a traced pass"],
         build: (): UntraceableHistory => H({}, { tool: 2 }, { tool: 2 }) },
     ],
@@ -374,6 +390,12 @@ oracleProperty({
       corrupt: at(2, r => ({ ...r, executions: ["untraced"], untraceable: true })) },
     { name: "judges a vp by path by the project's Vite+", law: LAW, history: { constructed: "every visible form of a cached Vite+ task" },
       corrupt: at(4, r => ({ ...r, executions: ["untraced"], untraceable: true })) },
+    { name: "traces a cached Vite+ task on Linux", law: LAW, history: { constructed: "a cached Vite+ task on Linux never fails its first run" },
+      corrupt: at(0, r => ({ ...r, executions: ["traced"], conclusion: "failure", status: "failed" })) },
+    { name: "traces a command declared with trace: false", law: LAW, history: { constructed: "a command the workflow runs with trace: false" },
+      corrupt: at(0, r => ({ ...r, executions: ["traced"], conclusion: "failure", status: "failed" })) },
+    { name: "caches a command declared with trace: false", law: LAW, history: { constructed: "a command the workflow runs with trace: false" },
+      corrupt: at(1, r => ({ ...r, executions: ["traced"], untraceable: false })) },
     { name: "says nothing about an untraced run", law: LAW, history: { constructed: "a broken trace stands, then runs once untraced" },
       corrupt: at(1, r => ({ ...r, untraceable: false })) },
   ],

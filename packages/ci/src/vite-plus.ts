@@ -165,13 +165,12 @@ const vitePlusVersion = (cwd: string, script: string): string | undefined => {
 }
 
 /**
- * Why `command` can't run traced, known before it runs: on macOS, Vite+ 1.9 and earlier can't
- * start a cached task inside a traced command (voidzero-dev/vite-task#1045), so a command that
+ * Why `command` can't run traced, known before it runs: Vite+ 1.9 and earlier can't start a cached
+ * task inside a traced command on macOS or Linux (voidzero-dev/vite-task#1045), so a command that
  * runs `vp run` or `vpr` with the cache, itself or through the package script it runs, fails
  * under the tracer whenever the task misses. Undefined when nothing says so.
  */
-export const knownUntraceable = (cwd: string, command: string, platform: string = process.platform): string | undefined => {
-  if (platform !== "darwin") return undefined
+export const knownUntraceable = (cwd: string, command: string): string | undefined => {
   const expand = (text: string, depth: number): string => {
     const script = packageScript(cwd, text)
     if (!script || depth > 3) return text
@@ -183,5 +182,5 @@ export const knownUntraceable = (cwd: string, command: string, platform: string 
   const version = vitePlusVersion(cwd, text)
   const [major = 0, minor = 0] = (version ?? "0.0").split(".").map(Number)
   if (major > 1 || (major === 1 && minor >= 10)) return undefined
-  return `Vite+ ${version ?? "(version unknown)"} can't start a cached task inside a traced command on macOS`
+  return `Vite+ ${version ?? "(version unknown)"} can't start a cached task inside a traced command`
 }

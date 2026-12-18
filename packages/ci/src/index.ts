@@ -84,7 +84,11 @@ export interface CommandTrace {
 
 export interface ExecOptions {
   readonly [boundEnv]?: CommandBindings
-  readonly trace?: CommandTrace
+  /**
+   * `false`: the command can't run under effect-ci's tracer, such as a test suite that starts
+   * effect-ci or its tracer itself. It runs once, untraced, on every run, and its step never replays.
+   */
+  readonly trace?: CommandTrace | false
   /** A read-only command that only describes the step, such as a cache dry run.
    * It runs every time and never makes a reused check count as executed. */
   readonly diagnostic?: boolean
@@ -775,9 +779,12 @@ export class Workspace {
       const own = scope?.stepId === stepId ? scope : undefined
       if (own?.replay) yield* own.replay.gate
       const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
-      const direct = bindings ? { ...options, [boundEnv]: bindings } : options
-      const cacheable = !options?.[uncached] && !options?.diagnostic && !options?.trace &&
+      const { trace, ...rest } = options ?? {}
+      const direct = { ...rest, ...(trace ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
+      const cacheable = !options?.[uncached] && !options?.diagnostic && trace === undefined &&
         workspace.kind === "local"
+      if (trace === false && workspace.kind === "local")
+        yield* Effect.logInfo(`${command}: not cached (untraceable): the workflow runs it with trace: false`)
       const tracer = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
       // effect-ci started by a traced command runs its commands uncached instead of failing.

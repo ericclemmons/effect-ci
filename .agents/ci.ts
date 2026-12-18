@@ -23,7 +23,8 @@ export const check = CI.check("check", function* () {
 
 export const test = CI.check("test", function* () {
   const workspace = yield* install();
-  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts");
+  // These tests start effect-ci and its tracer, which can't run inside another trace.
+  return () => workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts", { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" });
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.

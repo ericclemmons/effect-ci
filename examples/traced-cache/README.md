@@ -75,6 +75,26 @@ node --test examples/traced-cache/verification/traced-cache.test.ts
 The test copies this example into a new Git repository and runs the real CLI.
 It skips the Bun case without `bun` on `PATH`.
 
+## A command that can't run traced
+
+The tracer can't start inside another trace, and Vite+ 1.9 and earlier can't
+start a cached task inside one. effect-ci runs a cached `vp run` or `vpr` with
+those versions untraced from the first run. Declare any other such command with
+`{ trace: false }`, like this repository's own tests, which start effect-ci and
+its tracer:
+
+[`.agents/ci.ts`](../../.agents/ci.ts#symbol=test "source")
+
+It runs once on every run, untraced, and its step never replays. `-v` says why:
+
+```console
+[test] node --test …: not cached (untraceable): the workflow runs it with trace: false
+```
+
+A command that breaks under the tracer without saying so fails once. That
+failure stands, and the next run with the same program and tracer runs it
+untraced (`not cached (untraceable)`). An upgrade of either traces it again.
+
 ## What this proves, and what it doesn't
 
 Proven: on macOS (arm64) and in Docker on Linux (arm64), with `effect-ci run`.
