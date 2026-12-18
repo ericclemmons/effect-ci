@@ -274,8 +274,8 @@ remote: effect-ci: ✓ my-branch 5df4365: checks passed
  * [new branch]      my-branch -> my-branch
 ```
 
-The first push adds the `cloudflare` remote. Plain `git push cloudflare my-branch`
-does the same after `ci login`.
+Push and merge use `origin` when it points at the host. Otherwise the first push
+adds a `cloudflare` remote. Plain `git push` does the same after `ci login`.
 
 ### Land on main
 
