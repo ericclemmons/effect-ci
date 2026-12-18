@@ -202,13 +202,12 @@ export const ensureCacheDirectory = (root: string): string => {
   return directory
 }
 
-export const traceKey = (root: string, cwd: string, command: string, env: NodeJS.ProcessEnv = process.env): string =>
-  sha256(JSON.stringify({
-    command,
-    cwd: relative(root, cwd),
-    env: keyedVariables(env),
-    platform: `${process.platform}-${process.arch}`,
-  }))
+/**
+ * A command's own key: its text, directory and platform. Keyed variables belong to the step's key
+ * (see step-replay.ts), not here: whether a command can run traced doesn't depend on them.
+ */
+export const traceKey = (root: string, cwd: string, command: string): string =>
+  sha256(JSON.stringify({ command, cwd: relative(root, cwd), platform: `${process.platform}-${process.arch}` }))
 
 /** A path the cache can see: inside the root, outside its own and Git's state. */
 const inside = (root: string, path: string): string | undefined => {

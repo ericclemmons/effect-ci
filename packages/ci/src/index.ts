@@ -1049,7 +1049,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const root = Trace.cacheRoot(workspace.cwd)
     const cwd = realpathSync(workspace.cwd)
     const env = inheritedEnvironment()
-    const key = Trace.traceKey(root, cwd, command, env)
+    const key = Trace.traceKey(root, cwd, command)
     // Known before it runs: from the command itself, or because an earlier run found it untraceable
     // with this program and tracer. A forced run honors both: untraceability is not a cached result.
     const untraceable = Trace.untraceableKey(key, command, cwd, env, tracer)
