@@ -308,7 +308,7 @@ the run ends. Runs on other branches get no token. You never copy a token.
    ```ts
    const deploy = CI.step("deploy", function* () {
      const workspace = yield* build;
-     yield* CI.secret("CLOUDFLARE_API_TOKEN"); // granted only on main
+     yield* CI.env("CLOUDFLARE_API_TOKEN"); // granted only on main
      return yield* workspace.exec("pnpm exec cf deploy");
    });
 
@@ -329,7 +329,9 @@ the run ends. Runs on other branches get no token. You never copy a token.
 How it works: on a run for a deploy ref, the Workflow uses the issuer to create
 a user token named `effect-ci run <run id>`, just before the project's workflow
 command starts. It passes the token to that command only, as `CLOUDFLARE_API_TOKEN`
-and `CLOUDFLARE_ACCOUNT_ID`. Checkout and install never see it. After the run,
+and `CLOUDFLARE_ACCOUNT_ID`, and lists `CLOUDFLARE_API_TOKEN` in `EFFECT_CI_ENV`,
+so the CLI keeps the token from every command except those after
+`CI.env("CLOUDFLARE_API_TOKEN")` in the same step. Checkout and install never see it. After the run,
 whether it passed or failed, the Workflow step `revoke deploy credentials`
 deletes every token with that name. Output that contains the token value is
 redacted.
@@ -339,8 +341,8 @@ redacted.
 | `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
 | `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
-Every command in the run's workflow can read the token, including lint and
-build. Only list a deploy ref if you trust its code. To stop runs from getting
+The workflow code itself can read the token with `CI.secret`. Only list a
+deploy ref if you trust its code. To stop runs from getting
 a token, set `EFFECT_CI_DEPLOY_REFS` to a ref nobody pushes and rerun setup.
 
 ## Deploy from CI
@@ -382,14 +384,14 @@ EFFECT_CI_SECRET_GITHUB_TOKEN="$(cat token.txt)" ci setup
 
 | Worker secret | What a run gets |
 | --- | --- |
-| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
+| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
 
-An environment variable becomes a secret when `CI.secret` asks for it: the CLI
-keeps it out of the commands it runs and scrubs its value from their output.
+The CLI keeps every host secret out of the commands it runs, except those after
+`CI.env` names it in the same step, and scrubs its value from their output.
 The host also scrubs every value it injected from command output, whatever the
 variable is called. Scrubbing matches the whole value; a command that prints
 part of a secret, or an encoded form, is not caught.

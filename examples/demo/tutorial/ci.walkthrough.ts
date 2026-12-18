@@ -17,7 +17,7 @@ const deploy = CI.step("deploy", function* () {
     title: "Ship it?",
     summary: "Lint and build passed.",
   });
-  yield* CI.secret("CLOUDFLARE_API_TOKEN");
+  yield* CI.env("CLOUDFLARE_API_TOKEN");
   return yield* workspace.exec("pnpm exec cf deploy");
 });
 
