@@ -74,12 +74,9 @@ export const readApprovalLink = async (secret: string, token: string, now = Date
 
 /** The approvals a host is waiting on. `settle` answers one at most once. */
 export interface PendingApprovals {
-  readonly get: (run: string, requestId: string) => Promise<PendingApproval | undefined> | PendingApproval | undefined
-  readonly settle: (run: string, requestId: string, result: ApprovalResult) => Promise<boolean> | boolean
+  readonly get: (run: string, requestId: string) => ApprovalRuntimeRequest | undefined
+  readonly settle: (run: string, requestId: string, result: ApprovalResult) => boolean
 }
-
-/** What the confirm page shows, and the hash a link must match. */
-export type PendingApproval = Pick<ApprovalRuntimeRequest, "title" | "summary" | "key" | "workflowId" | "stepId" | "approveLabel" | "rejectLabel">
 
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
@@ -122,7 +119,7 @@ export const handleApprovalLink = async (request: Request, options: {
       : page(404, "This approval link is not valid", "", cors)
   }
   const { claims } = check
-  const waiting = await options.pending.get(claims.run, claims.requestId)
+  const waiting = options.pending.get(claims.run, claims.requestId)
   if (!waiting) {
     return page(410, "Already answered", "<p>This approval was already answered, or its run ended.</p>", cors)
   }
@@ -139,7 +136,7 @@ export const handleApprovalLink = async (request: Request, options: {
     return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST", ...cors } })
   }
   const actor = options.actor?.(request)
-  if (!await options.pending.settle(claims.run, claims.requestId, { decision: claims.decision, ...(actor ? { actor } : {}) })) {
+  if (!options.pending.settle(claims.run, claims.requestId, { decision: claims.decision, ...(actor ? { actor } : {}) })) {
     return page(410, "Already answered", "<p>This approval was already answered, or its run ended.</p>", cors)
   }
   return page(200, `${claims.decision === "approved" ? "Approved" : "Rejected"}: ${waiting.title}`,
