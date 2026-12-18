@@ -108,12 +108,12 @@ test("actual CI executes real local Node on misses, skips only signed check hits
   const root = mkdtempSync(join(tmpdir(), "effect-ci-check-cache-"))
   writeFileSync(join(root, "app.js"), "export const answer = 42\n")
   const checkout = CI.step("prepare", function* () { return CI.Workspace.local(root) })
-  const syntax = CI.check("syntax", () => function* () {
+  const syntax = CI.step("syntax", function* () {
     const workspace = yield* checkout
     yield* workspace.exec(identity.command)
-  })
+  }).pipe(CI.check)
   const action = CI.step("ordinary action", function* () {
-    yield* syntax()
+    yield* syntax
     const workspace = yield* checkout
     yield* workspace.exec(identity.command)
     return workspace

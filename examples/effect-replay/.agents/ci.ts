@@ -110,10 +110,10 @@ export const jobWorkflow = (job: Job) => {
     return yield* source.checkout()
   })
   return CI.workflow(job.name, function* () {
-    yield* CI.check(job.name, function* () {
+    yield* CI.step(job.name, function* () {
       const workspace = yield* checkout
-      return () => Effect.asVoid(workspace.exec(command(job, installSteps)))
-    }, { timeout })()
+      return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
+    }, { timeout }).pipe(CI.check)
   })
 }
 
@@ -129,9 +129,9 @@ export const selectJobs = (only?: ReadonlyArray<string>): ReadonlyArray<Job> => 
  * (src/worker.ts) doesn't run this; it starts `jobWorkflow` per job, each in its own Container. */
 export default CI.workflow("effect check.yml", function* () {
   for (const job of jobs) {
-    yield* CI.check(job.name, function* () {
+    yield* CI.step(job.name, function* () {
       const workspace = yield* (yield* CI.Source).checkout()
-      return () => Effect.asVoid(workspace.exec(command(job, installSteps)))
-    }, { timeout })()
+      return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
+    }, { timeout }).pipe(CI.check)
   }
 })

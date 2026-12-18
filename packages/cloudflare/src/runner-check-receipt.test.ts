@@ -27,11 +27,11 @@ test("CI.env reuses a signed check across rotations and records only scrubbed ou
   const values = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
   for (const [index, value] of values.entries()) {
     const name = index === 2 ? "OTHER_KEY" : "DEMO_KEY"
-    const check = CI.check("test", () => function* () {
+    const check = CI.step("test", function* () {
       yield* CI.env(name)
       yield* CI.Workspace.local(process.cwd()).exec(`printf %s "\${DEMO_KEY:-$OTHER_KEY}"`)
-    })
-    await CI.runPromise(CI.workflow("demo", () => check()), {
+    }).pipe(CI.check)
+    await CI.runPromise(CI.workflow("demo", () => check), {
       event: request.event, output: "silent", onEvent: event => { events.push(event) },
       secrets: { allowEnv: [name], resolve: () => Effect.succeed(Redacted.make(value)) },
       checkCache: runnerCheckCache({
@@ -81,8 +81,8 @@ test("real CI remote verification is reused by SCM; actions and changed commits 
       receipts.set(await runnerCheckFingerprint(input.identity), JSON.stringify(await signRunnerCheckReceipt("trusted-host", pair.privateKey, input)))
     },
   }
-  const check = CI.check("test", () => function* () { yield* request.workspace.exec(identity.command) })
-  const build = CI.step("build", function* () { yield* check(); return yield* request.workspace.exec("pnpm build") })
+  const check = CI.step("test", function* () { yield* request.workspace.exec(identity.command) }).pipe(CI.check)
+  const build = CI.step("build", function* () { yield* check; return yield* request.workspace.exec("pnpm build") })
   const workflow = CI.workflow(identity.workflowId, () => build)
   const events: CI.RuntimeEvent[][] = []
   for (const [runId, revision] of [["remote-1", identity.revision], ["scm-1", identity.revision], ["squashed", "e".repeat(40)]] as const) {

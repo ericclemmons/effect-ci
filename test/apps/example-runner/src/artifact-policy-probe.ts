@@ -17,13 +17,11 @@ const checkpoint = CI.step<CI.WorkspaceCheckpoint>("checkpoint", function* () {
   return yield* workspace.checkpoint("restored-artifact")
 }, { timeout: 120000 })
 
-const verify = CI.check("verify", function* () {
+const verify = CI.step("verify", function* () {
   const revision = yield* checkpoint
-  return function* () {
-    const workspace = yield* revision.restore()
-    yield* workspace.exec('test "$(cat dist/proof.txt)" = artifact-policy && echo artifact-policy-verified')
-  }
-})
+  const workspace = yield* revision.restore()
+  yield* workspace.exec('test "$(cat dist/proof.txt)" = artifact-policy && echo artifact-policy-verified')
+}).pipe(CI.check)
 
 // Host-only adapter regression; no deployment or external side effects.
-export default CI.workflow("artifact-policy-probe", () => verify())
+export default CI.workflow("artifact-policy-probe", () => verify)

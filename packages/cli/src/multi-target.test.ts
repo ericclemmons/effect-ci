@@ -32,7 +32,7 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
   })
   const program = {
     workflow: CI.workflow("project", () => Effect.die("default must not run")),
-    actions: { test: goal("test"), build: goal("build") },
+    steps: { test: goal("test"), build: goal("build") },
   }
   const result = await capture(() => main(program, ["run", "test", "build", "test", "--format=json"]))
   assert.equal(result.code, 0)
@@ -47,7 +47,7 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
 test("all targets are validated before execution; list and excessive selections reject", async () => {
   let called = false
   const known = CI.step<void>("known", () => Effect.sync(() => { called = true }))
-  const program = { workflow: CI.workflow("project", known), actions: { known } }
+  const program = { workflow: CI.workflow("project", known), steps: { known } }
   for (const args of [["run", "known", "missing"], ["list", "known"], ["run", ...Array(33).fill("known")]]) {
     const result = await capture(() => main(program, [...args, "--format=json"]))
     assert.equal(result.code, 2)
@@ -60,7 +60,7 @@ test("multi-target output lists the selection, while single-target output stays 
   const action = (name: string) => CI.step<void>(name, () => Effect.void)
   const program = {
     workflow: CI.workflow("project", () => Effect.void),
-    actions: { test: action("test"), build: action("build") },
+    steps: { test: action("test"), build: action("build") },
   }
   for (const command of ["run", "plan"]) {
     const result = await capture(() => main(program, [command, "test", "build", "--format=json"]))

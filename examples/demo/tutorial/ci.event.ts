@@ -11,10 +11,10 @@ const site = directoryDeployment({
 });
 export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
 
-export const lint = CI.check("lint", function* () {
+export const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace;
-  return () => workspace.exec("pnpm exec vp lint --deny-warnings");
-});
+  return yield* workspace.exec("pnpm exec vp lint --deny-warnings");
+}).pipe(CI.check);
 
 export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;
@@ -40,7 +40,7 @@ export default CI.workflow("walkthrough", function* () {
     changes.paths.every((path) => path.endsWith(".md"))
   )
     return;
-  const [, workspace] = yield* CI.all([lint(), build]);
+  const [, workspace] = yield* CI.all([lint, build]);
   if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
   return yield* CI.when(
     CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),

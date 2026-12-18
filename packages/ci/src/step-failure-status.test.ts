@@ -9,15 +9,13 @@ test("thrown and typed failures mark their origin failed and blocked dependents 
     let attempt: CI.WorkflowAttempt | undefined, builds = 0;
     const events: CI.RuntimeEvent[] = [];
     const prepare = CI.step<string>("prepare", function* () { return "prepared"; });
-    const check = CI.check("test", function* () {
+    const check = CI.step("test", function* () {
       yield* prepare;
-      return function* () {
-        if (typed) return yield* Effect.fail(original);
-        throw original;
-      };
-    });
+      if (typed) return yield* Effect.fail(original);
+      throw original;
+    }).pipe(CI.check);
     const build = CI.step<string>("build", function* () {
-      yield* check();
+      yield* check;
       builds++; return "built";
     });
     await assert.rejects(CI.runPromise(CI.workflow("failure-status", () => build), {

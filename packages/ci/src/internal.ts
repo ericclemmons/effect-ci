@@ -9,7 +9,7 @@ import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
-import type { ActionTarget, ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 export { uncached } from "./uncached.ts"
 
@@ -23,8 +23,6 @@ import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 
-/** Action factories `CI.action` created; `isAction` recognizes them. */
-export const actionFactories = new WeakSet<Function>()
 /** Steps `CI.step` created; `isStep` recognizes them. */
 export const stepDefinitions = new WeakSet<object>()
 
@@ -246,8 +244,6 @@ export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown,
   typeof value === "object" && value !== null && stepDefinitions.has(value)
 
 /** Identifies action factories exported as direct CLI targets. */
-export const isAction = (value: unknown): value is ActionTarget =>
-  typeof value === "function" && actionFactories.has(value)
 
 export const formatCondition = (condition: Condition): string => {
   switch (condition._tag) {

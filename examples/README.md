@@ -24,9 +24,9 @@ add Effect CI to [an existing app](./zero-config).
 
 [Execution evidence](./COVERAGE.md) distinguishes local examples from verified hosted runs.
 
-## CI.action
+## CI.step
 
-[API](../packages/ci/ACTION.md)
+[API](../packages/ci/STEP.md)
 
 - [Limit how long a build runs and how often it retries](./execution-policy)
 - [Retry a flaky test automatically](./retry)

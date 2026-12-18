@@ -1,5 +1,4 @@
 import * as CI from "@effect-ci/ci"
-import * as Effect from "effect/Effect"
 
 /** How each check gets its installed workspace.
  * - `image`: each check forks from the checkout and installs from the image's
@@ -24,14 +23,14 @@ export const imageFanout = (shape: Shape) => {
   })
   return CI.workflow("image-fanout", function* () {
     for (const check of checks)
-      yield* CI.check(check, shape === "image"
+      yield* CI.step(check, shape === "image"
         ? function* () {
           const workspace = yield* checkout
-          return () => Effect.asVoid(workspace.exec(`${install} && pnpm ${check}`))
+          return yield* workspace.exec(`${install} && pnpm ${check}`)
         }
         : function* () {
           const workspace = yield* installed
-          return () => Effect.asVoid(workspace.exec(`pnpm ${check}`))
-        })()
+          return yield* workspace.exec(`pnpm ${check}`)
+        }).pipe(CI.check)
   })
 }

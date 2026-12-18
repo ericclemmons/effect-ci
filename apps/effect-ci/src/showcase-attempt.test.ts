@@ -17,12 +17,12 @@ test("an explicit compute rerun preserves the previous attempt and restores prer
     const workspace = yield* checkout;
     if ((yield* CI.executionMode) === "execute") counts.install++; return workspace;
   });
-  const lint = CI.check("lint", () => function* () { yield* install; if ((yield* CI.executionMode) === "execute") counts.lint++; });
-  const check = CI.check("test", () => function* () {
+  const lint = CI.step("lint", function* () { yield* install; if ((yield* CI.executionMode) === "execute") counts.lint++; }).pipe(CI.check);
+  const check = CI.step("test", function* () {
     const workspace = yield* install; assert.equal(workspace.id, owner); if ((yield* CI.executionMode) === "execute") counts.test++;
-  });
+  }).pipe(CI.check);
   const build = CI.step("build", function* () {
-    yield* CI.all([lint(), check()]); const workspace = yield* install;
+    yield* CI.all([lint, check]); const workspace = yield* install;
     if ((yield* CI.executionMode) === "execute") counts.build++; assert.equal(workspace.id, owner); return workspace;
   });
   const workflow = CI.workflow("demo", () => build);

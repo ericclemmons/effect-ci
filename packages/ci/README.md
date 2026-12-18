@@ -1,16 +1,16 @@
 # Effect CI SDK
 
-> How do actions keep workflows small?
+> How do steps keep workflows small?
 
-Actions own prerequisites. Workflows select goals and coordinate events,
+Steps own prerequisites. Workflows select goals and coordinate events,
 decisions and recovery. Sequential `yield*` runs in order;
-`CI.all([...])` runs actions in parallel.
+`CI.all([...])` runs steps in parallel.
 
-[CI.action](./ACTION.md) · [CI.Approval](./APPROVAL.md) ·
+[CI.Approval](./APPROVAL.md) ·
 [CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
 [CI.Notifier](./NOTIFIER.md) ·
 [CI.env and CI.secret](./SECRET.md) ·
-[CI.Source](./SOURCE.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
+[CI.Source](./SOURCE.md) · [CI.step](./STEP.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
 [CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
@@ -32,23 +32,20 @@ Parallelism is explicit; the runtime does not automatically schedule every
 ready node. Named exports are CLI targets. Export
 goals deliberately; shared setup usually stays private.
 
-## Put dependencies in the action
+## Put dependencies in the step
 
-An action has two phases:
-
-1. Its generator resolves prerequisites and capabilities.
-2. Its returned function does the work after those prerequisites succeed.
+A step yields its prerequisites and capabilities, then does the work.
 
 [`build`](../../examples/workers-deploy/.agents/ci.ts#symbol=build "source")
 
-`build` yields `CI.workspace` in its generator, so `effect-ci run build` checks
+`build` yields `CI.workspace` in its body, so `effect-ci run build` checks
 out and installs first. `CI.workspace` runs the package manager's locked install
 (`npm ci`, `pnpm install --frozen-lockfile`, …) once per run, however many
-actions ask. A pure `CI.check` returns `void`; get a workspace from
+steps ask. A pure `CI.check` returns `void`; get a workspace from
 `CI.workspace` instead.
 
 Putting lint before test only in the default workflow is not enough: a caller can
-request `effect-ci run test` directly. The test action must own its required validation.
+request `effect-ci run test` directly. The test step must own its required validation.
 
 ## Keep the runner out of the program
 
@@ -61,12 +58,12 @@ adds `Toolchain.turbo(workspace).tags(...)` alongside the existing Node and Mise
 toolchains. It expands a native graph during execution, not ordinary planning.
 
 - `CI.Source` supplies checkout. It may come from Git, a local directory, R2,
-  Artifacts or a stored revision; actions do not choose provider credentials.
-- An action returns a `CI.Workspace` by default. Use `CI.action<void>` for an
-  intentional non-workspace result, or `CI.check` for a pure assertion.
+  Artifacts or a stored revision; steps do not choose provider credentials.
+- A step returns a `CI.Workspace` by default. Use `CI.step<void>` for an
+  intentional non-workspace result, or `.pipe(CI.check)` for a pure assertion.
 - Workspace revisions carry dependency lineage. A checkpoint restores one exact
   revision; a cache restores only its owned paths into the current revision.
-- Retry and timeout policy belongs to the action. The runner applies it locally
+- Retry and timeout policy belongs to the step. The runner applies it locally
   or lowers it to native Workflow steps.
 - [CI.env](./SECRET.md#cienv) passes a host-approved secret to subsequent commands
   in one step. `CI.secret` reads a redacted value in workflow code. `CI.Artifact` transfers a checked
@@ -105,7 +102,7 @@ at the root or in nested directories. Unknown comparisons return `true`, so a
 negated `source.changed(...)` guard never approves an unknown diff.
 See [changed-file conditions](../../examples/conditional-deploy#start-with-a-source-query)
 for glob support, deployment baselines and the planning boundary. This does not
-infer dependencies or authorize attestation reuse. Action-owned rollback runs in
+infer dependencies or authorize attestation reuse. Step-owned rollback runs in
 reverse completion order after terminal failure.
 
 After building, compare the actual deployable with the destination's last
@@ -135,8 +132,8 @@ program; the remote CLI does not upload arbitrary local TypeScript.
 Return stdout, stderr and the process exit code. The core rejects a nonzero result
 before recording reusable evidence or running dependents. Native adapters must
 also throw *inside* their checkpoint: a failed command must never be persisted as
-a successful native step. Optional actions may recover a command failure; required
-actions may not.
+a successful native step. Optional steps may recover a command failure; required
+steps may not.
 
 [Examples](../../examples/README.md) · [Execution model source](./src/index.ts)
 

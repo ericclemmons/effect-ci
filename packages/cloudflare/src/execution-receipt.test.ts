@@ -12,9 +12,9 @@ const identity: ExecutionIdentity = {
 const keyPair = () => crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
 const execute = async (fail = false, value: unknown = { private: "PRIVATE_RESULT" }) => {
   let attempt: CI.WorkflowAttempt | undefined;
-  const check = CI.check("arbitrary-check", () => function* () {});
+  const check = CI.step("arbitrary-check", function* () {}).pipe(CI.check);
   const action = CI.step<unknown>("arbitrary-action", function* () { if (fail) throw Error("PRIVATE_FAILURE"); return value; });
-  await CI.runPromise(CI.workflow(identity.workflowId, function* () { yield* check(); return yield* action; }), {
+  await CI.runPromise(CI.workflow(identity.workflowId, function* () { yield* check; return yield* action; }), {
     output: "silent", onAttempt: actual => { attempt = actual; },
   }).catch(() => undefined);
   assert.ok(attempt);

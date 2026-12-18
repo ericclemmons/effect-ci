@@ -29,11 +29,10 @@ import { cliVersion } from "./version.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
-export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
-
 export interface Program {
   readonly requiresTarget?: boolean
-  readonly actions?: Readonly<Record<string, unknown>>
+  /** What `ci run <target>` can select: exported steps and workflows. */
+  readonly steps?: Readonly<Record<string, unknown>>
   readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
   readonly workflow: CI.Workflow<unknown>
 }
@@ -77,14 +76,13 @@ class CliFailure extends Error {
   }
 }
 
-/** Exported steps, actions and workflows, each runnable by its export name. */
-const actionTargets = (actions: Program["actions"]): Readonly<Record<string, ActionTarget | CI.Workflow<unknown>>> =>
+type Target = Effect.Effect<unknown, unknown, any> | CI.Workflow<unknown>
+
+/** Exported steps and workflows, each runnable by its export name. */
+const runTargets = (steps: Program["steps"]): Readonly<Record<string, Target>> =>
   Object.fromEntries(
-    Object.entries(actions ?? {}).flatMap(([name, value]): Array<[string, ActionTarget | CI.Workflow<unknown>]> => {
-      if (CIInternal.isStep(value)) return [[name, () => value]]
-      if (CIInternal.isAction(value) || (name !== "default" && CIInternal.isWorkflow(value))) return [[name, value]]
-      return []
-    }),
+    Object.entries(steps ?? {}).flatMap(([name, value]): Array<[string, Target]> =>
+      CIInternal.isStep(value) || (name !== "default" && CIInternal.isWorkflow(value)) ? [[name, value]] : []),
   )
 
 const agentEnvironment = await determineAgent().catch(() => ({ isAgent: false }))
@@ -428,7 +426,7 @@ const parseInvocation = (
     ? parsed.positionals
     : parsed.positionals.slice(1)
   if (requested.length > 32) throw new CliFailure(
-    "CI_USAGE_ERROR", ExitCode.usage, "Select at most 32 action targets",
+    "CI_USAGE_ERROR", ExitCode.usage, "Select at most 32 targets",
   )
   const targets = [...new Set(requested)]
   const target = targets.length === 1 ? targets[0] : undefined
@@ -484,7 +482,7 @@ Usage:
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
   push    Run the commit on your host: the remote check before you merge
-  run     Execute the default workflow here, or fan out to the selected exported actions
+  run     Execute the default workflow here, or fan out to the selected exported steps
   plan    Resolve the graph without executing commands
   list    List runnable commands for this project
 
@@ -502,7 +500,7 @@ Examples:
 Without an explicit path, ci discovers .agents/ci.ts from the current directory
 or one of its parents.
 An empty .agents/ci.ts is a marker for package.json scripts and Vite+ tasks, which
-require an explicit action name. Help never initializes a project; a named run can
+require an explicit step name. Help never initializes a project; a named run can
 create the empty marker.
 Run always runs here (a laptop, an agent sandbox, or the host's container) with
 the same commands and caches; only ci push runs a commit on the host.
@@ -632,7 +630,7 @@ export const loadProgram = async (
     args: selected.args,
     path: selected.path,
     program: {
-      actions: module,
+      steps: module,
       ...(module.local ? { local: module.local } : {}),
       workflow: module.default,
     },
@@ -691,7 +689,7 @@ export const initializeJavaScriptProject = (
   const invocation = parseInvocation(args)
   if (invocation.help || invocation.command !== "run") return undefined
   // Validate the explicit selection before loading config or writing a marker.
-  requireAction(invocation.targets)
+  requireTarget(invocation.targets)
   const program = inferJavaScriptProgram(resolve(cwd))
   selectedWorkflow(program, invocation.targets)
   const directory = join(cwd, ".agents")
@@ -858,9 +856,9 @@ const classifyFailure = (error: unknown): CliFailure => {
   )
 }
 
-const requireAction = (targets: ReadonlyArray<string>): void => {
-  if (!targets.length) throw new CliFailure("CI_ACTION_REQUIRED", ExitCode.usage,
-    "Choose an action: ci run <action>. Use ci list to see available actions.")
+const requireTarget = (targets: ReadonlyArray<string>): void => {
+  if (!targets.length) throw new CliFailure("CI_STEP_REQUIRED", ExitCode.usage,
+    "Choose a step: ci run <step>. Use ci list to see available steps.")
 }
 
 const selectedWorkflow = (
@@ -868,29 +866,30 @@ const selectedWorkflow = (
   targets: ReadonlyArray<string>,
 ): CI.Workflow<unknown> => {
   if (!targets.length) return program.workflow
-  const available = actionTargets(program.actions)
-  // Validate the entire selection before constructing or executing any action.
-  const actions = targets.map(target => {
-    const action = available[target]
-    if (!action) throw new CliFailure(
-      "CI_UNKNOWN_TARGET", ExitCode.usage, `Unknown action target: ${target}${Object.keys(available).length === 0
-        ? ". No exported actions were found; export CI actions from your workflow to select them by name." : ""}`,
+  const available = runTargets(program.steps)
+  // Validate the entire selection before running any step.
+  const selected = targets.map(target => {
+    const step = available[target]
+    if (!step) throw new CliFailure(
+      "CI_UNKNOWN_TARGET", ExitCode.usage, `Unknown target: ${target}${Object.keys(available).length === 0
+        ? ". No exported steps were found; export CI steps from your workflow to select them by name." : ""}`,
       { available: Object.keys(available).sort() },
     )
-    return action
+    return step
   })
+  const [first] = selected
   // An exported workflow selected alone runs as itself, under its own id.
-  if (actions.length === 1 && CIInternal.isWorkflow(actions[0])) return actions[0]
-  const goal = (target: ActionTarget | CI.Workflow<unknown>) => CIInternal.isWorkflow(target) ? target.effect : target()
+  if (selected.length === 1 && CIInternal.isWorkflow(first)) return first
+  const goal = (target: Target) => CIInternal.isWorkflow(target) ? target.effect : target
   return CI.workflow(`${program.workflow.id}/${targets.join("+")}`,
     // Selected targets are independent goals.
-    actions.length === 1 ? actions[0] as ActionTarget : () => Effect.forEach(actions, goal, { concurrency: "unbounded", discard: true }))
+    selected.length === 1 ? goal(first!) : Effect.forEach(selected, goal, { concurrency: "unbounded", discard: true }))
     // `ci run deploy` notifies wherever the default workflow does.
     .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
 const list = (program: Program, format: OutputFormat): void => {
-  const targets = Object.keys(actionTargets(program.actions)).sort()
+  const targets = Object.keys(runTargets(program.steps)).sort()
 
   if (format === "json") {
     printJson({
@@ -957,7 +956,7 @@ export const main = async (
       }
     }
 
-    if (invocation.command === "run" && program.requiresTarget) requireAction(invocation.targets)
+    if (invocation.command === "run" && program.requiresTarget) requireTarget(invocation.targets)
     const workflow = selectedWorkflow(program, invocation.targets)
 
     const root = projectRoot(workflowPath)
@@ -1139,7 +1138,7 @@ export const runCli = async (
       if (!invocation.help && invocation.command === "run" && !invocation.targets.length) {
         const path = findWorkflow(cwd)
         if (!path || (basename(path).startsWith("ci.") && readFileSync(path, "utf8").trim() === "")) {
-          requireAction(invocation.targets)
+          requireTarget(invocation.targets)
         }
       }
     } else if (args[0] === "doctor") {

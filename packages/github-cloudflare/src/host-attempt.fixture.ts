@@ -10,14 +10,12 @@ export function hostAttemptProgram(fail = false, workspace = false, onBody = () 
         return { prepared: true };
       },
   );
-  const test = CI.check("test", function* () {
+  const test = CI.step("test", function* () {
     yield* prepare;
-    return function* () {
-      if ((yield* CI.executionMode) === "execute") onBody();
-    };
-  });
+    if ((yield* CI.executionMode) === "execute") onBody();
+  }).pipe(CI.check);
   const build = CI.step<CI.Workspace | string>("build", function* () {
-    yield* test();
+    yield* test;
     if ((yield* CI.executionMode) === "execute") onBody();
     if (fail) throw Error("Fixture build failure");
     return workspace

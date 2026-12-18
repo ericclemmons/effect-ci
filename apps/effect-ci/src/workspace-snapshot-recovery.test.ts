@@ -16,7 +16,7 @@ const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
 const compiled = await build({
   stdin: {
     resolveDir: new URL(".", import.meta.url).pathname,
-    contents: 'export { WorkspaceContainer, makeRunner } from "@effect-ci/cloudflare"; export { WorkspaceContainer as NativeWorkspaceContainer } from "./monorepo-container.ts"; export { runPromise, gen } from "effect/Effect"; export { Workspace, Source, workflow, action, runPromise as runWorkflow } from "@effect-ci/ci";',
+    contents: 'export { WorkspaceContainer, makeRunner } from "@effect-ci/cloudflare"; export { WorkspaceContainer as NativeWorkspaceContainer } from "./monorepo-container.ts"; export { runPromise, gen } from "effect/Effect"; export { Workspace, Source, workflow, step, runPromise as runWorkflow } from "@effect-ci/ci";',
     loader: "ts",
   },
   bundle: true, write: false, format: "esm", platform: "node", target: "esnext",
@@ -29,7 +29,7 @@ const compiled = await build({
     ` }));
   } }],
 });
-const { WorkspaceContainer, NativeWorkspaceContainer, makeRunner, runPromise, gen, Workspace, Source, workflow, action, runWorkflow } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const { WorkspaceContainer, NativeWorkspaceContainer, makeRunner, runPromise, gen, Workspace, Source, workflow, step, runWorkflow } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const revision = { id: "checkout", name: "checkout-workspace", size: 1 };
 
 test("recorded execution can be pending during workspace startup without treating a not-yet-started VM as lost", async () => {
@@ -406,7 +406,7 @@ test("a native source comparison cannot claim mutation ownership and block the s
       return receipts.get(name);
     } },
   });
-  const build = action("build", () => function* () {
+  const build = step("build", function* () {
     const source = yield* Source;
     return yield* (yield* source.checkout()).exec("npm run build");
   });
@@ -415,7 +415,7 @@ test("a native source comparison cannot claim mutation ownership and block the s
     assert.deepEqual(yield* source.changes(), { status: "known", base, head, paths: ["apps/site/index.html"] });
     assert.equal(yield* source.changed("apps/site/**"), true);
     assert.equal(yield* source.changed("unrelated/**"), false);
-    return yield* build();
+    return yield* build;
   });
   try {
     await runWorkflow(program, { output: "silent", source: runner.source, executor: runner.executor,
