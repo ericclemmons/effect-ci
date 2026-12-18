@@ -140,13 +140,15 @@ const owed = (h: UntraceableHistory): Owed => {
   // Untraceability belongs to the command, its program and the tracer, never to keyed variables.
   const known = new Set<string>()
   // Each command is its own step body, so each keeps its own record, keyed also by the keyed
-  // variables. The tool in the checkout is one of its step's inputs.
+  // variables. The tool in the checkout is one of its step's inputs, and so is a vp started by path:
+  // it reads its own package.json, in the checkout (the other kinds read node_modules, where the
+  // lockfile stands in, and there is none).
   const recorded: Record<string, string> = {}
   const runs: Array<RunOwed> = []
   const modes: Array<Owed["modes"][number]> = []
   for (const r of h.runs) {
     const step = `${r.kind} account=${r.account}`
-    const input = r.kind === "local" ? `${r.input} tool=${r.tool}` : `${r.input}`
+    const input = r.kind === "local" ? `${r.input} tool=${r.tool}` : r.kind === "path" ? `${r.input} vp=${r.vp}` : `${r.input}`
     const identity = `${r.kind} ${r.tool} ${r.tracer}`
     if (!r.force && recorded[step] === input) {
       runs.push({ executions: [], conclusion: "success", untraceable: false, status: "reused" })
@@ -397,6 +399,10 @@ oracleProperty({
         build: (): UntraceableHistory => H({ kind: "prefixed" }, { kind: "prefixed", tool: 1 }, { kind: "local" }, { kind: "local", tool: 1 }) },
       { name: "another command with the same program is judged apart", enters: ["trace breaks and is remembered", "another command with the same program is judged apart"],
         build: (): UntraceableHistory => H({}, { kind: "prefixed" }) },
+      // Seed 429804813, path 3:1:4:4: a vp started by path reads its own package.json, a file in the
+      // checkout, so a downgrade changes the step's input and it runs, known untraceable.
+      { name: "a vp by path downgraded after a traced pass runs once untraced", enters: ["a vp by path at 1.10 is traced", "a vp by path is judged by its own version"],
+        build: (): UntraceableHistory => H({ kind: "path", vp: 1 }, { kind: "path", vp: 0 }) },
       { name: "a fixed tool is traced and replays", enters: ["trace breaks and is remembered", "upgrade to a traceable tool caches", "replay from a traced pass"],
         build: (): UntraceableHistory => H({}, { tool: 2 }, { tool: 2 }) },
     ],
