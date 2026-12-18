@@ -11,16 +11,16 @@ const site = directoryDeployment({
 });
 export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
 
-export const build = CI.action("build", function* () {
+export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;
-  return () => workspace.exec("pnpm build");
+  return yield* workspace.exec("pnpm build");
 });
 
-const deploy = CI.action<DirectoryDeploymentReceipt | undefined>(
+const deploy = CI.step<DirectoryDeploymentReceipt | undefined>(
   "publish local site",
   function* () {
-    const workspace = yield* build();
-    return () => site.publish(workspace);
+    const workspace = yield* build;
+    return yield* site.publish(workspace);
   },
 );
 
@@ -33,7 +33,7 @@ export default CI.workflow("walkthrough", function* () {
     changes.paths.every((path) => path.endsWith(".md"))
   )
     return;
-  const workspace = yield* build();
+  const workspace = yield* build;
   if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
-  return yield* deploy();
+  return yield* deploy;
 });

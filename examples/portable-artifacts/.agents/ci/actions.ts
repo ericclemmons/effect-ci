@@ -1,13 +1,13 @@
 import * as CI from "@effect-ci/ci"
 
-const checkout = CI.action("artifact checkout", function* () {
+const checkout = CI.step("artifact checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
-export const build = CI.action<CI.WorkspaceArtifact>("publish build", () => function* () {
-  const workspace = yield* checkout()
+export const build = CI.step<CI.WorkspaceArtifact>("publish build", function* () {
+  const workspace = yield* checkout
   const built = yield* workspace.exec("mkdir -p dist && echo worker > dist/worker.js")
 
   return yield* CI.Artifact.publish(built, {
@@ -16,8 +16,8 @@ export const build = CI.action<CI.WorkspaceArtifact>("publish build", () => func
   })
 })
 
-export const deploy = CI.action("restore build", () => function* () {
-  const artifact = yield* build()
+export const deploy = CI.step("restore build", function* () {
+  const artifact = yield* build
   const workspace = yield* CI.Artifact.restore(artifact)
 
   return yield* workspace.exec("test -f dist/worker.js")

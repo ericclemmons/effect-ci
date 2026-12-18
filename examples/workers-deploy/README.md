@@ -37,17 +37,17 @@ run's checkout with dependencies installed, once per run:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
-`deploy` takes the built workspace as an argument:
+`deploy` yields the test and the build together, and deploys the built workspace:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=deploy "source")
 
 ## Define the workflow
 
 Pull requests, pushes to `main` and local runs test and build in parallel.
-`deploy` gets the workspace from the result of `CI.all`, so it runs only after
-both pass:
+`deploy` owns both, so it runs only after both pass, and `ci run deploy`
+tests and builds first too:
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=release "source {2,4}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=release "source")
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source")
 

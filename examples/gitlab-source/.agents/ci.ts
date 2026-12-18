@@ -5,14 +5,14 @@ class WorkflowError extends Error {
   readonly _tag = "WorkflowError"
 }
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 const verify = CI.check("verify GitLab source", function* () {
   const source = yield* CI.Source
   return function* () {
-    const workspace = yield* checkout()
+    const workspace = yield* checkout
     if (source.reference?.kind === "git") {
       const revision = source.reference.revision
       if (!/^[a-f0-9]{40}$/.test(revision)) return yield* Effect.fail(new WorkflowError("Immutable Git revision required"))

@@ -5,13 +5,13 @@ class ActionsError extends Error {
   readonly _tag = "ActionsError"
 }
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
 export const verify = CI.check("verify Durable Object source", () => function* () {
-  const workspace = yield* checkout()
+  const workspace = yield* checkout
   if ((yield* workspace.readFile("source.txt"))?.trim() !== "source from durable object") {
     return yield* Effect.fail(new ActionsError("Durable Object source was not materialized"))
   }

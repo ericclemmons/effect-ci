@@ -8,6 +8,6 @@ export default CI.workflow("ordered-deploy", function* () {
       CI.Condition.event("PullRequest", "Dispatch"),
       CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
     ),
-    actions.deploy(),
+    actions.deploy,
   )
 })

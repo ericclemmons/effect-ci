@@ -14,7 +14,7 @@ export default CI.workflow("cloudflare-toolchain", function* ({ event }) {
 function* build() {
   // A Worker runner has no import.meta.url; wrangler.jsonc names the same Dockerfile.
   if (import.meta.url) yield* CI.image(new URL("./Dockerfile", import.meta.url))
-  return yield* actions.build()
+  return yield* actions.build
 }
 
 export const local = ({ root }: { readonly root: string }) =>

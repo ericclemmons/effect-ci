@@ -6,12 +6,12 @@ class WorkflowError extends Error {
   readonly _tag = "WorkflowError"
 }
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
-const check = CI.action<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("isolated project behavior", () => function* () {
-  const workspace = yield* checkout()
+const check = CI.step<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("isolated project behavior", function* () {
+  const workspace = yield* checkout
   const mode = yield* CI.executionMode
   // Planning declares the dependency but must not execute untrusted code.
   if (mode === "plan") return { runtime: "dynamic-worker" as const, passed: [], containers: 0 as const }
@@ -29,4 +29,4 @@ const check = CI.action<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("i
     { name: "unknown route", path: "/missing", status: 404, body: "not found" },
   ] })
 })
-export default CI.workflow("dynamic-project-checks", function* () { return yield* check() })
+export default CI.workflow("dynamic-project-checks", function* () { return yield* check })

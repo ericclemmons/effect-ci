@@ -1,11 +1,11 @@
 import * as CI from "@effect-ci/ci"
 
-export const verifyContainer = CI.action("verify container", function* () {
+export const verifyContainer = CI.step("verify container", function* () {
   const workspace = yield* CI.workspace
-  return () => workspace.exec('test "$(uname -s)" = Linux')
+  return yield* workspace.exec('test "$(uname -s)" = Linux')
 })
 
-export const test = CI.action("test", function* () {
+export const test = CI.step("test", function* () {
   const workspace = yield* CI.workspace
-  return () => workspace.exec("npm run test")
+  return yield* workspace.exec("npm run test")
 })

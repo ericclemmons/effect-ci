@@ -5,14 +5,14 @@ class ActionsError extends Error {
   readonly _tag = "ActionsError"
 }
 
-export const checkout = CI.action("checkout", function* () {
+export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
 
-  return () => source.checkout()
+  return yield* source.checkout()
 })
 
 export const verify = CI.check("verify materialized source", () => function* () {
-  const workspace = yield* checkout()
+  const workspace = yield* checkout
   const contents = yield* workspace.readFile("source.txt")
 
   if (contents?.trim() !== "portable source") {

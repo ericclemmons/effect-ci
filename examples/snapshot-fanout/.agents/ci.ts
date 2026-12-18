@@ -6,6 +6,6 @@ export { local } from "./ci/local.ts"
 export { left, right } from "./ci/actions.ts"
 
 const workflow = CI.workflow("snapshot-fanout", () =>
-  CI.all([actions.left(), actions.right()]))
+  CI.all([actions.left, actions.right]))
 
 export default workflow
