@@ -67,8 +67,9 @@ export interface WorkflowStepConfig {
   readonly timeout?: WorkflowDuration
   /**
    * Where a host puts native durability: around each command, or around the
-   * complete body. A `CI.step` defaults to "command", because it yields its
-   * dependencies inside its body; a `CI.action` defaults to "action".
+   * complete body. A `CI.action` defaults to "action". A `CI.step` yields its
+   * dependencies inside its body, so by default each command is its own
+   * checkpoint and the runtime retries and times the whole body.
    */
   readonly checkpoint?: "action" | "command"
 }
@@ -2112,6 +2113,9 @@ const killTree = (pid: number | undefined) => {
   for (const id of order) try { process.kill(id, "SIGTERM") } catch { /* already gone */ }
 }
 
+/** A one-phase CI.step with no explicit checkpoint: the runtime owns its retries, around the whole body. */
+const bodyPolicy = (definition: StepDefinition): boolean => !definition.prepare && definition.options.checkpoint === undefined
+
 const withStepPolicy = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   options: WorkflowStepConfig,
@@ -2363,8 +2367,9 @@ const makeRuntime = (
             if (attempt && !replayed) recordStep(attempt, value)
             return value
           })
-          // A one-phase CI.step yields its dependencies inside its body, so it can't sit in
-          // one native checkpoint: each of its commands gets the policy instead, unless it asks for "action".
+          // A one-phase CI.step yields its dependencies inside its body, so it can't sit in one
+          // native checkpoint: the runtime retries and times the whole body, and each command is
+          // its own checkpoint, unless the step asks for "action" or "command".
           const actionCheckpoint = definition.prepare ? definition.options.checkpoint !== "command" : definition.options.checkpoint === "action"
           if (mode === "execute" && actionExecutor && actionCheckpoint &&
             (definition.options.retries !== undefined || definition.options.timeout !== undefined)) {
@@ -2402,7 +2407,7 @@ const makeRuntime = (
               return result.value
             }))
           }
-          return (commandExecutor.handlesStepOptions ? leaf : withStepPolicy(leaf, definition.options))
+          return (commandExecutor.handlesStepOptions && !bodyPolicy(definition) ? leaf : withStepPolicy(leaf, definition.options))
             .pipe(Effect.flatMap(commit))
         }))
 
@@ -2747,7 +2752,8 @@ const makeRuntime = (
             }
 
             if (!execOptions?.diagnostic) node.executedCommands++
-            const definitionOptions = definitions.get(stepId)?.options
+            const definition = definitions.get(stepId)
+            const definitionOptions = definition?.options
             return commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               command,
@@ -2758,7 +2764,8 @@ const makeRuntime = (
                 else process.stderr.write(presentCacheHits(text))
               },
               options: {
-                ...(definitionOptions?.retries
+                // The runtime already retries a one-phase step's whole body.
+                ...(definitionOptions?.retries && !(definition && bodyPolicy(definition))
                   ? { retries: definitionOptions.retries }
                   : {}),
                 ...(definitionOptions?.timeout === undefined
