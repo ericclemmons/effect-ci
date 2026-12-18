@@ -389,8 +389,11 @@ The first command in each fresh container installs, as root, what the image
 lacks: Git, curl, Python 3 and sudo (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
 and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
 1000). Like the `ubuntu-latest` runner user, `node` may run `sudo` without a
-password, so a workflow can `sudo apt-get install` a system package. This adds about 30 seconds to each container's cold start; an image
-that already has them skips it. To install a system package once instead of in
+password, so a workflow can `sudo apt-get install` a system package. That
+takes 30–90 seconds, once: the host then snapshots the provisioned container,
+before any checkout, and every later container starts from that snapshot in
+about 4 seconds. A new host version (its CLI) or a new week provisions again.
+An image that already has the tools skips the setup. To install a system package once instead of in
 every run, name a [Dockerfile for the workflow](#an-image-for-one-workflow), as
 [Install system tools](../../examples/system-package) does.
 
