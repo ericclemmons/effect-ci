@@ -222,7 +222,13 @@ login: the host's repositories, their files, commits, diffs and compare, in the
 `/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
 (`handleArtifacts`), so there is no create, fork, delete or token button.
 
+Each commit shows its run: Passed, Failed, Running or Waiting in the commit list,
+and every check under the commit message, linking to `/runs/<id>`. The page reads
+them from `GET /api/checks?repo=<name>&commits=<sha>,<sha>`.
+
 [Repository browser routes](./src/repo-browser.ts#symbol=repoBrowser "source")
+
+[Commit checks](./src/commit-checks.ts#symbol=commitChecks "source")
 
 ### Agents and CI
 
