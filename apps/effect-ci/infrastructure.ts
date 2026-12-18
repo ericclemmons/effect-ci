@@ -190,8 +190,14 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   const existing = yield* ExistingHost({ name: profile.name })
   yield* ZeroTrustOrganization({ accountId })
   // R2 off on the account (10042): the host runs without the task cache.
-  const r2 = yield* R2.listBuckets({ accountId }).pipe(Effect.as(true), Effect.catchIf(error => (error as { code?: number }).code === 10042,
-    () => Effect.sync(() => (console.log("Task cache off: enable R2 at https://dash.cloudflare.com/?to=/:account/r2/overview, then rerun ci setup."), false))), Effect.orDie)
+  // A CI deploy token minted before the task cache can't read R2 yet: this deploy
+  // grants it (DeployToken below, updated in place), and the next one adds the bucket.
+  const r2 = yield* R2.listBuckets({ accountId }).pipe(Effect.as(true),
+    Effect.catchIf(error => (error as { code?: number }).code === 10042,
+      () => Effect.sync(() => (console.log("Task cache off: enable R2 at https://dash.cloudflare.com/?to=/:account/r2/overview, then rerun ci setup."), false))),
+    Effect.catchIf(error => (error as { _tag?: string })._tag === "Unauthorized" && process.env.CI === "true",
+      () => Effect.sync(() => (console.log("Task cache off for this deploy: the deploy token can't read R2 yet. This deploy grants it; the next deploy adds the task cache."), false))),
+    Effect.orDie)
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   const access = yield* Cloudflare.Access.Application("Access", {
     applicationId: existing.accessId, name: profile.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,

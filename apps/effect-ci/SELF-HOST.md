@@ -536,7 +536,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Every run reads; only default-branch runs write. Objects expire 30 days after upload |
+| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Every run reads; only default-branch runs write. Objects expire 30 days after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 
