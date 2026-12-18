@@ -24,7 +24,7 @@ interface Fork {
  * fiber the supervisor sees without a parent; that fiber continues its parent's
  * sequence, which waits for it.
  */
-const CurrentSequence = Context.Reference<Sequence | undefined>("effect-ci/DemandSequence", { defaultValue: () => undefined })
+const CurrentSequence = Context.Service<Sequence>("effect-ci/DemandSequence")
 
 const completed = (sequence: Sequence): ReadonlyArray<string> =>
   [...sequence.frontier, ...sequence.forks.flatMap((fork) => completed(fork.sequence))]
@@ -44,11 +44,8 @@ export const makeDemandOrder = () => {
   const demanded = new Set<string>()
   const supervisor: Supervisor.Supervisor = {
     onStart: (fiber, parent) => {
-      if (!parent) {
-        const sequence = fiber.getRef(CurrentSequence)
-        if (sequence) sequences.set(fiber, sequence)
-        return
-      }
+      // The supervisor runs only inside `root`, which provides a sequence.
+      if (!parent) return void sequences.set(fiber, Context.getUnsafe(fiber.context, CurrentSequence))
       const from = sequences.get(parent)
       if (!from) return
       const earlier = from.forks.filter((fork) => fork.resumption !== resumptions.get(parent))
