@@ -145,7 +145,7 @@ const issuerUser = (token: string) => Effect.tryPromise(async () => {
 /** Account permissions a host deploy needs (the CI deploy token's scope). */
 const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write",
-  "Account Settings Read"]
+  "Workers R2 Storage Write", "Account Settings Read"]
 
 /** `EFFECT_CI_STATE_STORE=cloudflare` keeps deployment state in the account's
  * Cloudflare State Store (a Worker plus Secrets Store), so CI can deploy the host
@@ -231,13 +231,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
-      // Opt-in (EFFECT_CI_TASK_CACHE=1): Vite+ task results, served at cache.ci (task-cache.ts).
-      // Only the host writes it, for default-branch runs; every object expires after 30 days.
-      ...(process.env.EFFECT_CI_TASK_CACHE === "1" ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
+      // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
+      // writes it, for default-branch runs; every object expires 30 days after upload.
+      TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
         lifecycleRules: [{ id: "expire-30-days", deleteObjectsTransition: { condition: { type: "Age", maxAge: 30 * 24 * 60 * 60 } },
           abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } } }],
-      }) } : {}),
+      }),
       EFFECT_CI_PROJECT_ROOT: profile.root, EFFECT_CI_INSTANCE_TYPE: profile.instance, EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",

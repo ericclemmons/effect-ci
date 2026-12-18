@@ -58,7 +58,7 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_PACKAGE?: string;
   /** Containers one run's checks use at once. Default 20. */
   readonly EFFECT_CI_RUN_CONTAINERS?: string;
-  /** Vite+ task results (EFFECT_CI_TASK_CACHE=1 at deploy), served to runs at cache.ci. */
+  /** Vite+ task results (`<worker>-cache`, created by setup), served to runs at cache.ci. */
   readonly TASK_CACHE?: R2Bucket;
 };
 

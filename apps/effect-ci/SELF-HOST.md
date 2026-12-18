@@ -516,12 +516,13 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
+| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Every run reads; only default-branch runs write. Objects expire 30 days after upload |
 
 ## Remove the host
 
 `effect-ci setup --remove` is no longer supported. The record setup keeps in
 `~/.config/effect-ci/` lists the Worker, Workflows, event subscriptions, container
-application, Access, service tokens, generated receipt key and any token issuer.
+application, Access, service tokens, the `<worker>-cache` R2 bucket, generated receipt key and any token issuer.
 Artifacts repositories are retained.
 
 From `apps/effect-ci` in a clone, logged in with `cf auth login` to the same
