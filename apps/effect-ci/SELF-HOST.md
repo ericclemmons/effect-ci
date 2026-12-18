@@ -33,8 +33,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Before you start
 
 - A Cloudflare account on the Workers Paid plan (Containers).
-- A [Zero Trust organization](https://one.dash.cloudflare.com) (the free plan is
-  enough). Configure it before deploying.
+- Zero Trust: setup creates the account's Zero Trust organization if it has none,
+  and leaves an existing one as it is.
 - Node 24.11+, pnpm and Git. No Docker: runs use the Cloudflare-managed
   `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
