@@ -10,7 +10,7 @@
  * the approval or resolving a secret.
  */
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import * as Trace from "./trace.ts"
 
@@ -99,7 +99,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   // Every file inside a folder a command made is one of its outputs (see Trace.recordRun).
   const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
-    if (!record || record.untraceable || commandRoot !== root) return undefined
+    if (!record || commandRoot !== root) return undefined
     for (const [path, digest] of Object.entries(record.files)) if (!(path in files) && !written(path)) files[path] = digest
     for (const [path, digest] of Object.entries(record.dirs)) if (!(path in dirs) && !written(path)) dirs[path] = digest
     Object.assign(outputs, record.outputs)
@@ -120,9 +120,7 @@ export const readStep = (root: string, key: string): StepRecord | undefined => {
 }
 
 export const writeStep = (root: string, key: string, record: StepRecord): void => {
-  Trace.ensureCacheDirectory(root)
-  mkdirSync(stepsDirectory(root), { recursive: true })
-  const path = join(stepsDirectory(root), `${key}.json`)
+  const path = join(Trace.ensureCacheDirectory(root, "steps"), `${key}.json`)
   writeFileSync(`${path}.tmp`, JSON.stringify(record))
   renameSync(`${path}.tmp`, path)
 }
@@ -156,10 +154,8 @@ export const approvalStore = (root: string, workflowFile: string) => {
     remember: (request: ApprovalIdentity): void => {
       const name = key(request)
       if (!name) return
-      Trace.ensureCacheDirectory(root)
-      mkdirSync(directory, { recursive: true })
       // The file is the approval: its name holds everything that identifies it.
-      writeFileSync(join(directory, `${name}.json`), "")
+      writeFileSync(join(Trace.ensureCacheDirectory(root, "approvals"), `${name}.json`), "")
     },
   }
 }

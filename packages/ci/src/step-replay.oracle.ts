@@ -74,6 +74,7 @@
  */
 import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracles"
 import * as Effect from "effect/Effect"
+import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
 import * as fc from "fast-check"
 import { execFileSync } from "node:child_process"
@@ -92,8 +93,10 @@ const LAW = "a step replays whole exactly when its traced inputs match its last 
 
 /** a: read by build, check, recheck and (through dist/) deploy. b: only by install. opt: a
  * root file build reads when present. extra: a root folder build lists (0 absent, 1 empty, 2 with
- * a file). decoy: .agents/effect.ts, which the workflow never imports (it imports the package). */
-type Edit = "none" | "a" | "b" | "opt" | "extra" | "decoy"
+ * a file). decoy: .agents/effect.ts, which the workflow never imports (it imports the package).
+ * lock: pnpm-lock.yaml, which stands in for installed dependencies; no step reads one, and check
+ * reads only a tool's cache under node_modules. */
+type Edit = "none" | "a" | "b" | "opt" | "extra" | "decoy" | "lock"
 interface Run {
   /** `a` is read by build (and, through dist/, by deploy); `b` only by install. */
   readonly edit: Edit
@@ -118,7 +121,7 @@ interface Run {
 interface ReplayHistory { readonly runs: ReadonlyArray<Run> }
 
 const run: fc.Arbitrary<Run> = fc.record<Run>({
-  edit: fc.constantFrom<Edit>("none", "none", "a", "b", "opt", "extra", "decoy"),
+  edit: fc.constantFrom<Edit>("none", "none", "a", "b", "opt", "extra", "decoy", "lock"),
   value: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
   arch: fc.constantFrom<0 | 1>(0, 0, 0, 1),
   fresh: fc.boolean(),
@@ -152,11 +155,17 @@ interface RunOwed {
   readonly empty: boolean
   readonly conclusion: "success" | "failure"
   readonly lines: Readonly<Record<string, string>> | null
+  /** Each replayed command, in order, as `<command> ⚡ cached` (the log path shown as <log>). */
+  readonly replays: ReadonlyArray<string>
+  /** Whether node_modules/.vite/stamp exists after the run. */
+  readonly stamp: boolean
 }
 interface Owed { readonly runs: ReadonlyArray<RunOwed>; readonly replayed: ReadonlyArray<ReadonlyArray<StepId>> }
 
 const owed = (h: ReplayHistory): Owed => {
-  const files = { a: 0, b: 0, opt: 0, extra: 0, decoy: 0 }
+  const files = { a: 0, b: 0, opt: 0, extra: 0, decoy: 0, lock: 0 }
+  // node_modules/.vite/stamp, which build writes: a tool's cache, never restored by a replay.
+  let stamp = false
   // Per step, body and keyed variable: what the last passing run with them read.
   const record: Record<string, string> = {}
   const runs: Array<RunOwed> = []
@@ -183,28 +192,32 @@ const owed = (h: ReplayHistory): Owed => {
     }
     // A failed command is never cached, so a step that ran one (and tolerated it) never replays or records.
     const cacheable = (step: StepId) => step !== "install" && !(step === "check" && r.tolerate)
-    const replays = (step: StepId) => cacheable(step) && !r.force && identity !== undefined && record[key[step]] === inputs[step]
+    const replaysWhole = (step: StepId) => cacheable(step) && !r.force && identity !== undefined && record[key[step]] === inputs[step]
     const executed: Array<string> = []
     const statuses = {} as Record<StepId, string>
     const output: Record<string, string> = {}
     const errors: Record<string, string> = {}
     let approvals = 0, secrets = 0
     const done: Array<StepId> = []
+    if (r.fresh) stamp = false
+    const replays: Array<string> = []
     for (const step of STEPS) {
       // Deploy's approval is its own node, upstream of the work after it. Install always runs,
       // so that approval never replays here (see approval-replay.oracle.ts) and is asked every run.
       if (step === "deploy" && (approvals++, !r.approve)) {
         statuses[step] = "failed"
         continue
-      } else if (replays(step)) {
+      } else if (replaysWhole(step)) {
         statuses[step] = "reused"
         done.push(step)
+        replays.push(...COMMANDS[step === "deploy" && r.variant ? "deployV2" : step === "recheck" ? "check" : step]("<log>").map(command => `${command} ⚡ cached`))
       } else {
         // CI.secret and CI.env each resolve one.
         if (step === "deploy") secrets += 2
         executed.push(step === "recheck" ? "check" : step)
         if (step === "check" && r.tolerate) executed.push("failed check")
         statuses[step] = "complete"
+        if (step === "build") stamp = true
         // An install writes node_modules: never recorded.
         if (cacheable(step) && identity !== undefined) record[key[step]] = inputs[step]
       }
@@ -220,6 +233,8 @@ const owed = (h: ReplayHistory): Owed => {
       errors,
       empty: true,
       conclusion,
+      replays,
+      stamp,
       lines: conclusion === "failure" ? null : {
         install: "✓ install",
         build: `✓ build${cached("build") ? " ⚡ cached" : ""}`,
@@ -257,6 +272,7 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (i > 0 && !r.force && r.edit === "extra" && !replayed.includes("build")) s.add("listed folder changed")
     if (replayed.includes("build") && r.fresh) s.add("build replayed on a fresh checkout")
     if (r.tolerate && last?.tolerate && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("tolerated failure runs again")
+    if (replayed.includes("check") && r.edit === "lock" && h.runs.slice(0, i).some(run => run.edit === "lock" && run.value)) s.add("lockfile edited beside a tool cache read")
   })
   return [...s]
 }
@@ -264,31 +280,50 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
 // ---------------------------------------------------------------------------
 // Driver: real workflows, the real tracer, a real Git checkout.
 
+/** Each step's commands, in order, for a log at `log`. */
+const COMMANDS = {
+  install: (log: string) => [`mkdir -p node_modules/pkg && cp src/b.txt node_modules/pkg/b.txt && echo install >> '${log}'`],
+  // Like Vite, it also writes its own cache under node_modules: not an install. It makes two
+  // folders, one left empty, and a temporary file it deletes. It unpacks dist/pkg with tar, whose
+  // writes the macOS tracer doesn't see. The second command reads what the first wrote, an optional
+  // file, and lists a folder that may be missing.
+  build: (log: string) => [
+    `rm -rf dist/empty dist/gen dist/pkg && mkdir -p dist/empty dist/gen dist/pkg node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && (cd src && tar -cf - a.txt) | tar -xf - -C dist/pkg && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${log}'`,
+    `cat dist/out.txt >&2 && ls dist/gen > /dev/null && cat dist/gen/x dist/pkg/a.txt > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`,
+  ],
+  // It also reads the tool cache build wrote, when there is one: not an input.
+  check: (log: string) => [`cat src/a.txt > /dev/null && (cat node_modules/.vite/stamp > /dev/null 2>&1 || true) && echo check >> '${log}'`],
+  failing: (log: string) => [`echo failed check >> '${log}' && false`],
+  deploy: (log: string) => [`cat dist/pkg/a.txt > /dev/null && cat dist/out.txt && echo deploy >> '${log}'`],
+  deployV2: (log: string) => [`cat dist/pkg/a.txt > /dev/null && printf 'v2 ' && cat dist/out.txt && echo deploy >> '${log}'`],
+}
+
 /** What the step bodies read. Module-level so each body keeps one source text across runs. */
 const lab = {} as { ci: typeof CI; project: string; log: string; build: Effect.Effect<CI.Workspace, unknown, never> }
 
 function* installBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  yield* workspace.exec(`mkdir -p node_modules/pkg && cp src/b.txt node_modules/pkg/b.txt && echo install >> '${lab.log}'`)
+  const [install] = COMMANDS.install(lab.log)
+  yield* workspace.exec(install!)
 }
 function* buildBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  // Like Vite, it also writes its own cache under node_modules: not an install. It makes two
-  // folders, one left empty, and a temporary file it deletes. It unpacks dist/pkg with tar, whose
-  // writes the macOS tracer doesn't see.
-  yield* workspace.exec(`rm -rf dist/empty dist/gen dist/pkg && mkdir -p dist/empty dist/gen dist/pkg node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && (cd src && tar -cf - a.txt) | tar -xf - -C dist/pkg && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
-  // Reads what the first command wrote, an optional file, and lists a folder that may be missing.
-  return yield* workspace.exec(`cat dist/out.txt >&2 && ls dist/gen > /dev/null && cat dist/gen/x dist/pkg/a.txt > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`)
+  const [build, read] = COMMANDS.build(lab.log)
+  yield* workspace.exec(build!)
+  return yield* workspace.exec(read!)
 }
 function* checkBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
+  const [check] = COMMANDS.check(lab.log)
+  yield* workspace.exec(check!)
 }
 function* checkBodyTolerant() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
+  const [check] = COMMANDS.check(lab.log)
+  const [failing] = COMMANDS.failing(lab.log)
+  yield* workspace.exec(check!)
   // A check that fails and is tolerated: it was never cached, so it must run every time.
-  yield* workspace.exec(`echo failed check >> '${lab.log}' && false`).pipe(Effect.ignore)
+  yield* workspace.exec(failing!).pipe(Effect.ignore)
 }
 function* deployBody() {
   const output = yield* lab.build
@@ -297,7 +332,8 @@ function* deployBody() {
   // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
   yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
-  return yield* output.exec(`cat dist/pkg/a.txt > /dev/null && cat dist/out.txt && echo deploy >> '${lab.log}'`)
+  const [deploy] = COMMANDS.deploy(lab.log)
+  return yield* output.exec(deploy!)
 }
 function* deployBodyV2() {
   const output = yield* lab.build
@@ -306,7 +342,8 @@ function* deployBodyV2() {
   // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
   yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
-  return yield* output.exec(`cat dist/pkg/a.txt > /dev/null && printf 'v2 ' && cat dist/out.txt && echo deploy >> '${lab.log}'`)
+  const [deploy] = COMMANDS.deployV2(lab.log)
+  return yield* output.exec(deploy!)
 }
 
 const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unknown) => void) => {
@@ -341,6 +378,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       const optional = (path: string, text: string | undefined) => text === undefined ? rmSync(path, { force: true }) : writeFileSync(path, text)
       if (r.edit === "opt") optional(join(project, "opt.txt"), r.value ? `o${r.value}\n` : undefined)
       if (r.edit === "decoy") optional(join(project, ".agents/effect.ts"), r.value ? `export const decoy = ${r.value}\n` : undefined)
+      if (r.edit === "lock") optional(join(project, "pnpm-lock.yaml"), r.value ? `lockfileVersion: '${r.value}'\n` : undefined)
       if (r.edit === "extra") {
         rmSync(join(project, "extra"), { recursive: true, force: true })
         if (r.value) mkdirSync(join(project, "extra"))
@@ -364,11 +402,18 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
         yield* check
         yield* recheck
         return yield* deploy
-      }).effect.pipe(Effect.provideService(internal.TraceBinary, () => tracer))
+      }).effect.pipe(
+        Effect.provideService(internal.TraceBinary, () => tracer),
+        Effect.provide(Logger.layer([Logger.make(options => {
+          const parts = Array.isArray(options.message) ? options.message : [options.message]
+          const message = parts.map(String).join(" ")
+          if (message.endsWith(" ⚡ cached")) replays.push(message.split(log).join("<log>"))
+        })])))
       if (internal.StepCacheRoot) effect = effect.pipe(Effect.provideService(internal.StepCacheRoot, () => project))
       if (internal.WorkflowModule) effect = effect.pipe(Effect.provideService(internal.WorkflowModule, () => workflowFile))
       const before = readFileSync(log, "utf8").split("\n").filter(Boolean).length
       let approvals = 0, secrets = 0
+      const replays: Array<string> = []
       const statuses: Record<string, string> = {}, output: Record<string, string> = {}, errors: Record<string, string> = {}
       let lines: Record<string, string> | null = null, conclusion = "success"
       try {
@@ -398,7 +443,8 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       const executed = readFileSync(log, "utf8").split("\n").filter(Boolean).slice(before)
       const dist = existsSync(join(project, "dist/out.txt")) ? readFileSync(join(project, "dist/out.txt"), "utf8") : null
       const empty = existsSync(join(project, "dist/empty"))
-      runs.push({ executed, approvals, secrets, statuses, output, dist, errors, empty, conclusion, lines })
+      const stamp = existsSync(join(project, "node_modules/.vite/stamp"))
+      runs.push({ executed, approvals, secrets, statuses, output, dist, errors, empty, conclusion, lines, replays, stamp })
     }
     observe("runs", runs)
   } finally {
@@ -431,7 +477,7 @@ oracleProperty({
       "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
       "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential",
       "platform changed", "helper removed or restored", "replay beside an unimported file", "optional file changed", "listed folder changed",
-      "build replayed on a fresh checkout", "tolerated failure runs again"],
+      "build replayed on a fresh checkout", "tolerated failure runs again", "lockfile edited beside a tool cache read"],
     constructed: [
       { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
       { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
@@ -462,6 +508,10 @@ oracleProperty({
         build: (): ReplayHistory => H({ token: "unset" }, { token: "unset" }) },
       { name: "a tolerated failed command runs again", enters: ["tolerated failure runs again"],
         build: (): ReplayHistory => H({ tolerate: true }, { tolerate: true }) },
+      // Check reads build's cache under node_modules once it exists (the second run): a tool's cache,
+      // not an installed dependency, so the lockfile is never its input.
+      { name: "a lockfile edit beside a tool cache read replays", enters: ["deploy replayed", "lockfile edited beside a tool cache read"],
+        build: (): ReplayHistory => H({ edit: "lock", value: 1 }, { edit: "a", value: 1 }, { edit: "lock", value: 2 }) },
       { name: "force asks again", enters: ["forced after a pass"], build: (): ReplayHistory => H({}, { force: true }) },
       { name: "a refusal keeps the last record", enters: ["approval refused", "replay after a refusal", "deploy replayed", "forced after a pass"],
         build: (): ReplayHistory => H({}, { force: true, approve: false }, {}) },
@@ -490,6 +540,15 @@ oracleProperty({
     { name: "replays a step whose command failed", law: LAW, history: { constructed: "a tolerated failed command runs again" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: r.executed.filter(step => step !== "check" && step !== "failed check").concat() } : r) } : o) },
+    { name: "restores a tool's cache on a fresh checkout", law: LAW, history: { constructed: "a fresh checkout replays and restores dist" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, stamp: true } : r) } : o) },
+    { name: "prints no command for a replayed step", law: LAW, history: { constructed: "an unchanged deploy replays" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, replays: r.replays.map(line => line.replace(/^.* ⚡ cached$/, "undefined ⚡ cached")) } : r) } : o) },
+    { name: "runs check after a lockfile edit", law: LAW, history: { constructed: "a lockfile edit beside a tool cache read replays" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 2 ? { ...r, executed: ["install", "check", ...r.executed.slice(1)] } : r) } : o) },
     { name: "does not restore dist on a fresh checkout", law: LAW, history: { constructed: "a fresh checkout replays and restores dist" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, dist: null } : r) } : o) },

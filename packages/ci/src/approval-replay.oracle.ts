@@ -53,7 +53,7 @@ import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracl
 import * as Effect from "effect/Effect"
 import * as fc from "fast-check"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type * as CI from "./index.ts"
@@ -127,6 +127,8 @@ interface RunOwed {
   readonly stepClaims: boolean
   /** The gate workflow: how often the host was asked, and how many approvals replayed. */
   readonly gate: { readonly asked: number; readonly previouslyApproved: number }
+  /** How many approvals the checkout remembers after the run: one per approved identity, none for an unknown account. */
+  readonly remembered: number
 }
 interface Owed {
   readonly runs: ReadonlyArray<RunOwed>
@@ -201,6 +203,7 @@ const owed = (h: ApprovalHistory): Owed => {
       previouslyApproved: passes ? replays : 0,
       stepClaims: false,
       gate: { asked: gateAsked, previouslyApproved: r.approve || gateAsked === 0 ? gateReplayed : 0 },
+      remembered: approved.size,
     })
     facts.push({ stageReplayed, approvalReplayed, asked: !approvalReplayed, gateReplayed })
   }
@@ -271,6 +274,7 @@ function* approveBodyV2() {
 const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const root = mkdtempSync(join(tmpdir(), "oracle-approval-replay-"))
   const project = join(root, "project"), log = join(root, "log"), counter = join(root, "counter")
+  const approvals = join(project, ".effect-ci/cache/approvals")
   const trace = await import("./trace.ts") as typeof Trace
   const arch = Object.getOwnPropertyDescriptor(process, "arch")!
   const saved = { account: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_API_TOKEN }
@@ -364,6 +368,7 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
         previouslyApproved: plan.split("\n").filter(line => line.includes("⚡ previously approved")).length,
         stepClaims: plan.split("\n").some(line => /^\S+ (stage|approve)\b.*previously approved/.test(line)),
         gate: { asked: gateAsked, previouslyApproved: gatePlan.split("\n").filter(line => line.includes("⚡ previously approved")).length },
+        remembered: existsSync(approvals) ? readdirSync(approvals).length : 0,
       })
     }
     observe("runs", runs)
@@ -454,6 +459,9 @@ oracleProperty({
     { name: "replays the gate after a helper changed", law: LAW, history: { constructed: "an edited helper asks the gate again" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, gate: { asked: 0, previouslyApproved: 1 } } : r) } : o) },
+    { name: "remembers an approval for an unknown account", law: LAW, history: { constructed: "an unknown account never replays" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map(r => ({ ...r, remembered: r.remembered + 1 })) } : o) },
     { name: "replays the gate for an unknown account", law: LAW, history: { constructed: "an unknown account never replays" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, gate: { asked: 0, previouslyApproved: 1 } } : r) } : o) },

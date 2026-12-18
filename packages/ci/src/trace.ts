@@ -40,9 +40,6 @@ export interface TraceRecord {
   readonly outputs: Readonly<Record<string, string>>
   /** Folders the command made. A hit makes them again, empty ones too. */
   readonly folders?: ReadonlyArray<string>
-  /** The command can't run traced (it starts effect-ci or a cached Vite+ task), so it runs
-   * untraced and uncached instead of trying the trace first every time. */
-  readonly untraceable?: true
 }
 
 const fileHashes = new Map<string, { readonly stamp: string; readonly digest: string }>()
@@ -91,9 +88,12 @@ export const programIdentity = (command: string, cwd: string, env: NodeJS.Proces
 export const untraceableKey = (key: string, command: string, cwd: string, env: NodeJS.ProcessEnv, tracer: string): string =>
   sha256(JSON.stringify({ key, program: programIdentity(command, cwd, env), tracer: binaryHash(tracer) ?? tracer }))
 
-/** A record for a command that can't run traced. */
-export const untraceableRecord = (command: string): TraceRecord =>
-  ({ version: 1, command, files: {}, dirs: {}, outputs: {}, untraceable: true })
+/** Remembers that a command can't run traced, under its `untraceableKey`: the file is the record. */
+export const rememberUntraceable = (root: string, key: string): void =>
+  writeFileSync(join(ensureCacheDirectory(root), `${key}.json`), "")
+
+/** Whether an earlier run found a command untraceable, under its `untraceableKey`. */
+export const foundUntraceable = (root: string, key: string): boolean => existsSync(join(cacheDirectory(root), `${key}.json`))
 
 /** Variables that change what a build produces. Every other variable still reaches the command. */
 const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
@@ -193,9 +193,12 @@ export const cacheRoot = (cwd: string, launched: string = process.cwd()): string
 
 export const cacheDirectory = (root: string) => join(root, ".effect-ci", "cache", "trace")
 
-/** Creates the cache folder. It ignores itself, so a cached run never leaves the checkout dirty. */
-export const ensureCacheDirectory = (root: string): string => {
-  const directory = cacheDirectory(root)
+/**
+ * Creates a folder of the cache: command traces by default, or step records or approvals. The
+ * cache ignores itself, so a cached run never leaves the checkout dirty.
+ */
+export const ensureCacheDirectory = (root: string, folder: "trace" | "steps" | "approvals" = "trace"): string => {
+  const directory = join(root, ".effect-ci", "cache", folder)
   mkdirSync(directory, { recursive: true })
   const ignore = join(root, ".effect-ci", "cache", ".gitignore")
   if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
@@ -247,18 +250,16 @@ const covers = (path: string, written: ReadonlySet<string>) =>
  * uses these as they are.
  */
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
-  const writes = new Set(trace.writes.map(path => inside(root, path)).filter((path): path is string => path !== undefined && !toolCache(path)))
+  const written = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
+  // A tool's cache is written, so its folders are no input, but it is no output either.
+  const writes = new Set([...written].filter(path => !toolCache(path)))
   let installed = false
   // A path inside a folder the command made didn't exist before it ran: the command wrote it, even
   // when the tracer saw only a read (macOS `cp` copies with a call fspy doesn't see as a write).
-  const made = (path: string) => [...writes].some(written => path.startsWith(`${written}/`))
+  const made = (path: string) => [...writes].some(output => path.startsWith(`${output}/`))
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
-    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath, writes)) return undefined
-    if (made(relativePath)) {
-      writes.add(relativePath)
-      return undefined
-    }
+    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath, written) || made(relativePath)) return undefined
     if (!isInstalledDependency(relativePath)) return relativePath
     installed = true
     return undefined
@@ -278,7 +279,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
 
 /** Why a finished run can't be cached, or undefined when it can. */
 export const uncacheable = (root: string, trace: RawTrace): string | undefined => {
-  if (trace.exitCode !== 0) return "it failed"
+  // A failed command never gets here: the tracer exits with its status, so the run fails first.
   if (trace.incomplete) return trace.incomplete
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
   if (trace.writes.some(path => {
