@@ -37,7 +37,17 @@ export const repoBrowser = (request: Request, binding: Artifacts, namespace: str
       "content-type": path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8" } });
   }
   if (path.startsWith("/repos/assets/")) return new Response("Not found", { status: 404 });
+  return repoBrowserPage(namespace);
+};
+
+/** The app's page. It also draws a run at /runs/<id> for a browser (run-page.tsx). */
+export const repoBrowserPage = (namespace: string) => {
+  page ??= JSON.parse(built) as NonNullable<typeof page>;
   return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", escape(namespace)), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 };
+
+/** A browser opening a run (an HTML navigation), not a client reading its JSON. */
+export const isRunPageRequest = (request: Request, path: string) =>
+  request.method === "GET" && /^\/runs\/[^/]+$/.test(path) && (request.headers.get("accept") ?? "").includes("text/html");
