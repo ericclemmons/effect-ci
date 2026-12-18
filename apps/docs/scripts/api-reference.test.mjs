@@ -82,6 +82,7 @@ test("every ci command and flag in --help is in the CLI README", () => {
 /** Variables the code reads that users never set. Each needs a reason. */
 const internalEnvironment = {
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
+  EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
   EFFECT_CI_APP_SLUG: "set by .github/workflows/effect-ci.yml from the GitHub App token step",
   EFFECT_CI_EOF: "heredoc delimiter in host commands, not a variable",
   EFFECT_CI_PLAN: "heredoc delimiter in the host's plan command, not a variable",

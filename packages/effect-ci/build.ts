@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const packages = join(here, "..")
 const dist = join(here, "dist")
 const sdk = join(packages, "ci", "src")
-const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord"]
+const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "ntfy", "google-chat"]
 
 const external: Plugin = {
   name: "external-npm-dependencies",

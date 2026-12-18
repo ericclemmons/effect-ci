@@ -792,6 +792,18 @@ body:not(:has([data-mobile-sidebar])) [data-menu-btn] {
 }
 
 /* Graphviz plans rendered at build time (repository.mjs): follow the theme's text color. */
+figure.mermaid {
+	margin: 1rem 0;
+	overflow-x: auto;
+	--pele-bg: transparent;
+	--pele-fg: var(--nb-foreground);
+	--pele-muted: var(--nb-muted-foreground);
+	--pele-line: var(--nb-muted-foreground);
+	--pele-surface: var(--nb-card);
+	--pele-surface-alt: var(--nb-accent);
+	--pele-border: var(--nb-border-strong);
+	--pele-accent: var(--nb-brand);
+}
 figure.graphviz { margin: 1rem 0; overflow-x: auto; }
 figure.graphviz svg { max-width: 100%; height: auto; }
 figure.graphviz text { fill: currentColor; }

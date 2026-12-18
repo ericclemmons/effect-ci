@@ -3,6 +3,7 @@ import { basename, dirname, extname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse } from "@babel/parser"
 import { instance as graphviz } from "@viz-js/viz"
+import { render as pele } from "pele"
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url))
 export const repository = "https://github.com/ericclemmons/effect-ci"
@@ -177,11 +178,75 @@ export function alert(blockquote) {
   paragraph.children.splice(0, 1, label, ...(rest || paragraph.children.length > 1 ? [{ type: "text", value: ` ${rest}` }] : []))
 }
 
-// ```dot fences render as SVG at build time, as ```mermaid fences render in the browser.
+/** For HTML only: an alert blockquote (after `alert`) becomes a styled callout. */
+export function alertCallouts() {
+  const kinds = new Map(Object.entries(alerts).map(([kind, label]) => [`${label}:`, kind.toLowerCase()]))
+  const walk = (node) => {
+    if (!node.children) return
+    node.children = node.children.flatMap((child) => {
+      walk(child)
+      const [paragraph] = child.type === "blockquote" ? child.children : []
+      const [label] = paragraph?.type === "paragraph" ? paragraph.children : []
+      const [text] = label?.type === "strong" ? label.children : []
+      const kind = text?.type === "text" ? kinds.get(text.value) : undefined
+      if (!kind) return [child]
+      return [
+        { type: "html", value: `<div class="markdown-alert markdown-alert-${kind}">` },
+        ...child.children,
+        { type: "html", value: "</div>" },
+      ]
+    })
+  }
+  return (tree) => walk(tree)
+}
+
+/**
+ * For HTML only: consecutive fences that each carry `tab="Label"` become one
+ * tab group. GitHub and Markdown exports show them as consecutive fences.
+ */
+export function codeTabs() {
+  const label = (node) => node.type === "code" ? node.meta?.match(/(?:^|\s)tab="([^"]+)"/)?.[1] : undefined
+  const escape = (value) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+  const walk = (node) => {
+    if (!node.children) return
+    const children = []
+    for (let index = 0; index < node.children.length; index++) {
+      const child = node.children[index]
+      walk(child)
+      if (label(child) === undefined) {
+        children.push(child)
+        continue
+      }
+      const group = []
+      while (index < node.children.length && label(node.children[index]) !== undefined) group.push(node.children[index++])
+      index--
+      children.push({ type: "html", value: '<div data-nb-tabs data-slot="tabs" class="code-tabs"><div data-nb-tabs-list role="tablist" data-slot="tabs-list" class="relative flex overflow-x-auto overscroll-x-contain border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"><span class="pointer-events-none absolute bottom-0 h-0.5 rounded-t-sm bg-brand transition-[left,width] duration-200 ease-out" data-nb-tabs-indicator data-slot="tabs-indicator" aria-hidden="true"></span></div><div class="mt-3">' })
+      for (const code of group) {
+        const name = label(code)
+        code.meta = code.meta.replace(/(?:^|\s)tab="[^"]+"/, "").trim() || null
+        children.push({ type: "html", value: `<div role="tabpanel" data-nb-tabs-content data-slot="tabs-content" data-nb-tab-label="${escape(name)}">` }, code, { type: "html", value: "</div>" })
+      }
+      children.push({ type: "html", value: "</div></div>" })
+    }
+    node.children = children
+  }
+  return (tree) => walk(tree)
+}
+
+// ```dot fences render as SVG here. ```mermaid fences stay source for agents' Markdown;
+// the HTML draws them with Pele (see mermaidSvg).
 const viz = await graphviz()
 export function dotSvg(source) {
   const svg = viz.renderString(source, { format: "svg", graphAttributes: { bgcolor: "transparent" } })
   return svg.slice(svg.indexOf("<svg"))
+}
+
+/** Draws every `<pre class="mermaid">` in rendered HTML as Pele SVG, themed by globals.css. */
+export function mermaidSvg(html) {
+  return html.replace(/<pre class="mermaid">([\s\S]*?)<\/pre>/g, (_, escaped) => {
+    const source = escaped.replaceAll("&quot;", '"').replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&")
+    return `<figure class="mermaid">${pele(source).svg}</figure>`
+  })
 }
 
 export function repositoryMarkdown() {
