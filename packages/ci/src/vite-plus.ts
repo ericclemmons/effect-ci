@@ -177,9 +177,10 @@ const vitePlusVersion = (cwd: string, script: string): string | undefined => {
  * under the tracer whenever the task misses. Undefined when nothing says so.
  */
 export const knownUntraceable = (cwd: string, command: string): string | undefined => {
+  // Up to 3 levels of package scripts: the one the command runs, and the ones that one runs.
   const expand = (text: string, depth: number): string => {
-    const script = packageScript(cwd, text)
-    if (!script || depth > 3) return text
+    const script = depth < 3 ? packageScript(cwd, text) : undefined
+    if (!script) return text
     const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts: Record<string, string> }
     return `${text}\n${expand(scripts[script]!, depth + 1)}`
   }

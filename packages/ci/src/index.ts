@@ -1049,12 +1049,12 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const root = Trace.cacheRoot(workspace.cwd)
     const cwd = realpathSync(workspace.cwd)
     const env = inheritedEnvironment()
-    const key = Trace.traceKey(root, cwd, command, env)
+    const key = Trace.traceKey(root, cwd, command)
     // Known before it runs: from the command itself, or because an earlier run found it untraceable
     // with this program and tracer. A forced run honors both: untraceability is not a cached result.
-    const untraceable = Trace.untraceableKey(key, command, cwd, env, tracer)
+    const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
     const known = knownUntraceable(cwd, command)
-    if (known || Trace.readRecord(root, untraceable)?.untraceable) {
+    if (known || Trace.foundUntraceable(root, untraceable)) {
       yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
@@ -1134,7 +1134,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     // The command ran traced and broke partway: its result stands, and the next run with this
     // program and tracer runs it untraced. Never run it again here: it already did its work.
     const broke = (error: CommandFailure, reason: string) => Effect.sync(() => {
-      Trace.writeRecord(root, untraceable, Trace.untraceableRecord(command))
+      Trace.rememberUntraceable(root, untraceable)
       if (replay) replay.uncached = true
     }).pipe(Effect.andThen(Effect.logWarning(`${command}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
     const outcome = yield* traced.pipe(
