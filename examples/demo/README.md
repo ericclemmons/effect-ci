@@ -360,9 +360,9 @@ Add a deploy that waits for lint and build, then asks you:
 
 [`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16-17,19-22,24-25}")
 
-`CI.Approval` asks a person before the deploy runs. `CI.secret` gives the
-commands after it `process.env.CLOUDFLARE_API_TOKEN`, and keeps the value out of
-logs. `cf deploy --prebuilt` deploys the files `build` made, without building
+`CI.Approval` asks a person before the deploy runs. `CI.env` gives the
+commands after it `CLOUDFLARE_API_TOKEN`, and keeps the value out of logs. On
+your host, a run on `main` gets a short-lived token. `cf deploy --prebuilt` deploys the files `build` made, without building
 again.
 
 The approval is its own node in the plan, with an `approved` edge to the deploy:
@@ -476,8 +476,8 @@ Open the URL. The page's **Name from API** button calls the Worker under
 While it waits, the host snapshots the workspace and frees the container. Press
 Enter to leave it waiting, and answer later from the **Run** link
 ([how](../../packages/cli/README.md#approvals)). Answer `n` and nothing deploys;
-the push fails with the run. A plain `git push` prints the same lines, without
-the question.
+the push fails with the run. Only `ci push` in a terminal asks; a plain
+`git push` leaves the run waiting for an answer from the **Run** link.
 
 ## 10. Interactive or agent approvals
 
@@ -512,8 +512,10 @@ $ ci run
 }
 ```
 
-A local run can't wait, so Enter rejects, the same as `n`. Answer `y`, and the
-deploy runs from your machine with your `CLOUDFLARE_API_TOKEN`.
+A local run can't wait, so Enter rejects, the same as `n`. To deploy from your
+machine, set `CLOUDFLARE_API_TOKEN`, allow it with
+`EFFECT_CI_ENV=CLOUDFLARE_API_TOKEN` ([CI.env](../../packages/ci/SECRET.md#cienv)),
+and answer `y`.
 
 Run it again and it asks again. Vite+ replayed the commands inside build and
 lint, but the steps themselves ran, so the approval can't assume nothing
