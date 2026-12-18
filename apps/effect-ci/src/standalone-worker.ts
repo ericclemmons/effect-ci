@@ -5,7 +5,8 @@ import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
-import { defaultRunContainers, imageBuildProgram, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import * as Supersede from "@effect-ci/ci/supersede";
+import { checkoutDirectory, defaultRunContainers, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, pushedBranch, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -16,6 +17,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
+import { isRepoBrowserRoute, repoBrowser } from "./repo-browser.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
@@ -64,6 +66,21 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
 const runContainers = (environment: Environment) => {
   const value = Number(environment.EFFECT_CI_RUN_CONTAINERS);
   return Number.isInteger(value) && value >= 1 && value <= 100 ? value : defaultRunContainers;
+};
+
+const defaultBranches = new Map<string, Promise<string>>();
+/** Whether a run is on its repository's default branch: only those save installed workspaces. */
+const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+  const repo = artifactsRepoName(environment, parameters.repository);
+  const binding = environment.ARTIFACTS;
+  if (!repo || !binding || !parameters.ref) return false;
+  let branch = defaultBranches.get(repo);
+  if (!branch) {
+    branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
+    branch.catch(() => defaultBranches.delete(repo));
+    defaultBranches.set(repo, branch);
+  }
+  return parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -143,12 +160,18 @@ async function route(request: Request, environment: Environment, context: Execut
       const namespace = (context.exports as unknown as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator;
       return Response.json(await Cloudflare.branchCoordinator(namespace, repository, branch).timeline());
     }
+    const token = environment.EFFECT_CI_API_TOKEN;
+    const signedIn = access || Boolean(token && request.headers.get("authorization") === `Bearer ${token}`);
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
-      const token = environment.EFFECT_CI_API_TOKEN;
-      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
-        return new Response("Unauthorized", { status: 401 });
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
       return hostHome(request, environment.EFFECT_CI_CLI_VERSION);
+    }
+    // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
+    if (isRepoBrowserRoute(path)) {
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
+      if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
     }
     return new Response("Not found", { status: 404 });
   }
@@ -196,6 +219,47 @@ const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): Required
     path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path } : undefined;
 };
 
+/** Supersede per check, by inputs, on the pushed branch (BranchCoordinator). */
+const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
+  const host = environment as Environment;
+  const repo = artifactsRepoName(host, parameters.repository);
+  if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
+  using artifacts = await host.ARTIFACTS.get(repo);
+  const { defaultBranch } = await artifacts.info();
+  return Cloudflare.branchSupersede({
+    namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
+    repository: parameters.repository, ref: parameters.ref, defaultBranch: defaultBranch || "main",
+    changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
+    // A run waiting for another run's check stops waiting once that run ended without it.
+    workflow: effectCIWorkflow({ exports }),
+  });
+};
+
+/** Plans this host made for a repository, keyed by everything outside the checkout that shapes
+ * one (project, goals, CLI, image). An entry counts for a commit that changed none of what the
+ * plan read: any branch's plan, since changes come from the commits themselves. */
+const planCache = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters,
+  root: string, targets: ReadonlyArray<string>, workflow: string | undefined) => {
+  const repo = artifactsRepoName(environment, parameters.repository);
+  const artifacts = environment.ARTIFACTS;
+  if (!repo || !artifacts || GitHubCloudflare.runBuild(parameters)) return undefined;
+  const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  const key = JSON.stringify([root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
+    environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null]);
+  const changes = Cloudflare.artifactsChanges(artifacts, repo);
+  return {
+    lookup: async () => {
+      for (const entry of await store.plans(repo, key))
+        if (Supersede.changedInput(entry.reads, await changes(entry.commit, parameters.revision)) === undefined) return entry.checks;
+      return undefined;
+    },
+    save: async (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => {
+      const reads = Cloudflare.checkReadsOf(checkoutDirectory, cwd, JSON.parse(trace));
+      if (reads) await store.addPlan(repo, key, { commit: parameters.revision, reads, checks });
+    },
+  };
+};
+
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
     const build = buildRequest(parameters);
@@ -212,8 +276,15 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       lines => issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines)
         .then(signed => console.info("[host-receipts]", { instanceId, signed })),
       // The host runs each check: it plans the project in a Container, then forks each check.
+      // An unchanged plan or check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
-        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle) }).workflow;
+        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
+        reuse: async check => {
+          const supersede = await runSupersede(environment, { exports, parameters });
+          return !!supersede && !!await Cloudflare.reusedResult(supersede,
+            { ...check, run: instanceId, commit: parameters.revision });
+        },
+        ...(remote?.force ? {} : { plans: planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow) }) }).workflow;
   },
   {
     // No workspace cache: the run's image is its environment. A check's Container
@@ -221,20 +292,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     cache: false,
     // Supersede per check, by inputs, on the pushed branch (BranchCoordinator). The
     // protected default branch never cancels; its commits go through the merge queue.
-    supersede: async (environment, { exports, parameters }) => {
-      const host = environment as unknown as Environment;
-      const repo = artifactsRepoName(host, parameters.repository);
-      if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
-      using artifacts = await host.ARTIFACTS.get(repo);
-      const { defaultBranch } = await artifacts.info();
-      return Cloudflare.branchSupersede({
-        namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
-        repository: parameters.repository, ref: parameters.ref, defaultBranch: defaultBranch || "main",
-        changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
-        // A run waiting for another run's check stops waiting once that run ended without it.
-        workflow: effectCIWorkflow({ exports }),
-      });
-    },
+    supersede: (environment, context) => runSupersede(environment, context),
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
@@ -264,6 +322,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
             ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
+        ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
