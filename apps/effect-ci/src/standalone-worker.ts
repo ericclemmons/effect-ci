@@ -17,7 +17,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
-import { isRepoBrowserRoute, repoBrowser } from "./repo-browser.ts";
+import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
@@ -149,6 +149,8 @@ async function route(request: Request, environment: Environment, context: Execut
     const verify = async () => access;
     const forward = async (verified: Request, auth: OidcEnvironment) =>
       projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+    // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
+    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());

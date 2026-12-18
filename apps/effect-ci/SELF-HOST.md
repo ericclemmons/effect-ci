@@ -230,6 +230,11 @@ them from `GET /api/checks?repo=<name>&commits=<sha>,<sha>`.
 
 [Commit checks](./src/commit-checks.ts#symbol=commitChecks "source")
 
+Opening `/runs/<id>` in a browser shows the run: its status, each check, and a
+graph of the checks drawn with [Pele](https://pele.run). Clients that ask for
+`application/json` still get the run's JSON. Mermaid files (`.mmd`, `.mermaid`)
+show as diagrams in the file view.
+
 ### Agents and CI
 
 Use the service token instead of a browser login:
