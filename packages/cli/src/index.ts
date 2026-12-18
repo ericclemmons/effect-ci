@@ -18,6 +18,7 @@ import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
+import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
 import { answerPushApproval, environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
@@ -219,6 +220,10 @@ const pushTarget = (root: string, name: string, connection: ReturnType<typeof re
   return target
 }
 
+/** The host's Git remote: `origin` when it already points at the host, else `cloudflare`. */
+const hostRemoteName = (root: string, connection: ReturnType<typeof hostConnection>) =>
+  hostRemote(root, "origin", new URL(connection.remoteUrl).origin) ? "origin" : "cloudflare"
+
 const hostConnection = (cwd: string) => {
   const remote = remoteConnection(cwd)
   return { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
@@ -234,18 +239,20 @@ const pushThroughHost = async (options: {
   readonly format: OutputFormat
   readonly connection: ReturnType<typeof hostConnection>
   readonly command: "push" | "merge"
-  readonly refspec: string
+  readonly refspecs: ReadonlyArray<string>
   readonly revision: string
   readonly branch: string
+  /** A branch pushed alongside: its own run streams too, but never decides this command's result. */
+  readonly alongside?: string
 }) => {
-  const { root, target, env, format, connection, command, refspec, revision, branch } = options
+  const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
   const began = Date.now()
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await gitPush(root, target, [refspec], env, format === "text", (approval, signal) => answerPushApproval(approval, {
+  const result = await gitPush(root, target, refspecs, env, format === "text", (approval, signal) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal,
   }))
-  const failed = result.lines.find(line => line.startsWith("✗"))
+  const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   if (result.status !== 0 || failed) {
@@ -269,7 +276,7 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
 Push HEAD to your host and follow its CI run, which runs the commit in the host's
 container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
-cloudflare, added on first use). --env-file loads host settings from a file.`)
+origin when it points at the host, else cloudflare, added on first use). --env-file loads host settings from a file.`)
   const to = args[0] === "--to" ? args[1] : undefined
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
@@ -277,22 +284,23 @@ cloudflare, added on first use). --env-file loads host settings from a file.`)
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const connection = hostConnection(cwd)
-  const target = pushTarget(root, to ?? "cloudflare", connection, line => { if (format === "text") console.log(line) })
+  const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspec: `HEAD:refs/heads/${branch}`,
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
-/** `ci merge [--squash] [-m <message>] [--into <branch>] [--to <remote>]`: land the
- * current branch on the default branch with a `git push` the host gates. Fast-forward
- * by default; `--squash` pushes one new commit with the same files. */
+/** `ci merge [-m <message>] [--into <branch>] [--to <remote>]`: land the current branch on
+ * the default branch as one squashed commit, with a `git push` the host gates. The branch
+ * must be committed; an unpushed branch is pushed with the merge. */
 const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const usage = "Use ci merge [-m <message>] [--into <branch>] [--to <git remote>]"
   const { values } = (() => {
     try {
-      return parseArgs({ args: [...input], options: { format: { type: "string" }, squash: { type: "boolean" },
+      return parseArgs({ args: [...input], options: { format: { type: "string" },
         into: { type: "string" }, to: { type: "string" }, message: { type: "string", short: "m" } }, allowPositionals: false })
     } catch (error) {
-      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. Use ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]`)
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`)
     }
   })()
   if (values.format !== undefined && values.format !== "text" && values.format !== "json")
@@ -300,28 +308,32 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci merge runs inside a Git repository")
-  const name = values.to ?? "cloudflare"
+  if (git(root, "status", "--porcelain"))
+    throw new CliFailure("CI_BRANCH_DIRTY", ExitCode.usage, "You have uncommitted changes. Commit them, then ci merge.")
   const connection = hostConnection(cwd)
+  const name = values.to ?? hostRemoteName(root, connection)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
   const remote = remoteHead(root, target, env)
   const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
   const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  if (!current) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out the branch to merge")
   if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: ci push (or git push) lands it`)
   const head = git(root, "rev-parse", "HEAD")
+  // An unpushed branch goes up with the merge, so the host has what lands.
+  const unpushed = gitFetch(root, target, `refs/heads/${current}`, env) !== head
   const base = gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
-      `${into} is at ${base.slice(0, 7)}, which ${current ?? "HEAD"} does not contain. Rebase onto it (git pull --rebase ${name} ${into}) and try again.`)
+      `${into} is at ${base.slice(0, 7)}, which ${current} does not contain. Rebase onto it (git pull --rebase ${name} ${into}), git push, and try again.`)
   if (base === head) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Nothing to merge: ${into} is already at ${head.slice(0, 7)}`)
-  let revision = head
-  if (values.squash && base) {
-    const message = values.message ?? `${current ?? head.slice(0, 7)}\n\n${git(root, "log", "--format=* %s", `${base}..${head}`)}`
-    // Same files as HEAD, one commit on top of the branch.
-    revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", base, "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
-  }
-  await pushThroughHost({ root, target, env, format, connection, command: "merge", refspec: `${revision}:refs/heads/${into}`, revision, branch: into })
+  const message = values.message ?? `${current}\n\n${git(root, "log", "--format=* %s", base ? `${base}..${head}` : head)}`
+  // Same files as HEAD, one commit on top of the default branch.
+  const revision = execFileSync("git", ["commit-tree", `${head}^{tree}`, ...(base ? ["-p", base] : []), "-F", "-"], { cwd: root, input: message, encoding: "utf8" }).trim()
+  await pushThroughHost({ root, target, env, format, connection, command: "merge", revision, branch: into,
+    refspecs: [`${revision}:refs/heads/${into}`, ...(unpushed ? [`${head}:refs/heads/${current}`] : [])],
+    ...(unpushed ? { alongside: current } : {}) })
 }
 
 interface ParsedInvocation {
@@ -454,8 +466,8 @@ Usage:
   ci git-credential get         Git's credential helper for the host (ci login installs it)
   ci push [--to <git remote>]   Push HEAD to Cloudflare Artifacts and follow its CI run
                                 (on the default branch: it moves only once the commit passed)
-  ci merge [--squash] [-m <message>] [--into <branch>] [--to <git remote>]
-                                Land this branch on the default branch, only once it passed
+  ci merge [-m <message>] [--into <branch>] [--to <git remote>]
+                                Squash this branch onto the default branch (pushing it first), only once it passed
   ci oidc [--service https://your-ci-host]
   ci oidc -- <deploy command>
   ci                            Show this help and project targets
@@ -727,7 +739,7 @@ const localCheckout = (root: string): { readonly ref?: string; readonly sha?: st
   return { ...(ref ? { ref } : {}), sha, dirty: git("status", "--porcelain") !== "" }
 }
 
-const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.SourceService = {
+const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boolean, source: CI.SourceService = {
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
@@ -744,9 +756,12 @@ const defaultLocalOptions = (root: string, format: OutputFormat, source: CI.Sour
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
-  const approval = environmentApprovalHandler(process.env,
-    format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined,
-    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "))
+  const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
+  // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from a phone.
+  let links: Promise<LocalApprovalLinks> | undefined
+  const approval = environmentApprovalHandler(process.env, prompt,
+    ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "),
+    notifies && (prompt || process.env.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(process.env) : undefined)
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -952,7 +967,7 @@ export const main = async (
       : typeof program.local === "function"
       ? program.local({ root, workflowPath })
       : program.local ?? {}
-    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, overrides.source), ...overrides }
+    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(workflow).length > 0, overrides.source), ...overrides }
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),

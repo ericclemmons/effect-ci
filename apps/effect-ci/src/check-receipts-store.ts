@@ -1,5 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import type { CheckReads } from "@effect-ci/cloudflare";
+import type { PlannedCheck } from "./standalone-program.ts";
+
+/** A plan a host run made, and the checkout paths it read. */
+export interface PlanEntry {
+  readonly commit: string;
+  readonly reads: CheckReads;
+  readonly checks: ReadonlyArray<PlannedCheck>;
+}
+// Distinct plans per project, newest first: one per live set of inputs (branches).
+const maximumPlans = 5;
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;
@@ -39,6 +50,17 @@ export class CheckReceipts extends DurableObject {
     const merge = await this.ctx.storage.get<{ branch: string; base: string }>(`#pending-merge/${repo}/${revision}`);
     if (merge) await this.ctx.storage.delete(`#pending-merge/${repo}/${revision}`);
     return merge;
+  }
+
+  // Plans (standalone-worker.ts planCache). `#plan/` keys never collide either.
+  async plans(repo: string, key: string): Promise<ReadonlyArray<PlanEntry>> {
+    return (await this.ctx.storage.get<ReadonlyArray<PlanEntry>>(`#plan/${repo}/${key}`)) ?? [];
+  }
+  async addPlan(repo: string, key: string, entry: PlanEntry): Promise<void> {
+    const existing = await this.plans(repo, key);
+    const same = JSON.stringify([entry.reads, entry.checks]);
+    await this.ctx.storage.put(`#plan/${repo}/${key}`,
+      [entry, ...existing.filter(plan => JSON.stringify([plan.reads, plan.checks]) !== same)].slice(0, maximumPlans));
   }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.

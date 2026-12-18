@@ -32,7 +32,7 @@ import { runSuperseded, type SupersedeOptions } from "./branch-supersede.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, artifactsChanges, branchCoordinator, branchSupersede, runSuperseded, supersededExitCode,
+  BranchState, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode,
   type BranchCoordinatorApi, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
@@ -379,6 +379,24 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
     const imageName = options.image ?? defaultImage
     const configuredImage = container.images[imageName]
+    const provisioned = options.setupCommand ? await this.provisionedImage(configuredImage ?? imageName, options.setupCommand) : undefined
+    const prepared = await provisioned?.get()
+    if (prepared) {
+      try {
+        container.start({
+          containerSnapshot: prepared,
+          instance: options.instance ?? defaultInstance,
+          entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
+          enableInternet: true,
+        })
+        await this.waitUntilReady(options)
+        return
+      } catch (error) {
+        // A deleted or broken snapshot is only a missed shortcut: provision from the image.
+        console.warn("[workspace] provisioned image unavailable", String(error))
+        if (container.running) await container.destroy("Provisioned image unavailable")
+      }
+    }
 
     container.start({
       image: configuredImage ?? imageName,
@@ -390,8 +408,29 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const setup = await (await container.exec(["/bin/sh", "-c", options.setupCommand])).output()
       if (setup.exitCode !== 0)
         throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
+      // Taken before any checkout or project command, so it holds only the host's own provisioning.
+      if (provisioned) {
+        try { await provisioned.put(await container.snapshotContainer({ name: "provisioned" })) }
+        catch (error) { console.warn("[workspace] provisioned image not saved", String(error)) }
+      }
     }
     await this.waitUntilReady(options)
+  }
+
+  /** The image after the host's setup command, as a snapshot every workspace of the host
+   * starts from instead of provisioning again. Keyed by the image, the setup command
+   * (which pins the CLI version) and the week, so the image's own updates arrive within a week. */
+  private async provisionedImage(image: string, setupCommand: string) {
+    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+    if (!namespace) return undefined
+    const week = Math.floor(Date.now() / (7 * 86_400_000))
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([image, setupCommand, week])))),
+      byte => byte.toString(16).padStart(2, "0")).join("")
+    const store = namespace.get(namespace.idFromName(`provisioned:v1:${digest}`))
+    return {
+      get: () => store.getCachedSnapshot("provisioned").catch(() => undefined),
+      put: (snapshot: ContainerSnapshotValue) => store.putCachedSnapshot("provisioned", snapshotValue(snapshot)),
+    }
   }
 
   private async waitUntilReady(options: WorkspaceContainerOptions): Promise<void> {
