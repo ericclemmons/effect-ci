@@ -66,9 +66,9 @@ export interface WorkflowStepConfig {
   }
   readonly timeout?: WorkflowDuration
   /**
-   * Put native durability around each command instead of the complete action
-   * body. Use this for a command-only action when losing a long-lived outer
-   * action acknowledgement would also hide the command's durable result.
+   * Where a host puts native durability: around each command, or around the
+   * complete body. A `CI.step` defaults to "command", because it yields its
+   * dependencies inside its body; a `CI.action` defaults to "action".
    */
   readonly checkpoint?: "action" | "command"
 }
@@ -1887,22 +1887,30 @@ export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupR
 export const step = <A>(
   id: string,
   body: StepBody<A>,
-  options: StepOptions & {
-    readonly concurrency?: StepConcurrency
-    /** A `CI.step` that reverses this one: it runs once if this step fails after its retries, or a later step fails. */
-    readonly rollback?: Effect.Effect<unknown, unknown, any>
-  } = {},
+  options: StepOptions & { readonly concurrency?: StepConcurrency } = {},
 ): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const { concurrency, rollback, ...policy } = options
+  const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
-  const rollbackId = rollback ? actionIds.get(rollback as object) : undefined
-  if (rollback && !rollbackId) throw new Error(`Rollback for ${id} must be a CI step`)
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
-    ...(rollback && rollbackId ? { rollback: { id: rollbackId, effect: rollback } } : {}),
     ...(typeof body === "function" ? { source: body.toString() } : {}) })
   stepDefinitions.add(effect)
   return effect
 }
+
+/**
+ * Gives a step a step that reverses it: `CI.step("deploy", …).pipe(CI.rollback(undo))`.
+ * The undo step runs once if the step fails after its retries, or a later step fails.
+ */
+export const rollback = (undo: Effect.Effect<unknown, unknown, any>) =>
+  <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
+    const definition = actionDefinitions.get(self as object)
+    if (!definition || !stepDefinitions.has(self)) throw new Error("CI.rollback expects a CI step")
+    const undoId = actionIds.get(undo as object)
+    if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
+    const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
+    stepDefinitions.add(effect)
+    return effect
+  }
 
 export const action = <
   A = Workspace,
@@ -2355,7 +2363,10 @@ const makeRuntime = (
             if (attempt && !replayed) recordStep(attempt, value)
             return value
           })
-          if (mode === "execute" && actionExecutor && definition.options.checkpoint !== "command" &&
+          // A one-phase CI.step yields its dependencies inside its body, so it can't sit in
+          // one native checkpoint: each of its commands gets the policy instead, unless it asks for "action".
+          const actionCheckpoint = definition.prepare ? definition.options.checkpoint !== "command" : definition.options.checkpoint === "action"
+          if (mode === "execute" && actionExecutor && actionCheckpoint &&
             (definition.options.retries !== undefined || definition.options.timeout !== undefined)) {
             node.status = "running"
             const started = emitEvent({ type: "step.status", workflowId, stepId: id,

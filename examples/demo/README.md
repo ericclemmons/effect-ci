@@ -330,11 +330,12 @@ again, so the host replays lint from that receipt, as in step 6. To rerun one
 failed step and only what depends on it, see
 [Rerun only affected checks](../dependency-aware-reruns).
 
-**Roll back a deploy.** A deploy can carry its own undo. Give `CI.action` a
-`rollback` action. When the deploy fails after its retries, or a later step
-fails, Effect CI runs the rollback once and still reports the original failure:
+**Roll back a deploy.** A deploy can carry its own undo:
+`.pipe(CI.rollback(undo))`. When the deploy fails after its retries, or a later
+step fails, Effect CI runs the rollback once and still reports the original
+failure:
 
-[`.agents/ci/actions.ts`](../rollback-compensation/.agents/ci/actions.ts#symbol=deploy "source {6-7}")
+[`.agents/ci/actions.ts`](../rollback-compensation/.agents/ci/actions.ts#symbol=deploy "source {5}")
 
 In [that example](../rollback-compensation), the plan shows which step rolls
 back which:

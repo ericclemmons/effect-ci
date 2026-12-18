@@ -271,7 +271,7 @@ test("native boundary preserves the original error for provider non-retryable cl
   assert.equal(received, original)
 })
 
-test("the consumer rollback runs once outside the exhausted native body and preserves failure", async () => {
+test("the consumer rollback runs once after the deploy command's native retries and preserves failure", async () => {
   const { step, attempts } = native()
   const active = new Set<string>()
   let rollbacks = 0
@@ -280,9 +280,11 @@ test("the consumer rollback runs once outside the exhausted native body and pres
     source: { checkout: Effect.sync(() => CI.Workspace.remote("fixture", "/workspace")) },
     executor: {
       handlesStepOptions: true,
-      execute: ({ command, stepId, workspace }) => Effect.suspend(() => {
+      execute: ({ command, stepId, workspace, options }) => Effect.suspend(() => {
         if (command === "echo deploy") {
-          assert.ok(active.has("deploy with retries"))
+          // A CI.step yields its checkout in its body, so its policy goes on each command.
+          assert.equal(active.size, 0)
+          assert.deepEqual(options.retries, { limit: 2, delay: 0 })
           return Effect.fail(new CI.CommandError(stepId, command, workspace.cwd, 7, "expected failure"))
         }
         assert.equal(active.size, 0)
@@ -292,7 +294,7 @@ test("the consumer rollback runs once outside the exhausted native body and pres
       }),
     },
   }), /expected failure/)
-  assert.deepEqual(attempts.map((entry) => entry.success), [false, false, false])
+  assert.deepEqual(attempts, [])
   assert.equal(rollbacks, 1)
   assert.equal(active.size, 0)
 })

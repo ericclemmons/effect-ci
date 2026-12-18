@@ -36,6 +36,15 @@ action without making it a reusable target.
 
 [Step](./src/index.ts#symbol=step "source")
 
+## rollback
+
+`.pipe(CI.rollback(undo))` gives a step a step that reverses it. The undo step
+runs once if the step fails after its retries, or a later step fails. Earlier
+rollbacks unwind in reverse completion order, and the run still reports the
+original failure:
+
+[Roll back a deploy](../../examples/rollback-compensation/.agents/ci/actions.ts#symbol=deploy "source")
+
 ## One step at a time across runs
 
 `{ concurrency: group }` puts a step in a group. Across runs that share a
