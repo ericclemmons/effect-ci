@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (merge-queue-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { branchHead, candidateRef, dropCandidate, landGated, runOutcome, startArtifactsBranchRun, updateRef,
+import { branchHead, candidateRef, dropCandidate, landGated, runPhase, startArtifactsBranchRun, updateRef,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { rebase, writePack } from "./rebase.ts";
 
@@ -26,6 +26,8 @@ export interface QueueEntry {
   runId?: string;
   /** The path it conflicts on with the queue ahead, while it waits for that to land. */
   blocked?: string;
+  /** The run ahead that it was told waits for an approval. */
+  waitingOn?: string;
   readonly lines: string[];
   done?: QueueOutcome;
 }
@@ -61,6 +63,8 @@ export interface QueueDependencies {
   readonly branch: string;
   /** How many entries at the front run their checks at once, each stacked on the ones ahead. */
   readonly depth?: number;
+  /** Where a run's page is, for the pushers waiting behind it. */
+  readonly runUrl?: (instanceId: string) => string;
 }
 
 type Built = { readonly built: string } | { readonly error: string } | { readonly conflict: string };
@@ -96,14 +100,18 @@ export class BranchQueue implements MergeQueue {
 
   async enqueue(push: { readonly before: string; readonly after: string }) {
     const id = crypto.randomUUID();
-    await this.#exclusive(async state => {
+    // The same commit again (a pusher who gave up and pushed again) follows the entry already in line.
+    const queued = await this.#exclusive(async state => {
+      const same = state.entries.find(entry => entry.after === push.after || entry.built === push.after);
+      if (same) return same.id;
       const entry: QueueEntry = { id, before: push.before, after: push.after, lines: [] };
       const ahead = state.entries.length;
       entry.lines.push(ahead ? `queued for ${this.#dependencies.branch}: ${ahead} ahead of ${short(push.after)}` : `queued for ${this.#dependencies.branch}: first in line`);
       state.entries.push(entry);
+      return id;
     });
     await this.tick(true);
-    return { id };
+    return { id: queued };
   }
 
   async poll(id: string, seen: number): Promise<QueueStatus> {
@@ -144,8 +152,16 @@ export class BranchQueue implements MergeQueue {
     for (let entry = state.entries[0]; entry; entry = state.entries[0]) {
       if (entry.after === head) { finish(entry, { landed: head }); continue; }
       if (!entry.runId || entry.onto !== head) break;
-      const outcome = await runOutcome(workflow, entry.runId);
-      if (outcome === "running") break;
+      const outcome = await runPhase(workflow, entry.runId);
+      if (outcome === "waiting") {
+        const url = this.#dependencies.runUrl?.(entry.runId) ?? entry.runId;
+        for (const behind of state.entries.slice(1)) {
+          if (behind.waitingOn === entry.runId) continue;
+          behind.waitingOn = entry.runId;
+          behind.lines.push(`waiting: ${short(entry.built!)} ahead waits for approval at ${url}`);
+        }
+      }
+      if (outcome === "running" || outcome === "waiting") break;
       if (outcome === "failed") {
         entry.lines.push(`✗ ${branch} was not updated: ${short(entry.built!)} did not pass`);
         finish(entry, { error: "checks failed", runId: entry.runId });

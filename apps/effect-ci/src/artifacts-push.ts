@@ -267,6 +267,12 @@ export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanc
   return state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
 };
 
+/** runOutcome, telling a run paused on `waitForEvent` (an approval) from one still working. */
+export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
+  const state = await runState(workflow, instanceId);
+  return state === "waiting" ? "waiting" : state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
+};
+
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap), then drop the candidate ref. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
   branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {

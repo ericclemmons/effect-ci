@@ -294,6 +294,14 @@ remote: effect-ci: ec4ddec landed as 4a40242fad8e5fd783908a9a63e39a2c8f6adbc5; g
    f97332d..ec4ddec  main -> main
 ```
 
+While a run ahead waits for an approval, every push behind it says so once:
+
+```console
+remote: effect-ci: waiting: 404de01 ahead waits for approval at https://<host>/runs/artifacts-my-app-404de01…
+```
+
+Pushing a commit that is already in line follows that push instead of queuing it again.
+
 A failing commit, or one that conflicts with the commits ahead, is rejected:
 
 ```console
