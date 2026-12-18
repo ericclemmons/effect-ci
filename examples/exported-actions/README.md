@@ -5,10 +5,10 @@ Expose useful goals without exposing every setup step.
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Define the actions
+## Define the steps
 
 Create `.agents/ci/actions.ts`. Start with the SDK import and a checkout
-action:
+step:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
@@ -21,8 +21,8 @@ first:
 
 ## Export the goal from the workflow
 
-Create `.agents/ci.ts`. Only named `CI.action` exports from the
-workflow file become CLI targets. This one exports `check` and not `checkout`:
+Create `.agents/ci.ts`. Only steps the workflow file exports by
+name become CLI targets. This one exports `check` and not `checkout`:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source {5-7}")
 

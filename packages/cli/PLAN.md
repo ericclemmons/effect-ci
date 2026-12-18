@@ -1,7 +1,7 @@
 # CLI plan graphs
 
 The CLI owns graph construction and visualization. Workflow authors keep using
-`CI.action` and `CI.workflow`; `effect-ci plan --format=mermaid|dot` inspects the
+`CI.step` and `CI.workflow`; `effect-ci plan --format=mermaid|dot` inspects the
 existing workflow. There is no public SDK graph utility or separate planning
 entry point.
 

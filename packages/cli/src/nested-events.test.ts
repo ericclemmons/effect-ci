@@ -12,15 +12,15 @@ const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 function fixture(fail = false) {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-events-"))
   writeFileSync(join(root, "child.mjs"), `import * as CI from ${JSON.stringify(ci)};
-    const action=CI.action('inner',()=>function*(){
+    const action=CI.step('inner',function*(){
       console.log('nested-event-fd='+String(process.env.EFFECT_CI_EVENT_FD));
       ${fail ? "throw Error('actual nested failure');" : ""}
     });
-    await CI.runPromise(CI.workflow('nested',()=>action()),{output:'silent'});`)
+    await CI.runPromise(CI.workflow('nested',()=>action),{output:'silent'});`)
   writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
-    const checkout=CI.action('checkout',function*(){const source=yield*CI.Source;return()=>source.checkout()});
-    const command=CI.action('command',function*(){const w=yield*checkout();return()=>w.exec('node child.mjs')});
-    export default CI.workflow('outer',()=>command());`)
+    const checkout=CI.step('checkout',function*(){const source=yield*CI.Source;return yield* source.checkout()});
+    const command=CI.step('command',function*(){const w=yield*checkout;return yield* w.exec('node child.mjs')});
+    export default CI.workflow('outer',()=>command);`)
   return root
 }
 

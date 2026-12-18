@@ -39,15 +39,12 @@ await assert.rejects(
 assert.equal(deployments, 3)
 assert.equal(rollbacks, 1)
 
-const failedRollback = CI.action<void>("failed rollback", () => () =>
-  Effect.fail(new FixtureError("rollback failed")))
-const failedDeployWithRollback = CI.action<void>(
-  "failed deployment with rollback",
-  () => () => Effect.fail(new FixtureError("deployment failed")),
-  { rollback: failedRollback },
-)
-const doublyFailed = CI.workflow("failed-compensation", () =>
-  failedDeployWithRollback())
+const failedRollback = CI.step("failed rollback", () => Effect.fail(new FixtureError("rollback failed")))
+const failedDeployWithRollback = CI.step("failed deployment with rollback", () =>
+  Effect.fail(new FixtureError("deployment failed"))).pipe(CI.rollback(failedRollback))
+const doublyFailed = CI.workflow("failed-compensation", function* () {
+  yield* failedDeployWithRollback
+})
 
 await assert.rejects(
   CI.runPromise(doublyFailed, { output: "silent" }),
@@ -57,34 +54,26 @@ await assert.rejects(
 )
 
 const unwindOrder: Array<string> = []
-const firstRollback = CI.action<void>("rollback first completed action", () => () =>
-  Effect.sync(() => {
-    unwindOrder.push("first")
-  }))
-const first = CI.action<void>(
-  "first completed action",
-  () => () => Effect.void,
-  { rollback: firstRollback },
-)
-const secondRollback = CI.action<void>("rollback second completed action", () => () =>
-  Effect.sync(() => {
-    unwindOrder.push("second")
-  }))
-const second = CI.action<void>(
-  "second completed action",
-  () => function* () {
-    yield* first()
-  },
-  { rollback: secondRollback },
-)
-const failingCheck = CI.action<void>("failing post-deploy check", () => function* () {
-  yield* second()
+const firstRollback = CI.step("rollback first completed step", () => Effect.sync(() => {
+  unwindOrder.push("first")
+}))
+const first = CI.step("first completed step", () => Effect.void).pipe(CI.rollback(firstRollback))
+const secondRollback = CI.step("rollback second completed step", () => Effect.sync(() => {
+  unwindOrder.push("second")
+}))
+const second = CI.step("second completed step", function* () {
+  yield* first
+}).pipe(CI.rollback(secondRollback))
+const failingCheck = CI.step("failing post-deploy check", function* () {
+  yield* second
   return yield* Effect.fail(new FixtureError("health check failed"))
 })
 
 await assert.rejects(
   CI.runPromise(
-    CI.workflow("reverse-order-rollback", () => failingCheck()),
+    CI.workflow("reverse-order-rollback", function* () {
+      yield* failingCheck
+    }),
     { output: "silent" },
   ),
   /health check failed/,

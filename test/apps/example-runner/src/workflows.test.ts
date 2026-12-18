@@ -164,24 +164,24 @@ test("deployment hook lockfile installs registry dependencies on a fresh runner"
 })
 
 test("different workflows can run concurrently with the same action name", async () => {
-  const left = CI.action<void>("shared", () => function* () {}, { timeout: 100 })
-  const right = CI.action<void>("shared", () => function* () {}, { timeout: 200 })
+  const left = CI.step<void>("shared", function* () {}, { timeout: 100 })
+  const right = CI.step<void>("shared", function* () {}, { timeout: 200 })
   const options = { mode: "plan", output: "silent" } as const
   const results = await Promise.all([
-    CI.runPromise(CI.workflow("left", () => left()), options),
-    CI.runPromise(CI.workflow("right", () => right()), options),
-    CI.runPromise(CI.workflow("left-again", () => left()), options),
+    CI.runPromise(CI.workflow("left", () => left), options),
+    CI.runPromise(CI.workflow("right", () => right), options),
+    CI.runPromise(CI.workflow("left-again", () => left), options),
   ])
 
   assert.deepEqual(results.map((result) => result.plan.nodes[0]!.options.timeout), [100, 200, 100])
 })
 
 test("different actions with the same name still fail within one workflow", async () => {
-  const left = CI.action<void>("duplicate", () => function* () {})
-  const right = CI.action<void>("duplicate", () => function* () {})
+  const left = CI.step<void>("duplicate", function* () {})
+  const right = CI.step<void>("duplicate", function* () {})
   const workflow = CI.workflow("duplicates", function* () {
-    yield* left()
-    yield* right()
+    yield* left
+    yield* right
   })
 
   await assert.rejects(
@@ -190,8 +190,8 @@ test("different actions with the same name still fail within one workflow", asyn
   )
 })
 
-test("action arguments are scoped to each run, not the lifetime of the Worker", async () => {
-  const target = CI.action<string, readonly [string]>("target", () => function* (value) {
+test("a step's arguments are scoped to each run, not the lifetime of the Worker", async () => {
+  const target = (value: string) => CI.step("target", function* () {
     return value
   })
   const options = { output: "silent" } as const
@@ -207,15 +207,15 @@ test("action arguments are scoped to each run, not the lifetime of the Worker", 
   assert.deepEqual(parallel.map((result) => result.value), ["left", "right"])
 })
 
-test("one action still executes only once per workflow", async () => {
+test("one step still executes only once per workflow", async () => {
   let executions = 0
-  const target = CI.action<string, readonly [string]>("memoized", () => function* (value) {
+  const target = CI.step("memoized", function* () {
     executions++
-    return value
+    return "first"
   })
   const result = await CI.runPromise(CI.workflow("memoization", function* () {
-    const first = yield* target("first")
-    const second = yield* target("second")
+    const first = yield* target
+    const second = yield* target
     return [first, second]
   }), { output: "silent" })
   assert.deepEqual(result.value, ["first", "first"])

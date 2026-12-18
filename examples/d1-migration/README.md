@@ -20,17 +20,17 @@ Add the migration that creates the table:
 
 [`migrations/0001_create_users.sql`](./migrations/0001_create_users.sql "source")
 
-## Encode the order in actions
+## Encode the order in steps
 
 Create `.agents/ci/actions.ts`. Check out and build the Worker:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L13 "source")
 
-The migrate action requires the build and applies migrations to local D1:
+The migrate step requires the build and applies migrations to local D1:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=migrate "source")
 
-The deploy action requires the migration, so selecting deploy directly still
+The deploy step requires the migration, so selecting deploy directly still
 migrates first. It retries a failed deploy:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {2}")
@@ -62,7 +62,7 @@ Prefer compatible expand/contract migrations; a filesystem rollback
 cannot reverse D1. Only attach a database reversal when the project defines it
 as safe.
 
-This example attaches one to the migrate action with `rollback`. It drops the
+This example attaches one to the migrate step with `.pipe(CI.rollback(…))`. It drops the
 table and removes the migration record:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=rollbackMigration "source")

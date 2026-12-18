@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 /** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
@@ -152,4 +152,42 @@ export const packageScript = (cwd: string, command: string): string | undefined 
     return undefined
   const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, string> }
   return typeof scripts?.[script] === "string" ? script : undefined
+}
+
+// A `vp run` or `vpr` that may use Vite+'s task cache: not `--no-cache`, up to the next command.
+const cachedRun = /(?:^|[\s/"'`;&|(])(?:vp["']?\s+run|vpr)\b(?![^;&|\n]*--no-cache)/
+
+const vitePlusVersion = (cwd: string, script: string): string | undefined => {
+  // A vp started by path (relative to the command's directory) names its own package; otherwise the project's Vite+.
+  const byPath = /(\S*\/vite-plus)\/bin\/vp\b/.exec(script.replaceAll(/["']/g, ""))?.[1]
+  for (const manifest of [...(byPath ? [resolve(cwd, byPath, "package.json")] : []), join(cwd, "node_modules/vite-plus/package.json")]) {
+    try {
+      return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string }).version
+    } catch {
+      // Not there: try the next one.
+    }
+  }
+  return undefined
+}
+
+/**
+ * Why `command` can't run traced, known before it runs: Vite+ 1.9 and earlier can't start a cached
+ * task inside a traced command on macOS or Linux (voidzero-dev/vite-task#1045), so a command that
+ * runs `vp run` or `vpr` with the cache, itself or through the package script it runs, fails
+ * under the tracer whenever the task misses. Undefined when nothing says so.
+ */
+export const knownUntraceable = (cwd: string, command: string): string | undefined => {
+  // Up to 3 levels of package scripts: the one the command runs, and the ones that one runs.
+  const expand = (text: string, depth: number): string => {
+    const script = depth < 3 ? packageScript(cwd, text) : undefined
+    if (!script) return text
+    const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts: Record<string, string> }
+    return `${text}\n${expand(scripts[script]!, depth + 1)}`
+  }
+  const text = expand(command, 0)
+  if (!cachedRun.test(text)) return undefined
+  const version = vitePlusVersion(cwd, text)
+  const [major = 0, minor = 0] = (version ?? "0.0").split(".").map(Number)
+  if (major > 1 || (major === 1 && minor >= 10)) return undefined
+  return `Vite+ ${version ?? "(version unknown)"} can't start a cached task inside a traced command`
 }

@@ -5,11 +5,11 @@ import * as Effect from "effect/Effect";
 import * as actions from "../../../test/fixtures/demo/.agents/ci/actions.ts";
 
 const workflow = CI.workflow("test-and-build", () =>
-  CI.all([actions.test(), actions.build()]));
+  CI.all([actions.test, actions.build]));
 
 test("deployment preview owns both goals and does not run after a failed test", async () => {
   const calls: string[] = [];
-  await assert.rejects(CI.runPromise(CI.workflow("deploy", () => actions.deploy()), {
+  await assert.rejects(CI.runPromise(CI.workflow("deploy", () => actions.deploy), {
     output: "silent",
     source: { checkout: Effect.sync(() => CI.Workspace.local("/demo")) },
     executor: { execute: ({ stepId, command, workspace }) => Effect.suspend(() => {
@@ -96,7 +96,7 @@ test("a failed prerequisite prevents both goals; build alone still resolves its 
     assert.ok(!calls.includes("test") && !calls.includes("build"));
   }
   const result = await CI.runPromise(
-    CI.workflow("build-only", () => actions.build()),
+    CI.workflow("build-only", () => actions.build),
     {
       mode: "plan",
       output: "silent",

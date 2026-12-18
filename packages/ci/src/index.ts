@@ -2,9 +2,9 @@ import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { constants as fsConstants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
+import { isAbsolute, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
+import { isDeepStrictEqual, promisify } from "node:util"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
@@ -25,16 +25,18 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  actionFactories, stepDefinitions, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, isAction, matchesCondition, packageCacheEnvironment, planRerun,
-  TraceBinary, VitePlusAvailable, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
+  stepDefinitions, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
+  StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
 } from "./internal.ts"
+import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { cacheLog, packageScript, presentCacheHits, untracedHits } from "./vite-plus.ts"
+import { uncached } from "./uncached.ts"
+import { cacheLog, knownUntraceable, packageScript, presentCacheHits, untracedHits } from "./vite-plus.ts"
 
 class WorkflowOperationError extends Error {
   readonly _tag = "WorkflowOperationError"
@@ -64,11 +66,12 @@ export interface WorkflowStepConfig {
   }
   readonly timeout?: WorkflowDuration
   /**
-   * Put native durability around each command instead of the complete action
-   * body. Use this for a command-only action when losing a long-lived outer
-   * action acknowledgement would also hide the command's durable result.
+   * Where a host puts native durability. By default each command is its own
+   * checkpoint, and the runtime retries and times the whole body. "step" puts
+   * the complete body in one checkpoint, for a body that yields no other step.
+   * "command" also gives each command the step's retries and timeout.
    */
-  readonly checkpoint?: "action" | "command"
+  readonly checkpoint?: "step" | "command"
 }
 
 export type StepOptions = WorkflowStepConfig
@@ -82,19 +85,15 @@ export interface CommandTrace {
 
 export interface ExecOptions {
   readonly [boundEnv]?: CommandBindings
-  readonly trace?: CommandTrace
+  /**
+   * `false`: the command can't run under effect-ci's tracer, such as a test suite that starts
+   * effect-ci or its tracer itself. It runs once, untraced, on every run, and its step never replays.
+   */
+  readonly trace?: CommandTrace | false
   /** A read-only command that only describes the step, such as a cache dry run.
    * It runs every time and never makes a reused check count as executed. */
   readonly diagnostic?: boolean
-  /**
-   * With Vite+, `true` (the default) runs the command as a cached Vite+ task, like `run`
-   * caches package.json scripts. A cache hit replays the output and restores the files the
-   * command wrote, without running it. Set `false` for commands whose effect is outside the
-   * workspace, such as deploys, installs and pushes. `effect-ci run --force` runs every command.
-   * Ignored without Vite+, without a package.json and installed node_modules in the workspace,
-   * when the workspace has its own `vite.config.js`, or in a check reused by commit.
-   */
-  readonly cache?: boolean
+  readonly [uncached]?: true
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
 }
@@ -102,21 +101,27 @@ export interface ExecOptions {
 const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
 const boundEnv: unique symbol = Symbol("effect-ci/boundEnv")
 type CommandBindings = ReadonlyMap<string, Redacted.Redacted<string>>
+/**
+ * A running step attempt's replay: `gate` runs before the step's first own operation and, when
+ * the step's last passing run read the same inputs, replays it. The step's traced commands report
+ * into `commands`; any other command makes the attempt `uncached`.
+ */
+interface StepAttemptReplay {
+  readonly gate: Effect.Effect<void>
+  readonly commands: Array<StepReplay.StepCommand>
+  uncached: boolean
+  /** At an approval: the work after it is a new segment with its own record. */
+  readonly split: () => void
+}
+
 const StepEnvironment = Context.Reference<{
   stepId: string
   bindings: Map<string, Redacted.Redacted<string>>
   supported: boolean
+  replay?: StepAttemptReplay
 } | undefined>("@effect-ci/StepEnvironment", { defaultValue: () => undefined })
 
 type InternalStepOptions = StepOptions
-
-export interface ActionOptions extends StepOptions {
-  /**
-   * Reverses external state introduced by this action. Rollbacks run after the
-   * action exhausts its retries, then unwind in reverse completion order.
-   */
-  readonly rollback?: ActionTarget
-}
 
 type Body<A, Args extends ReadonlyArray<unknown>> =
   | Effect.Effect<A, any, any>
@@ -130,25 +135,15 @@ export type WorkflowBody<A> = Body<A, [context: { readonly event: Event }]> | St
 
 type StepBody<A> = Body<A, []>
 
-export type ActionHandler<Args extends ReadonlyArray<unknown>, A> = (...args: Args) =>
-  | Generator<any, A, any>
-  | Effect.Effect<A, any, any>
-  | Promise<A>
-
-export type ActionConstruction<Args extends ReadonlyArray<unknown>, A> =
-  StepBody<ActionHandler<Args, A>>
-
-/** An action factory that can be exposed as a zero-argument CLI target. */
-export type ActionTarget = () => Effect.Effect<unknown, unknown, any>
-
 interface StepDefinition<A = unknown> {
   /** A `CI.check`: side-effect free, so a trusted runner may reuse its pass. */
   readonly check?: true
   readonly concurrency?: StepConcurrency
   readonly identity?: object
   readonly id: string
+  /** The body's source text and arguments: part of its replay key. Absent: never replayed. */
+  readonly source?: string
   readonly body: Effect.Effect<A, unknown, Runtime | CurrentStep>
-  readonly prepare?: Effect.Effect<Effect.Effect<A, unknown, any>, unknown, any>
   readonly options: InternalStepOptions
   readonly rollback?: {
     readonly id: string
@@ -504,6 +499,13 @@ export interface ApprovalRequest {
   readonly id?: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
+  /**
+   * Another system's own approval, as argv: `["npm", "stage", "approve", id]`. Approving
+   * runs it as the approver, in their terminal, without a shell and without the step's
+   * `CI.env` secrets, so its prompts (2FA) appear there. A nonzero exit rejects. A handler
+   * that can't run it (no terminal, hosted) fails the request with the command to run.
+   */
+  readonly command?: ReadonlyArray<string>
 }
 
 export type ApprovalDecision = "approved" | "rejected"
@@ -531,6 +533,8 @@ export const approval = (request: ApprovalRequest): Effect.Effect<void, Approval
   Effect.flatMap(Approval, (service) => Effect.asVoid(service.request(request)))
 
 export interface ApprovalHandler {
+  /** Runs `ApprovalRequest.command` in the approver's terminal. Without it, a request with a command fails. */
+  readonly runsCommands?: boolean
   readonly request: (
     request: ApprovalRuntimeRequest,
   ) => Effect.Effect<ApprovalResult, unknown>
@@ -621,6 +625,18 @@ export const scrubSecrets = (text: string, values: Iterable<string> = markedSecr
   return result
 }
 
+/** The running step attempt's replay, when the current step is the one that owns it. */
+const ownReplay = Effect.gen(function* () {
+  const scope = yield* StepEnvironment
+  return scope?.stepId === (yield* CurrentStep) ? scope.replay : undefined
+})
+
+/** Before a step's first own operation: replays the step when its inputs are unchanged. */
+const gateReplay = Effect.gen(function* () {
+  const replay = yield* ownReplay
+  if (replay) yield* replay.gate
+})
+
 /**
  * Declares and resolves a secret without making its value plan-serializable.
  * Runners may back this with environment variables, Varlock, Cloudflare's
@@ -636,6 +652,7 @@ export const secret = (
     const stepId = yield* CurrentStep
     yield* runtime.requireSecret(stepId, name)
     markedSecrets.names.add(name)
+    yield* gateReplay
 
     if (runtime.mode === "plan") {
       return Redacted.make("", { label: name })
@@ -650,6 +667,7 @@ export const secret = (
 
 /** Bind a host-approved secret to subsequent commands in this step attempt. */
 export const env = (name: string) => Effect.gen(function* () {
+  yield* gateReplay
   const scope = yield* StepEnvironment
   if (!scope || scope.stepId !== (yield* CurrentStep) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
     name === "EFFECT_CI_EVENT_FD" || name === "EFFECT_CI_ENV") {
@@ -736,28 +754,41 @@ export class Workspace {
     return new Workspace(join(this.cwd, path), this.kind, this.id, this.revision)
   }
 
+  /**
+   * Runs a command. Locally, a package.json script runs through Vite+'s cache, and anything
+   * else, such as `cf deploy`, through effect-ci's tracer, which records what it read and wrote.
+   * A step whose traced commands' inputs are unchanged since its last pass replays as a whole
+   * (see step-replay.ts). `effect-ci run --force` runs every step.
+   */
   exec(command: string, options?: ExecOptions): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> {
     const workspace = this
     return Effect.gen(function* () {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
       const scope = yield* StepEnvironment
-      if (scope?.stepId === stepId && scope.bindings.size) {
-        return yield* runtime.execute(stepId, workspace, command, { ...options, [boundEnv]: new Map(scope.bindings) })
-      }
-      const cacheable = options?.cache !== false && !options?.diagnostic && !options?.trace &&
+      const own = scope?.stepId === stepId ? scope : undefined
+      if (own?.replay) yield* own.replay.gate
+      const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
+      const { trace, ...rest } = options ?? {}
+      const direct = { ...rest, ...(trace ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
+      const cacheable = !options?.[uncached] && !options?.diagnostic && trace === undefined &&
         workspace.kind === "local"
+      if (trace === false && workspace.kind === "local")
+        yield* Effect.logInfo(`${command}: not cached (untraceable): the workflow runs it with trace: false`)
       const tracer = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
       // effect-ci started by a traced command runs its commands uncached instead of failing.
       if (cacheable && Trace.insideTrace(tracer)) {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
-        return yield* runtime.execute(stepId, workspace, command, options)
+      } else if (cacheable && !bindings && (yield* VitePlusAvailable)(workspace)) {
+        // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
+        return yield* vitePlusExec(workspace, command, tracer)
+      } else if (tracer) {
+        return yield* traceExec(workspace, command, tracer, bindings)
       }
-      // A Vite+ project caches with Vite+, whose own fspy can't run inside ours (vite-plus 1.9 and earlier).
-      if (cacheable && (yield* VitePlusAvailable)(workspace)) return yield* vitePlusExec(workspace, command)
-      if (tracer) return yield* traceExec(workspace, command, tracer)
-      return yield* runtime.execute(stepId, workspace, command, options)
+      // A command the tracer doesn't see: its step can't be replayed.
+      if (own?.replay) own.replay.uncached = true
+      return yield* runtime.execute(stepId, workspace, command, direct)
     })
   }
 
@@ -948,7 +979,7 @@ const vitePlusRun = (
     const lines = yield* Effect.try({ try: () => cacheLog(body), catch: WorkflowOperationError.from }).pipe(
       // Log which vp ran: a stale global one is the usual cause of an unreadable plan.
       Effect.tapError(() => workspace.exec(`PATH="$PWD/node_modules/.bin:$PATH"; command -v vp; vp --version`,
-        { diagnostic: true, cache: false }).pipe(Effect.ignore)),
+        { diagnostic: true, [uncached]: true }).pipe(Effect.ignore)),
       Effect.mapError(error => new WorkflowOperationError(`${error.message}. effect-ci runs node_modules/.bin/vp, else the global vp, ` +
         "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
@@ -966,50 +997,56 @@ const vitePlusRun = (
     }
   }
   const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
-    ...(trace ? { trace: { tool: "vite-plus", task: name } } : { cache: false }),
+    ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
   })
   if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
   // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
-  // (Vite+ 1.8). Rerun the command untraced: the nested run still caches, and only the work
-  // before it repeats.
-  return yield* run(noCache, traced).pipe(Effect.catchIf(error =>
-    error instanceof CommandError && Trace.vitePlusNestedSpawn
-      .test(`${error.output?.stdout}${error.output?.stderr}`),
-    () => Effect.logWarning(`vite+ ${adHoc.command}: Vite+ can't trace a command that starts another cached \`vp run\`, so running it without the cache`)
-        .pipe(Effect.andThen(run(" --no-cache", false)))))
+  // (Vite+ 1.9 and earlier): known from the script, it runs once without the cache. Never retry
+  // a run that broke partway: it already did its work.
+  const known = knownUntraceable(workspace.cwd, adHoc.command)
+  if (known) {
+    yield* Effect.logInfo(`vite+ ${adHoc.command}: not cached (untraceable): ${known}`)
+    return yield* run(" --no-cache", false)
+  }
+  return yield* run(noCache, traced).pipe(Effect.tapError(error =>
+    error instanceof CommandError && Trace.vitePlusNestedSpawn.test(`${error.output?.stdout}${error.output?.stderr}`)
+      ? Effect.logWarning(`vite+ ${adHoc.command}: not cached (untraceable): it started a cached Vite+ task inside a traced command`)
+      : Effect.void))
 })
 
 /**
- * Runs a command under fspy and caches it by the files it touched (see trace.ts). A hit restores
- * the files the command wrote and replays its output instead of running it.
+ * Runs a command under fspy and records the files it touched (see trace.ts), for its step to
+ * replay as a whole (see step-replay.ts).
  */
-const traceExec = (workspace: Workspace, command: string, tracer: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, { cache: false })
+    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}) } as const
+    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, shown)
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
+    const replay = yield* ownReplay
     const root = Trace.cacheRoot(workspace.cwd)
     const cwd = realpathSync(workspace.cwd)
     const env = inheritedEnvironment()
-    const key = Trace.traceKey(root, cwd, command, env)
-    const base = join(Trace.cacheDirectory(root), key)
-    const shown = { cache: false, [displayedCommand]: command } as const
-    const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
-    const changed = record && Trace.changedInput(root, record)
-    if (record && changed === undefined) {
-      yield* Effect.logInfo(`${command} ⚡ cached`)
-      Trace.restoreOutputs(root, record)
-      return yield* runtime.execute(stepId, workspace, `cat ${shellQuote(`${base}.stdout`)}; cat ${shellQuote(`${base}.stderr`)} >&2`, shown)
+    const key = Trace.traceKey(root, cwd, command)
+    // Known before it runs: from the command itself, or because an earlier run found it untraceable
+    // with this program and tracer. A forced run honors both: untraceability is not a cached result.
+    const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
+    const known = knownUntraceable(cwd, command)
+    if (known || Trace.foundUntraceable(root, untraceable)) {
+      yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
+      if (replay) replay.uncached = true
+      return yield* runtime.execute(stepId, workspace, command, shown)
     }
-    yield* Effect.logInfo(`${command}: cache miss, ${record ? `'${changed}' changed` : "no previous run"}`)
+    const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
     Trace.ensureCacheDirectory(root)
     // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
     // the protected default branch.
     const branch = Supersede.currentBranch(root)
     let prediction = record ?? Trace.readRecord(root, key)
     for (let started = Supersede.headCommit(root); ;) {
-      if (!branch || !started) return (yield* traceRun(workspace, command, tracer, root, cwd, key)).result
+      if (!branch || !started) return (yield* traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings)).result
       const startedOn = started
       let current = startedOn
       const watch = Effect.gen(function* () {
@@ -1028,7 +1065,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
         }
       })
       const raced = yield* Effect.raceFirst(
-        traceRun(workspace, command, tracer, root, cwd, key).pipe(Effect.map(done => ({ done }))),
+        traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings).pipe(Effect.map(done => ({ done }))),
         watch.pipe(Effect.map(superseded => ({ superseded }))))
       if ("superseded" in raced) {
         const { head, input } = raced.superseded
@@ -1045,6 +1082,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
       }
       // Its record would describe files it never read.
       Trace.removeRecord(root, key)
+      if (replay) replay.uncached = true
       if (branch.protected) {
         yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}; ${Supersede.short(current)} changed '${input}', so ${Supersede.short(current)} needs its own run`)
         return raced.done.result
@@ -1059,50 +1097,71 @@ const traceExec = (workspace: Workspace, command: string, tracer: string): Effec
 const supersedePoll = Duration.millis(500)
 
 /** One traced run of a command: its result and the record it stored, if any. */
-const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string) =>
+const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings) =>
   Effect.gen(function* () {
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
+    const replay = yield* ownReplay
     const base = join(Trace.cacheDirectory(root), key)
-    const shown = { cache: false, [displayedCommand]: command } as const
+    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}) } as const
     const run = `${base}.run.json`
-    const traced = runtime.execute(stepId, workspace, `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
-    const untraced = runtime.execute(stepId, workspace, command, shown)
+    const traced = runtime.execute(stepId, workspace,
+      `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    // The tracer didn't start, so nothing ran yet: this is the command's one execution.
+    const untraced = (note: Effect.Effect<void>) => note.pipe(
+      Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
+      Effect.map(result => ({ result, retried: true })))
+    // The command ran traced and broke partway: its result stands, and the next run with this
+    // program and tracer runs it untraced. Never run it again here: it already did its work.
+    const broke = (error: CommandFailure, reason: string) => Effect.sync(() => {
+      Trace.rememberUntraceable(root, untraceable)
+      if (replay) replay.uncached = true
+    }).pipe(Effect.andThen(Effect.logWarning(`${command}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
-          return Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`).pipe(Effect.andThen(untraced), Effect.map(result => ({ result, retried: true })))
+          return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`))
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
-          return Effect.logWarning(`${command}: Vite+ 1.9 and earlier can't cache a task inside a traced command, so running it again uncached`)
-            .pipe(Effect.andThen(untraced), Effect.map(result => ({ result, retried: true })))
+          return broke(error, "Vite+ 1.9 and earlier can't run a cached task inside a traced command; the next run runs it untraced")
+        // A failed command is never cached: a step that tolerates it can't replay.
+        if (replay) replay.uncached = true
         return Effect.fail(error)
       }),
     )
-    if (outcome.retried) return { result: outcome.result, record: undefined }
+    if (outcome.retried) {
+      if (replay) replay.uncached = true
+      return { result: outcome.result, record: undefined }
+    }
     const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
     const next = Trace.recordRun(root, cwd, command, trace)
+    const captured = (stream: string) => existsSync(`${run}.${stream}`) ? readFileSync(`${run}.${stream}`, "utf8") : ""
+    replay?.commands.push({ root, record: next, stdout: captured("stdout"), stderr: captured("stderr") })
+    for (const stream of ["stdout", "stderr"]) rmSync(`${run}.${stream}`, { force: true })
     if (next) {
-      renameSync(`${run}.stdout`, `${base}.stdout`)
-      renameSync(`${run}.stderr`, `${base}.stderr`)
       Trace.writeRecord(root, key, next)
-    } else yield* Effect.logInfo(`${command}: not cached${trace.incomplete ? `: ${trace.incomplete}` : ""}`)
+    } else {
+      const reason = Trace.uncacheable(root, trace) ?? "it read nothing in the checkout"
+      yield* Effect.logInfo(`${command}: not cached: ${reason}`)
+    }
     return { result, record: next }
   })
 
 /**
  * In a Vite+ project, runs a package.json script as a cached Vite+ script, so Vite+ expands the
- * `vp run` or `vpr` inside it. Any other command runs as is: Vite+ caches the tasks it starts.
+ * `vp run` or `vpr` inside it. Any other command, such as `cf deploy`, is traced like it is
+ * without Vite+: it replays while the files it read, such as the build output, are unchanged.
  */
-const vitePlusExec = (workspace: Workspace, command: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     if (script) return yield* vitePlusRun(workspace, script, true, { command })
-    return yield* workspace.exec(command, { cache: false })
+    if (tracer) return yield* traceExec(workspace, command, tracer)
+    return yield* workspace.exec(command, { [uncached]: true })
   }).pipe(Effect.catchIf(
     (error): error is CommandFailure => error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError,
     error => Effect.fail(error),
@@ -1210,13 +1269,13 @@ const node = (
   Effect.gen(function* () {
     const version = yield* resolveNode(workspace)
     const tool = `node@${version}`
-    const installed = yield* workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { cache: false })
+    const installed = yield* workspace.exec(`${miseEnvironment} mise --yes install ${tool}`, { [uncached]: true })
     return {
       version,
       workspace: installed,
       exec: (command: string) => installed.exec(
         `${miseEnvironment} mise exec ${tool} -- ${command}`,
-        { cache: false },
+        { [uncached]: true },
       ),
     }
   })
@@ -1246,11 +1305,11 @@ const mise = (
       workspace,
       install: (options?: MiseInstallOptions) => workspace.exec(
         `${miseEnvironment} mise --yes${options?.locked ? " --locked" : ""} install`,
-        { cache: false },
+        { [uncached]: true },
       ),
       exec: (command: string) => workspace.exec(
         `${miseEnvironment} mise exec -- ${command}`,
-        { cache: false },
+        { [uncached]: true },
       ),
     }
   }).pipe(
@@ -1600,7 +1659,7 @@ const runStep = <A>(
     const boundary = yield* Effect.serviceOption(PolicyBody)
     if (boundary._tag === "Some" && boundary.value) {
       return yield* Effect.fail(new WorkflowPlanError(
-        `Resolve dependency ${id} during action construction, before returning the policy-bearing body`,
+        `Step ${id} is yielded inside another step's native checkpoint; give that step checkpoint "command" or the default`,
       ))
     }
     const runtime = yield* Runtime
@@ -1617,8 +1676,34 @@ const runStep = <A>(
   return effect
 }
 
+/** Ends a replayed step's body with the value its last pass returned. */
+class StepReplayed {
+  readonly value: unknown
+  constructor(value: unknown) {
+    this.value = value
+  }
+}
+
+/** What a step returned, stored for replay; undefined when it can't be stored faithfully. */
+const encodeStepValue = (root: string, value: unknown): StepReplay.StoredValue | undefined => {
+  if (value === undefined) return { kind: "undefined" }
+  if (value instanceof Workspace) {
+    if (value.kind !== "local" || value.revision) return undefined
+    const path = relative(root, realpathSync(value.cwd))
+    return path.startsWith("..") || isAbsolute(path) ? undefined : { kind: "workspace", path }
+  }
+  try {
+    const json: unknown = JSON.parse(JSON.stringify(value))
+    return isDeepStrictEqual(json, value) ? { kind: "json", json } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const decodeStepValue = (root: string, value: StepReplay.StoredValue): unknown =>
+  value.kind === "workspace" ? Workspace.local(join(root, value.path)) : value.kind === "json" ? value.json : undefined
+
 const actionIds = new WeakMap<object, string>()
-const actionFactoryIds = new WeakMap<Function, string>()
 
 export const optional = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -1772,93 +1857,51 @@ export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupR
 export const step = <A>(
   id: string,
   body: StepBody<A>,
-  options: StepOptions & {
-    readonly concurrency?: StepConcurrency
-    /** A `CI.step` that reverses this one: it runs once if this step fails after its retries, or a later step fails. */
-    readonly rollback?: Effect.Effect<unknown, unknown, any>
-  } = {},
+  options: StepOptions & { readonly concurrency?: StepConcurrency } = {},
 ): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const { concurrency, rollback, ...policy } = options
+  const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
-  const rollbackId = rollback ? actionIds.get(rollback as object) : undefined
-  if (rollback && !rollbackId) throw new Error(`Rollback for ${id} must be a CI step`)
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
-    ...(rollback && rollbackId ? { rollback: { id: rollbackId, effect: rollback } } : {}) })
+    ...(typeof body === "function" ? { source: body.toString() } : {}) })
   stepDefinitions.add(effect)
   return effect
 }
 
-export const action = <
-  A = Workspace,
-  Args extends ReadonlyArray<unknown> = ReadonlyArray<never>,
->(
-  id: string,
-  construction: ActionConstruction<Args, NoInfer<A>>,
-  options: ActionOptions = {},
-): ((...args: Args) => Effect.Effect<A, unknown, Runtime | CurrentStep>) => makeAction(id, construction, options, false)
-
-const makeAction = <A, Args extends ReadonlyArray<unknown>>(
-  id: string,
-  construction: ActionConstruction<Args, A>,
-  options: ActionOptions,
-  check: boolean,
-): ((...args: Args) => Effect.Effect<A, unknown, Runtime | CurrentStep>) => {
-  const identity = {}
-
-  const factory = (...args: Args): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-    validateStepOptions(id, options)
-    const rollback = options.rollback
-      ? (() => {
-          const rollbackEffect = options.rollback!()
-          const rollbackId = actionFactoryIds.get(options.rollback!)
-          if (!rollbackId) {
-            throw new Error(`Rollback for ${id} must be a CI action`)
-          }
-          return { id: rollbackId, effect: rollbackEffect }
-        })()
-      : undefined
-    const { rollback: _rollback, ...stepOptions } = options
-    const definition: StepDefinition = {
-      ...(check ? { check: true as const } : {}),
-      identity,
-      id,
-      body: bodyToEffect(construction).pipe(
-        Effect.flatMap((handler) => bodyToEffect(() => handler(...args))),
-      ),
-      prepare: bodyToEffect(construction).pipe(
-        Effect.map((handler) => bodyToEffect(() => handler(...args))),
-      ),
-      options: stepOptions,
-      ...(rollback ? { rollback } : {}),
-    }
-    return runStep(definition)
+/**
+ * Gives a step a step that reverses it: `CI.step("deploy", …).pipe(CI.rollback(undo))`.
+ * The undo step runs once if the step fails after its retries, or a later step fails.
+ */
+export const rollback = (undo: Effect.Effect<unknown, unknown, any>) =>
+  <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
+    const definition = actionDefinitions.get(self as object)
+    if (!definition || !stepDefinitions.has(self)) throw new Error("CI.rollback expects a CI step")
+    const undoId = actionIds.get(undo as object)
+    if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
+    const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
+    stepDefinitions.add(effect)
+    return effect
   }
 
-  actionFactories.add(factory)
-  actionFactoryIds.set(factory, id)
-  return factory
-}
-
 /**
- * A side-effect-free assertion. Checks return no workspace revision or domain output:
- * they either succeed or fail, so a trusted runner may reuse a pass instead of running
- * it again. A handler may end with `workspace.exec(...)`; its workspace is discarded, so
- * a runner never commits (snapshots) a check's workspace after the command passes.
+ * Marks a step as a side-effect-free assertion: `CI.step("lint", …).pipe(CI.check)`.
+ * A check returns no workspace revision or domain output: it succeeds or fails, so a
+ * trusted runner may reuse a pass instead of running it again. Its body may end with
+ * `workspace.exec(...)`; the workspace is discarded, so a runner never commits
+ * (snapshots) a check's workspace after the command passes.
  */
-export const check = <Args extends ReadonlyArray<unknown> = ReadonlyArray<never>>(
-  id: string,
-  construction: ActionConstruction<Args, void>,
-  options: StepOptions = {},
-): ((...args: Args) => Effect.Effect<void, unknown, Runtime | CurrentStep>) =>
-  makeAction<void, Args>(id, bodyToEffect(construction).pipe(Effect.map((handler) =>
-    (...args: Args) => Effect.asVoid(bodyToEffect(() => handler(...args))))), options, true)
+export const check = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<void, unknown, Runtime | CurrentStep> => {
+  const definition = actionDefinitions.get(self as object)
+  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.check expects a CI step")
+  const effect = runStep<void>({ ...definition, check: true, body: Effect.asVoid(definition.body) })
+  stepDefinitions.add(effect)
+  return effect
+}
 
 export const workflow = <A>(
   id: string,
   body: WorkflowBody<A>,
 ): Workflow<A> => {
-  // A factory passed directly as the goal must still receive zero action arguments.
-  const effect: Workflow<A>["effect"] = Effect.isEffect(body) || isAction(body)
+  const effect: Workflow<A>["effect"] = Effect.isEffect(body)
     ? bodyToEffect(body as StepBody<A>)
     : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event })))
   return defineWorkflow(id, effect, [])
@@ -1985,6 +2028,9 @@ const killTree = (pid: number | undefined) => {
   visit(pid)
   for (const id of order) try { process.kill(id, "SIGTERM") } catch { /* already gone */ }
 }
+
+/** A one-phase CI.step with no explicit checkpoint: the runtime owns its retries, around the whole body. */
+const bodyPolicy = (definition: StepDefinition): boolean => definition.options.checkpoint === undefined
 
 const withStepPolicy = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -2160,15 +2206,92 @@ const makeRuntime = (
           timestamp: new Date().toISOString(),
         })
 
-        const prepared = definition.prepare ?? Effect.succeed(definition.body)
+        // Whole-step replay (see step-replay.ts): set when this attempt replayed the step's last pass.
+        let replayed = false
+        const replayOutput = (stream: "stdout" | "stderr", text: string) => text
+          ? Effect.sync(() => {
+            if (output === "inherit") (stream === "stdout" ? process.stdout : process.stderr).write(text)
+          }).pipe(Effect.andThen(emitEvent({ type: "step.output", workflowId, stepId: id, stream, text, timestamp: new Date().toISOString() })))
+          : Effect.void
+        const attemptReplay = Effect.gen(function* () {
+          const directory = (yield* StepCacheRoot)()
+          const workflowFile = (yield* WorkflowModule)()
+          if (mode !== "execute" || definition.source === undefined || !directory || !workflowFile) return undefined
+          const root = Trace.cacheRoot(directory)
+          // The whole environment, not the command's: which secrets are marked changes as steps run.
+          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env)
+          if (key === undefined) {
+            yield* Effect.logInfo("not cached: a Cloudflare credential is set without CLOUDFLARE_ACCOUNT_ID, so its account is unknown")
+            return undefined
+          }
+          // A forced run never replays, but its pass is recorded for the next run.
+          let opened = force
+          let segment = 0
+          const segmentKey = () => StepReplay.segmentKey(key, segment)
+          const replay: StepAttemptReplay = {
+            commands: [],
+            uncached: false,
+            split: () => {
+              opened = force
+              segment++
+              replay.commands.length = 0
+              replay.uncached = false
+            },
+            gate: Effect.suspend(() => {
+              if (opened) return Effect.void
+              opened = true
+              const stored = StepReplay.readStep(root, segmentKey())
+              const changed = stored && Trace.changedInput(root, stored)
+              if (!stored || changed !== undefined) {
+                return Effect.logInfo(`cache miss, ${stored ? `'${changed}' changed` : "no previous run"}`)
+              }
+              Trace.restoreOutputs(root, stored)
+              replayed = true
+              return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
+                Effect.logInfo(`${command} ⚡ cached`).pipe(
+                  Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
+                Effect.andThen(Effect.die(new StepReplayed(decodeStepValue(root, stored.value)))))
+            }),
+          }
+          return { replay, root, key: segmentKey }
+        })
+        const recordStep = (attempt: { replay: StepAttemptReplay; root: string; key: () => string }, value: unknown) => {
+          const { replay, root, key } = attempt
+          const combined = replay.uncached ? undefined : StepReplay.combine(root, replay.commands)
+          const stored = combined && encodeStepValue(root, value)
+          if (!combined || !stored) return
+          try {
+            StepReplay.writeStep(root, key(), { version: 2, ...combined, value: stored })
+          } catch {
+            // The next run only loses the replay.
+          }
+        }
+
+        // A step that ran no command still shows that it ran before it settles.
+        const startedOnce = (stepId: string) => mode === "execute"
+          ? emitEvent({ type: "step.status", workflowId, stepId, status: "running",
+            optional: optionalSteps.has(stepId), timestamp: new Date().toISOString() })
+          : Effect.void
         const commit = (value: unknown) => mode === "execute" && value instanceof Workspace
           ? workspacePersistence.commit({ stepId: id, workflowId, workspace: value })
           : Effect.succeed(value)
-        const body = prepared.pipe(Effect.flatMap((effect) => {
-          const leaf = Effect.suspend(() => Effect.provideService(effect, StepEnvironment, {
-            stepId: id, bindings: new Map(), supported: commandExecutor.supportsEnv === true,
-          }))
-          if (mode === "execute" && actionExecutor && definition.options.checkpoint !== "command" &&
+        const body = Effect.suspend(() => {
+          const effect = definition.body
+          const leaf = Effect.gen(function* () {
+            const attempt = yield* attemptReplay
+            replayed = false
+            const value = yield* Effect.provideService(effect, StepEnvironment, {
+              stepId: id, bindings: new Map(), supported: commandExecutor.supportsEnv === true,
+              ...(attempt ? { replay: attempt.replay } : {}),
+            }).pipe(Effect.catchCauseIf(cause => Cause.squash(cause) instanceof StepReplayed,
+              cause => Effect.succeed((Cause.squash(cause) as StepReplayed).value)))
+            if (attempt && !replayed) recordStep(attempt, value)
+            return value
+          })
+          // A step yields its dependencies inside its body, so by default it can't sit in one
+          // native checkpoint: the runtime retries and times the whole body, and each command
+          // is its own checkpoint. "step" asks for one checkpoint around the body.
+          if (mode === "execute" && actionExecutor && definition.options.checkpoint === "step" &&
             (definition.options.retries !== undefined || definition.options.timeout !== undefined)) {
             node.status = "running"
             const started = emitEvent({ type: "step.status", workflowId, stepId: id,
@@ -2204,15 +2327,15 @@ const makeRuntime = (
               return result.value
             }))
           }
-          return (commandExecutor.handlesStepOptions ? leaf : withStepPolicy(leaf, definition.options))
+          return (commandExecutor.handlesStepOptions && !bodyPolicy(definition) ? leaf : withStepPolicy(leaf, definition.options))
             .pipe(Effect.flatMap(commit))
-        }))
+        })
 
         const resultRequest = { workflowId, stepId: id, event }
         let resultReused = false
-        // Resolve before construction: a returned workspace contains the output
+        // Resolve before the body runs: a returned workspace contains the output
         // of its prerequisites, so a hit need not recreate those dependencies.
-        // Rollback-bearing actions always execute their normal lifecycle.
+        // Rollback-bearing steps always execute their normal lifecycle.
         // A forced run still records, so the next run can reuse its fresh result.
         const reusableBody = mode === "execute" && stepResultCache && !definition.rollback
           ? (force ? Effect.undefined : cacheOrElse(() => stepResultCache.lookup(resultRequest), undefined)).pipe(
@@ -2266,22 +2389,23 @@ const makeRuntime = (
             })))
           }),
           Effect.tap(() => {
+            const ran = node.status === "running"
             node.status = mode === "plan"
               ? "planned"
-              : resultReused
+              : resultReused || (replayed && node.executedCommands === 0)
               ? "reused"
               : node.verifiedCommands > 0 && node.executedCommands === 0
               ? "verified"
               : "complete"
 
-            return emitEvent({
+            return (node.status === "complete" && !ran ? startedOnce(id) : Effect.void).pipe(Effect.andThen(emitEvent({
               type: "step.status",
               workflowId,
               stepId: id,
               status: node.status,
               optional: optionalSteps.has(id),
               timestamp: new Date().toISOString(),
-            })
+            })))
           }),
           Effect.onExit((exit) => {
             if (Exit.isSuccess(exit)) return Effect.void
@@ -2289,9 +2413,11 @@ const makeRuntime = (
             const interrupted = !Cause.hasFails(cause) && !Cause.hasDies(cause)
             const error = Cause.squash(cause)
             const origin = failureOrigins.get(error)
+            const ran = node.status === "running"
             node.status = interrupted || error instanceof StepCanceled || (origin && origin !== id) ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
+            const started = node.status === "failed" && !ran ? startedOnce(id) : Effect.void
             const status = emitEvent({
               type: "step.status",
               workflowId,
@@ -2300,24 +2426,24 @@ const makeRuntime = (
               optional: optionalSteps.has(id),
               timestamp: new Date().toISOString(),
             })
-            // A native action checkpoint can restore a CommandError without
+            // A native checkpoint can restore a CommandError without
             // rerunning its body. Emit only the failing command's typed data,
             // once at its origin, before status observers render the failure.
             if (error instanceof CommandError && error.stepId === id && error.output && node.status === "failed") {
               const output = boundedCommandOutput(error.output.stdout, error.output.stderr)
-              return emitEvent({ type: "step.command.failed", workflowId, stepId: id,
+              return started.pipe(Effect.andThen(emitEvent({ type: "step.command.failed", workflowId, stepId: id,
                 diagnostics: { version: 1, stepId: id, command: error.command, cwd: error.cwd,
                   exitCode: error.exitCode, output: { ...output, truncated: output.truncated || error.output.truncated } },
                 timestamp: new Date().toISOString(),
-              }).pipe(Effect.andThen(status))
+              })), Effect.andThen(status))
             }
             if ((error instanceof CommandExecutionError || error instanceof CommandCheckpointError) &&
                 error.stepId === id && node.status === "failed") {
-              return emitEvent({ type: "step.command.unavailable", workflowId, stepId: id,
+              return started.pipe(Effect.andThen(emitEvent({ type: "step.command.unavailable", workflowId, stepId: id,
                 stage: error.stage, timestamp: new Date().toISOString(),
-              }).pipe(Effect.andThen(status))
+              })), Effect.andThen(status))
             }
-            return status
+            return started.pipe(Effect.andThen(status))
           }),
         )
       },
@@ -2549,7 +2675,8 @@ const makeRuntime = (
             }
 
             if (!execOptions?.diagnostic) node.executedCommands++
-            const definitionOptions = definitions.get(stepId)?.options
+            const definition = definitions.get(stepId)
+            const definitionOptions = definition?.options
             return commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               command,
@@ -2560,7 +2687,8 @@ const makeRuntime = (
                 else process.stderr.write(presentCacheHits(text))
               },
               options: {
-                ...(definitionOptions?.retries
+                // The runtime already retries a one-phase step's whole body.
+                ...(definitionOptions?.retries && !(definition && bodyPolicy(definition))
                   ? { retries: definitionOptions.retries }
                   : {}),
                 ...(definitionOptions?.timeout === undefined
@@ -2658,7 +2786,7 @@ const makeRuntime = (
         const input: ApprovalReplayInput = {
           stepId: node.kind === "approval" ? workflowId : stepId,
           approval: { id, key: approvalKey(request), request },
-          source: undefined,
+          source: definitions.get(stepId)?.source,
           upstream: mode === "execute" ? upstreamOf(stepId, node, request.id ?? position) : [],
           force,
         }
@@ -2699,8 +2827,15 @@ const makeRuntime = (
           ))
         }
 
+        // The command is the approval: only a host that runs it in the approver's terminal may answer.
+        if (request.command && !approvalHandler.runsCommands) {
+          return yield* Effect.fail(new ApprovalError(stepId, "unavailable",
+            `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}`))
+        }
+
         const runtimeRequest: ApprovalRuntimeRequest = { ...request, requestId: id, stepId, workflowId, key: input.approval.key }
-        const links = approvalHandler.links ? yield* approvalHandler.links(runtimeRequest) : undefined
+        // A phone can't answer another system's 2FA, so a request with a command gets no links.
+        const links = approvalHandler.links && !request.command ? yield* approvalHandler.links(runtimeRequest) : undefined
         yield* emitEvent({
           type: "approval.requested",
           workflowId,
@@ -2915,8 +3050,10 @@ const interpret = <A>(
       request: (request) => Effect.gen(function* () {
         const currentRuntime = yield* Runtime
         const stepId = yield* CurrentStep
-
         if (stepId !== "$workflow") {
+          // An approval ends a segment: the step never replays whole across it, and the work after
+          // it decides at its own first operation.
+          ;(yield* ownReplay)?.split()
           return yield* currentRuntime.requestApproval(stepId, request)
         }
         // In a workflow body the approval is its own node: what the workflow yielded before
@@ -3063,7 +3200,7 @@ export const workspace: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>
   const checkout = yield* source.checkout()
   const install = yield* installCommand(checkout)
   if (install) {
-    return yield* checkout.exec(install, { cache: false })
+    return yield* checkout.exec(install, { [uncached]: true })
   }
   return checkout
 })
@@ -3108,21 +3245,21 @@ export const fromPackageJson = (manifest: {
   for (const name of names) validateDependencies(name)
 
   const privateName = (name: string): string => names.includes(name) ? privateName(`$${name}`) : name
-  const checkout = action(privateName("checkout"), function* () {
+  const checkout = step(privateName("checkout"), function* () {
     const source = yield* Source
-    return () => source.checkout()
+    return yield* source.checkout()
   })
-  const install = action(privateName("install"), () => function* () {
-    const workspace = yield* checkout()
-    return yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { cache: false })
+  const install = step(privateName("install"), function* () {
+    const workspace = yield* checkout
+    return yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { [uncached]: true })
   })
-  const actions: Record<string, () => Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
-    action(name, () => function* () {
+  const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
+    step(name, function* () {
       if ((yield* executionMode) === "plan") {
-        yield* Effect.forEach(options.taskDependencies?.[name] ?? [], (dependency) => actions[dependency]!(),
+        yield* Effect.forEach(options.taskDependencies?.[name] ?? [], (dependency) => steps[dependency]!,
           { concurrency: "unbounded", discard: true })
       }
-      const workspace = yield* install()
+      const workspace = yield* install
       // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
       return yield* tasks.has(name) ? vitePlusRun(workspace, name, true)
         : workspace.exec(`${yield* packageManagerOf(workspace)} run ${name}`)
@@ -3131,15 +3268,15 @@ export const fromPackageJson = (manifest: {
 
   return {
     requiresTarget: true,
-    actions,
+    steps,
     /** Shared preparation for trusted runner-added checks; not a CLI target. */
     checkout,
     workflow: workflow(manifest.name ?? "ci", function* () {
       if ((yield* executionMode) === "execute") return yield* Effect.fail(
-        new WorkflowOperationError("Auto-discovered projects require an explicit action; choose from the discovered actions"),
+        new WorkflowOperationError("Auto-discovered projects require an explicit step; choose from the discovered steps"),
       )
       // Package scripts are independent goals.
-      const workspaces = yield* Effect.forEach(names, (name) => actions[name]!(), { concurrency: "unbounded" })
+      const workspaces = yield* Effect.forEach(names, (name) => steps[name]!, { concurrency: "unbounded" })
       return workspaces.at(-1)
     }),
   }

@@ -4,9 +4,9 @@ import * as LocalContainer from "@effect-ci/local-container"
 import * as actions from "./ci/actions.ts"
 
 const workflow = CI.workflow("mise-toolchain", function* () {
-  yield* actions.verifyNode()
+  yield* actions.verifyNode
 
-  return yield* actions.verifyPython()
+  return yield* actions.verifyPython
 })
 
 export const local = ({ root }: { readonly root: string }) => LocalContainer.makeRunner({

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync, rmSync } from "node:fs"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -67,4 +68,48 @@ test("a local terminal answers one request at a time; environment decisions and 
     assert.ok(Exit.isFailure(await Effect.runPromiseExit(environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1" }, prompt).request(request))))
   } finally { process.stderr.write = write }
   assert.deepEqual(asked, ["Ship?", "Migrate?"])
+})
+
+test("an approval command runs as the approver: argv without a shell, without CI.env secrets, its exit decides", async () => {
+  const marker = `${process.env.TMPDIR ?? "/tmp"}/effect-ci-approval-${process.pid}`
+  const script = `test -z "$NPM_TOKEN" && test -z "$EFFECT_CI_ENV" && test "$NPM_CONFIG_USERCONFIG" = mine && touch ${marker}`
+  const npm = { ...request, stepId: "approve", command: ["sh", "-c", script] }
+  const prompt = async () => "approved" as const
+  const environment = { PATH: process.env.PATH, NPM_TOKEN: "secret", EFFECT_CI_ENV: "NPM_TOKEN", NPM_CONFIG_USERCONFIG: "mine" }
+
+  const approved = await Effect.runPromise(environmentApprovalHandler(environment, prompt).request(npm))
+  assert.deepEqual(approved, { decision: "approved" })
+  assert.ok(existsSync(marker))
+  rmSync(marker)
+
+  // No shell: a value from a registry stays one argument.
+  const injected = await Effect.runPromise(environmentApprovalHandler(environment, prompt)
+    .request({ ...npm, command: ["echo", `x; touch ${marker}`] }))
+  assert.deepEqual(injected, { decision: "approved" })
+  assert.ok(!existsSync(marker))
+
+  const failed = await Effect.runPromiseExit(environmentApprovalHandler(environment, prompt).request({ ...npm, command: ["sh", "-c", "exit 3"] }))
+  assert.ok(Exit.isFailure(failed))
+  assert.match(String(failed.cause), /exited 3/)
+
+  // A rejection runs nothing.
+  const rejected = await Effect.runPromise(environmentApprovalHandler(environment, async () => "rejected" as const).request(npm))
+  assert.deepEqual(rejected, { decision: "rejected" })
+  assert.ok(!existsSync(marker))
+})
+
+test("a hosted run never runs an approval command, even when approved by the environment", async () => {
+  const marker = `${process.env.TMPDIR ?? "/tmp"}/effect-ci-hosted-${process.pid}`
+  const npm = { ...request, stepId: "approve", command: ["touch", marker] }
+  const hosted = environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_APPROVAL: "true" }, async () => "approved")
+  assert.equal(hosted.runsCommands, false)
+  const exit = await Effect.runPromiseExit(hosted.request(npm))
+  assert.ok(Exit.isFailure(exit))
+  assert.match(String(exit.cause), /Approve: touch/)
+  assert.ok(!existsSync(marker))
+
+  // No terminal and no decision: print the command instead of running it.
+  const agent = await Effect.runPromiseExit(environmentApprovalHandler({}).request(npm))
+  assert.ok(Exit.isFailure(agent))
+  assert.ok(!existsSync(marker))
 })

@@ -49,7 +49,7 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
           const streams=[];
           const workflow=CI.workflow('host',function*(){
             const w=CI.Workspace.remote('fixture','/workspace');
-            yield* CI.check('test',()=>function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')})();
+            yield* CI.step('test',function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')}).pipe(CI.check);
             yield* CI.step('other',function*(){yield* w.exec('node check.mjs')});
           });
           const cache=new Map();let hits=0;

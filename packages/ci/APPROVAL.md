@@ -64,6 +64,25 @@ approval is `<workflow>:1`, `<workflow>:2`, …
 
 [Replay hook](./src/internal.ts#symbol=ApprovalReplay "source")
 
+## command
+
+When another system already asks for proof of presence, make its approval the
+answer instead of asking twice. `command` is argv, run without a shell, so a
+value from a registry stays one argument. Approving runs it as the approver, in
+their terminal, without the step's `CI.env` secrets. Its own prompts (npm's 2FA)
+appear there, and a nonzero exit rejects.
+
+[Approve a staged npm package](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {10}")
+
+Only a host that sets `runsCommands` runs it: the local CLI does. Every other
+host, including hosted runs and `effect-ci push`, fails the request with the
+command to run, instead of approving without it. Without a terminal (agents,
+CI), `EFFECT_CI_APPROVAL_<STEP>=true` runs it.
+
+A request with a command gets no one-tap links: a phone can't answer npm's 2FA in
+your terminal. A replayed approval (`⚡ previously approved`) never runs the
+command again.
+
 ## Host wiring
 
 A host that approves through environment variables reads one per action:

@@ -29,8 +29,8 @@ Create `.agents/ci/actions.ts`. Start with the SDK import:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
 
-Check out the source and install dependencies with `npm ci`. `{ cache: false }` keeps the install from
-being cached:
+Check out the source and install dependencies with `npm ci`. A command that writes
+`node_modules` is never cached; npm keeps an up-to-date install fast:
 
 [Install action](./.agents/ci/actions.ts#symbol=install "source 'npm ci'")
 

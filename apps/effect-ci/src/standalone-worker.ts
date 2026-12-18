@@ -18,17 +18,17 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
-import { isRepoBrowserRoute, repoBrowser } from "./repo-browser.ts";
+import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 
-import { hostSecrets } from "./host-secrets.ts";
+import { allowSecrets, hostSecrets } from "./host-secrets.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
   type ImageHost, type RequiredImage } from "./host-images.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
 export { BranchCoordinator } from "@effect-ci/cloudflare";
-export { WorkspaceContainer, CredentialOutbound } from "./host-secrets.ts";
+export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
@@ -62,6 +62,8 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_PACKAGE?: string;
   /** Containers one run's checks use at once. Default 20. */
   readonly EFFECT_CI_RUN_CONTAINERS?: string;
+  /** Vite+ task results (`<worker>-cache`, created by setup), served to runs at cache.ci. */
+  readonly TASK_CACHE?: R2Bucket;
 };
 
 /** How many of a run's checks run at once, each in its own Container. */
@@ -71,7 +73,7 @@ const runContainers = (environment: Environment) => {
 };
 
 const defaultBranches = new Map<string, Promise<string>>();
-/** Whether a run is on its repository's default branch: only those save installed workspaces. */
+/** Whether a run is on its repository's default branch: only those save installed workspaces and write the task cache. */
 const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const binding = environment.ARTIFACTS;
@@ -83,6 +85,13 @@ const defaultBranchRun = async (environment: Environment, parameters: GitHubClou
     defaultBranches.set(repo, branch);
   }
   return parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
+};
+
+/** Vite+'s remote cache at cache.ci: every run reads; only a default-branch run writes,
+ * so a pull request's tasks never seed what main replays (TaskCacheOutbound). */
+const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+  if (!environment.TASK_CACHE) return {};
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: await defaultBranchRun(environment, parameters) ? "read-write" : "read" };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -163,7 +172,7 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
-        queue: (repo, branch) => mergeQueue((context.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, branch),
+        queue: (repo, branch) => mergeQueue((context.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
           const internal = crypto.randomUUID();
@@ -180,6 +189,8 @@ async function route(request: Request, environment: Environment, context: Execut
     const verify = async () => access;
     const forward = async (verified: Request, auth: OidcEnvironment) =>
       projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+    // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
+    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
@@ -350,15 +361,19 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Only the project's commands (its plan and checks) see the push event, the operator's
     // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
+    // Each secret is listed in EFFECT_CI_ENV, so `CI.env(NAME)` passes it to the commands after
+    // it in one step and the CLI withholds it from every other command.
     // EFFECT_CI_IMAGE tells CI.image which host image this run is in.
     // An image build's push step alone gets a 15-minute registry push credential.
     commandEnvironment: async (environment, parameters, run) => GitHubCloudflare.runBuild(parameters) && run.stepId === `push ${GitHubCloudflare.runBuild(parameters)}`
       ? registryPushEnvironment(environment as unknown as Environment, run.instanceId)
       // The project's own steps: its plan (`project workflow`) and each check it forks.
       : run.stepId !== "checkout"
-      ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
+      ? { ...allowSecrets({ ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
+            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }) },
+          [...Object.keys(hostSecrets(environment)), "CLOUDFLARE_API_TOKEN"]),
+        ...await taskCacheEnvironment(environment as unknown as Environment, parameters),
         ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }

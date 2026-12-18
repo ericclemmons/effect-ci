@@ -6,13 +6,13 @@ import * as Effect from "effect/Effect"
 test("a failed command emits both retained streams before failure without retrying execution", async () => {
   const events: CI.RuntimeEvent[] = []
   let executions = 0
-  const action = CI.action("test", () => function* () {
+  const action = CI.step("test", function* () {
     const workspace = CI.Workspace.local("/fixture")
     return yield* workspace.exec("pnpm test")
   })
   const failure = new CI.CommandError("test", "pnpm test", "/fixture", 1, undefined,
     { stdout: "Expected hello\nReceived goodbye\n", stderr: "test assertion failed\n", truncated: false })
-  await assert.rejects(CI.runPromise(CI.workflow("effect-ci-demo", () => action()), {
+  await assert.rejects(CI.runPromise(CI.workflow("effect-ci-demo", () => action), {
     output: "silent", onEvent: event => { events.push(event) },
     source: { checkout: Effect.sync(() => CI.Workspace.local("/fixture")) },
     executor: { execute: () => { executions++; return Effect.fail(failure) } },
@@ -28,11 +28,11 @@ test("a failed command emits both retained streams before failure without retryi
 test("a returned nonzero executor result fails closed before check evidence or dependent actions", async () => {
   const events: CI.RuntimeEvent[] = []
   let records = 0, dependent = false
-  const check = CI.check("test", () => function* () {
+  const check = CI.step("test", function* () {
     yield* CI.Workspace.local("/fixture").exec("pnpm test")
-  })
+  }).pipe(CI.check)
   const workflow = CI.workflow("adapter-result", function* () {
-    yield* check()
+    yield* check
     dependent = true
   })
   await assert.rejects(CI.runPromise(workflow, {

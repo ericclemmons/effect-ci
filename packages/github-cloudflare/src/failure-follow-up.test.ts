@@ -15,16 +15,16 @@ test("a private failed-attempt continuation cannot turn the original native fail
     import {workflowEntrypoint} from './index.ts';
     const observed=[],followups=[];
     export class WorkspaceContainer extends DurableObject{}
-    const prepared=CI.action('install',()=>function*(){return 31});
-    const failed=CI.action('test',function*(){yield* prepared();return function*(){yield* Effect.fail(new CI.CommandError('test','fixed test','/fixture',7));}});
-    const definition=CI.workflow('primary',()=>failed());
+    const prepared=CI.step('install',function*(){return 31});
+    const failed=CI.step('test',function*(){yield* prepared;yield* Effect.fail(new CI.CommandError('test','fixed test','/fixture',7));});
+    const definition=CI.workflow('primary',()=>failed);
     export const Failed=workflowEntrypoint(definition,{cache:false,
       onAttempt:async(attempt,context)=>{observed.push(attempt.conclusion);if(context.parameters.ref==='observation-fails')throw Error('PRIVATE RECORD FAILURE')},
       onFailure:async(context)=>{
         if(!(context.error instanceof CI.CommandError))throw Error('Original typed error was lost');
         if(context.attempt.conclusion!=='failure'||context.attempt.outputs.install!==31||observed.length!==followups.length+1)throw Error('Actual failed attempt missing');
-        const verification=CI.action('independent verification',()=>function*(){return 'verified candidate, not original CI success'});
-        const result=await CI.runPromise(CI.workflow('modeled-followup',()=>verification()),{output:'silent'});
+        const verification=CI.step('independent verification',function*(){return 'verified candidate, not original CI success'});
+        const result=await CI.runPromise(CI.workflow('modeled-followup',()=>verification),{output:'silent'});
         followups.push({primary:context.attempt.conclusion,verification:result.attempt.conclusion});
         if(context.parameters.ref==='followup-fails')throw Error('PRIVATE FOLLOWUP FAILURE');
       }});

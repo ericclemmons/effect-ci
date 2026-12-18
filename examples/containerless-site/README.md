@@ -33,7 +33,7 @@ service first:
 Then chain checkout, build, publish, and verify. During planning, each action
 returns an empty value instead of calling the host:
 
-[`.agents/ci.ts`](./.agents/ci.ts#L14-L53 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L14-L49 "source")
 
 ## Build in a Dynamic Worker
 

@@ -8,7 +8,7 @@ export const production = CI.Condition.all(
 )
 
 const workflow = CI.workflow("conditional-deploy", function* () {
-  return yield* CI.when(production, actions.deploy())
+  return yield* CI.when(production, actions.deploy)
 })
 
 export default workflow

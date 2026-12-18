@@ -230,8 +230,8 @@ const driver = async (h: DeployHistory, observe: (checkpoint: string, value: unk
     if (!ci || !deployment) return observe("steps", "the module failed to load")
     const changed = async (query: ReadonlyArray<string>) => {
       const provider = deployment.directoryDeployment({ directory: destination, paths: patterns })
-      const build = ci.action("build", () => function* () { return ci.Workspace.local(project) })
-      const workflow = ci.workflow("site", function* () { return yield* (yield* build()).changed([...query]) })
+      const build = ci.step("build", function* () { return ci.Workspace.local(project) })
+      const workflow = ci.workflow("site", function* () { return yield* (yield* build).changed([...query]) })
       try { return (await ci.runPromise(workflow, { output: "silent", workspaceChanges: provider.changes })).value }
       catch (error) { return `throws: ${String((error as Error)?.message ?? error).split("\n")[0]}` }
     }

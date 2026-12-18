@@ -9,23 +9,23 @@ const destination = directoryDeployment({
   paths: ["dist/**"],
 })
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
-const build = CI.action("build", () => function* () {
-  const workspace = (yield* checkout()).directory("outputs")
+const build = CI.step("build", function* () {
+  const workspace = (yield* checkout).directory("outputs")
   return yield* workspace.exec("node build.mjs")
 })
-const deploy = CI.action("deploy", function* () {
-  const workspace = yield* build()
-  return function* () { yield* destination.publish(workspace); return workspace }
+const deploy = CI.step("deploy", function* () {
+  const workspace = yield* build
+  yield* destination.publish(workspace); return workspace
 })
 
 export const local: CI.RunConfiguration = { workspaceChanges: destination.changes }
 
 export default CI.workflow("changed-outputs", function* () {
-  const workspace = yield* build()
-  if (yield* workspace.changed("dist/**")) return yield* deploy()
+  const workspace = yield* build
+  if (yield* workspace.changed("dist/**")) return yield* deploy
   return workspace
 })

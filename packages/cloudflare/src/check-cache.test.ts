@@ -107,18 +107,18 @@ test("host miss observations expose only bounded stages, never upstream error te
 test("actual CI executes real local Node on misses, skips only signed check hits, never skips an action", async () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-check-cache-"))
   writeFileSync(join(root, "app.js"), "export const answer = 42\n")
-  const checkout = CI.action("prepare", () => function* () { return CI.Workspace.local(root) })
-  const syntax = CI.check("syntax", () => function* () {
-    const workspace = yield* checkout()
+  const checkout = CI.step("prepare", function* () { return CI.Workspace.local(root) })
+  const syntax = CI.step("syntax", function* () {
+    const workspace = yield* checkout
     yield* workspace.exec(identity.command)
-  })
-  const action = CI.action("ordinary action", () => function* () {
-    yield* syntax()
-    const workspace = yield* checkout()
+  }).pipe(CI.check)
+  const action = CI.step("ordinary action", function* () {
+    yield* syntax
+    const workspace = yield* checkout
     yield* workspace.exec(identity.command)
     return workspace
   })
-  const workflow = CI.workflow(identity.workflowId, () => action())
+  const workflow = CI.workflow(identity.workflowId, () => action)
   let checks = 0, actions = 0
   const executor: CI.CommandExecutor = { execute: command => Effect.sync(() => {
     if (command.stepId === identity.stepId) checks++; else actions++

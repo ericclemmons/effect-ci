@@ -20,12 +20,12 @@ const executed = await CI.runPromise(workflow, {
 assert.equal(String(executed.value), "<redacted:GITHUB_TOKEN>")
 assert.doesNotMatch(JSON.stringify(executed), new RegExp(secret))
 
-const missing = CI.action<Redacted.Redacted<string>>("missing secret", () => function* () {
+const missing = CI.step<Redacted.Redacted<string>>("missing secret", function* () {
   return yield* CI.secret("EFFECT_CI_TEST_MISSING_SECRET")
 })
 
 await assert.rejects(
-  CI.runPromise(CI.workflow("missing-secret", () => missing()), { output: "silent" }),
+  CI.runPromise(CI.workflow("missing-secret", () => missing), { output: "silent" }),
   (error) => error instanceof CI.SecretError &&
     error.secret === "EFFECT_CI_TEST_MISSING_SECRET",
 )

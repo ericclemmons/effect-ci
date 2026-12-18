@@ -24,16 +24,16 @@ Check out the source first:
 
 `install` depends on `checkout` because it yields it:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source 'yield* checkout()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source 'yield* checkout'")
 
 Each check yields `install`, so a rerun of `install` also reruns every check:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source 'yield* install()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source 'yield* install'")
 
 `format` and `test` follow the same shape. `build` yields `test`, so build
 depends on test:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'yield* test()'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=build "source 'yield* test'")
 
 ## Define the workflow
 

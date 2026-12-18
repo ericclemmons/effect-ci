@@ -131,19 +131,19 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
  * check out the run's commit, `docker build` from it with no credentials, then
  * push with the short-lived registry credential only that step receives. */
 export function imageBuildProgram(required: RequiredImage) {
-  const checkout = CI.action("checkout", () => function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
   });
-  const build = CI.action(`build ${required.image}`, () => function* () {
-    const repository = yield* checkout();
-    return yield* repository.exec(buildCommand(required), { cache: false });
+  const build = CI.step(`build ${required.image}`, function* () {
+    const repository = yield* checkout;
+    return yield* repository.exec(buildCommand(required), { [CIInternal.uncached]: true });
   });
-  const push = CI.action(`push ${required.image}`, () => function* () {
-    const repository = yield* build();
-    return yield* repository.exec(pushCommand(required.image), { cache: false });
+  const push = CI.step(`push ${required.image}`, function* () {
+    const repository = yield* build;
+    return yield* repository.exec(pushCommand(required.image), { [CIInternal.uncached]: true });
   });
-  return CI.workflow(`build ${required.image}`, () => push());
+  return CI.workflow(`build ${required.image}`, () => push);
 }
 
 /** Marks the command that runs one planned check in its own Container. The host
@@ -311,10 +311,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       targets.some(target => !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(target))) {
     throw new Error("Invalid project goals");
   }
-  const checkout = CI.action(
+  const checkout = CI.step(
     "checkout",
-    () =>
-      function* () {
+    function* () {
         const source = yield* CI.Source;
         const workspace = yield* source.checkout();
         return workspace;
@@ -325,8 +324,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[own]), { cache: false });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { cache: false });
+    if (own) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -337,7 +336,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
     yield* repository.exec(installedSnapshotInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { cache: false });
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { [CIInternal.uncached]: true });
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -450,12 +449,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
-  const project = CI.action<{ readonly checks?: ReadonlyArray<PlannedCheck> }>("project workflow", () => function* () {
+  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck> }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // An earlier run planned the same inputs: no Container, checkout or install to plan again.
     const planned = fanOut && !planning && options.plans ? yield* Effect.promise(() => options.plans!.lookup().catch(() => undefined)) : undefined;
     if (planned?.length) return { checks: planned };
-    const repository = yield* checkout();
+    const repository = yield* checkout;
     if (fanOut && planning)
       // The Worker's own plan can't see the project's checks: a stand-in marks the
       // checkout as forked. Each check checks the commit out in its own Container.
@@ -474,7 +473,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         ? `rm -f ${written} ${traceFile}; if [ -x ${tracer} ]; then EFFECT_CI_TRACED=1 ${tracer} ${traceFile} /bin/sh -c ${quote(planCommand)} || ` +
           `{ rm -f ${traceFile}; /bin/sh -c ${quote(planCommand)}; }; else /bin/sh -c ${quote(planCommand)}; fi`
         : `rm -f ${written}; ${planCommand}`;
-      yield* workspace.exec(traced, { cache: false });
+      yield* workspace.exec(traced, { [CIInternal.uncached]: true });
       const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
       let plan: unknown;
       try { plan = text ? JSON.parse(text) : undefined; } catch { plan = undefined; }
@@ -490,14 +489,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   });
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
-  const checks = new Map<string, () => Effect.Effect<unknown, unknown, any>>();
-  const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): (() => Effect.Effect<unknown, unknown, any>) => {
+  const checks = new Map<string, Effect.Effect<unknown, unknown, any>>();
+  const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.action<{ readonly check: string }>(check.stepId, () => function* () {
+    const step = CI.step<{ readonly check: string }>(check.stepId, function* () {
       for (const before of check.after) {
         const previous = all.get(before);
-        if (previous) yield* checkAction(previous, all)();
+        if (previous) yield* checkAction(previous, all);
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
@@ -508,26 +507,26 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           return { check: check.target };
         }
       }
-      const repository = yield* checkout();
+      const repository = yield* checkout;
       if ((yield* CI.executionMode) === "plan") return { check: check.target };
       yield* runGoals(yield* install(repository), [check.target], true);
       return { check: check.target };
     });
-    action = check.optional ? () => CI.optional(step()) : step;
+    action = check.optional ? CI.optional(step) : step;
     checks.set(check.stepId, action);
     return action;
   };
   return {
     workflow: CI.workflow("hosted-ci", function* () {
-      const planned = yield* project();
+      const planned = yield* project;
       if (!planned.checks) return;
       const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       // Then the run fails with the first check that failed.
-      yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)()),
+      yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
-      yield* Effect.forEach(planned.checks, check => checkAction(check, all)(), { discard: true });
+      yield* Effect.forEach(planned.checks, check => checkAction(check, all), { discard: true });
     }),
   };
 }

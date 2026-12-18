@@ -31,15 +31,15 @@ test("an untraced cached run is never replayed, and vp cache clean caches the tr
     // No install step: npm would prune the linked vite-plus.
     mkdirSync(join(root, ".agents"), { recursive: true })
     writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
-export const build = CI.action("build", function* () {
-  const workspace = yield* checkout()
-  return function* () { yield* workspace.exec("npm run build") }
+export const build = CI.step("build", function* () {
+  const workspace = yield* checkout
+  yield* workspace.exec("npm run build")
 })
-export default CI.workflow("untraced", function* () { yield* build() })
+export default CI.workflow("untraced", function* () { yield* build })
 `)
     writeFileSync(join(root, "src/input.txt"), "traced")
     writeFileSync(join(tool, "build.cjs"), `require("fs").writeFileSync("out.txt", "untraced")`)

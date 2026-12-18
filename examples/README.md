@@ -24,9 +24,9 @@ add Effect CI to [an existing app](./zero-config).
 
 [Execution evidence](./COVERAGE.md) distinguishes local examples from verified hosted runs.
 
-## CI.action
+## CI.step
 
-[API](../packages/ci/ACTION.md)
+[API](../packages/ci/STEP.md)
 
 - [Limit how long a build runs and how often it retries](./execution-policy)
 - [Retry a flaky test automatically](./retry)
@@ -40,6 +40,7 @@ add Effect CI to [an existing app](./zero-config).
 - [Approve a deploy in GitHub before it ships](./hitl-deploy)
 - [Approve or reject a release in Slack](./cloudflare-hitl-release)
 - [Ask for approval in the middle of a step](./approval-split)
+- [Publish to npm with your npm 2FA as the approval](./npm-publish)
 
 ## CI.Artifact
 
@@ -63,7 +64,7 @@ add Effect CI to [an existing app](./zero-config).
 
 `yield* CI.workspace` checks out and runs the locked install (`npm ci`,
 `pnpm install --frozen-lockfile`, …) once per run. For a custom install, run it
-yourself with `workspace.exec(…, { cache: false })`.
+yourself with `workspace.exec(…)`.
 
 - [Test and build a pnpm project](./node-pnpm)
 - [Test and build an npm project](./node-npm)
