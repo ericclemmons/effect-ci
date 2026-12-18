@@ -10,22 +10,22 @@ test("an explicit compute rerun preserves the previous attempt and restores prer
   const version = "33333333-3333-4333-8333-333333333333", revision = "a".repeat(40);
   const counts = { checkout: 0, install: 0, lint: 0, test: 0, build: 0 };
   let owner = firstOwner;
-  const checkout = CI.action("checkout", () => function* () {
+  const checkout = CI.step("checkout", function* () {
     if ((yield* CI.executionMode) === "execute") counts.checkout++; return CI.Workspace.remote(owner, "/workspace/repository/examples/demo");
   });
-  const install = CI.action("install", function* () {
-    const workspace = yield* checkout();
-    return function* () { if ((yield* CI.executionMode) === "execute") counts.install++; return workspace; };
+  const install = CI.step("install", function* () {
+    const workspace = yield* checkout;
+    if ((yield* CI.executionMode) === "execute") counts.install++; return workspace;
   });
-  const lint = CI.check("lint", () => function* () { yield* install(); if ((yield* CI.executionMode) === "execute") counts.lint++; });
+  const lint = CI.check("lint", () => function* () { yield* install; if ((yield* CI.executionMode) === "execute") counts.lint++; });
   const check = CI.check("test", () => function* () {
-    const workspace = yield* install(); assert.equal(workspace.id, owner); if ((yield* CI.executionMode) === "execute") counts.test++;
+    const workspace = yield* install; assert.equal(workspace.id, owner); if ((yield* CI.executionMode) === "execute") counts.test++;
   });
-  const build = CI.action("build", function* () {
-    yield* CI.all([lint(), check()]); const workspace = yield* install();
-    return function* () { if ((yield* CI.executionMode) === "execute") counts.build++; assert.equal(workspace.id, owner); return workspace; };
+  const build = CI.step("build", function* () {
+    yield* CI.all([lint(), check()]); const workspace = yield* install;
+    if ((yield* CI.executionMode) === "execute") counts.build++; assert.equal(workspace.id, owner); return workspace;
   });
-  const workflow = CI.workflow("demo", () => build());
+  const workflow = CI.workflow("demo", () => build);
   let attempt!: CI.WorkflowAttempt;
   const configuration: CI.RunOptions = { output: "silent", onAttempt: value => { attempt = value; },
     workspacePersistence: {

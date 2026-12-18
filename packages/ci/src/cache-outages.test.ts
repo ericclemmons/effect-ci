@@ -69,13 +69,13 @@ for (const store of ["result", "check"] as const) {
 test("cache write outages cannot unwind completed business actions", async () => {
   for (const store of ["result", "check"] as const) {
     let rollbacks = 0;
-    const rollback = CI.action<void>("undo prepare", () => function* () { rollbacks++; });
-    const prepare = CI.action<void>("prepare", () => function* () {}, { rollback });
+    const rollback = CI.step<void>("undo prepare", function* () { rollbacks++; });
+    const prepare = CI.step<void>("prepare", function* () {}).pipe(CI.rollback(rollback));
     const check = CI.check("test", () => function* () {
       yield* CI.Workspace.local("/fixture").exec("pnpm test");
     });
     const result = await CI.runPromise(CI.workflow("cache-not-business", function* () {
-      yield* prepare();
+      yield* prepare;
       yield* check();
       return "done";
     }), {

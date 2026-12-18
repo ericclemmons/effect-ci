@@ -306,19 +306,17 @@ the run ends. Runs on other branches get no token. You never copy a token.
 2. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts
-   const deploy = CI.action("deploy", function* () {
-     const workspace = yield* build();
-     return function* () {
-       yield* CI.secret("CLOUDFLARE_API_TOKEN"); // granted only on main
-       return yield* workspace.exec("pnpm exec cf deploy");
-     };
+   const deploy = CI.step("deploy", function* () {
+     const workspace = yield* build;
+     yield* CI.secret("CLOUDFLARE_API_TOKEN"); // granted only on main
+     return yield* workspace.exec("pnpm exec cf deploy");
    });
 
    export default CI.workflow("app", function* () {
      yield* lint();
      return yield* CI.when(
        CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
-       deploy(),
+       deploy,
      );
    });
    ```

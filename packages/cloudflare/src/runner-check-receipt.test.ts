@@ -82,8 +82,8 @@ test("real CI remote verification is reused by SCM; actions and changed commits 
     },
   }
   const check = CI.check("test", () => function* () { yield* request.workspace.exec(identity.command) })
-  const build = CI.action("build", () => function* () { yield* check(); return yield* request.workspace.exec("pnpm build") })
-  const workflow = CI.workflow(identity.workflowId, () => build())
+  const build = CI.step("build", function* () { yield* check(); return yield* request.workspace.exec("pnpm build") })
+  const workflow = CI.workflow(identity.workflowId, () => build)
   const events: CI.RuntimeEvent[][] = []
   for (const [runId, revision] of [["remote-1", identity.revision], ["scm-1", identity.revision], ["squashed", "e".repeat(40)]] as const) {
     const runEvents: CI.RuntimeEvent[] = []; events.push(runEvents)

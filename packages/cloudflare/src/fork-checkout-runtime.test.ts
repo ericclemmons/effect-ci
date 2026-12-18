@@ -20,13 +20,13 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
       import * as Effect from 'effect/Effect';
       import {makeRunner} from './index.ts';
       const workflow=(shape)=>{
-        const checkout=CI.action('checkout',function*(){const source=yield* CI.Source;return function*(){return yield* source.checkout()}});
-        const install=CI.action('install',function*(){const ws=yield* checkout();return ()=>ws.exec('pnpm install --offline --frozen-lockfile')});
+        const checkout=CI.step('checkout',function*(){const source=yield* CI.Source;return yield* source.checkout()});
+        const install=CI.step('install',function*(){const ws=yield* checkout;return yield* ws.exec('pnpm install --offline --frozen-lockfile')});
         return CI.workflow('fanout',function*(){
           for(const name of ['left','right','third'])
             yield* CI.check(name,shape==='install'
-              ?function*(){const ws=yield* install();return ()=>Effect.asVoid(ws.exec('pnpm test '+name))}
-              :function*(){const ws=yield* checkout();return ()=>Effect.asVoid(ws.exec('pnpm install --offline --frozen-lockfile && pnpm test '+name))})();
+              ?function*(){const ws=yield* install;return ()=>Effect.asVoid(ws.exec('pnpm test '+name))}
+              :function*(){const ws=yield* checkout;return ()=>Effect.asVoid(ws.exec('pnpm install --offline --frozen-lockfile && pnpm test '+name))})();
         });
       };
       export default{async fetch(request){const input=await request.json();

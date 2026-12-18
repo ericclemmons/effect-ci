@@ -21,7 +21,7 @@ test("split reporting preserves successful CI when release fails, without claimi
       return Response.json({id:url.endsWith('/42')?42:100+calls.length,html_url:'https://github.com/owner/repo/runs/100'});
     };
     export class WorkspaceContainer extends DurableObject{}
-    const program=()=>{const build=CI.action('build',()=>function*(){if(mode==='BuildFailure')throw Error('FAKE local build failure');return {artifact:'checked'};});return CI.workflow('fixture',()=>build());};
+    const program=()=>{const build=CI.step('build',function*(){if(mode==='BuildFailure')throw Error('FAKE local build failure');return {artifact:'checked'};});return CI.workflow('fixture',()=>build);};
     const options=(split=true)=>({cache:false,
       ...(split?{finalizationCheck:()=> 'Deployment / fixture'}:{}),
       executionEvidence:async()=>{if(mode==='EvidenceFailure')throw new NonRetryableError('FAKE terminal evidence persistence failure');return {verified:true};},

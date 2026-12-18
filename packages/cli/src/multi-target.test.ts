@@ -21,10 +21,10 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
   const calls: string[] = []
   let release!: () => void
   const both = new Promise<void>(resolve => { release = resolve })
-  const setup = CI.action<void>("setup", () => () => Effect.sync(() => { calls.push("setup") }))
-  const goal = (name: string) => CI.action<void>(name, function* () {
-    yield* setup()
-    return () => Effect.promise(async () => {
+  const setup = CI.step<void>("setup", () => Effect.sync(() => { calls.push("setup") }))
+  const goal = (name: string) => CI.step<void>(name, function* () {
+    yield* setup
+    return yield* Effect.promise(async () => {
       calls.push(name)
       if (calls.includes("test") && calls.includes("build")) release()
       await both
@@ -46,7 +46,7 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
 
 test("all targets are validated before execution; list and excessive selections reject", async () => {
   let called = false
-  const known = CI.action<void>("known", () => () => Effect.sync(() => { called = true }))
+  const known = CI.step<void>("known", () => Effect.sync(() => { called = true }))
   const program = { workflow: CI.workflow("project", known), actions: { known } }
   for (const args of [["run", "known", "missing"], ["list", "known"], ["run", ...Array(33).fill("known")]]) {
     const result = await capture(() => main(program, [...args, "--format=json"]))
@@ -57,7 +57,7 @@ test("all targets are validated before execution; list and excessive selections 
 })
 
 test("multi-target output lists the selection, while single-target output stays compatible", async () => {
-  const action = (name: string) => CI.action<void>(name, () => () => Effect.void)
+  const action = (name: string) => CI.step<void>(name, () => Effect.void)
   const program = {
     workflow: CI.workflow("project", () => Effect.void),
     actions: { test: action("test"), build: action("build") },

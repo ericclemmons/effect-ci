@@ -222,25 +222,25 @@ test("standalone selects authored goals in root and nested workspaces without ru
       readFileSync(new URL("../../../examples/node-pnpm/pnpm-lock.yaml", import.meta.url), "utf8"));
     writeFileSync(join(project, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
-      const setup = CI.action("shared setup", () => function* () {
+      const setup = CI.step("shared setup", function* () {
         const source = yield* CI.Source;
         yield* (yield* source.checkout()).exec("printf setup >> setup.txt");
       });
-      export const notes = CI.action("conference notes", () => function* () {
-        yield* setup();
+      export const notes = CI.step("conference notes", function* () {
+        yield* setup;
         const source = yield* CI.Source;
         return yield* (yield* source.checkout()).exec("printf authored > notes.txt");
       });
-      export const build = CI.action("build", () => function* () {
-        yield* setup();
+      export const build = CI.step("build", function* () {
+        yield* setup;
         const source = yield* CI.Source;
         return yield* (yield* source.checkout()).exec("printf built > build.txt");
       });
-      const all = CI.action("default suite", () => function* () {
+      const all = CI.step("default suite", function* () {
         const source = yield* CI.Source;
         return yield* (yield* source.checkout()).exec("printf default > default.txt");
       });
-      export default CI.workflow("my conference workflow", () => all());
+      export default CI.workflow("my conference workflow", () => all);
     `);
     const commands: Array<{ cwd: string; command: string }> = [];
     const output: string[] = [];

@@ -21,11 +21,11 @@ test("an effect-ci started by a traced command runs uncached, and says so with -
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
     writeFileSync(join(root, "input.txt"), "built")
     writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
-export const build = CI.action("build", () => function* () {
+export const build = CI.step("build", function* () {
   const workspace = yield* (yield* CI.Source).checkout()
   yield* workspace.exec(\`node -e "require('fs').writeFileSync('out.txt', require('fs').readFileSync('input.txt'))"\`)
 })
-export default CI.workflow("nested", () => build())
+export default CI.workflow("nested", () => build)
 `)
     const effectCi = `${JSON.stringify(process.execPath)} ${JSON.stringify(bin)} run build --format=text`
     const traced = (inner: string) => {
@@ -53,8 +53,7 @@ export default CI.workflow("nested", () => build())
     assert.equal(cached(), false)
   } finally {
     rmSync(root, { force: true, recursive: true })
-  }
-})
+  }})
 
 // A command's own script can start a cached `vp run`. Vite+ 1.9 and earlier can't spawn its task
 // inside our trace on macOS or Linux ("os error 22"; fixed by voidzero-dev/vite-task#1045).
@@ -72,11 +71,11 @@ test("a traced command that starts a cached vp run still runs its task", { skip:
     } }))
     writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "nested-vite-plus", lockfileVersion: 3, packages: { "": { name: "nested-vite-plus" } } }))
     writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
-export const check = CI.action("check", () => function* () {
+export const check = CI.step("check", function* () {
   const workspace = yield* (yield* CI.Source).checkout()
   yield* workspace.exec("npm run check")
 })
-export default CI.workflow("nested", () => check())
+export default CI.workflow("nested", () => check)
 `)
     // No global vp either.
     const path = (process.env.PATH ?? "").split(":").filter(directory => !existsSync(join(directory, "vp"))).join(":")

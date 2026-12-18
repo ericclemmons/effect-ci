@@ -20,11 +20,11 @@ test("org approval is an ordinary inspectable action; planning invokes no capabi
     publish: async () => assert.fail("plan wrote GitHub") });
   const result = await CI.runPromise(actions.workflow, { mode: "plan", output: "silent" });
   assert.deepEqual(result.plan.nodes, []);
-  const approvalPlan = await CI.runPromise(CI.workflow("approval-plan", () => actions.approve()), { mode: "plan", output: "silent" });
+  const approvalPlan = await CI.runPromise(CI.workflow("approval-plan", () => actions.approve), { mode: "plan", output: "silent" });
   assert.equal(approvalPlan.plan.nodes[0]?.options.retries?.limit, 0);
-  assert.equal(CIInternal.isAction(approve), true);
+  assert.equal(CIInternal.isStep(approve), true);
   assert.deepEqual((await CI.runPromise(authored, { mode: "plan", output: "silent" })).plan.nodes, []);
-  await assert.rejects(CI.runPromise(CI.workflow("unbound-approval", () => approve()), { output: "silent" }), /requires its trusted host capabilities/);
+  await assert.rejects(CI.runPromise(CI.workflow("unbound-approval", () => approve), { output: "silent" }), /requires its trusted host capabilities/);
 });
 
 test("source guard approves non-code changes and leaves TS, TSX and JSON on normal review", async () => {

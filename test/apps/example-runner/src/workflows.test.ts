@@ -164,24 +164,24 @@ test("deployment hook lockfile installs registry dependencies on a fresh runner"
 })
 
 test("different workflows can run concurrently with the same action name", async () => {
-  const left = CI.action<void>("shared", () => function* () {}, { timeout: 100 })
-  const right = CI.action<void>("shared", () => function* () {}, { timeout: 200 })
+  const left = CI.step<void>("shared", function* () {}, { timeout: 100 })
+  const right = CI.step<void>("shared", function* () {}, { timeout: 200 })
   const options = { mode: "plan", output: "silent" } as const
   const results = await Promise.all([
-    CI.runPromise(CI.workflow("left", () => left()), options),
-    CI.runPromise(CI.workflow("right", () => right()), options),
-    CI.runPromise(CI.workflow("left-again", () => left()), options),
+    CI.runPromise(CI.workflow("left", () => left), options),
+    CI.runPromise(CI.workflow("right", () => right), options),
+    CI.runPromise(CI.workflow("left-again", () => left), options),
   ])
 
   assert.deepEqual(results.map((result) => result.plan.nodes[0]!.options.timeout), [100, 200, 100])
 })
 
 test("different actions with the same name still fail within one workflow", async () => {
-  const left = CI.action<void>("duplicate", () => function* () {})
-  const right = CI.action<void>("duplicate", () => function* () {})
+  const left = CI.step<void>("duplicate", function* () {})
+  const right = CI.step<void>("duplicate", function* () {})
   const workflow = CI.workflow("duplicates", function* () {
-    yield* left()
-    yield* right()
+    yield* left
+    yield* right
   })
 
   await assert.rejects(
