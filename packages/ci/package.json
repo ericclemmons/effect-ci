@@ -22,7 +22,9 @@
     "./input-evidence": "./src/input-evidence.ts",
     "./input-evidence-match": "./src/input-evidence-match.ts",
     "./slack": "./src/slack.ts",
-    "./discord": "./src/discord.ts"
+    "./discord": "./src/discord.ts",
+    "./ntfy": "./src/ntfy.ts",
+    "./google-chat": "./src/google-chat.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

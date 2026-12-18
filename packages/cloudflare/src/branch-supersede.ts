@@ -299,6 +299,9 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 const sleep = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds))
 const short = Supersede.short
 
+/** The checkout paths a finished, complete trace read, relative to `root`; undefined when it can't be reused. */
+export const checkReadsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => readsOf(root, cwd, trace)
+
 const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => {
   if (trace.exitCode !== 0 || trace.incomplete) return undefined
   const inputs = tracedInputs(root, cwd, trace)
@@ -351,11 +354,31 @@ export const supersededExitCode = 130
  * Runs one check command with per-check supersession (see the module comment). Returns its result,
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
+const checkKey = (check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) => JSON.stringify([check.stepId, check.command, check.cwd])
+const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
+const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
+  (line: string) => options.coordinator.log(`${short(check.commit)} ${checkLabel(check)}: ${line}`).catch(() => undefined)
+
+/**
+ * The result of an earlier run's passed attempt of this check whose reads this commit didn't
+ * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
+ * first, so a host can ask before it prepares a Container for the check at all.
+ */
+export const reusedResult = async (options: SupersedeOptions,
+  check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
+  const earlier = await options.coordinator.latest(checkKey(check), check.run)
+  if (earlier?.state !== "passed" || !earlier.result) return undefined
+  if (Supersede.changedInput(earlier.reads, await options.changes(earlier.commit, check.commit)) !== undefined) return undefined
+  await options.coordinator.update(earlier.id, { countFor: check.commit })
+  await checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)
+  return earlier.result
+}
+
 export const runSuperseded = async (options: SupersedeOptions, check: SupersededCommand): Promise<CheckResult> => {
   const { coordinator } = options
-  const key = JSON.stringify([check.stepId, check.command, check.cwd])
-  const label = `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
-  const say = (line: string) => coordinator.log(`${short(check.commit)} ${label}: ${line}`).catch(() => undefined)
+  const key = checkKey(check)
+  const label = checkLabel(check)
+  const say = checkLog(options, check)
 
   // An earlier run's attempt that counts for this commit.
   const earlier = await coordinator.latest(key, check.run)
