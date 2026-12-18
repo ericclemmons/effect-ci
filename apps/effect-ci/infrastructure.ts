@@ -234,8 +234,6 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       RepositorySchedule: Cloudflare.DurableObject("RepositorySchedule", { storage: "sqlite" }),
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
-      // The approvals runs wait on, so each one-tap approval link answers once (approval-links.ts).
-      ApprovalStore: Cloudflare.DurableObject("ApprovalStore", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results and installed workspaces, served to runs at cache.ci. Only the host
       // writes it, for default-branch runs; every object expires 30 days after upload.
@@ -262,20 +260,6 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     name: `${profile.name}-git`, type: "self_hosted", appLauncherVisible: false,
     domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
     policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
-  })
-  // A tap on an approval link comes from a phone or chat app, without an Access
-  // session; the Worker checks the link's signature and answers it once.
-  yield* Cloudflare.Access.Application("ApprovalAccess", {
-    name: `${profile.name}-approvals`, type: "self_hosted", appLauncherVisible: false,
-    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/approvals` }),
-    policies: [{ name: "host verifies approval links", decision: "bypass", include: [{ everyone: {} }] }],
-  })
-  yield* Providers.WriteOnceWorkerSecret("ApprovalLinkKeyBinding", {
-    scriptName: worker.workerName, name: "EFFECT_CI_APPROVAL_LINK_KEY", value: Redacted.make(`${randomUUID()}${randomUUID()}`),
-  })
-  yield* Providers.WriteOnceWorkerSecret("PublicUrlBinding", {
-    scriptName: worker.workerName, name: "EFFECT_CI_PUBLIC_URL",
-    value: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return Redacted.make(url) }),
   })
   // git-auth.ts accepts JWTs from this team only.
   const accessIssuer = yield* AccessIssuer({ url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), aud: access.aud })
