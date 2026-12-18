@@ -9,30 +9,30 @@ const plan = async <A>(workflow: CI.Workflow<A>) => (await Effect.runPromise(CI.
   source: { checkout: Effect.succeed(CI.Workspace.local("/plan")) },
 }))).plan
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
-const install = CI.action("install", function* () {
-  const workspace = yield* checkout()
-  return () => workspace.exec("pnpm install")
+const install = CI.step("install", function* () {
+  const workspace = yield* checkout
+  return yield* workspace.exec("pnpm install")
 })
-const check = (name: string) => CI.check(name, function* () {
-  const workspace = yield* install()
-  return () => workspace.exec(`pnpm run ${name}`)
-})
+const check = (name: string) => CI.step(name, function* () {
+  const workspace = yield* install
+  return yield* workspace.exec(`pnpm run ${name}`)
+}).pipe(CI.check)
 
 test("a linear chain snapshots nothing: each action continues in the live workspace", async () => {
   const workflow = CI.workflow("chain", function* () {
-    yield* check("test")()
+    yield* check("test")
   })
   assert.deepEqual(workspaceFanout(await plan(workflow)), [])
 })
 
 test("a workspace several actions consume is snapshotted, even when they only read it", async () => {
   const workflow = CI.workflow("checks", function* () {
-    yield* check("lint")()
-    yield* check("test")()
+    yield* check("lint")
+    yield* check("test")
   })
   assert.deepEqual(workspaceFanout(await plan(workflow)), ["install"])
 })

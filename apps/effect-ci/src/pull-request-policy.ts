@@ -35,7 +35,7 @@ export function pullRequestPolicy(capabilities: PullRequestCapabilities) {
       return { status: "known", base: evidence.base, head: evidence.head, paths: evidence.files.map(file => file.path) };
     }),
   };
-  const approve = CI.action<SmallChangeOperation | undefined>("approve PR", () => function* () {
+  const approve = CI.step<SmallChangeOperation | undefined>("approve PR", function* () {
     if ((yield* CI.executionMode) === "plan") return;
     const evidence = yield* Effect.tryPromise({ try: read, catch: PullRequestPolicyError.from });
     const decision = smallChange(evidence, smallChangePolicy);

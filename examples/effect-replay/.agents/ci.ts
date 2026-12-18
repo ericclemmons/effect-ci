@@ -105,17 +105,15 @@ const timeout = "40 minutes"
  * lockfile's image: a shallow checkout, `pnpm install --offline`, then the job. No
  * snapshot: the check continues in the checkout's live Container. */
 export const jobWorkflow = (job: Job) => {
-  const checkout = CI.action("checkout", function* () {
+  const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source
-    return function* () {
-      return yield* source.checkout()
-    }
+    return yield* source.checkout()
   })
   return CI.workflow(job.name, function* () {
-    yield* CI.check(job.name, function* () {
-      const workspace = yield* checkout()
-      return () => Effect.asVoid(workspace.exec(command(job, installSteps), { cache: false }))
-    }, { timeout })()
+    yield* CI.step(job.name, function* () {
+      const workspace = yield* checkout
+      return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
+    }, { timeout }).pipe(CI.check)
   })
 }
 
@@ -131,9 +129,9 @@ export const selectJobs = (only?: ReadonlyArray<string>): ReadonlyArray<Job> => 
  * (src/worker.ts) doesn't run this; it starts `jobWorkflow` per job, each in its own Container. */
 export default CI.workflow("effect check.yml", function* () {
   for (const job of jobs) {
-    yield* CI.check(job.name, function* () {
+    yield* CI.step(job.name, function* () {
       const workspace = yield* (yield* CI.Source).checkout()
-      return () => Effect.asVoid(workspace.exec(command(job, installSteps), { cache: false }))
-    }, { timeout })()
+      return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
+    }, { timeout }).pipe(CI.check)
   }
 })

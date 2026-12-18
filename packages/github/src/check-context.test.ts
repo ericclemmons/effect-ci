@@ -5,22 +5,20 @@ import { Reporter } from "./reporter.ts"
 import type { CreateCheckOptions, UpdateCheckOptions } from "./index.ts"
 
 test("each step check shows the full graph, highlights itself, and links to its runner", async () => {
-  const checkout = CI.action(
+  const checkout = CI.step(
     "checkout",
-    () =>
-      function* () {
+    function* () {
         return CI.Workspace.local("/tmp")
       },
   )
-  const build = CI.action(
+  const build = CI.step(
     "build",
-    () =>
-      function* () {
-        return yield* checkout()
+    function* () {
+        return yield* checkout
       },
   )
   const { plan } = await CI.runPromise(
-    CI.workflow("context", () => build()),
+    CI.workflow("context", () => build),
     {
       mode: "plan",
       output: "silent",
@@ -59,22 +57,20 @@ test("each step check shows the full graph, highlights itself, and links to its 
 })
 
 test("final graphs show actual statuses and link every step to its own check", async () => {
-  const checkout = CI.action(
+  const checkout = CI.step(
     "checkout",
-    () =>
-      function* () {
+    function* () {
         return CI.Workspace.local("/tmp")
       },
   )
-  const build = CI.action(
+  const build = CI.step(
     "build",
-    () =>
-      function* () {
-        return yield* checkout()
+    function* () {
+        return yield* checkout
       },
   )
   const { plan } = await CI.runPromise(
-    CI.workflow("context", () => build()),
+    CI.workflow("context", () => build),
     { mode: "plan", output: "silent" },
   )
   const updates: UpdateCheckOptions[] = []
@@ -129,15 +125,14 @@ test("final graphs show actual statuses and link every step to its own check", a
 })
 
 test("console logs cannot escape their fence and foreign check links are not rendered", async () => {
-  const checkout = CI.action(
+  const checkout = CI.step(
     "checkout",
-    () =>
-      function* () {
+    function* () {
         return CI.Workspace.local("/tmp")
       },
   )
   const { plan } = await CI.runPromise(
-    CI.workflow("logs", () => checkout()),
+    CI.workflow("logs", () => checkout),
     { mode: "plan", output: "silent" },
   )
   const updates: UpdateCheckOptions[] = []

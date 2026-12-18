@@ -13,8 +13,8 @@ for (const mode of ["exit", "unavailable"] as const) test(`GitHub retains ${mode
     createCheck: async () => ({ id: ++count, htmlUrl: `https://github.com/owner/repo/runs/${count}` }),
     updateCheck: async update => { updates.push(update); return { id: update.checkId, htmlUrl: "https://github.com/owner/repo/runs/1" } },
   })
-  const action = CI.action<void>("test", () => function* () { yield* CI.Workspace.local("/fixture").exec("node --test") })
-  await assert.rejects(CI.runPromise(CI.workflow("failure-output", () => action()), {
+  const action = CI.step<void>("test", function* () { yield* CI.Workspace.local("/fixture").exec("node --test") })
+  await assert.rejects(CI.runPromise(CI.workflow("failure-output", () => action), {
     output: "silent", onEvent: event => reporter.report(event),
     executor: { execute: () => {
       executions++

@@ -112,19 +112,17 @@ test("real source changes select only affected work and restore owned filesystem
       if (!existsSync(destination)) cpSync(snapshots.get(value.id)!.path, destination, { recursive: true });
       return destination;
     };
-    const leaf = (name: Leaf) => CI.action(name, () => function* () {
+    const leaf = (name: Leaf) => CI.step(name, function* () {
       const workspace = stage(name, { "input.txt": blob(revision, `${fixture}/${name}.txt`) });
       return yield* workspace.exec("node task.mjs leaf");
     });
     const left = leaf("left"), right = leaf("right");
-    const bundle = CI.action("bundle", function* () {
-      const a = yield* left(), b = yield* right();
-      return function* () {
-        const workspace = stage("bundle", { "left.txt": (yield* a.readFile("output.txt"))!, "right.txt": (yield* b.readFile("output.txt"))! });
-        return yield* workspace.exec("node task.mjs bundle");
-      };
+    const bundle = CI.step("bundle", function* () {
+      const a = yield* left, b = yield* right;
+      const workspace = stage("bundle", { "left.txt": (yield* a.readFile("output.txt"))!, "right.txt": (yield* b.readFile("output.txt"))! });
+      return yield* workspace.exec("node task.mjs bundle");
     });
-    const workflow = CI.workflow(currentIdentity.workflowId, () => bundle());
+    const workflow = CI.workflow(currentIdentity.workflowId, () => bundle);
     const result = await CI.runPromise(workflow, {
       output: "silent", ci: true,
       event: { _tag: "Push", raw: { provider: "github" }, sha: revision, source: { kind: "git", repository: remote, revision } },

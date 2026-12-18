@@ -35,7 +35,10 @@ const Base = GitHubCloudflare.workflowEntrypoint<unknown>((environment, paramete
   if (!selection) return program.workflow;
   // Explicit computation goals cannot reach publication or release finalization.
   return CI.workflow("demo", () =>
-    CI.all(selection.map((goal) => program[goal]())));
+    CI.all(selection.map((goal) => {
+      const target = program[goal]
+      return typeof target === "function" ? target : target
+    })));
 }, {
   root: "examples/demo",
   detailsUrl: showcaseDetailsUrl,

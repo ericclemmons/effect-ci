@@ -64,7 +64,7 @@ Expose it as both `ci` and `check`. Effect CI runs `check`:
 Create `.agents/ci.ts`. It checks out `app`, installs with the
 frozen lockfile, then runs the `check` script once:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {19}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {15}")
 
 ## Run it
 

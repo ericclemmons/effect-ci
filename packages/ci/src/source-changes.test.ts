@@ -22,12 +22,12 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     writeFileSync(join(root, "apps/site/index.html"), "after")
     git("add", "."); git("commit", "--quiet", "-m", "site change")
 
-    const deploy = CI.action<string>("deploy", () => function* () { return "deployed" })
-    const skip = CI.action<string>("no-deploy", () => function* () { return "unchanged" })
+    const deploy = CI.step<string>("deploy", function* () { return "deployed" })
+    const skip = CI.step<string>("no-deploy", function* () { return "unchanged" })
     const workflow = CI.workflow("source-if", function* () {
       const source = yield* CI.Source
-      if (yield* source.changed("apps/site/**")) return yield* deploy()
-      else return yield* skip()
+      if (yield* source.changed("apps/site/**")) return yield* deploy
+      else return yield* skip
     })
     const run = await CI.runPromise(workflow, { output: "silent",
       event: { _tag: "Push", raw: { provider: "github" }, comparison: { base: since, head: git("rev-parse", "HEAD") } },
@@ -38,8 +38,8 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     // An unrelated project takes the ordinary else branch; no synthetic gate.
     const other = CI.workflow("other-project", function* () {
       const source = yield* CI.Source
-      if (yield* source.changed("apps/api/**")) return yield* deploy()
-      else return yield* skip()
+      if (yield* source.changed("apps/api/**")) return yield* deploy
+      else return yield* skip
     })
     const skipped = await CI.runPromise(other, { output: "silent",
       event: { _tag: "Push", raw: { provider: "github" }, comparison: { base: since, head: git("rev-parse", "HEAD") } },

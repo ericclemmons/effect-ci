@@ -43,7 +43,7 @@ test("a folder the build makes is its output: a fresh checkout hits, and gets th
   const { directory, fresh } = checkout()
   try {
     const first = run(directory, "build")
-    assert.match(first, /node build.mjs: cache miss, no previous run/)
+    assert.match(first, /\[build\] cache miss, no previous run/)
     assert.doesNotMatch(first, /not cached/)
     fresh()
     assert.equal(existsSync(join(directory, "out")), false)
@@ -57,7 +57,7 @@ test("a folder the build makes is its output: a fresh checkout hits, and gets th
 
     // Its real input still counts.
     writeFileSync(join(directory, "src/greeting.txt"), "hi\n")
-    assert.match(run(directory, "build"), /node build.mjs: cache miss, 'src\/greeting.txt' changed/)
+    assert.match(run(directory, "build"), /\[build\] cache miss, 'src\/greeting.txt' changed/)
   } finally {
     rmSync(directory, { force: true, recursive: true })
   }
@@ -68,14 +68,14 @@ const noBun = spawnSync("bun", ["--version"]).status !== 0 && "no bun on PATH"
 test("bun test reruns when a module it imports changes", { skip: noTracer || noBun }, () => {
   const { directory, fresh } = checkout()
   try {
-    assert.match(run(directory, "test"), /bun test: cache miss, no previous run/)
+    assert.match(run(directory, "test"), /\[test\] cache miss, no previous run/)
     fresh()
     assert.match(run(directory, "test"), /bun test ⚡ cached/)
     // Only Bun's module loader reads src/greeting.ts.
     writeFileSync(join(directory, "src/greeting.ts"), "export const greeting = (name: string) => `hello there, ${name}`\n")
     const changed = run(directory, "test")
     console.log(changed)
-    assert.match(changed, /bun test: cache miss, 'src\/greeting.ts' changed/)
+    assert.match(changed, /\[test\] cache miss, 'src\/greeting.ts' changed/)
   } finally {
     rmSync(directory, { force: true, recursive: true })
   }

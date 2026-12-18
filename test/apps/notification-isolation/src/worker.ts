@@ -69,12 +69,12 @@ export class ProviderIsolation extends WorkflowEntrypoint<{ WORKER_METADATA: { i
         finally { receipt[Symbol.dispose]?.(); }
       }) },
     ], (provider, key, deliver) => step.do(`provider:${provider}:${key}`, once, deliver));
-    const business = CI.action<string>("business", () => function* () {
+    const business = CI.step<string>("business", function* () {
       if (mode === "business-failure" || mode === "observer-business-failure") throw Error("Original owned business failure");
       return "business succeeded";
     });
     let sequence = 0;
-    const result = await CI.runPromise(CI.workflow("notification-isolation", () => business()), {
+    const result = await CI.runPromise(CI.workflow("notification-isolation", () => business), {
       ci: true, env: "owned-notification-fixture", output: "silent",
       ...(observers ? { observers } : {}),
       onEvent: async runtimeEvent => {

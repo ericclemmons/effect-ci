@@ -103,7 +103,7 @@ test("explicit marker-free directory works for GitHub runners without generating
 }))
 
 test("unknown targets and packages with no actions fail before writing", () => fixture(root => {
-  assert.throws(() => initializeJavaScriptProject(["run", "unknown"], root), /Unknown action target/)
+  assert.throws(() => initializeJavaScriptProject(["run", "unknown"], root), /Unknown target/)
   assert.equal(existsSync(join(root, ".agents")), false)
   writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: {} }))
   assert.throws(() => initializeJavaScriptProject(["run", "start"], root), /no package.json scripts/)
@@ -180,7 +180,7 @@ test("Vite+ config tasks and arbitrary scripts are actions without executing the
   assert.match(JSON.parse(cycle.stdout).error.message, /Circular Vite\+ task dependency/)
   const unnamed = spawnSync(process.execPath, [bin, "run", "--agent"], { cwd: root, encoding: "utf8" })
   assert.equal(unnamed.status, 2, unnamed.stderr)
-  assert.equal(JSON.parse(unnamed.stdout).error.code, "CI_ACTION_REQUIRED")
+  assert.equal(JSON.parse(unnamed.stdout).error.code, "CI_STEP_REQUIRED")
   assert.equal(existsSync(join(root, ".agents")), false)
   writeFileSync(join(root, "vite.config.ts"), 'export default { tasks: { build: { command: "do-not-run" } } }')
   const invalid = spawnSync(process.execPath, [bin, "list", "--agent"], { cwd: root, encoding: "utf8" })

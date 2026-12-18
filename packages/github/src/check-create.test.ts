@@ -232,7 +232,7 @@ test("the actual GitHub runner recovers reporting without executing its workflow
     issuer: "https://remote.example.invalid", repository: "owner/repo",
   }))
   writeFileSync(workflow, `import * as CI from ${JSON.stringify(pathToFileURL(resolve("packages/ci/src/index.ts")).href)};
-    export const task=CI.action('test',()=>()=>console.log('BODY_EXECUTED_ONCE'));
+    export const task=CI.step('test',()=>console.log('BODY_EXECUTED_ONCE'));
     export default CI.workflow('optional-checks',()=>{throw new Error('selected action must not run the default')});`)
   writeFileSync(bootstrap, `import{appendFileSync}from'node:fs';let posts=0;
     globalThis.fetch=async(url,init)=>{

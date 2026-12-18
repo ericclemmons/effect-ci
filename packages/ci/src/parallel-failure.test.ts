@@ -10,9 +10,9 @@ const validate = (effects: ReadonlyArray<Effect.Effect<unknown, unknown, any>>) 
 test("concurrent actions preserve one typed failure as the original Error, not an array", async () => {
   const original = new CIInternal.CommandExecutionError("test", "node --test", "/fixture")
   let completed = false
-  const failed = CI.action<void>("test", () => function* () { yield* Effect.fail(original) })
-  const sibling = CI.action<void>("check", () => function* () { completed = true })
-  await assert.rejects(CI.runPromise(CI.workflow("parallel", () => validate([failed(), sibling()])), {
+  const failed = CI.step<void>("test", function* () { yield* Effect.fail(original) })
+  const sibling = CI.step<void>("check", function* () { completed = true })
+  await assert.rejects(CI.runPromise(CI.workflow("parallel", () => validate([failed, sibling])), {
     output: "silent",
   }), error => {
     assert.equal(error, original)
@@ -23,10 +23,10 @@ test("concurrent actions preserve one typed failure as the original Error, not a
 
 test("multiple typed concurrent failures have a native-serializable Error message", async () => {
   const originals = [Error("first"), Error("second")]
-  const actions = originals.map((error, index) => CI.action<void>(String(index), () => function* () {
+  const actions = originals.map((error, index) => CI.step<void>(String(index), function* () {
     yield* Effect.fail(error)
   }))
-  await assert.rejects(CI.runPromise(CI.workflow("parallel", () => validate(actions.map(action => action()))), {
+  await assert.rejects(CI.runPromise(CI.workflow("parallel", () => validate(actions.map(action => action))), {
     output: "silent",
   }), error => {
     assert.ok(error instanceof AggregateError)
@@ -39,12 +39,12 @@ test("multiple typed concurrent failures have a native-serializable Error messag
 test("a shared prerequisite is one failure, not one error per dependent", async () => {
   const original = Error("source preparation failed")
   let preparations = 0, bodies = 0
-  const prepare = CI.action<void>("prepare", () => function* () { preparations++; yield* Effect.fail(original) })
-  const dependent = (name: string) => CI.action<void>(name, function* () {
-    yield* prepare()
-    return function* () { bodies++ }
+  const prepare = CI.step<void>("prepare", function* () { preparations++; yield* Effect.fail(original) })
+  const dependent = (name: string) => CI.step<void>(name, function* () {
+    yield* prepare
+    bodies++
   })
-  await assert.rejects(CI.runPromise(CI.workflow("shared-failure", () => validate([dependent("lint")(), dependent("test")()])), {
+  await assert.rejects(CI.runPromise(CI.workflow("shared-failure", () => validate([dependent("lint"), dependent("test")])), {
     output: "silent",
   }), error => error === original)
   assert.equal(preparations, 1)

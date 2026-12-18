@@ -23,9 +23,9 @@ test("native workflows retain a typed parallel failure instead of [object Array]
       return Response.json({ok:true,ts:body.ts??String(++sequence)+'.000001'});
     };
     export class WorkspaceContainer extends DurableObject{}
-    const failed=CI.action('test',()=>function*(){if((yield* CI.executionMode)==='execute')executions++;yield* Effect.fail(new CIInternal.CommandExecutionError('test','node --test','/fixture'));});
-    const sibling=CI.action('check',()=>function*(){if((yield* CI.executionMode)==='execute')completed++;});
-    const definition=CI.workflow('parallel',()=>CI.all([failed(),sibling()]));
+    const failed=CI.step('test',function*(){if((yield* CI.executionMode)==='execute')executions++;yield* Effect.fail(new CIInternal.CommandExecutionError('test','node --test','/fixture'));});
+    const sibling=CI.step('check',function*(){if((yield* CI.executionMode)==='execute')completed++;});
+    const definition=CI.workflow('parallel',()=>CI.all([failed,sibling]));
     export const Reporting=workflowEntrypoint(definition,{cache:false,slackLayout:'status-thread'});
     export const Native=Cloudflare.workflowEntrypoint(definition,{cache:false});
     export default{async fetch(request,env,ctx){const p=await request.json();

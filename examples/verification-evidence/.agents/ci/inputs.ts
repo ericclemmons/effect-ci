@@ -3,7 +3,7 @@ import { inputEvidenceCheckCache } from "@effect-ci/github"
 
 import * as actions from "./actions.ts"
 
-const workflow = CI.workflow("squash-safe-evidence", () => actions.inputsLint())
+const workflow = CI.workflow("squash-safe-evidence", () => actions.inputsLint)
 
 export const local = ({ root }: { readonly root: string }): CI.RunConfiguration => {
   const publicKey = process.env.EFFECT_CI_CHECK_PUBLIC_KEY

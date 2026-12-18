@@ -43,14 +43,14 @@ test("a retry starts isolated and a split write stays redacted in failure diagno
   process.env.EFFECT_CI_ENV = "RETRY_KEY"
   process.env.RETRY_KEY = "retry-canary"
   let attempts = 0
-  const action = CI.action("retry", () => function* () {
+  const action = CI.step("retry", function* () {
     const w = yield* (yield* CI.Source).checkout()
     yield* w.exec('test -z "${RETRY_KEY+x}"')
     attempts++
     yield* CI.env("RETRY_KEY")
     return yield* w.exec(`node -e 'const key = process.env.RETRY_KEY; process.stdout.write(key.slice(0, 2)); setTimeout(() => { console.log(key.slice(2)); process.exitCode = 3 }, 10)'`)
   }, { retries: { limit: 1, delay: 1 } })
-  await assert.rejects(CI.runPromise(CI.workflow("retry", () => action()), { output: "silent" }),
+  await assert.rejects(CI.runPromise(CI.workflow("retry", () => action), { output: "silent" }),
     (error: unknown) => error instanceof CI.CommandError && error.output?.stdout === "[redacted]\n")
   assert.equal(attempts, 2)
 })
@@ -62,14 +62,14 @@ test("CI.secret keeps its variable from commands and scrubs its value from their
   process.env.SCRUB_TEST_PLAIN = "not-a-secret"
   // The same value reaching a command another way, e.g. a tool's config file.
   process.env.SCRUB_TEST_COPY = value
-  const probe = CI.action<void>("probe", () => function* () {
+  const probe = CI.step<void>("probe", function* () {
     yield* CI.secret("SCRUB_TEST_TOKEN")
     const source = yield* CI.Source
     const workspace = yield* source.checkout()
     yield* workspace.exec(`printf '%s|%s' "\${SCRUB_TEST_TOKEN-unset}" "$SCRUB_TEST_PLAIN" > '${out}'`)
     yield* workspace.exec(`printf 'leak:%s' "$SCRUB_TEST_COPY"; printf 'err:%s' "$SCRUB_TEST_COPY" >&2; exit 3`)
   })
-  await assert.rejects(CI.runPromise(CI.workflow("scrub", () => probe()), { output: "silent" }), (error: unknown) => {
+  await assert.rejects(CI.runPromise(CI.workflow("scrub", () => probe), { output: "silent" }), (error: unknown) => {
     const output = (error as CI.CommandError).output
     assert.equal(output?.stdout, "leak:[redacted]")
     assert.equal(output?.stderr, "err:[redacted]")

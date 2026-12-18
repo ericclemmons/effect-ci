@@ -51,8 +51,8 @@ test("both branches preserve their own result and leave the prepared snapshot un
   const runner = local({ root: recipe })
   try {
     const proof = CI.workflow("fanout-snapshot-proof", function* () {
-      const prepared = yield* actions.prepare()
-      const [left, right] = yield* CI.all([actions.left(), actions.right()])
+      const prepared = yield* actions.prepare
+      const [left, right] = yield* CI.all([actions.left, actions.right])
       return { prepared, left, right }
     })
     const { value, plan } = await CI.runPromise(proof, { ...runner, output: "silent" })
@@ -74,14 +74,14 @@ test("both branches preserve their own result and leave the prepared snapshot un
 test("a checkpoint restores its captured bytes rather than later writes", async () => {
   const runner = local({ root: recipe })
   try {
-    const restore = CI.action("restore", () => function* () {
-      const workspace = yield* actions.prepare()
+    const restore = CI.step("restore", function* () {
+      const workspace = yield* actions.prepare
       const checkpoint = yield* workspace.checkpoint("prepared")
       yield* workspace.exec("printf overwritten > prepared.txt")
       const restored = yield* checkpoint.restore()
       return yield* restored.exec('test "$(cat prepared.txt)" = prepared')
     })
-    await CI.runPromise(CI.workflow("restore-proof", () => restore()), { ...runner, output: "silent" })
+    await CI.runPromise(CI.workflow("restore-proof", () => restore), { ...runner, output: "silent" })
   } finally {
     await runner.dispose?.()
   }
@@ -90,12 +90,12 @@ test("a checkpoint restores its captured bytes rather than later writes", async 
 test("a failed branch remains a failure", async () => {
   const runner = local({ root: recipe })
   try {
-    const fail = CI.action("fail", () => function* () {
-      const workspace = yield* actions.prepare()
+    const fail = CI.step("fail", function* () {
+      const workspace = yield* actions.prepare
       return yield* workspace.exec("printf real-failure >&2; exit 7")
     })
     await assert.rejects(
-      CI.runPromise(CI.workflow("failure-proof", () => fail()), { ...runner, output: "silent" }),
+      CI.runPromise(CI.workflow("failure-proof", () => fail), { ...runner, output: "silent" }),
       /Command failed \(7\)/,
     )
   } finally {
@@ -111,7 +111,7 @@ test("the fixture excludes root metadata and rejects links outside its snapshot"
   writeFileSync(join(directory, ".env"), "nonsecret test sentinel")
   const runner = local({ root: directory })
   try {
-    const { value } = await CI.runPromise(CI.workflow("input-proof", () => actions.checkout()),
+    const { value } = await CI.runPromise(CI.workflow("input-proof", () => actions.checkout),
       { ...runner, output: "silent" })
     const repository = CI.Workspace.remote(value.id!, "/workspace", value.revision)
     assert.equal(await Effect.runPromise(runner.workspaceFileSystem!.readFile(repository, ".env", "inspect")), undefined)
@@ -119,7 +119,7 @@ test("the fixture excludes root metadata and rejects links outside its snapshot"
     symlinkSync(join(directory, "outside.txt"), join(directory, "app/link"))
     const another = local({ root: directory })
     try {
-      await assert.rejects(CI.runPromise(CI.workflow("link-proof", () => actions.checkout()),
+      await assert.rejects(CI.runPromise(CI.workflow("link-proof", () => actions.checkout),
         { ...another, output: "silent" }), /require regular files/)
     } finally {
       await another.dispose?.()

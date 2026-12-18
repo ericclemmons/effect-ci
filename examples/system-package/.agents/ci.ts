@@ -7,7 +7,7 @@ const workflow = CI.workflow("system-package", function* () {
   // A Worker runner has no import.meta.url; it names its container image itself.
   if (import.meta.url) yield* CI.image(new URL("./Dockerfile", import.meta.url))
 
-  return yield* actions.verifyImageMagick()
+  return yield* actions.verifyImageMagick
 })
 
 export const local = ({ root }: { readonly root: string }) =>

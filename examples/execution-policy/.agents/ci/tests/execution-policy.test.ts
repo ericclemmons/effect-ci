@@ -14,14 +14,14 @@ assert.deepEqual(retried.plan.nodes[0]?.options, {
 })
 
 await assert.rejects(
-  CI.runPromise(CI.workflow("timeout-policy", () => actions.slow()), { output: "silent" }),
+  CI.runPromise(CI.workflow("timeout-policy", () => actions.slow), { output: "silent" }),
   (error) => typeof error === "object" && error !== null,
 )
 
 const startedAt = Date.now()
 
 await assert.rejects(
-  CI.runPromise(CI.workflow("command-timeout", () => actions.hangingCommand()), {
+  CI.runPromise(CI.workflow("command-timeout", () => actions.hangingCommand), {
     output: "silent",
   }),
 )

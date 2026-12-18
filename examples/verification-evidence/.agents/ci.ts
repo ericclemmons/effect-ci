@@ -3,7 +3,7 @@ import { gitNotesCheckCache } from "@effect-ci/github"
 
 import * as actions from "./ci/actions.ts"
 
-const workflow = CI.workflow("verification-evidence", () => actions.lint())
+const workflow = CI.workflow("verification-evidence", () => actions.lint)
 
 
 export const local = ({ root }: { readonly root: string }): CI.RunConfiguration => {

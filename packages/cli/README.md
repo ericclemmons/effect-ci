@@ -101,11 +101,11 @@ Environment: development
 ```
 
 A run without a name runs your workflow's default export. A project without a
-workflow has none, so it asks for an action:
+workflow has none, so it asks for a step:
 
 ```console
 $ ci run
-Error [CI_ACTION_REQUIRED]: Choose an action: ci run <action>. Use ci list to see available actions.
+Error [CI_STEP_REQUIRED]: Choose a step: ci run <step>. Use ci list to see available steps.
 ```
 
 The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow
@@ -292,6 +292,14 @@ remote: effect-ci: ec4ddec landed as 4a40242fad8e5fd783908a9a63e39a2c8f6adbc5; g
    f97332d..ec4ddec  main -> main
 ```
 
+While a run ahead waits for an approval, every push behind it says so once:
+
+```console
+remote: effect-ci: waiting: 404de01 ahead waits for approval at https://<host>/runs/artifacts-my-app-404de01…
+```
+
+Pushing a commit that is already in line follows that push instead of queuing it again.
+
 A failing commit, or one that conflicts with the commits ahead, is rejected:
 
 ```console
@@ -363,6 +371,11 @@ $ EFFECT_CI_APPROVAL_URL=https://<name>.trycloudflare.com ci run < /dev/null
 ```
 
 [Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)
+
+An approval with a `command` runs it in your terminal when you approve, so
+another system's 2FA prompt appears there
+([npm example](../../examples/npm-publish)). Without a terminal it prints the
+command for you to run.
 
 <details>
 <summary>How Git signs in to the host</summary>

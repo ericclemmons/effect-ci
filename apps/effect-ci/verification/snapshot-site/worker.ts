@@ -39,28 +39,26 @@ export class SiteWorkflow extends WorkflowEntrypoint<Environment, Parameters> {
     const site = exports.Site.getByName("production")
     const destination = snapshotDeployment({ destination: "site/production", configuration: servingPolicy, patterns, runner,
       baselines: exports.SnapshotDeploymentBaselines.getByName("site"), verifyCurrent: request => site.verifyCurrent(request) })
-    const checkout = CI.action("checkout", function* () { return () => runner.source.checkout })
-    const build = CI.action("build", function* () { const workspace = yield* checkout(); return () => workspace.exec("node build.mjs") })
-    const deploy = CI.action<{ receipt: string; baselineRecorded: boolean }>("deploy", function* () {
-      const workspace = yield* build()
-      return function* () {
-        const output = yield* runner.outputs.inspect(workspace, patterns)
-        if (output.manifest.files.length !== 1 || output.manifest.files[0]?.path !== "dist/index.html" || output.manifest.files[0].executable)
-          return yield* Effect.fail(Error("This HTML example deploys exactly dist/index.html"))
-        const body = yield* workspace.readFile("dist/index.html")
-        const bytes = new TextEncoder().encode(body)
-        if (body === undefined || bytes.length > 64 * 1024 || (yield* Effect.tryPromise(() => sha256(bytes))) !== output.manifest.files[0].sha256)
-          return yield* Effect.fail(Error("Built HTML byte identity mismatch"))
-        const receipt = yield* Effect.tryPromise(() => site.publish(event.instanceId, body))
-        const digest = yield* Effect.tryPromise(() => outputManifestDigest(output.manifest))
-        if (!(yield* Effect.tryPromise(() => site.verifyCurrent({ destination: "site/production", configuration: servingPolicy,
-          receipt, manifest: output.manifest, digest })))) return yield* Effect.fail(Error("Site publication is not current"))
-        return { receipt, baselineRecorded: yield* destination.recordSuccessful(workspace, receipt) }
-      }
+    const checkout = CI.step("checkout", function* () { return yield* runner.source.checkout })
+    const build = CI.step("build", function* () { const workspace = yield* checkout; return yield* workspace.exec("node build.mjs") })
+    const deploy = CI.step<{ receipt: string; baselineRecorded: boolean }>("deploy", function* () {
+      const workspace = yield* build
+      const output = yield* runner.outputs.inspect(workspace, patterns)
+      if (output.manifest.files.length !== 1 || output.manifest.files[0]?.path !== "dist/index.html" || output.manifest.files[0].executable)
+        return yield* Effect.fail(Error("This HTML example deploys exactly dist/index.html"))
+      const body = yield* workspace.readFile("dist/index.html")
+      const bytes = new TextEncoder().encode(body)
+      if (body === undefined || bytes.length > 64 * 1024 || (yield* Effect.tryPromise(() => sha256(bytes))) !== output.manifest.files[0].sha256)
+        return yield* Effect.fail(Error("Built HTML byte identity mismatch"))
+      const receipt = yield* Effect.tryPromise(() => site.publish(event.instanceId, body))
+      const digest = yield* Effect.tryPromise(() => outputManifestDigest(output.manifest))
+      if (!(yield* Effect.tryPromise(() => site.verifyCurrent({ destination: "site/production", configuration: servingPolicy,
+        receipt, manifest: output.manifest, digest })))) return yield* Effect.fail(Error("Site publication is not current"))
+      return { receipt, baselineRecorded: yield* destination.recordSuccessful(workspace, receipt) }
     }, { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" })
     const program = CI.workflow("snapshot-site", function* () {
-      const workspace = yield* build()
-      if (yield* workspace.changed("dist/**")) yield* deploy()
+      const workspace = yield* build
+      if (yield* workspace.changed("dist/**")) yield* deploy
       return workspace
     })
     try {

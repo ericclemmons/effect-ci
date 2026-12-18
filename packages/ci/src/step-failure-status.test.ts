@@ -8,19 +8,17 @@ test("thrown and typed failures mark their origin failed and blocked dependents 
     const original = Error(typed ? "typed failure" : "thrown failure");
     let attempt: CI.WorkflowAttempt | undefined, builds = 0;
     const events: CI.RuntimeEvent[] = [];
-    const prepare = CI.action<string>("prepare", () => function* () { return "prepared"; });
-    const check = CI.check("test", function* () {
-      yield* prepare();
-      return function* () {
-        if (typed) return yield* Effect.fail(original);
-        throw original;
-      };
+    const prepare = CI.step<string>("prepare", function* () { return "prepared"; });
+    const check = CI.step("test", function* () {
+      yield* prepare;
+      if (typed) return yield* Effect.fail(original);
+      throw original;
+    }).pipe(CI.check);
+    const build = CI.step<string>("build", function* () {
+      yield* check;
+      builds++; return "built";
     });
-    const build = CI.action<string>("build", function* () {
-      yield* check();
-      return function* () { builds++; return "built"; };
-    });
-    await assert.rejects(CI.runPromise(CI.workflow("failure-status", () => build()), {
+    await assert.rejects(CI.runPromise(CI.workflow("failure-status", () => build), {
       output: "silent", onAttempt: value => { attempt = value; }, onEvent: event => { events.push(event); },
     }), typed ? /typed failure/ : /thrown failure/);
     assert.ok(attempt);
@@ -37,10 +35,10 @@ test("thrown and typed failures mark their origin failed and blocked dependents 
 
 test("interrupted concurrent siblings are skipped, not falsely left queued or marked as failures", async () => {
   let attempt: CI.WorkflowAttempt | undefined, completed = false;
-  const broken = CI.action<void>("broken", () => function* () { yield* Effect.sleep(10); throw Error("original failure"); });
-  const sibling = CI.action<void>("sibling", () => function* () { yield* Effect.sleep(1000); completed = true; });
+  const broken = CI.step<void>("broken", function* () { yield* Effect.sleep(10); throw Error("original failure"); });
+  const sibling = CI.step<void>("sibling", function* () { yield* Effect.sleep(1000); completed = true; });
   await assert.rejects(CI.runPromise(CI.workflow("parallel-failure", function* () {
-    yield* Effect.all([broken(), sibling()], { concurrency: "unbounded" });
+    yield* Effect.all([broken, sibling], { concurrency: "unbounded" });
   }), { output: "silent", onAttempt: value => { attempt = value; } }), /original failure/);
   assert.ok(attempt);
   assert.equal(attempt.plan.nodes.find(n => n.id === "broken")!.status, "failed");

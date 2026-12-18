@@ -13,7 +13,7 @@ class EffectObservabilityProbeError extends Error {
 
 // Administrative probe, no Slack notification and no health denominator.
 export const EffectObservabilityWorkflow = Cloudflare.workflowEntrypoint(() => {
-  const action = CI.action<string>("structured-logs", () => () => Effect.gen(function* () {
+  const action = CI.step<string>("structured-logs", () => Effect.gen(function* () {
     const attempt = yield* CI.Attempt
     yield* Effect.logInfo("effect-wobs-probe", { attempt, metric: "diagnostic-only" })
     yield* Effect.logWarning("effect-wobs-warning")
@@ -21,9 +21,9 @@ export const EffectObservabilityWorkflow = Cloudflare.workflowEntrypoint(() => {
     yield* Effect.logError(new Error("effect-wobs-handled-error"))
     return "logged"
   }), { retries: { limit: 1, delay: "1 second", backoff: "constant" } })
-  return Promise.resolve(CI.workflow("effect-observability", () => action()))
+  return Promise.resolve(CI.workflow("effect-observability", () => action))
 })
 
-const terminal = CI.action("terminal-error", () => () => Effect.fail(new TerminalPolicyError("effect-wobs-terminal")),
+const terminal = CI.step("terminal-error", () => Effect.fail(new TerminalPolicyError("effect-wobs-terminal")),
   { retries: { limit: 10, delay: "1 second", backoff: "constant" } })
-export const EffectObservabilityTerminalWorkflow = Cloudflare.workflowEntrypoint(CI.workflow("effect-observability-terminal", () => terminal()))
+export const EffectObservabilityTerminalWorkflow = Cloudflare.workflowEntrypoint(CI.workflow("effect-observability-terminal", () => terminal))

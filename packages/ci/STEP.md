@@ -1,40 +1,51 @@
-# CI.action
+# CI.step
 
-Use `CI.action(id, construction, options?)` for a named operation that owns its
-prerequisites. The returned function is callable from another action or exported
-as a CLI target. Shared prerequisites run once per workflow run.
+Use `CI.step(id, body, options?)` for a named operation that owns its
+prerequisites. The step is an Effect: yield it from another step or a workflow,
+or export it as a CLI target. A step yielded twice in one run runs once.
 
-The construction resolves dependencies and returns the function that performs
-the work. Returning a workspace carries its revision to dependent actions.
-Use `CI.action<Result>` when the result is intentionally another type.
+The body yields what it needs, then does the work. Returning a workspace
+carries its revision to dependent steps. Use `CI.step<Result>` when the result
+is intentionally another type.
 
 [Example](../../examples/exported-actions/.agents/ci/actions.ts#symbol=check "source")
 
-A direct `effect-ci run check` still resolves checkout because the action owns
+A direct `effect-ci run check` still resolves checkout because the step owns
 that dependency. Ordering only in a default workflow cannot provide this guarantee.
 
-Retries and timeouts belong in the third argument. A rollback action runs after
-terminal failure; earlier registered rollback actions unwind in reverse completion
-order. Cancellation does not promise that an external side effect was undone.
+Retries and timeouts belong in the third argument. The runtime retries and
+times the whole body. On a host, each command is its own durable checkpoint.
 
 [Retry and timeout options](./src/index.ts#symbol=WorkflowStepConfig "source")
 
-[Rollback option](./src/index.ts#symbol=ActionOptions "source")
-
-An action depends on what its definition yields, in the order it yields them.
-Yield every action it depends on, including gates such as tests before a
-publication, and use `CI.all` for prerequisites that can run together. See
+A step depends on what its body yields, in the order it yields them. Yield
+every step it depends on, including gates such as tests before a publication,
+and use `CI.all` for prerequisites that can run together. See
 [Run actions in parallel](./WORKFLOW.md#run-actions-in-parallel).
+
+A step that takes arguments is a function that returns a step:
+
+```ts
+export const install = (options: InstallOptions = {}) =>
+  CI.step("install", function* () { … })
+```
 
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
 
-## step
+## check
 
-`CI.step(id, body, options?)` runs one named, policy-bearing unit inside an
-action without making it a reusable target.
+`.pipe(CI.check)` marks a step as a side-effect-free assertion. See
+[CI.check](./CHECK.md).
 
-[Step](./src/index.ts#symbol=step "source")
+## rollback
+
+`.pipe(CI.rollback(undo))` gives a step a step that reverses it. The undo step
+runs once if the step fails after its retries, or a later step fails. Earlier
+rollbacks unwind in reverse completion order, and the run still reports the
+original failure:
+
+[Roll back a deploy](../../examples/rollback-compensation/.agents/ci/actions.ts#symbol=deploy "source")
 
 ## One step at a time across runs
 
@@ -74,10 +85,10 @@ takeover. Independent CLI processes don't share a coordinator.
 
 ## Runtime context
 
-Inside an action, `yield* CI.Attempt` is the one-based attempt number under a
+Inside a step, `yield* CI.Attempt` is the one-based attempt number under a
 retry policy, `yield* CI.executionMode` is `"plan"` or `"execute"`, and
 `yield* CI.forced` says the run skips cache reuse. When a rollback
-fails after the original failure, the action fails with `RollbackError`, which
+fails after the original failure, the step fails with `RollbackError`, which
 keeps both causes.
 
 [Execution mode and force](./src/index.ts#symbol=executionMode "source")

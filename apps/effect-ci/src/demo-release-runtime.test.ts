@@ -49,9 +49,9 @@ test(
       }
       return normalFetch(input,init);
     };
-    const build=CI.action('build',()=>function*(){return receipt;});
+    const build=CI.step('build',function*(){return receipt;});
     // TEST ONLY clock: keep the real Workflow/RPC/approval composition, skip elapsed settling time.
-    export const DemoCIWorkflow=workflowEntrypoint(CI.workflow('effect-ci-demo',function*(){return yield*build();}),{cache:false,slackLayout:'status-thread',finalize:ctx=>finalizeDemoRelease({...ctx,
+    export const DemoCIWorkflow=workflowEntrypoint(CI.workflow('effect-ci-demo',function*(){return yield*build;}),{cache:false,slackLayout:'status-thread',finalize:ctx=>finalizeDemoRelease({...ctx,
       observe:async(key,presentation,thread)=>{failObservationNow=failObservationCase&&key==='settled-100';try{return await ctx.observe(key,presentation,thread);}finally{failObservationNow=false;}},
       step:{do:(...args)=>ctx.step.do(...args),waitForEvent:(...args)=>{if(reviewFailureCase){deadlineWaits++;if(args[1].timeout!=='5 minutes')throw Error('Changed review deadline');throw Error('TEST ONLY simulated review deadline; no human decision');}return ctx.step.waitForEvent(...args);},sleep:async(name,duration)=>{if(!name.startsWith('vite-release:settle-')||duration!=='2 minutes')throw Error('Unexpected test clock sleep');}}})});
     export default{async fetch(request,env,ctx){const p=await request.json();

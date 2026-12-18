@@ -30,7 +30,7 @@ export function smallChangeExample(host: {
         : { status: "unknown", reason: "unavailable" }
     }),
   }
-  const approve = CI.action<SmallChangeDecision | undefined>("approve small change", () => function* () {
+  const approve = CI.step<SmallChangeDecision | undefined>("approve small change", function* () {
     if ((yield* CI.executionMode) === "plan") return
     const input = yield* Effect.tryPromise(read)
     const decision = smallChange(input, policy)
