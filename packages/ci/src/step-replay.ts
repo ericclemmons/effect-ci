@@ -9,8 +9,10 @@
  * the files, prints the output and returns the value, without running a command, asking for
  * the approval or resolving a secret.
  */
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import * as Trace from "./trace.ts"
 
@@ -124,6 +126,48 @@ export const writeStep = (root: string, key: string, record: StepRecord): void =
   writeFileSync(`${path}.tmp`, JSON.stringify(record))
   renameSync(`${path}.tmp`, path)
 }
+
+/**
+ * The key of a step that performs no own operation, such as a checkout-only step: its step key, the
+ * checked-out commit and the working tree Git would commit (written from a copy of the index, so
+ * the checkout's own index is untouched). A new commit or any change to the tree is a new key, so
+ * it never matches forever. Undefined outside a Git checkout with a commit.
+ */
+export const checkoutKey = (root: string, key: string): string | undefined => {
+  const git = (args: ReadonlyArray<string>, index?: string) => {
+    try {
+      return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+        ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}) }).trim()
+    } catch {
+      return undefined
+    }
+  }
+  const commit = git(["rev-parse", "--verify", "-q", "HEAD"])
+  const index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+  if (!commit || !index) return undefined
+  const scratch = mkdtempSync(join(tmpdir(), "effect-ci-tree-"))
+  try {
+    const copy = join(scratch, "index")
+    // Keep the index's time: Git rehashes a file changed in the same second as its index only when
+    // it can tell, and a copy made now would hide a same-size edit.
+    if (existsSync(index)) {
+      copyFileSync(index, copy)
+      const { atime, mtime } = statSync(index)
+      utimesSync(copy, atime, mtime)
+    }
+    const tree = git(["add", "-A"], copy) === undefined ? undefined : git(["write-tree"], copy)
+    return tree ? sha256(JSON.stringify({ key, commit, tree })) : undefined
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+/** Whether an earlier passing run of a step that performs no own operation had this `checkoutKey`. */
+export const checkedOut = (root: string, key: string): boolean => existsSync(join(root, ".effect-ci", "cache", "steps", `${key}.json`))
+
+/** Remembers a passing run of a step that performs no own operation: the file is the record. */
+export const rememberCheckout = (root: string, key: string): void =>
+  writeFileSync(join(Trace.ensureCacheDirectory(root, "steps"), `${key}.json`), "")
 
 /** What identifies one approval: its stable id, a digest of every request field and the asking step's source. */
 export interface ApprovalIdentity {
