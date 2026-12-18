@@ -84,7 +84,7 @@ export const benchWorkflow = (options: BenchOptions) => {
       const body = yield* planned.readFile(".turbo-graph.json")
       if (!body) return yield* Effect.fail(Error("Turbo did not produce a task graph"))
       const graph = new Map(JSON.parse(body) as Array<[string, Array<string>]>)
-      type Task = () => Effect.Effect<unknown, unknown, any>
+      type Task = Effect.Effect<unknown, unknown, any>
       const factories = new Map<string, Task>()
       const factory = (id: string): Task => {
         const existing = factories.get(id)
@@ -95,24 +95,21 @@ export const benchWorkflow = (options: BenchOptions) => {
         const command = `${remote} run ${id} --cache=local:rw,remote:rw --output-logs=errors-only`
         const run: Task = options.mode === "split-remote-cache-check"
           // Dependents read the remote cache, never this workspace.
-          ? CI.check(`task:${id}`, function* () {
-            yield* CI.all(parents.map(parent => parent()))
-            return () => Effect.asVoid(planned.exec(command))
+          ? CI.step(`task:${id}`, function* () {
+            yield* CI.all(parents)
+            return yield* planned.exec(command)
+          }).pipe(CI.check)
+          : CI.step(`task:${id}`, function* () {
+            yield* CI.all(parents)
+            return yield* planned.exec(command)
           })
-          : (() => {
-            const task = CI.step(`task:${id}`, function* () {
-              yield* CI.all(parents.map(parent => parent()))
-              return yield* planned.exec(command)
-            })
-            return () => task
-          })()
         factories.set(id, run)
         return run
       }
       const dependencies = new Set([...graph.values()].flat())
       const sinks = [...graph.keys()].filter(id => !dependencies.has(id))
       // Independent tasks run together, as Turbo would schedule them.
-      yield* CI.all(sinks.map(id => factory(id)()))
+      yield* CI.all(sinks.map(factory))
       return planned
     })
   })

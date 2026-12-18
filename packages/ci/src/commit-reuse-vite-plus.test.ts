@@ -16,10 +16,10 @@ test("a check is looked up and recorded by its own command, even with Vite+", as
     mkdirSync(join(cwd, "node_modules"));
     const run = async (verified: boolean) => {
       const executed: Array<string> = [], looked: Array<string> = [], recorded: Array<string> = [];
-      const check = CI.check("verified lint", () => function* () {
+      const check = CI.step("verified lint", function* () {
         yield* CI.Workspace.local(cwd).exec("node --check app/index.js");
-      });
-      const result = await Effect.runPromise(CI.run(CI.workflow("verification-evidence", () => check()), {
+      }).pipe(CI.check);
+      const result = await Effect.runPromise(CI.run(CI.workflow("verification-evidence", () => check), {
         output: "silent",
         executor: { execute: ({ command }) => Effect.sync(() => {
           executed.push(command);

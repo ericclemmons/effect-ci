@@ -6,7 +6,7 @@ export const checkout = CI.step("workspace checkout", function* () {
   return yield* source.checkout({ directory: "app" })
 })
 
-export const inspect = CI.check("inspect files", () => function* () {
+export const inspect = CI.step("inspect files", function* () {
   const workspace = yield* checkout
   if (!(yield* workspace.exists("input.txt"))) {
     return yield* Effect.fail(new Error("input.txt is required"))
@@ -15,7 +15,7 @@ export const inspect = CI.check("inspect files", () => function* () {
   if (contents !== "original\n") {
     return yield* Effect.fail(new Error("Unexpected source contents"))
   }
-})
+}).pipe(CI.check)
 
 export const restore = CI.step("restore checkpoint", function* () {
   const workspace = yield* checkout

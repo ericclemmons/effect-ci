@@ -2,6 +2,6 @@ import * as CI from "@effect-ci/ci"
 
 import * as actions from "./ci/actions.ts"
 
-const workflow = CI.workflow("source-providers", () => actions.verify())
+const workflow = CI.workflow("source-providers", () => actions.verify)
 
 export default workflow

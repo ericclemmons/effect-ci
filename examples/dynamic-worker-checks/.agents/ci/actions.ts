@@ -12,7 +12,7 @@ export const checkout = CI.step("checkout", function* () {
   return yield* source.checkout()
 })
 
-export const format = CI.check("format source", () => function* () {
+export const format = CI.step("format source", function* () {
   const workspace = yield* checkout
   const path = "app/src/index.ts"
   const source = yield* workspace.readFile(path)
@@ -26,4 +26,4 @@ export const format = CI.check("format source", () => function* () {
   if (formatted.files[path] !== source) {
     return yield* Effect.fail(new ActionsError(`${path} is not formatted`))
   }
-})
+}).pipe(CI.check)

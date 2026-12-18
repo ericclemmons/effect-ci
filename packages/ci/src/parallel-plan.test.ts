@@ -4,10 +4,10 @@ import * as CI from "./index.ts"
 
 test("sequential yields add no dependency between independent actions", async () => {
   const install = CI.step<void>("install", function* () {})
-  const lint = CI.check("lint", function* () {
+  const lint = CI.step("lint", function* () {
     yield* install
-    return function* () {}
-  })
+    
+  }).pipe(CI.check)
   const build = CI.step<string>("build", function* () {
     yield* install
     return "output"
@@ -17,7 +17,7 @@ test("sequential yields add no dependency between independent actions", async ()
     
   })
   const workflow = CI.workflow("parallel-read", function* () {
-    yield* lint()
+    yield* lint
     yield* build
     assert.equal(yield* build, "output")
     return yield* deploy

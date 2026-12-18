@@ -28,23 +28,19 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     return yield* workspace.exec("pnpm install --frozen-lockfile");
   });
   const prepared = () => (delivery.install ? install : checkout);
-  const lint = CI.check("lint", function* () {
+  const lint = CI.step("lint", function* () {
     const source = yield* CI.Source;
-    return function* () {
-      if (yield* source.changed(["**/*.ts", "package.json", "pnpm-lock.yaml"])) {
-        yield* (yield* prepared()).exec("pnpm lint");
-      }
-    };
-  });
-  const test = CI.check("test", function* () {
+    if (yield* source.changed(["**/*.ts", "package.json", "pnpm-lock.yaml"])) {
+      yield* (yield* prepared()).exec("pnpm lint");
+    }
+  }).pipe(CI.check);
+  const test = CI.step("test", function* () {
     const workspace = yield* prepared();
-    return function* () {
-      yield* workspace.exec(delivery.testCommand ?? "pnpm test");
-    };
-  });
+    yield* workspace.exec(delivery.testCommand ?? "pnpm test");
+  }).pipe(CI.check);
   function* validate() {
-    yield* lint();
-    yield* test();
+    yield* lint;
+    yield* test;
   }
   const build = CI.step("build", function* () {
     yield* validate();

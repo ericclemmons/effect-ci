@@ -1,13 +1,11 @@
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
-export const test = CI.check("test", function* () {
+export const test = CI.step("test", function* () {
   const workspace = yield* CI.workspace
 
-  return function* () {
-    yield* workspace.exec("npm test")
-  }
-})
+  yield* workspace.exec("npm test")
+}).pipe(CI.check)
 
 export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace
@@ -16,7 +14,7 @@ export const build = CI.step("build", function* () {
 })
 
 const deploy = CI.step("deploy", function* () {
-  const [, workspace] = yield* CI.all([test(), build])
+  const [, workspace] = yield* CI.all([test, build])
 
   return yield* workspace.exec("npm run deploy")
 })
@@ -24,7 +22,7 @@ const deploy = CI.step("deploy", function* () {
 export const schedule = "0 3 * * *"
 
 export const nightly = CI.workflow("nightly", function* () {
-  yield* CI.all([test(), build])
+  yield* CI.all([test, build])
 })
 
 const release = CI.workflow("release", function* () {

@@ -37,11 +37,11 @@ test("reading a Node version needs no installer; a failed installation stops the
 test("a command checkpoint keeps the step deadline without a long-running action checkpoint", async () => {
   let actions = 0
   const commands: CI.WorkflowStepConfig[] = []
-  const check = CI.check("test", () => function* () {
+  const check = CI.step("test", function* () {
     yield* CI.Workspace.local("/fixture").exec("node --test")
-  }, { timeout: "30 minutes", checkpoint: "command" })
+  }, { timeout: "30 minutes", checkpoint: "command" }).pipe(CI.check)
 
-  const result = await CI.runPromise(CI.workflow("command checkpoint", () => check()), {
+  const result = await CI.runPromise(CI.workflow("command checkpoint", () => check), {
     output: "silent",
     actionExecutor: {
       execute: () => {
@@ -71,12 +71,12 @@ test("a check that ends with a workspace command never commits that workspace", 
   const install = CI.step("install", function* () {
     return yield* CI.Workspace.local("/fixture").exec("pnpm install --frozen-lockfile")
   })
-  const test = CI.check("test", function* () {
+  const test = CI.step("test", function* () {
     const workspace = yield* install
-    return () => workspace.exec("node --test")
-  }, { timeout: "30 minutes", checkpoint: "command" })
+    return yield* workspace.exec("node --test")
+  }, { timeout: "30 minutes", checkpoint: "command" }).pipe(CI.check)
 
-  const result = await CI.runPromise(CI.workflow("check result", () => test()), {
+  const result = await CI.runPromise(CI.workflow("check result", () => test), {
     output: "silent",
     executor: { execute: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }) },
     workspacePersistence: {

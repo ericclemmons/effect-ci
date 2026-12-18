@@ -37,7 +37,7 @@ const Base = GitHubCloudflare.workflowEntrypoint<unknown>((environment, paramete
   return CI.workflow("demo", () =>
     CI.all(selection.map((goal) => {
       const target = program[goal]
-      return typeof target === "function" ? target() : target
+      return typeof target === "function" ? target : target
     })));
 }, {
   root: "examples/demo",

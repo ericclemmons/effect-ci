@@ -101,11 +101,11 @@ Environment: development
 ```
 
 A run without a name runs your workflow's default export. A project without a
-workflow has none, so it asks for an action:
+workflow has none, so it asks for a step:
 
 ```console
 $ ci run
-Error [CI_ACTION_REQUIRED]: Choose an action: ci run <action>. Use ci list to see available actions.
+Error [CI_STEP_REQUIRED]: Choose a step: ci run <step>. Use ci list to see available steps.
 ```
 
 The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow

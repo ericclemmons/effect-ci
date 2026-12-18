@@ -260,16 +260,16 @@ git push origin my-branch             # the helper trades the service token for 
 ### The host reuses its own passes
 
 The host can skip a check one of its own runs already passed for the same files.
-Every `CI.check` qualifies when it runs a package.json script with
+Every check qualifies when it runs a package.json script with
 `workspace.exec("pnpm lint")`. That runs through Vite+, which traces what it reads.
 A command that isn't a script, such as `workspace.exec("vp lint")`, is not traced
 and gets no receipt:
 
 ```ts
-export const lint = CI.check("lint", function* () {
-  const workspace = yield* install();
-  return () => workspace.exec("pnpm lint"); // the package.json "lint" script
-});
+export const lint = CI.step("lint", function* () {
+  const workspace = yield* install;
+  return yield* workspace.exec("pnpm lint"); // the package.json "lint" script
+}).pipe(CI.check);
 ```
 
 1. A whole-project host run reports what Vite+ traced each passing check reading:

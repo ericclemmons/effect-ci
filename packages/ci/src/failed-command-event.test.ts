@@ -28,11 +28,11 @@ test("a failed command emits both retained streams before failure without retryi
 test("a returned nonzero executor result fails closed before check evidence or dependent actions", async () => {
   const events: CI.RuntimeEvent[] = []
   let records = 0, dependent = false
-  const check = CI.check("test", () => function* () {
+  const check = CI.step("test", function* () {
     yield* CI.Workspace.local("/fixture").exec("pnpm test")
-  })
+  }).pipe(CI.check)
   const workflow = CI.workflow("adapter-result", function* () {
-    yield* check()
+    yield* check
     dependent = true
   })
   await assert.rejects(CI.runPromise(workflow, {
