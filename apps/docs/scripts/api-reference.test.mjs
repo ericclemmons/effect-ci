@@ -97,6 +97,7 @@ const internalEnvironment = {
   EFFECT_CI_HOSTED_APPROVALS: "set by the host so the CLI reports approvals instead of prompting",
   EFFECT_CI_IMAGE: "set by the host: the image a run is in, for CI.image",
   EFFECT_CI_IMAGES: "set on the host Worker by its deploy: the images it built",
+  EFFECT_CI_INSTALLED_SNAPSHOT: "set by the host on a default-branch run's install command: it may save the installed workspace snapshot",
   EFFECT_CI_REGISTRY_PASSWORD: "set by the host on an image build's push step only",
   EFFECT_CI_REGISTRY_REPOSITORY: "set by the host on an image build's push step only",
   EFFECT_CI_REGISTRY_USER: "set by the host on an image build's push step only",
