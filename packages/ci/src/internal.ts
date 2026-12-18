@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
@@ -15,12 +15,15 @@ export { eventFromName } from "./event.ts"
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
 export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
+export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Action factories `CI.action` created; `isAction` recognizes them. */
 export const actionFactories = new WeakSet<Function>()
+/** Steps `CI.step` created; `isStep` recognizes them. */
+export const stepDefinitions = new WeakSet<object>()
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -217,6 +220,10 @@ export const notifiersOf = (workflow: Workflow<unknown>): ReadonlyArray<Notifier
 export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
   typeof value === "object" && value !== null && workflowDefinitions.has(value)
 
+/** Identifies steps exported as direct CLI targets. */
+export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown, any> =>
+  typeof value === "object" && value !== null && stepDefinitions.has(value)
+
 /** Identifies action factories exported as direct CLI targets. */
 export const isAction = (value: unknown): value is ActionTarget =>
   typeof value === "function" && actionFactories.has(value)
@@ -361,7 +368,9 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       }
       if (plan.mode === "plan" && segment.kind === "work") {
         for (const entry of segment.commands) {
-          lines.push(`  $ ${entry.command}`, `    cwd: ${entry.cwd}`)
+          // A command in the directory you ran from needs no cwd line; any other shows its path from here.
+          const cwd = relative(process.cwd(), entry.cwd)
+          lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
         }
       }
     })

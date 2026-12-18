@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer"
 import type * as Redacted from "effect/Redacted"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
+import type { ApprovalLinks } from "./approval-links.ts"
 import type { RuntimeEvent } from "./index.ts"
 
 /** What a notifier sees during a run. Read it with `RunEvent.$match` or `RunEvent.$is`. */
@@ -24,6 +25,8 @@ export type RunEvent = Data.TaggedEnum<{
     readonly step: string
     readonly title: string
     readonly summary: string
+    /** One-tap answer links, when the host mints them. A GET shows the question; a POST answers it. */
+    readonly links?: ApprovalLinks
   }
   ApprovalResolved: {
     readonly workflow: string
@@ -84,6 +87,7 @@ export const fromRuntimeEvent = (event: RuntimeEvent): RunEvent | undefined => {
         step: event.stepId,
         title: event.approval.title,
         summary: event.approval.summary,
+        ...(event.links ? { links: event.links } : {}),
       })
     case "approval.resolved":
       return RunEvent.ApprovalResolved({
