@@ -279,8 +279,15 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // The custom resources own registration; these bindings only link the classes.
   yield* worker.bind("EffectCIWorkflow", { bindings: [{ type: "workflow", name: "EffectCIWorkflow", workflowName: profile.name, className: "EffectCIWorkflow" }] })
   yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
-  yield* run.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
-  yield* push.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
+  // The secrets runs get (host-secrets.ts), copied from the environment `ci setup` runs in,
+  // e.g. `EFFECT_CI_SECRET_GITHUB_TOKEN=… ci setup`. Runs pin the version that holds them.
+  const secrets = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
+    value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : []))
+  const versionId = Object.keys(secrets).length
+    ? (yield* Providers.WorkerSecrets("RunSecrets", { scriptName: worker.workerName, versionId: worker.versionId, secrets })).versionId
+    : worker.versionId
+  yield* run.bind("host", { scriptName: worker.workerName, versionId })
+  yield* push.bind("host", { scriptName: worker.workerName, versionId })
   yield* Providers.WorkerEventTriggers("PushEvents", {
     scriptName: worker.workerName,
     triggers: [{ type: "cf.artifacts.repo.pushed", filter: { namespace: profile.artifactsNamespace },
