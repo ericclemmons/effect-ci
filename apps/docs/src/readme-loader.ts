@@ -5,7 +5,7 @@ import remarkParse from "remark-parse"
 import remarkStringify from "remark-stringify"
 import remarkGfm from "remark-gfm"
 import type { Loader } from "astro/loaders"
-import { alertCallouts, dependencies, mermaidSvg, pages, repository, repositoryMarkdown, root } from "./repository.mjs"
+import { alertCallouts, codeTabs, dependencies, mermaidSvg, pages, repository, repositoryMarkdown, root } from "./repository.mjs"
 
 export function readmes(): Loader {
   return {
@@ -18,8 +18,8 @@ export function readmes(): Loader {
         watched = new Set(documents.flatMap(dependencies))
         watcher?.add([...watched])
         const processor = unified().use(remarkParse).use(remarkGfm).use(repositoryMarkdown).use(remarkStringify)
-        // Markdown exports keep "> **Tip:** …"; the HTML page draws it as a callout.
-        const html = unified().use(remarkParse).use(remarkGfm).use(alertCallouts).use(remarkStringify)
+        // Markdown exports keep "> **Tip:** …" and plain fences; the HTML page draws callouts and tabs.
+        const html = unified().use(remarkParse).use(remarkGfm).use(alertCallouts).use(codeTabs).use(remarkStringify)
         for (const page of documents) {
           const data = await parseData({ id: page.id, data: {
             title: page.id === "install" ? "Install" : page.title,
