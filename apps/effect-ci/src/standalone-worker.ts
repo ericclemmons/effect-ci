@@ -20,7 +20,7 @@ import { hostHome } from "./host-home.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 
-import { hostSecrets } from "./host-secrets.ts";
+import { allowSecrets, hostSecrets } from "./host-secrets.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
   type ImageHost, type RequiredImage } from "./host-images.ts";
 
@@ -321,15 +321,18 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Only the project's commands (its plan and checks) see the push event, the operator's
     // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
+    // Each secret is listed in EFFECT_CI_ENV, so `CI.env(NAME)` passes it to the commands after
+    // it in one step and the CLI withholds it from every other command.
     // EFFECT_CI_IMAGE tells CI.image which host image this run is in.
     // An image build's push step alone gets a 15-minute registry push credential.
     commandEnvironment: async (environment, parameters, run) => GitHubCloudflare.runBuild(parameters) && run.stepId === `push ${GitHubCloudflare.runBuild(parameters)}`
       ? registryPushEnvironment(environment as unknown as Environment, run.instanceId)
       // The project's own steps: its plan (`project workflow`) and each check it forks.
       : run.stepId !== "checkout"
-      ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
+      ? { ...allowSecrets({ ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
+            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }) },
+          [...Object.keys(hostSecrets(environment)), "CLOUDFLARE_API_TOKEN"]),
         ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
