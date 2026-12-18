@@ -1,3 +1,4 @@
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Supervisor from "effect/Supervisor"
@@ -18,6 +19,13 @@ interface Fork {
   readonly resumption: object | undefined
 }
 
+/**
+ * The sequence a fiber started in. A race (`Effect.timeout`) runs its effect in a
+ * fiber the supervisor sees without a parent; that fiber continues its parent's
+ * sequence, which waits for it.
+ */
+const CurrentSequence = Context.Reference<Sequence | undefined>("effect-ci/DemandSequence", { defaultValue: () => undefined })
+
 const completed = (sequence: Sequence): ReadonlyArray<string> =>
   [...sequence.frontier, ...sequence.forks.flatMap((fork) => completed(fork.sequence))]
 
@@ -36,7 +44,12 @@ export const makeDemandOrder = () => {
   const demanded = new Set<string>()
   const supervisor: Supervisor.Supervisor = {
     onStart: (fiber, parent) => {
-      const from = parent && sequences.get(parent)
+      if (!parent) {
+        const sequence = fiber.getRef(CurrentSequence)
+        if (sequence) sequences.set(fiber, sequence)
+        return
+      }
+      const from = sequences.get(parent)
       if (!from) return
       const earlier = from.forks.filter((fork) => fork.resumption !== resumptions.get(parent))
       const sequence: Sequence = {
@@ -58,13 +71,15 @@ export const makeDemandOrder = () => {
      */
     root: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
       Effect.forkChild(Effect.withFiber((fiber) => {
-        sequences.set(fiber, { frontier: [], forks: [] })
-        return effect
+        const sequence: Sequence = { frontier: [], forks: [] }
+        sequences.set(fiber, sequence)
+        return Effect.provideService(effect, CurrentSequence, sequence)
       })).pipe(Effect.flatMap(Fiber.join), Effect.provide(Supervisor.layer(supervisor))),
     /** Runs an action's body, or a rollback, as a sequence of its own that starts empty. */
     sequence: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.withFiber((fiber) => {
-      sequences.set(fiber, { frontier: [], forks: [] })
-      return effect
+      const sequence: Sequence = { frontier: [], forks: [] }
+      sequences.set(fiber, sequence)
+      return Effect.provideService(effect, CurrentSequence, sequence)
     }),
     /**
      * Records that the current sequence demands `id`, and returns what a first

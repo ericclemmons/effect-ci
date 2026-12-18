@@ -90,17 +90,19 @@ const limit = (concurrency: Concurrency) => concurrency === 2 ? 2 : concurrency 
 // Where a second, different action with the first action's id is yielded.
 type Duplicate = "none" | "start" | "end" | "definition" | "branch"
 type Item =
-  | { readonly tag: "act"; readonly fails: boolean; readonly shared: boolean; readonly prereqs: ReadonlyArray<Item> }
+  // A timed action has a step timeout: its body runs in a fiber of its own.
+  | { readonly tag: "act"; readonly fails: boolean; readonly shared: boolean; readonly timed: boolean; readonly prereqs: ReadonlyArray<Item> }
   | { readonly tag: "all"; readonly concurrency: Concurrency; readonly branches: ReadonlyArray<ReadonlyArray<Item>> }
   // Yields the sequence's first earlier action again: a read of its memoized result.
   | { readonly tag: "again" }
 interface OrderHistory { readonly body: ReadonlyArray<Item>; readonly checkoutFails: boolean; readonly duplicate: Duplicate }
 
 const fails = fc.constantFrom(false, false, false, false, true)
+const timed = fc.constantFrom(false, false, false, true)
 const tree = fc.letrec<{ item: Item; seq: ReadonlyArray<Item> }>((tie) => ({
   item: fc.oneof({ maxDepth: 3, depthIdentifier: "order" },
-    fc.record({ tag: fc.constant("act" as const), fails, shared: fc.boolean(), prereqs: fc.constant([]) }),
-    fc.record({ tag: fc.constant("act" as const), fails, shared: fc.boolean(), prereqs: fc.array(tie("item"), { maxLength: 2 }) }),
+    fc.record({ tag: fc.constant("act" as const), fails, shared: fc.boolean(), timed, prereqs: fc.constant([]) }),
+    fc.record({ tag: fc.constant("act" as const), fails, shared: fc.boolean(), timed, prereqs: fc.array(tie("item"), { maxLength: 2 }) }),
     fc.record({ tag: fc.constant("all" as const), concurrency: fc.constantFrom<Concurrency>("unbounded", "CI.all", 2, "CI.all one at a time", "CI.all failFast"),
       branches: fc.array(tie("seq"), { minLength: 2, maxLength: 3 }) }),
     fc.record({ tag: fc.constant("again" as const) })),
@@ -114,7 +116,7 @@ const duplicateHistory: fc.Arbitrary<OrderHistory> = fc.record({ body: tree.seq,
 // The plan names each action: `a1`, `a2`… in program order, and `checkout`.
 type Node =
   // A twin is a different action that reuses another action's id.
-  | { readonly tag: "act"; readonly id: string; readonly fails: boolean; readonly prereqs: ReadonlyArray<Node>; readonly twin?: true }
+  | { readonly tag: "act"; readonly id: string; readonly fails: boolean; readonly prereqs: ReadonlyArray<Node>; readonly twin?: true; readonly timed?: true }
   | { readonly tag: "all"; readonly concurrency: Concurrency; readonly branches: ReadonlyArray<ReadonlyArray<Node>> }
 interface Program { readonly body: ReadonlyArray<Node>; readonly checkoutFails: boolean; readonly duplicate: Duplicate }
 const CHECKOUT = "checkout"
@@ -131,7 +133,7 @@ const resolve = (h: OrderHistory): Program => {
     if (item.tag === "all") return { tag: "all", concurrency: item.concurrency, branches: item.branches.map(sequence) }
     const id = `a${++next}`
     const prereqs = sequence(item.prereqs)
-    return { tag: "act", id, fails: item.fails,
+    return { tag: "act", id, fails: item.fails, ...(item.timed ? { timed: true as const } : {}),
       prereqs: item.shared ? [{ tag: "act", id: CHECKOUT, fails: h.checkoutFails, prereqs: [] }, ...prereqs] : prereqs }
   }
   const body = sequence(h.body)
@@ -210,6 +212,7 @@ const model = (program: Program): Expected => {
     if (item.fails) failing.add(item.id)
     if (guarded) interruptible.add(item.id)
     gates.set(item.id, new Set([...frontier, ...(owner ? gates.get(owner) ?? [] : [])]))
+    if (item.timed && item.prereqs.length) structure.add("a timed definition")
     // A definition is a sequence of its own that starts empty, run where the action is first demanded.
     sequence(item.prereqs, new Set(), item.id, guarded)
     return new Set([item.id])
@@ -259,10 +262,10 @@ interface RunObservation {
 const driver = async (program: Program, observe: (checkpoint: string, value: unknown) => void) => {
   const [ci, Effect] = await Promise.all([loadCI(), loadEffect()])
   const log: Array<string> = []
-  const actions = new Map<string, () => EffectModule.Effect<unknown, unknown, any>>()
+  const actions = new Map<string, EffectModule.Effect<unknown, unknown, any>>()
   const key = (node: Extract<Node, { tag: "act" }>) => node.twin ? `${node.id} twin` : node.id
   const sequence = (branch: ReadonlyArray<Node>) => Effect.forEach(branch, run, { discard: true })
-  const run = (node: Node): EffectModule.Effect<unknown, unknown, any> => node.tag === "act" ? actions.get(key(node))!()
+  const run = (node: Node): EffectModule.Effect<unknown, unknown, any> => node.tag === "act" ? actions.get(key(node))!
     : node.concurrency === "CI.all" ? ci.all(node.branches.map(sequence))
     : node.concurrency === "CI.all one at a time" ? ci.all(node.branches.map(sequence), { concurrency: 1 })
     : node.concurrency === "CI.all failFast" ? ci.all(node.branches.map(sequence), { failFast: true })
@@ -271,18 +274,16 @@ const driver = async (program: Program, observe: (checkpoint: string, value: unk
     if (node.tag === "all") return node.branches.flat().forEach(define)
     node.prereqs.forEach(define)
     if (actions.has(key(node))) return
-    actions.set(key(node), ci.action<void>(node.id, function* () {
+    actions.set(key(node), ci.step<void>(node.id, function* () {
       for (const prereq of node.prereqs) yield* run(prereq)
-      return function* () {
-        // A handler checks the mode before any side effect, as capability-backed actions do.
-        if ((yield* ci.executionMode) === "plan") return
-        log.push(`start ${key(node)}`)
-        yield* Effect.yieldNow
-        yield* Effect.yieldNow
-        if (node.fails) { log.push(`fail ${node.id}`); return yield* Effect.fail(`${node.id} failed`) }
-        log.push(`end ${node.id}`)
-      }
-    }))
+      // A handler checks the mode before any side effect, as capability-backed actions do.
+      if ((yield* ci.executionMode) === "plan") return
+      log.push(`start ${key(node)}`)
+      yield* Effect.yieldNow
+      yield* Effect.yieldNow
+      if (node.fails) { log.push(`fail ${node.id}`); return yield* Effect.fail(`${node.id} failed`) }
+      log.push(`end ${node.id}`)
+    }, node.timed ? { timeout: "1 minute" } : {}))
   }
   program.body.forEach(define)
   const workflow = ci.workflow("order", function* () { for (const node of program.body) yield* run(node) })
@@ -395,15 +396,15 @@ const checkSamePlan = (_p: Program, trace: ReadonlyArray<Observation>, e: Expect
 // ---------------------------------------------------------------------------
 // Histories that reach each edge.
 
-const act = (o: { fails?: boolean; shared?: boolean; prereqs?: ReadonlyArray<Item> } = {}): Item =>
-  ({ tag: "act", fails: o.fails ?? false, shared: o.shared ?? false, prereqs: o.prereqs ?? [] })
+const act = (o: { fails?: boolean; shared?: boolean; timed?: boolean; prereqs?: ReadonlyArray<Item> } = {}): Item =>
+  ({ tag: "act", fails: o.fails ?? false, shared: o.shared ?? false, timed: o.timed ?? false, prereqs: o.prereqs ?? [] })
 const all = (...branches: ReadonlyArray<ReadonlyArray<Item>>): Item => ({ tag: "all", concurrency: "unbounded", branches })
 const again: Item = { tag: "again" }
 const H = (body: ReadonlyArray<Item>, checkoutFails = false, duplicate: Duplicate = "none"): OrderHistory =>
   ({ body, checkoutFails, duplicate })
 
 const STATES = ["sequential pair", "all", "all after an action", "after an all", "nested all", "all in a definition",
-  "shared prerequisite", "failure stops a later action", "shared failure", "bounded concurrency", "repeated yield", "CI.all", "CI.all one at a time", "CI.all failFast", "a sibling finishes after a failure"]
+  "shared prerequisite", "failure stops a later action", "shared failure", "bounded concurrency", "repeated yield", "CI.all", "CI.all one at a time", "CI.all failFast", "a sibling finishes after a failure", "a timed definition"]
 const constructed = [
   { name: "lint fails, then deploy", enters: ["sequential pair", "failure stops a later action"],
     build: (): OrderHistory => H([act({ fails: true }), act({ prereqs: [act()] })]) },
@@ -435,6 +436,8 @@ const constructed = [
     build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all failFast", branches: [[act({ fails: true })], [act()]] }, act()]) },
   { name: "a CI.all branch that is a sequence", enters: ["all", "CI.all", "sequential pair", "after an all"],
     build: (): OrderHistory => H([{ tag: "all", concurrency: "CI.all", branches: [[act(), act()], [act()]] }, act()]) },
+  { name: "a deploy with a timeout yields its build", enters: ["a timed definition", "sequential pair"],
+    build: (): OrderHistory => H([act(), act({ timed: true, prereqs: [act(), act()] })]) },
   { name: "a shared checkout fails", enters: ["shared prerequisite", "shared failure", "failure stops a later action", "sequential pair"],
     build: (): OrderHistory => H([act({ shared: true, prereqs: [act()] }), act({ shared: true })], true) },
 ]
@@ -614,21 +617,19 @@ class BranchFailed extends Data.TaggedError("BranchFailed")<{ readonly message: 
 
 const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const [ci, Effect] = await Promise.all([loadCI(), loadEffect()])
-  const shared = ci.action<void>("shared", () => function* () {
+  const shared = ci.step<void>("shared", function* () {
     if ((yield* ci.executionMode) === "execute" && h.sharedFails) return yield* new BranchFailed({ message: "shared failed" })
   })
-  const actions = h.branches.map((branch, i) => ci.action<string>(`b${i}`, function* () {
-    if (branch.shared) yield* shared()
-    return function* () {
-      yield* Effect.yieldNow
-      if (branch.fails) return yield* Effect.fail(branch.plain ? `b${i} failed` : new BranchFailed({ message: `b${i} failed` }))
-      return `b${i}`
-    }
+  const actions = h.branches.map((branch, i) => ci.step<string>(`b${i}`, function* () {
+    if (branch.shared) yield* shared
+    yield* Effect.yieldNow
+    if (branch.fails) return yield* Effect.fail(branch.plain ? `b${i} failed` : new BranchFailed({ message: `b${i} failed` }))
+    return `b${i}`
   }))
   const workflow = ci.workflow("all-result", function* () {
     return h.shape === "array"
-      ? yield* ci.all(actions.map(action => action()), { concurrency: h.concurrency })
-      : yield* ci.all(Object.fromEntries(actions.map((action, i) => [`k${i}`, action()])), { concurrency: h.concurrency })
+      ? yield* ci.all(actions.map(action => action), { concurrency: h.concurrency })
+      : yield* ci.all(Object.fromEntries(actions.map((action, i) => [`k${i}`, action])), { concurrency: h.concurrency })
   })
   const outcome = await ci.runPromise(workflow, { output: "silent" }).then(
     result => ({ ok: result.value }),
