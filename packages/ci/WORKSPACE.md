@@ -11,17 +11,22 @@ its dependency lineage.
 
 `workspace.exec(command)` runs a command. Locally, effect-ci records the files
 each command read and wrote. A step whose inputs are unchanged since its last
-passing run replays as a whole: it restores the files, prints the output and
-returns the same value, without running a command, asking its approval again or
-resolving its `CI.env` secrets.
+passing run replays as a whole: it restores the files, prints each command's
+output and returns the same value, without running a command or resolving its
+`CI.env` secrets. An approval is its own step: it counts as approved again when
+everything before it replayed and the same request was approved before.
 
 ```ts
+export const build = CI.step("build", function* () {
+  const workspace = yield* (yield* CI.Source).checkout()
+  return yield* workspace.exec("mkdir -p dist && cp src/app.js dist/app.js && echo built dist/app.js")
+})
+
 export const deploy = CI.step("deploy", function* () {
   const output = yield* build
   const approval = yield* CI.Approval
 
   yield* approval.request({ title: "Ship it?", summary: "Build passed." })
-  yield* CI.env("CLOUDFLARE_API_TOKEN")
   return yield* output.exec("node deploy.mjs")
 })
 ```
@@ -29,30 +34,29 @@ export const deploy = CI.step("deploy", function* () {
 A deploy replays until the build output changes (`-v` shows each decision):
 
 ```console
-$ EFFECT_CI_APPROVAL=true ci run -v
+$ EFFECT_CI_APPROVAL=approved ci run -v
 [build] cache miss, no previous run
 built dist/app.js
 [deploy] cache miss, no previous run
 deployed v1
-
-✓ install
-✓ build depends on install
-✓ deploy depends on build
+✓ build
+✓ Ship it? depends on build
+✓ deploy if approved
 $ ci run -v
-[build] cache hit, replaying
+[build] mkdir -p dist && cp src/app.js dist/app.js && echo built dist/app.js ⚡ cached
 built dist/app.js
-[deploy] cache hit, replaying
+Ship it? ⚡ previously approved
+[deploy] node deploy.mjs ⚡ cached
 deployed v1
-
-✓ install
-✓ build ⚡ cached depends on install
-✓ deploy ⚡ cached (previously approved) depends on build
+✓ build ⚡ cached
+✓ Ship it? ⚡ previously approved depends on build
+✓ deploy ⚡ cached if approved
 $ echo v2 > src/app.js
 $ ci run -v
 [build] cache miss, 'src/app.js' changed
 built dist/app.js
-[deploy] cache miss, 'dist/app.js' changed
-Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy (set EFFECT_CI_APPROVAL_DEPLOY=true to approve it)
+Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
+  Build passed.
 ```
 
 The key is the step's id and source, the workflow file and every local file it
@@ -63,7 +67,8 @@ its name and `CLOUDFLARE_ACCOUNT_ID`, never its value: a rotated token for the
 same account replays. With a credential set and no `CLOUDFLARE_ACCOUNT_ID`, the
 account is unknown and no step replays. A step replays only when every command it ran was traced:
 a step that installs dependencies (writes `node_modules`), runs a Vite+ package
-script (Vite+ caches those itself) or starts effect-ci always runs. A replayed
+script (Vite+ caches those itself), runs a command with `{ trace: false }` or
+runs no command always runs, and so does an approval after it. A replayed
 step still registers its rollback. `ci run --force` runs every step, approvals
 included.
 

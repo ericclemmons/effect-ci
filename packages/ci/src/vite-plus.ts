@@ -78,6 +78,12 @@ const describeStatus = (cache: RunPlanStep["cache"]): string => {
   }
 }
 
+const ansi = "(?:\\u001b\\[[0-9;]*m)*"
+const replayed = new RegExp(`${ansi}◉${ansi} ${ansi}cache hit, replaying${ansi}`, "g")
+
+/** Vite+ marks a replayed command `◉ cache hit, replaying`; Effect CI prints `⚡ cached`. */
+export const presentCacheHits = (text: string): string => text.replace(replayed, "⚡ cached")
+
 /**
  * Turns a Vite+ run plan into log lines: each step's cache status and every change at Info,
  * and, from a `-vv` plan, the inputs and outputs of the cached run at Debug.

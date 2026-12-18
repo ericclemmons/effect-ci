@@ -36,7 +36,7 @@ import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { uncached } from "./uncached.ts"
-import { cacheLog, knownUntraceable, packageScript, untracedHits } from "./vite-plus.ts"
+import { cacheLog, knownUntraceable, packageScript, presentCacheHits, untracedHits } from "./vite-plus.ts"
 
 class WorkflowOperationError extends Error {
   readonly _tag = "WorkflowOperationError"
@@ -959,7 +959,7 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const vp = `PATH="$PWD/node_modules/.bin:$PATH" vp`
 
 /**
- * Runs a script or Vite+ task with `vp run -v`. A dry run first logs whether each step would
+ * Runs a script or Vite+ task with `vp run`. A dry run first logs whether each step would
  * hit the cache, and every change behind a miss; at Debug, also the cached run's inputs and
  * outputs. A forced run (`effect-ci run --force`) adds `--no-cache`, so every step runs.
  */
@@ -1006,7 +1006,7 @@ const vitePlusRun = (
       traced = false
     }
   }
-  const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run -v${flags} ${shellQuote(name)}`, {
+  const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
   })
@@ -2310,9 +2310,9 @@ const makeRuntime = (
               }
               Trace.restoreOutputs(root, stored)
               replayed = true
-              return Effect.logInfo("cache hit, replaying").pipe(
-                Effect.andThen(Effect.forEach(stored.output, ({ stdout, stderr }) =>
-                  replayOutput("stdout", stdout).pipe(Effect.andThen(replayOutput("stderr", stderr))), { discard: true })),
+              return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
+                Effect.logInfo(`${command} ⚡ cached`).pipe(
+                  Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
                 Effect.andThen(Effect.die(new StepReplayed(decodeStepValue(root, stored.value)))))
             }),
           }
@@ -2324,7 +2324,7 @@ const makeRuntime = (
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 1, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 2, ...combined, value: stored })
           } catch {
             // The next run only loses the replay.
           }
@@ -2734,8 +2734,8 @@ const makeRuntime = (
               commandIndex,
               onOutput: (stream, text) => {
                 if (output !== "inherit") return
-                if (stream === "stdout") process.stdout.write(text)
-                else process.stderr.write(text)
+                if (stream === "stdout") process.stdout.write(presentCacheHits(text))
+                else process.stderr.write(presentCacheHits(text))
               },
               options: {
                 ...(definitionOptions?.retries

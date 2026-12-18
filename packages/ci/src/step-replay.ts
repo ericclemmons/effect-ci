@@ -24,12 +24,13 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  readonly version: 1
+  readonly version: 2
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, string | null>>
   readonly outputs: Readonly<Record<string, string>>
   readonly folders: ReadonlyArray<string>
-  readonly output: ReadonlyArray<{ readonly stdout: string; readonly stderr: string }>
+  /** Each command, as written, and what it printed, in order. */
+  readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
   readonly value: StoredValue
 }
 
@@ -104,7 +105,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     Object.assign(outputs, record.outputs)
     for (const folder of record.folders ?? []) folders.add(folder)
   }
-  return { files, dirs, outputs, folders: [...folders], output: commands.map(({ stdout, stderr }) => ({ stdout, stderr })) }
+  return { files, dirs, outputs, folders: [...folders], output: commands.map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 
 const stepsDirectory = (root: string) => join(root, ".effect-ci", "cache", "steps")
@@ -112,7 +113,7 @@ const stepsDirectory = (root: string) => join(root, ".effect-ci", "cache", "step
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 1 ? record : undefined
+    return record.version === 2 ? record : undefined
   } catch {
     return undefined
   }

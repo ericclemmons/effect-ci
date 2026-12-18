@@ -62,13 +62,13 @@ run("plan", "build", "--format=mermaid");
 // TypeScript 7.1's macOS tsc is traced; 7.0's is not (vite-task#587).
 run("run", "build", "--format=text");
 const repeated = run("run", "build", "--format=text");
-if (!/tsc -b ◉ cache hit/.test(repeated) || !/vp build ◉ cache hit/.test(repeated))
+if (!/tsc -b ⚡ cached/.test(repeated) || !/vp build ⚡ cached/.test(repeated))
   throw new Error("Repeated build did not report a cache hit");
 rmSync(join(project, ".cloudflare/output"), { recursive: true });
 const restored = run("run", "build", "--format=text");
 if (
-  !/tsc -b ◉ cache hit/.test(restored) ||
-  !/vp build ◉ cache hit/.test(restored) ||
+  !/tsc -b ⚡ cached/.test(restored) ||
+  !/vp build ⚡ cached/.test(restored) ||
   !existsSync(join(project, ".cloudflare/output/index.html"))
 )
   throw new Error("A cache hit did not restore deleted output");
@@ -94,7 +94,7 @@ const authored = (label) => {
 };
 authoredWorkflow("ci.exec.ts");
 authored("First exec build");
-if (/cache hit/.test(authored("Repeated exec build")))
+if (/⚡ cached/.test(authored("Repeated exec build")))
   throw new Error("A command outside a package script reported a Vite+ cache hit");
 
 // Running it as the build script caches it again.
@@ -103,12 +103,12 @@ saveManifest();
 authoredWorkflow("ci.sdk.ts");
 authored("First script build");
 const execRepeated = authored("Repeated script build");
-if (!/tsc -b ◉ cache hit/.test(execRepeated) || !/vp build ◉ cache hit/.test(execRepeated))
+if (!/tsc -b ⚡ cached/.test(execRepeated) || !/vp build ⚡ cached/.test(execRepeated))
   throw new Error("Repeated script build did not report a cache hit");
 rmSync(join(project, ".cloudflare/output"), { recursive: true });
 const execRestored = authored("Restored script build");
 if (
-  !/vp build ◉ cache hit/.test(execRestored) ||
+  !/vp build ⚡ cached/.test(execRestored) ||
   !existsSync(join(project, ".cloudflare/output/index.html"))
 )
   throw new Error("A script cache hit did not restore deleted output");

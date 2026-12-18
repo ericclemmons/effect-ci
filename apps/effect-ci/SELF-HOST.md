@@ -33,8 +33,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Before you start
 
 - A Cloudflare account on the Workers Paid plan (Containers).
-- A [Zero Trust organization](https://one.dash.cloudflare.com) (the free plan is
-  enough). Configure it before deploying.
+- Zero Trust: setup creates the account's Zero Trust organization if it has none,
+  and leaves an existing one as it is.
 - Node 24.11+, pnpm and Git. No Docker: runs use the Cloudflare-managed
   `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
@@ -214,6 +214,22 @@ www-authenticate: Basic realm="effect-ci"
 effect-ci: sign in to https://effect-ci.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci.<subdomain>.workers.dev
 ```
 
+### Browse your repositories
+
+Open `https://effect-ci.<subdomain>.workers.dev/repos`, behind the same Access
+login: the host's repositories, their files, commits, diffs and compare, in the
+[Kumo Artifacts block](https://kumo-ui.com/blocks/artifacts/). It only reads:
+`/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
+(`handleArtifacts`), so there is no create, fork, delete or token button.
+
+Each commit shows its run: Passed, Failed, Running or Waiting in the commit list,
+and every check under the commit message, linking to `/runs/<id>`. The page reads
+them from `GET /api/checks?repo=<name>&commits=<sha>,<sha>`.
+
+[Repository browser routes](./src/repo-browser.ts#symbol=repoBrowser "source")
+
+[Commit checks](./src/commit-checks.ts#symbol=commitChecks "source")
+
 ### Agents and CI
 
 Use the service token instead of a browser login:
@@ -354,12 +370,11 @@ writes them again.
 
 ## Secrets
 
-Like a GitHub repository secret, set each secret once on the host Worker. Put
-the value in a file rather than on the command line:
+Like a GitHub repository secret, set each secret once on the host Worker. Pass it
+to setup in the environment, and setup stores it as a Worker secret:
 
 ```sh
-# {"EFFECT_CI_SECRET_GITHUB_TOKEN": {"type": "secret_text", "text": "<value>"}}
-cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
+EFFECT_CI_SECRET_GITHUB_TOKEN="$(cat token.txt)" ci setup
 ```
 
 | Worker secret | What a run gets |
@@ -367,8 +382,8 @@ cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
-Runs use the Worker version the last host deploy pinned, so deploy the host
-again after adding or changing a secret. Deploys keep these secrets.
+Runs start using it as soon as setup finishes. A later deploy without the
+variable keeps the secret, and passing it again replaces the value.
 
 An environment variable becomes a secret when `CI.secret` asks for it: the CLI
 keeps it out of the commands it runs and scrubs its value from their output.

@@ -14,6 +14,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
+import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 const prefix = "EFFECT_CI_SECRET_";
 
@@ -37,7 +38,26 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
   }
 }
 
+/** The files a locked install reads at the repository root, by Git blob hash. */
+const installInputs = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package-lock.json", "npm-shrinkwrap.json",
+  "yarn.lock", "bun.lock", "bun.lockb", ".npmrc"]);
+
 export class WorkspaceContainer extends Base {
+  /** A commit's installed workspace: its root lockfile and install inputs, read from Artifacts
+   * before its container starts. The install command checks every manifest itself. */
+  protected override async installedSnapshotKey(repository: string, revision: string): Promise<string | undefined> {
+    const environment = this.env as ArtifactsEnvironment;
+    const repo = artifactsRepoName(environment, repository);
+    if (!repo || !environment.ARTIFACTS || !/^[0-9a-f]{40}$/.test(revision)) return undefined;
+    using artifacts = await environment.ARTIFACTS.get(repo);
+    const commit = await artifacts.readCommit(revision);
+    const inputs = commit && (await artifacts.readTree(commit.treeHash))?.filter(entry => installInputs.has(entry.name))
+      .map(entry => [entry.name, entry.hash] as const).sort(([a], [b]) => a < b ? -1 : 1);
+    if (!inputs?.some(([name]) => /lock/.test(name))) return undefined;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(inputs)));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
   protected override secretValues(): ReadonlyArray<string> {
     const environment = this.env as HostSecretsEnvironment;
     return [...Object.values(hostSecrets(environment)),
