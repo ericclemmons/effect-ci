@@ -33,8 +33,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Before you start
 
 - A Cloudflare account on the Workers Paid plan (Containers).
-- A [Zero Trust organization](https://one.dash.cloudflare.com) (the free plan is
-  enough). Configure it before deploying.
+- Zero Trust: setup creates the account's Zero Trust organization if it has none,
+  and leaves an existing one as it is.
 - Node 24.11+, pnpm and Git. No Docker: runs use the Cloudflare-managed
   `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
@@ -222,7 +222,13 @@ login: the host's repositories, their files, commits, diffs and compare, in the
 `/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
 (`handleArtifacts`), so there is no create, fork, delete or token button.
 
+Each commit shows its run: Passed, Failed, Running or Waiting in the commit list,
+and every check under the commit message, linking to `/runs/<id>`. The page reads
+them from `GET /api/checks?repo=<name>&commits=<sha>,<sha>`.
+
 [Repository browser routes](./src/repo-browser.ts#symbol=repoBrowser "source")
+
+[Commit checks](./src/commit-checks.ts#symbol=commitChecks "source")
 
 ### Agents and CI
 

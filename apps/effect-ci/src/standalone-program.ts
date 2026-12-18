@@ -276,6 +276,9 @@ export interface CheckCommand {
 export interface StandaloneOptions {
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
+   * platform's 30-day snapshot TTL removes it. Never throws. */
+  readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
@@ -378,7 +381,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       "--format=text"].join(" ");
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean) => Effect.gen(function* () {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean) => {
+    // Approval checkpoints this call took: released when it ends, whether the step was
+    // approved and ran, was rejected, or failed. The container may resume from one until then.
+    const held: Array<CI.WorkspaceCheckpointHandle> = [];
+    const release = Effect.promise(async () => {
+      for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
+    });
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held), release);
+  };
+  const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
+    held: Array<CI.WorkspaceCheckpointHandle>) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -408,6 +421,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             return yield* Effect.fail(error);
           // The container may stop while the run waits; keep the installed checkout.
           const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
+          held.push(saved.handle);
           const approval = yield* CI.Approval;
           yield* approval.request({
             id: request.stepId,

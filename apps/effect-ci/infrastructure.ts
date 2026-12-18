@@ -90,6 +90,19 @@ const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
   })
 }))
 
+// Access applications need the account's Zero Trust organization. A fresh account has
+// none, so create it (Cloudflare picks its team domain); an existing one is left as it is.
+// A token that can't read organizations (CI's deploy token) deploys a host whose
+// organization already exists, so it leaves it alone too.
+const ZeroTrustOrganization = Action("ZeroTrustOrganization", ({ accountId }: { accountId: string }) => Effect.gen(function* () {
+  const existing = yield* Access.listOrganizationsForAccount({ accountId }).pipe(
+    Effect.map(organization => organization.authDomain ? "exists" : "missing"),
+    Effect.catchTag("OrganizationNotFound", () => Effect.succeed("missing")),
+    Effect.orElseSucceed(() => "unreadable"))
+  if (existing === "missing") yield* Access.createOrganizationForAccount({ accountId })
+  return existing
+}))
+
 const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clientSecret }: {
   name: string; url: string; clientId: string; clientSecret: Redacted.Redacted<string> | undefined;
 }) => Effect.sync(() => {
@@ -175,6 +188,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
   const { accountId } = yield* yield* CloudflareEnvironment
   const existing = yield* ExistingHost({ name: profile.name })
+  yield* ZeroTrustOrganization({ accountId })
   // R2 off on the account (10042): the host runs without the task cache.
   const r2 = yield* R2.listBuckets({ accountId }).pipe(Effect.as(true), Effect.catchIf(error => (error as { code?: number }).code === 10042,
     () => Effect.sync(() => (console.log("Task cache off: enable R2 at https://dash.cloudflare.com/?to=/:account/r2/overview, then rerun ci setup."), false))), Effect.orDie)
