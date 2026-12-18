@@ -18,16 +18,16 @@ test("workspace.changed compares real bytes with a successful persisted local de
     const run = async () => {
       // A new host adapter per run must see persisted success, not a memory cache.
       const deployment = directoryDeployment({ directory: destination, paths: ["dist/**"] })
-      const build = CI.action("build", () => function* () { return CI.Workspace.local(project) })
-      const publish = CI.action("deploy", () => function* () {
-        const workspace = yield* build()
+      const build = CI.step("build", function* () { return CI.Workspace.local(project) })
+      const publish = CI.step("deploy", function* () {
+        const workspace = yield* build
         publishes++
         yield* deployment.publish(workspace)
         return workspace
       })
       const workflow = CI.workflow("site", function* () {
-        const workspace = yield* build()
-        if (yield* workspace.changed("dist/**")) return yield* publish()
+        const workspace = yield* build
+        if (yield* workspace.changed("dist/**")) return yield* publish
         return workspace
       })
       await CI.runPromise(workflow, { output: "silent", workspaceChanges: deployment.changes })

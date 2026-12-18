@@ -13,12 +13,12 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
     writeFileSync(join(root, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
-      export const releaseNotes = CI.action("write release notes", () => function* () {
+      export const releaseNotes = CI.step("write release notes", function* () {
         const source = yield* CI.Source;
         const workspace = yield* source.checkout();
         return yield* workspace.exec(${JSON.stringify('node -e "require(\'node:fs\').writeFileSync(\'notes.txt\',\'authored\')"')});
       });
-      export default CI.workflow("conference", () => releaseNotes());
+      export default CI.workflow("conference", () => releaseNotes);
     `)
     for (const entrypoint of ["effect-ci.ts", "hosted.ts"]) {
       const result = spawnSync(process.execPath, [
@@ -45,11 +45,11 @@ test("hosted planning doesn't execute commands and a failed authored command isn
     writeFileSync(join(root, "package.json"), '{"type":"module"}')
     writeFileSync(join(root, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
-      const fail = CI.action("fail once", () => function* () {
+      const fail = CI.step("fail once", function* () {
         const source = yield* CI.Source;
         return yield* (yield* source.checkout()).exec("printf attempted >> attempts.txt; exit 7");
       });
-      export default CI.workflow("failed authored workflow", () => fail());
+      export default CI.workflow("failed authored workflow", () => fail);
     `)
     const invoke = (command: string) => spawnSync(process.execPath, [
       fileURLToPath(new URL("hosted.ts", import.meta.url)), command, "--format=json",

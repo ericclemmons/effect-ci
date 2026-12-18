@@ -26,8 +26,8 @@ test(
       globalThis.fetch=async()=>{posts++;throw Error('Unexpected notification retry');};
       export class WorkspaceContainer extends DurableObject{}
       const make=(fails,mode='throw')=>{
-        const action=CI.action('business',()=>function*(){observations.push('business');if(fails)throw Error('Original business failure');return 'done';});
-        const Base=workflowEntrypoint(CI.workflow('isolation',()=>action()),{
+        const action=CI.step('business',function*(){observations.push('business');if(fails)throw Error('Original business failure');return 'done';});
+        const Base=workflowEntrypoint(CI.workflow('isolation',()=>action),{
           cache:false,
           notificationProviders:()=>[
             ...(mode==='provider-timeout'?[{id:'stalled',deliver:()=>{providerAttempts++;return Effect.never;}}]:[]),

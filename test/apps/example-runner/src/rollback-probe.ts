@@ -40,16 +40,16 @@ export class RollbackExhaustionWorkflow extends WorkflowEntrypoint<Cloudflare.Wo
   }
 }
 
-const rollbackFirst = CI.action<string>("rollback first", () => () => Effect.succeed("first reverted"), { timeout: 1000 })
-const first = CI.action<string>("release first", () => () => Effect.succeed("first released"), { timeout: 1000, rollback: rollbackFirst })
-const rollbackSecond = CI.action<string>("rollback second", () => () => Effect.succeed("second reverted"), { timeout: 1000 })
-const second = CI.action<string>("release second", function* () {
-  yield* first()
-  return () => Effect.succeed("second released")
-}, { timeout: 1000, rollback: rollbackSecond })
-const health = CI.action<void>("health gate", function* () {
-  yield* second()
-  return () => Effect.fail(new RollbackProbeError("expected-health-regression"))
+const rollbackFirst = CI.step<string>("rollback first", () => Effect.succeed("first reverted"), { timeout: 1000 })
+const first = CI.step<string>("release first", () => Effect.succeed("first released"), { timeout: 1000 }).pipe(CI.rollback(rollbackFirst))
+const rollbackSecond = CI.step<string>("rollback second", () => Effect.succeed("second reverted"), { timeout: 1000 })
+const second = CI.step<string>("release second", function* () {
+  yield* first
+  return yield* Effect.succeed("second released")
+}, { timeout: 1000 }).pipe(CI.rollback(rollbackSecond))
+const health = CI.step<void>("health gate", function* () {
+  yield* second
+  return yield* Effect.fail(new RollbackProbeError("expected-health-regression"))
 }, { retries: { limit: 1, delay: 0 } })
 
-export const reverseRollbackProbe = CI.workflow("reverse-rollback", () => health())
+export const reverseRollbackProbe = CI.workflow("reverse-rollback", () => health)

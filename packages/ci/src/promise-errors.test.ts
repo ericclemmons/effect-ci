@@ -11,16 +11,16 @@ test("async actions retain tagged failures and command diagnostics", async () =>
     }),
     new PublishError({ message: "publication refused" }),
   ]) {
-    const action = CI.action("async action", async () => { throw error })
-    await assert.rejects(CI.runPromise(CI.workflow("promise errors", () => action()), { output: "silent" }),
+    const action = CI.step("async action", async () => { throw error })
+    await assert.rejects(CI.runPromise(CI.workflow("promise errors", () => action), { output: "silent" }),
       observed => observed === error)
   }
 })
 
 test("untyped promise rejections retain their cause and message in a typed failure", async () => {
   const cause = new Error("transport failed")
-  const action = CI.action("async action", async () => { throw cause })
-  await assert.rejects(CI.runPromise(CI.workflow("promise errors", () => action()), { output: "silent" }), error => {
+  const action = CI.step("async action", async () => { throw cause })
+  await assert.rejects(CI.runPromise(CI.workflow("promise errors", () => action), { output: "silent" }), error => {
     assert.ok(error instanceof Error)
     assert.equal(error.message, cause.message)
     assert.equal(error.cause, cause)

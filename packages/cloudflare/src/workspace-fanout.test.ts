@@ -9,16 +9,16 @@ const plan = async <A>(workflow: CI.Workflow<A>) => (await Effect.runPromise(CI.
   source: { checkout: Effect.succeed(CI.Workspace.local("/plan")) },
 }))).plan
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
-const install = CI.action("install", function* () {
-  const workspace = yield* checkout()
-  return () => workspace.exec("pnpm install")
+const install = CI.step("install", function* () {
+  const workspace = yield* checkout
+  return yield* workspace.exec("pnpm install")
 })
 const check = (name: string) => CI.check(name, function* () {
-  const workspace = yield* install()
+  const workspace = yield* install
   return () => workspace.exec(`pnpm run ${name}`)
 })
 

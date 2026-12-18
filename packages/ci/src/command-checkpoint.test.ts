@@ -68,11 +68,11 @@ test("a check that ends with a workspace command never commits that workspace", 
   // that post-test workspace snapshotted a VM nothing consumes, after the
   // command had already passed, and failed when the host was redeployed.
   const commits: string[] = []
-  const install = CI.action("install", () => function* () {
+  const install = CI.step("install", function* () {
     return yield* CI.Workspace.local("/fixture").exec("pnpm install --frozen-lockfile")
   })
   const test = CI.check("test", function* () {
-    const workspace = yield* install()
+    const workspace = yield* install
     return () => workspace.exec("node --test")
   }, { timeout: "30 minutes", checkpoint: "command" })
 

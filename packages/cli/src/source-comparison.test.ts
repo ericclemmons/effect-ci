@@ -89,14 +89,14 @@ test("the CLI uses GitHub event metadata for a normal source.changed call", () =
   try {
     git("init", "--quiet"); git("config", "user.email", "fixture@example.invalid"); git("config", "user.name", "Source fixture")
     writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
-      const deploy=CI.action<string>('deploy',()=>function*(){return 'deployed'});
-      const unchanged=CI.action<string>('unchanged',()=>function*(){return 'unchanged'});
+      const deploy=CI.step<string>('deploy',function*(){return 'deployed'});
+      const unchanged=CI.step<string>('unchanged',function*(){return 'unchanged'});
       export default CI.workflow('affected',function*(){const source=yield*CI.Source;
         const event = yield* CI.WorkflowEvent;
         if (event._tag === "PullRequest" && event.number !== 37) {
           throw new Error("missing PR number")
         }
-        if(yield*source.changed('website/**'))return yield*deploy();else return yield*unchanged();});`)
+        if(yield*source.changed('website/**'))return yield*deploy;else return yield*unchanged;});`)
     mkdirSync(join(root, "website"))
     writeFileSync(join(root, "website/index.html"), "baseline")
     git("add", "."); git("commit", "--quiet", "-m", "baseline")

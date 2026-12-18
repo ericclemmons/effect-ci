@@ -188,12 +188,12 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
     assert.ok(dot.stdout.includes(`label="${edgeKind}"`))
   }
 
-  const advisory = CI.action<void>("a-b", () => () => Effect.void)
+  const advisory = CI.step<void>("a-b", () => Effect.void)
   // A sequential yield follows the one before it.
-  const required = CI.action<void>("a_b", () => () => Effect.void)
+  const required = CI.step<void>("a_b", () => Effect.void)
   const ordering = await CI.runPromise(CI.workflow("ordering", function* () {
-    yield* CI.optional(advisory())
-    yield* required()
+    yield* CI.optional(advisory)
+    yield* required
   }), { mode: "plan", output: "silent" })
   const mermaid = formatPlanMermaid(ordering.plan)
   assert.match(mermaid, /step_a_b\["a-b \(optional\)"\]/)
@@ -202,16 +202,14 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
   assert.match(formatPlanDot(ordering.plan), /label="after"/)
 
   // An approval is its own node: the prerequisites point at the question, and only "approved" continues.
-  const build = CI.action<void>("build", () => () => Effect.void)
-  const deploy = CI.action<void>("deploy", function* () {
-    yield* build()
-    return function* () {
-      const approval = yield* CI.Approval
-      yield* approval.request({ title: "Ship it?", summary: "Build passed." })
-    }
+  const build = CI.step<void>("build", () => Effect.void)
+  const deploy = CI.step<void>("deploy", function* () {
+    yield* build
+    const approval = yield* CI.Approval
+    yield* approval.request({ title: "Ship it?", summary: "Build passed." })
   })
   const approved = await CI.runPromise(CI.workflow("approved", function* () {
-    yield* deploy()
+    yield* deploy
   }), { mode: "plan", output: "silent" })
   const approvedMermaid = formatPlanMermaid(approved.plan)
   assert.match(approvedMermaid, /approval_deploy\{"Ship it\?"\}/)

@@ -3,24 +3,24 @@ import test from "node:test"
 import * as CI from "./index.ts"
 
 test("sequential yields add no dependency between independent actions", async () => {
-  const install = CI.action<void>("install", () => function* () {})
+  const install = CI.step<void>("install", function* () {})
   const lint = CI.check("lint", function* () {
-    yield* install()
+    yield* install
     return function* () {}
   })
-  const build = CI.action<string>("build", function* () {
-    yield* install()
-    return function* () { return "output" }
+  const build = CI.step<string>("build", function* () {
+    yield* install
+    return "output"
   })
-  const deploy = CI.action<void>("deploy", function* () {
-    yield* build()
-    return function* () {}
+  const deploy = CI.step<void>("deploy", function* () {
+    yield* build
+    
   })
   const workflow = CI.workflow("parallel-read", function* () {
     yield* lint()
-    yield* build()
-    assert.equal(yield* build(), "output")
-    return yield* deploy()
+    yield* build
+    assert.equal(yield* build, "output")
+    return yield* deploy
   })
   const dependencies = async (mode: "plan" | "execute") => Object.fromEntries((await CI.runPromise(workflow, { mode, output: "silent" }))
     .plan.nodes.map(node => [node.id, [...node.dependencies].sort()]))

@@ -7,20 +7,20 @@ class CheckpointRecoveryProbeError extends Error {
   readonly _tag = "CheckpointRecoveryProbeError"
 }
 
-const checkout = CI.action("checkout", function* () {
+const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
-  return () => source.checkout()
+  return yield* source.checkout()
 })
-const recover = CI.action("recoverable workspace", function* () {
-  const workspace = yield* checkout()
-  return () => Effect.gen(function* () {
+const recover = CI.step("recoverable workspace", function* () {
+  const workspace = yield* checkout
+  return yield* Effect.gen(function* () {
     const attempt = yield* CI.Attempt
     yield* workspace.exec("test -f README.md")
     return yield* workspace.exec(`printf attempt-${attempt} > .checkpoint-result`)
   })
 }, { retries: { limit: 1, delay: 0 } })
 const verify = CI.check("verify recovery", () => function* () {
-  const workspace = yield* recover()
+  const workspace = yield* recover
   yield* workspace.exec('test "$(cat .checkpoint-result)" = attempt-2 && echo recovery-verified')
 })
 const workflow = CI.workflow("checkpoint-recovery-probe", () => verify())

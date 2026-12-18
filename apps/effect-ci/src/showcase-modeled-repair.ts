@@ -39,35 +39,31 @@ export async function followUpShowcaseFailure(context: HostFailure): Promise<voi
   if (!(prepared instanceof CI.Workspace) || prepared.kind !== "remote" || prepared.id !== context.instanceId ||
     prepared.cwd !== showcaseRoot || prepared.revision?.provider !== "cloudflare-container") return;
 
-  const proposal = CI.action("repair proposal", () => () => Effect.gen(function* () {
+  const proposal = CI.step("repair proposal", () => Effect.gen(function* () {
     yield* decodeSource(before, yield* prepared.readFile(path));
     yield* prepared.exec(showcaseInspectCommand);
     return yield* prepared.exec(command);
   }), once);
-  const verification = CI.action("verify repair", function* () {
-    const candidate = yield* proposal();
-    return function* () {
-      yield* candidate.exec(showcaseInspectCommand);
-      yield* candidate.exec(command + " --verify");
-      yield* candidate.exec("pnpm lint");
-      yield* candidate.exec(showcaseTestCommand);
-      yield* candidate.exec(command + " --verify");
-      return yield* candidate.exec(showcaseInspectCommand);
-    };
+  const verification = CI.step("verify repair", function* () {
+    const candidate = yield* proposal;
+    yield* candidate.exec(showcaseInspectCommand);
+    yield* candidate.exec(command + " --verify");
+    yield* candidate.exec("pnpm lint");
+    yield* candidate.exec(showcaseTestCommand);
+    yield* candidate.exec(command + " --verify");
+    return yield* candidate.exec(showcaseInspectCommand);
   }, once);
-  const modeled = CI.action<typeof Summary.Encoded>("modeled PR proposal", function* () {
-    const candidate = yield* verification();
-    return function* () {
-      const original = yield* decodeSource(before, yield* prepared.readFile(path));
-      const fixed = yield* decodeSource(after, yield* candidate.readFile(path));
-      const value = { mode: "modeled-off", originalCi: "failed", sourceRevision: context.parameters.revision, path,
-        beforeDigest: yield* digest(original), afterDigest: yield* digest(fixed), verification: "independent-lint-and-direct-vitest",
-        modelCalled: false, pullRequestCreated: false, deploymentPerformed: false };
-      return Schema.encodeSync(Summary)(yield* Schema.decodeUnknownEffect(Summary)(value));
-    };
+  const modeled = CI.step<typeof Summary.Encoded>("modeled PR proposal", function* () {
+    const candidate = yield* verification;
+    const original = yield* decodeSource(before, yield* prepared.readFile(path));
+    const fixed = yield* decodeSource(after, yield* candidate.readFile(path));
+    const value = { mode: "modeled-off", originalCi: "failed", sourceRevision: context.parameters.revision, path,
+      beforeDigest: yield* digest(original), afterDigest: yield* digest(fixed), verification: "independent-lint-and-direct-vitest",
+      modelCalled: false, pullRequestCreated: false, deploymentPerformed: false };
+    return Schema.encodeSync(Summary)(yield* Schema.decodeUnknownEffect(Summary)(value));
   }, once);
   let presentation = 0;
-  await CI.runPromise(CI.workflow("demo-repair", () => modeled()), {
+  await CI.runPromise(CI.workflow("demo-repair", () => modeled), {
     output: "silent", ci: true, env: "cloudflare", executor: context.runner.executor,
     actionExecutor: context.runner.actionExecutor, workspaceFileSystem: context.runner.fileSystem,
     workspacePersistence: context.runner.persistence,

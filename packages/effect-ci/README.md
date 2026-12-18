@@ -16,13 +16,13 @@ checkout with dependencies installed, once per run:
 // .agents/ci.ts
 import * as CI from "effect-ci"
 
-export const build = CI.action("build", function* () {
+export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace
-  return () => workspace.exec("pnpm build")
+  return yield* workspace.exec("pnpm build")
 })
 
 export default CI.workflow("app", function* () {
-  return yield* build()
+  return yield* build
 })
 ```
 

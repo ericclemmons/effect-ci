@@ -37,10 +37,9 @@ const syntax = CI.check(
       yield* workspace.exec(syntaxCommand);
     },
 );
-const verifyBuild = CI.action(
+const verifyBuild = CI.step(
   "verify build",
-  () =>
-    function* () {
+  function* () {
       const workspace = yield* inferred.actions.build!();
       return yield* workspace.exec("node .agents/ci/verify-build.ts");
     },
@@ -59,43 +58,41 @@ export function makeDemoProgram(
   targets?: ReadonlyArray<string>,
 ) {
   const selection = targets === undefined ? undefined : demoRemoteSelection({ targets });
-  const publish = CI.action<{ revision: string; digest: string; url: string }>(
+  const publish = CI.step<{ revision: string; digest: string; url: string }>(
     "publish site",
     function* () {
       // Publication depends on the whole suite, so the plan shows it.
       yield* demoSuite();
-      const workspace = yield* verifyBuild();
-      return function* () {
-        const assets = {} as DemoAssets;
-        for (const name of demoAssetNames) {
-          const value = yield* workspace.readFile(`dist/${name}`);
-          if (value === undefined) return yield* Effect.fail(Error("Missing built asset"));
-          assets[name] = value;
-        }
-        const bounded = demoAssets(assets);
-        return yield* Effect.tryPromise({
-          try: async () => {
-            const expected = await demoSite(publisher!.revision, bounded);
-            const receipt = await publisher!.publish(bounded);
-            if (
-              receipt.revision !== expected.revision ||
-              receipt.digest !== expected.digest ||
-              receipt.url !== demoSiteUrl(expected)
-            )
-              throw Error("Publication identity mismatch");
-            return { revision: receipt.revision, digest: receipt.digest, url: receipt.url };
-          },
-          catch: demoPublicationError,
-        });
-      };
+      const workspace = yield* verifyBuild;
+      const assets = {} as DemoAssets;
+      for (const name of demoAssetNames) {
+        const value = yield* workspace.readFile(`dist/${name}`);
+        if (value === undefined) return yield* Effect.fail(Error("Missing built asset"));
+        assets[name] = value;
+      }
+      const bounded = demoAssets(assets);
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const expected = await demoSite(publisher!.revision, bounded);
+          const receipt = await publisher!.publish(bounded);
+          if (
+            receipt.revision !== expected.revision ||
+            receipt.digest !== expected.digest ||
+            receipt.url !== demoSiteUrl(expected)
+          )
+            throw Error("Publication identity mismatch");
+          return { revision: receipt.revision, digest: receipt.digest, url: receipt.url };
+        },
+        catch: demoPublicationError,
+      });
     },
     { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
   );
-  const prepare = CI.action<DemoCandidateReceipt>(
+  const prepare = CI.step<DemoCandidateReceipt>(
     "prepare release",
     function* () {
-      const published = yield* publish();
-      return () =>
+      const published = yield* publish;
+      return yield*
         Effect.tryPromise({
           try: async () => {
             const receipt = await publisher!.prepare!(published.revision, published.digest);
@@ -135,10 +132,10 @@ export function makeDemoProgram(
       }
       yield* demoSuite();
       return publisher?.prepare
-        ? yield* prepare()
+        ? yield* prepare
         : publisher
-          ? yield* publish()
-          : yield* verifyBuild();
+          ? yield* publish
+          : yield* verifyBuild;
     }),
   };
 }
