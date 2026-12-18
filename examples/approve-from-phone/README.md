@@ -137,13 +137,20 @@ the link and is not verified.
 
 ## On your Cloudflare host
 
-A run on your host (`ci push`, `git push`) sends the links itself, from the
-host's own secrets, wherever the workflow's notifiers say:
+A run on your host (`ci push`, `git push`) sends the links itself, wherever
+`ci setup` was told to send them:
 
-| Host secret | Sends |
+```sh
+ci setup --ntfy-topic "deploys-$(openssl rand -hex 6)"
+```
+
+| `ci setup` flag | Sends |
 | --- | --- |
-| `NTFY_TOPIC` (`NTFY_SERVER`, `NTFY_TOKEN` optional) | The ntfy push with one-tap Approve and Reject |
-| `GOOGLE_CHAT_WEBHOOK_URL` | The Google Chat card |
+| `--ntfy-topic` (`--ntfy-server`, `--ntfy-token` optional) | The ntfy push with one-tap Approve and Reject |
+| `--google-chat-webhook` | The Google Chat card |
+
+Setup stores each as a host secret and prints the topic to subscribe to. A later
+`ci setup` without the flag keeps it; an empty value turns it off.
 
 The host keeps each pending approval in its `ApprovalStore` Durable Object, so a
 link answers once even when two people tap at the same moment. Its links last

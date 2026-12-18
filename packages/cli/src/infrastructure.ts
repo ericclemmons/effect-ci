@@ -20,6 +20,8 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
     adopt: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    "ntfy-topic": { type: "string" }, "ntfy-server": { type: "string" }, "ntfy-token": { type: "string" },
+    "google-chat-webhook": { type: "string" },
   } })
   if (values.help) {
     console.log(`ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
@@ -40,11 +42,13 @@ Rerun pnpx effect-ci@latest setup to update the host.
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
 
-Approval links (one tap from a phone or chat) go wherever these are set when
-setup runs. Each is stored as a host secret; an empty value turns it off:
+Where hosted runs send one-tap approval links. Each is stored as a host secret;
+a later setup without the flag keeps it, and an empty value turns it off:
 
-  NTFY_TOPIC=deploys-5f3a9c1e7b2d ci setup                 ntfy push (NTFY_SERVER, NTFY_TOKEN optional)
-  GOOGLE_CHAT_WEBHOOK_URL='https://chat.googleapis.com/…' ci setup
+--ntfy-topic <topic>             ntfy push with Approve and Reject buttons
+--ntfy-server <url>              Your own ntfy server (default https://ntfy.sh)
+--ntfy-token <token>             Token for a protected topic
+--google-chat-webhook <url>      Google Chat card
 
 Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are retained.`)
     return
@@ -53,12 +57,14 @@ Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are reta
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
-    EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image }
+    EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
+    NTFY_TOPIC: values["ntfy-topic"], NTFY_SERVER: values["ntfy-server"], NTFY_TOKEN: values["ntfy-token"],
+    GOOGLE_CHAT_WEBHOOK_URL: values["google-chat-webhook"] }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const { deployHost } = await import("@effect-ci/app/infrastructure")
   const result = await deployHost(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false })
   if ((values.format ?? options.format) === "json") console.log(JSON.stringify({ ok: true, command: "setup", ...result }))
-  else console.log(setupText(result as SetupResult))
+  else console.log(setupText(result as SetupResult, { ntfyTopic: values["ntfy-topic"], ntfyServer: values["ntfy-server"] }))
 }
 
 type SetupResult =
@@ -66,7 +72,7 @@ type SetupResult =
   | { readonly host: string; readonly url: string; readonly credentialsFile: string }
 
 /** What a person sees after `setup`: the plan's changes, or where the host is and what to run next. */
-export const setupText = (result: SetupResult): string => {
+export const setupText = (result: SetupResult, notifiers: { readonly ntfyTopic?: string | undefined; readonly ntfyServer?: string | undefined } = {}): string => {
   if ("plan" in result) {
     const changes = result.plan.filter(step => step.action !== "noop")
     const unchanged = result.plan.length - changes.length
@@ -77,5 +83,6 @@ export const setupText = (result: SetupResult): string => {
   return [`Effect CI host ${result.host} is deployed at ${result.url}`,
     `Agent token: ${result.credentialsFile}`, "", "Next:",
     `  ci login ${result.url}`,
-    `  git push ${result.url}/git/<repo>.git main    # or: ci push`].join("\n")
+    `  git push ${result.url}/git/<repo>.git main    # or: ci push`,
+    ...(notifiers.ntfyTopic ? [`  subscribe to ${new URL(notifiers.ntfyTopic, `${notifiers.ntfyServer || "https://ntfy.sh"}/`)} in the ntfy app`] : [])].join("\n")
 }

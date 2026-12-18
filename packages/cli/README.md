@@ -427,21 +427,22 @@ the account and the most a project can get.
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
-| `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. `--plan` previews it. |
+| `ci setup [--name <worker>] [--plan] [--ntfy-topic <topic>] [--google-chat-webhook <url>]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. `--plan` previews it. |
 | `ci --env-file <path> push\|merge\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
 
-`ci setup` also stores where hosted runs send one-tap approval links, from its
-environment, as host secrets. Set an empty value to turn one off:
+`ci setup` also stores where hosted runs send one-tap approval links, as host
+secrets. A later `ci setup` without the flag keeps the stored value; an empty
+value turns it off:
 
 ```sh
-NTFY_TOPIC=deploys-5f3a9c1e7b2d ci setup
-GOOGLE_CHAT_WEBHOOK_URL='https://chat.googleapis.com/v1/spaces/…' ci setup
+ci setup --ntfy-topic "deploys-$(openssl rand -hex 6)"
+ci setup --google-chat-webhook 'https://chat.googleapis.com/v1/spaces/…'
 ```
 
-`NTFY_SERVER` and `NTFY_TOKEN` are optional, for your own ntfy server
-([Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)).
+`--ntfy-server` and `--ntfy-token` are optional, for your own ntfy server or a
+protected topic ([Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)).
 
 Every command takes `--format=text|json`. Output is JSON when a coding agent
 runs the CLI (detected with `@vercel/detect-agent`, including `AI_AGENT`) and

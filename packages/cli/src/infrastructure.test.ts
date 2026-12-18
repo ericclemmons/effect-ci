@@ -11,6 +11,8 @@ test("setup names the host, its URL and the next commands", () => {
     "  ci login https://effect-ci.example.workers.dev",
     "  git push https://effect-ci.example.workers.dev/git/<repo>.git main    # or: ci push",
   ].join("\n"))
+  assert.match(setupText({ host: "effect-ci", url: "https://effect-ci.example.workers.dev", credentialsFile: "/x" }, { ntfyTopic: "deploys-5f3a" }),
+    /subscribe to https:\/\/ntfy\.sh\/deploys-5f3a in the ntfy app$/)
 })
 
 test("setup --plan lists only planned changes", () => {

@@ -266,8 +266,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     scriptName: worker.workerName, name: "EFFECT_CI_PUBLIC_URL",
     value: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return Redacted.make(url) }),
   })
-  // Where hosted runs send one-tap approval links (approval-links.ts): copied from
-  // the environment `ci setup` runs in. An empty value turns a destination off.
+  // Where hosted runs send one-tap approval links (approval-links.ts): `ci setup`'s
+  // --ntfy-* and --google-chat-webhook flags. An empty value turns a destination off.
   for (const name of ["NTFY_TOPIC", "NTFY_SERVER", "NTFY_TOKEN", "GOOGLE_CHAT_WEBHOOK_URL"]) {
     const value = process.env[name]
     if (value !== undefined)
