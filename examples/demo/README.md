@@ -95,8 +95,8 @@ $ vp build
 ✓ build depends on install
 
 $ pnpm effect-ci run build        # 1.1s
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 ✓ build depends on install
 ```
 
@@ -211,7 +211,7 @@ remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…
 remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-404de01…/approvals/…
-Ship it? [approve=y / reject=n / leave waiting=Enter] y
+Ship it? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: https://walkthrough.<subdomain>.workers.dev
 remote: effect-ci: ✓ main 404de01: checks passed
@@ -233,12 +233,12 @@ rejects, the same as `n`:
 ```console frame="terminal"
 $ pnpm effect-ci run
 $ vp lint --deny-warnings
-$ tsc -b ◉ cache hit, replaying
-$ vp build ◉ cache hit, replaying
+$ tsc -b ⚡ cached
+$ vp build ⚡ cached
 Found 0 warnings and 0 errors.
 ⏸ Approval requested: Ship it?
   Lint and build passed.
-Ship it? [approve=y / reject=n or Enter] n
+Ship it? [y/N] n
 Error [CI_APPROVAL_REJECTED]: deploy was rejected
 ```
 
@@ -270,8 +270,8 @@ Only the build reads it, so locally only `vp build` runs again:
 
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page" && pnpm effect-ci run
-$ vp lint --deny-warnings ◉ cache hit, replaying
-$ tsc -b ◉ cache hit, replaying
+$ vp lint --deny-warnings ⚡ cached
+$ tsc -b ⚡ cached
 $ vp build ○ cache miss: 'index.html' modified, executing
 ```
 
@@ -283,7 +283,7 @@ remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (404de01)
 remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…
 remote: effect-ci: ⏸ Approval requested: Ship it?
-Ship it? [approve=y / reject=n / leave waiting=Enter] y
+Ship it? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>

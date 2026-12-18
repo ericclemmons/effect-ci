@@ -1,4 +1,4 @@
 [toolchain]
-# fspy embeds its preload library with cargo's unstable `-Z bindeps`. Same nightly as vite-task.
-channel = "nightly-2026-08-02"
+# Stable Rust. fspy needs at least 1.100 (vite-task's rust-version).
+channel = "1.100.1"
 profile = "minimal"

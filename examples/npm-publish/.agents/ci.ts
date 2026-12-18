@@ -27,13 +27,12 @@ export const stage = CI.step("stage", function* () {
 })
 
 export const approve = CI.step("approve", function* () {
-  const approval = yield* CI.Approval
   const workspace = yield* stage
   const json = yield* workspace.readFile("stage.json")
   const staged: Record<string, { id?: string, stageId?: string }> = JSON.parse(json ?? "{}")
   const [{ id, stageId } = {}] = Object.values(staged)
 
-  yield* approval.request({
+  yield* CI.approval({
     title: "Publish to npm?",
     summary: `npm staged ${id}. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.`,
     command: ["npm", "stage", "approve", `${stageId}`],

@@ -13,6 +13,7 @@ const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
 const approvalExitCode = 4;
 const maxApprovals = 16;
 const approvalUnavailable = /CI_APPROVAL_UNAVAILABLE\]?:? No approval handler is available for ([^\s]+)/;
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() !== "" ? value.slice(0, limit) : undefined;
 
 interface WorkspaceApprovalRequest {
@@ -136,11 +137,11 @@ export function imageBuildProgram(required: RequiredImage) {
   });
   const build = CI.action(`build ${required.image}`, () => function* () {
     const repository = yield* checkout();
-    return yield* repository.exec(buildCommand(required), { cache: false });
+    return yield* repository.exec(buildCommand(required), { [CIInternal.uncached]: true });
   });
   const push = CI.action(`push ${required.image}`, () => function* () {
     const repository = yield* build();
-    return yield* repository.exec(pushCommand(required.image), { cache: false });
+    return yield* repository.exec(pushCommand(required.image), { [CIInternal.uncached]: true });
   });
   return CI.workflow(`build ${required.image}`, () => push());
 }
@@ -173,6 +174,27 @@ interface PlanNodeShape {
   readonly optional?: boolean;
   readonly rollbackFor?: string;
 }
+
+/** `install` in a container that may have started from an installed-workspace snapshot
+ * (@effect-ci/cloudflare's installCommandMarker first line): its node_modules are used
+ * only when this checkout's install key, from every manifest and lockfile, Node and the
+ * arch, is the one the snapshot recorded. Otherwise it installs; when the host allows it
+ * (EFFECT_CI_INSTALLED_SNAPSHOT=write) it records the key and asks the host to save. */
+export const installedSnapshotInstall = (install: string) => ["# effect-ci install", "(",
+  // Outside the host's Linux workspace (a local run) it is the install alone.
+  `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
+  `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m;`,
+  "for f in pnpm-lock.yaml pnpm-workspace.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb .npmrc; do [ -f \"$f\" ] && { echo \"$f\"; cat \"$f\"; }; done;",
+  "find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done; } | sha256sum | cut -c1-64)",
+  "if [ -d node_modules ] && [ \"$(cat /workspace/.effect-ci-installed 2>/dev/null)\" = \"$k\" ]; then echo \"installed workspace from snapshot ($k)\" >&2; exit 0; fi",
+  "rm -f /workspace/.effect-ci-installed; s=$(date +%s%3N)",
+  `${install} || exit $?`,
+  "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
+  "[ \"\${EFFECT_CI_INSTALLED_SNAPSHOT:-}\" = write ] || exit 0",
+  // The request carries node_modules' size (KiB): the host declines one over its limit.
+  "n=$(find . -name node_modules -type d -prune -not -path './.git/*' -print0 | xargs -0 -r du -skc | tail -n 1 | cut -f1); echo \"installed workspace is ${n:-0} KiB\" >&2",
+  "echo \"$k\" > /workspace/.effect-ci-installed && echo \"${n:-0}\" > /tmp/effect-ci-installed-snapshot",
+  ")"].join("\n");
 
 const hostSteps = new Set(["checkout", "project workflow", "planned checks"]);
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
@@ -238,6 +260,36 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>): R
   });
 };
 
+/** Where the host checks a run's commit out (the runner's default target directory). */
+export const checkoutDirectory = "/workspace/repository";
+// Inside `.git`, like the plan: never part of a traced listing.
+const planTraceFile = ".git/effect-ci-plan-trace.json";
+const tracer = "/usr/local/bin/effect-ci-trace";
+
+/** A check's exact command, as the host runs it, and its folder: what `reuse` looks up. */
+export interface CheckCommand {
+  readonly stepId: string;
+  readonly command: string;
+  readonly cwd: string;
+}
+
+export interface StandaloneOptions {
+  /** Run each check in its own Container, up to this many at once. */
+  readonly containers?: number;
+  /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
+   * platform's 30-day snapshot TTL removes it. Never throws. */
+  readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
+  /** Whether an earlier run's pass of exactly this check command counts for this commit (its
+   * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
+  readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  /** The checks an earlier run planned from the same inputs, asked before the planner's
+   * Container is prepared; and where a fresh plan is saved, with the trace of what it read. */
+  readonly plans?: {
+    readonly lookup: () => Promise<ReadonlyArray<PlannedCheck> | undefined>;
+    readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => Promise<unknown>;
+  } | undefined;
+}
+
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in unprivileged workspaces through the same CLI used locally.
  *
@@ -248,7 +300,7 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>): R
  * as one action. Without `containers`, the whole workflow is one action. */
 export function standaloneProgram(root: string, targets: ReadonlyArray<string> = [], workflow?: string, verbose?: 1 | 2, force?: true,
   trusted?: () => Promise<ReadonlyArray<TrustedEvidence>>, report?: (lines: string) => Promise<unknown>,
-  options: { readonly containers?: number } = {}) {
+  options: StandaloneOptions = {}) {
   const relativePath = (value: string) => value.length <= 1024 && /^[a-zA-Z0-9_@./-]+$/.test(value) &&
     value.split("/").every(part => part !== "" && part !== "." && part !== "..");
   if ((root !== "." && !relativePath(root)) || (workflow !== undefined && workflow !== "." && !relativePath(workflow))) {
@@ -273,8 +325,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(CI.lockedInstall[own], { cache: false });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(CI.lockedInstall[yield* CI.packageManagerOf(workspace)], { cache: false });
+    if (own) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -284,8 +336,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
-    yield* repository.exec(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, { cache: false });
+    yield* repository.exec(installedSnapshotInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { [CIInternal.uncached]: true });
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -314,8 +366,32 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const reporting = report !== undefined && !targets.length && !force;
   const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
 
+  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
+  // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
+  // A check's first line names it: the branch coordinator labels its decisions with it.
+  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<string>, legacy: boolean) =>
+    [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
+      ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
+      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
+      ...(check ? [checkRunMarker] : []),
+      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
+      ...approved.map(step => `${CIInternal.approvalEnvironmentName(step)}=true`),
+      ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
+      "$r run", ...goals, ...flags,
+      "--format=text"].join(" ");
+
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean) => Effect.gen(function* () {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean) => {
+    // Approval checkpoints this call took: released when it ends, whether the step was
+    // approved and ran, was rejected, or failed. The container may resume from one until then.
+    const held: Array<CI.WorkspaceCheckpointHandle> = [];
+    const release = Effect.promise(async () => {
+      for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
+    });
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held), release);
+  };
+  const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
+    held: Array<CI.WorkspaceCheckpointHandle>) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -328,18 +404,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
       : Effect.succeed(target);
     yield* writeEvidence(workspace);
-    // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
-    // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
-    // A check's first line names it: the branch coordinator labels its decisions with it.
-    const command = (approved: ReadonlyArray<string>, legacy: boolean) => [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
-      ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
-      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
-      ...(check ? [checkRunMarker] : []),
-      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
-      ...approved.map(step => `${CIInternal.approvalEnvironmentName(step)}=true`),
-      ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
-      "$r run", ...goals, ...flags,
-      "--format=text"].join(" ");
+    const command = (approved: ReadonlyArray<string>, legacy: boolean) => goalsCommand(goals, check, named, approved, legacy);
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
@@ -356,6 +421,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             return yield* Effect.fail(error);
           // The container may stop while the run waits; keep the installed checkout.
           const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
+          held.push(saved.handle);
           const approval = yield* CI.Approval;
           yield* approval.request({
             id: request.stepId,
@@ -385,8 +451,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
   const project = CI.action<{ readonly checks?: ReadonlyArray<PlannedCheck> }>("project workflow", () => function* () {
+    const planning = (yield* CI.executionMode) === "plan";
+    // An earlier run planned the same inputs: no Container, checkout or install to plan again.
+    const planned = fanOut && !planning && options.plans ? yield* Effect.promise(() => options.plans!.lookup().catch(() => undefined)) : undefined;
+    if (planned?.length) return { checks: planned };
     const repository = yield* checkout();
-    if (fanOut && (yield* CI.executionMode) === "plan")
+    if (fanOut && planning)
       // The Worker's own plan can't see the project's checks: a stand-in marks the
       // checkout as forked. Each check checks the commit out in its own Container.
       return { checks: [{ target: "planned checks", stepId: "planned checks", after: [], optional: false }] };
@@ -396,13 +466,24 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // The plan goes in the repository's own `.git`, above a monorepo project's directory.
       const written = root === "." ? planFile : `${root.split("/").map(() => "..").join("/")}/${planFile}`;
       const planFlags = flags.filter(flag => flag.startsWith("--workflow")).join(" ");
-      yield* workspace.exec([...cli, `rm -f ${written};`, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}'`,
-        `node --input-type=module > ${written} <<'EFFECT_CI_PLAN' || true\n${planScript}\nEFFECT_CI_PLAN`].join(" "), { cache: false });
+      const traceFile = root === "." ? planTraceFile : `${root.split("/").map(() => "..").join("/")}/${planTraceFile}`;
+      const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}'`,
+        `node --input-type=module > ${written} <<'EFFECT_CI_PLAN' || true\n${planScript}\nEFFECT_CI_PLAN`].join(" ");
+      // Traced, so a later commit that changed none of what planning read reuses the plan.
+      const traced = options.plans
+        ? `rm -f ${written} ${traceFile}; if [ -x ${tracer} ]; then EFFECT_CI_TRACED=1 ${tracer} ${traceFile} /bin/sh -c ${quote(planCommand)} || ` +
+          `{ rm -f ${traceFile}; /bin/sh -c ${quote(planCommand)}; }; else /bin/sh -c ${quote(planCommand)}; fi`
+        : `rm -f ${written}; ${planCommand}`;
+      yield* workspace.exec(traced, { [CIInternal.uncached]: true });
       const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
       let plan: unknown;
       try { plan = text ? JSON.parse(text) : undefined; } catch { plan = undefined; }
       const checks = plannedChecks(plan, goals);
-      if (checks?.length) return { checks };
+      if (checks?.length) {
+        const trace = options.plans ? yield* repository.readFile(planTraceFile).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
+        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, workspace.cwd).catch(() => undefined));
+        return { checks };
+      }
     }
     yield* runGoals(workspace, goals, false);
     return {};
@@ -417,6 +498,15 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       for (const before of check.after) {
         const previous = all.get(before);
         if (previous) yield* checkAction(previous, all)();
+      }
+      if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
+        // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
+        const command = goalsCommand([check.target], true, trusted !== undefined, [], false);
+        const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
+        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd }).catch(() => false))) {
+          yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
+          return { check: check.target };
+        }
       }
       const repository = yield* checkout();
       if ((yield* CI.executionMode) === "plan") return { check: check.target };

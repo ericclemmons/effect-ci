@@ -1,13 +1,31 @@
 name: GitHub Actions / Recipe checks
 
+# About 250 jobs per run, so it runs on main. Pull requests get the Effect CI /
+# Monorepo checks; one that changes this file runs it too.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/e2e.yml
   push:
     branches: [main, codex/oidc-runner-integration]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels its older runs. On main, the running
+# run finishes and only the newest waiting one runs after it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The hosted runner image ships a Docker Hub login that Docker Hub rejects
+# (401, then 429 lockouts), and Docker sends it on every public pull. A
+# missing config folder means no credentials, so Docker and act pull
+# anonymously. A step that logs in to a registry writes its own config.
+env:
+  DOCKER_CONFIG: /tmp/effect-ci-docker-anon
 
 jobs:
   tutorial:
@@ -147,11 +165,27 @@ jobs:
           git -C "$example_root" commit -m "Stage $EXAMPLE"
 
           cd "$example_root"
+          # act's shared action folder races across matrix shards: each deletes the
+          # action's .gitignore before copying it (act v0.2.89 removeGitIgnore). Clone
+          # every remote action once and pass it as --local-repository, which act
+          # reads as a tar stream and never edits.
+          actions_root="$RUNNER_TEMP/act-actions/$EXAMPLE"
+          local_actions=()
+          while read -r use; do
+            ref="${use##*@}"
+            repo="$(cut -d/ -f1-2 <<<"${use%@*}")"
+            dir="$actions_root/${repo/\//-}@$ref"
+            [ -d "$dir" ] || git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ref" "https://github.com/$repo" "$dir"
+            local_actions+=(--local-repository "$repo@$ref=$dir")
+          done < <(grep -oE 'uses:[[:space:]]*[^[:space:]#]+' .github/workflows/github.yml \
+            | sed -E 's/uses:[[:space:]]*//; s/["'\'']//g' | grep -vE '^(\./|docker://)' | sort -u)
+
           act "$ACT_EVENT" \
             --bind \
             --concurrent-jobs 1 \
             --platform ubuntu-latest=ghcr.io/catthehacker/ubuntu:act-latest \
             --secret GITHUB_TOKEN \
+            "${local_actions[@]}" \
             --workflows .github/workflows/github.yml
 
   local:
@@ -238,6 +272,39 @@ jobs:
             actions=(lint check typecheck test build)
           fi
           pnpm effect-ci --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}" --format=text
+
+  traced-cache:
+    name: traced-cache / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
+      - run: pnpm install
+      # Stable Rust, from packages/trace/rust-toolchain.toml.
+      - name: Build effect-ci-trace
+        working-directory: packages/trace
+        run: cargo build --release --locked
+      - name: Trace with the fresh build
+        env:
+          EFFECT_CI_TRACE: ${{ github.workspace }}/packages/trace/target/release/effect-ci-trace
+        run: node --test examples/traced-cache/verification/traced-cache.test.ts packages/ci/src/trace.test.ts packages/cli/src/nested-trace.test.ts
+      - name: Trace with the committed linux-x64 binary
+        if: runner.arch == 'X64'
+        env:
+          EFFECT_CI_TRACE: ${{ github.workspace }}/packages/effect-ci/trace/linux-x64/effect-ci-trace
+        run: node --test examples/traced-cache/verification/traced-cache.test.ts
 
   agent-cli:
     name: agent-first executable CI

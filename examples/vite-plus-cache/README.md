@@ -69,10 +69,9 @@ changed, for example after a production rollback. Run the task with
 Locally, `workspace.exec` runs a package.json script such as
 `workspace.exec("npm run build")` with `vp run --cache` wherever `vp` is
 installed, so package scripts are cached too. See [zero-config](../zero-config).
-Pass `{ cache: false }` for installs, deploys and pushes, as the install action
-here does.
-
-[ExecOptions.cache](../../packages/ci/src/index.ts#symbol=ExecOptions "source")
+Any other command, such as `cf deploy`, is traced: it replays while the files it
+read, such as the build output, are unchanged. A command that writes
+`node_modules` (an install) always runs. `effect-ci run --force` runs every command.
 
 [Automatic data tracking](https://viteplus.dev/guide/automatic-data-tracking)
 owns input/output discovery. Cache-enabled tasks track file reads and writes;

@@ -30,8 +30,8 @@ $ ci plan
 ○ stage depends on pack
   secrets: NPM_TOKEN
   $ npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json
-○ approve depends on stage
-  approval: Publish to npm?
+⏸ Publish to npm? depends on stage
+○ approve if approved
 ```
 
 ```mermaid
@@ -40,11 +40,13 @@ flowchart LR
   step_test["test"]
   step_pack["pack"]
   step_stage["stage"]
+  approval_approve{"Publish to npm?"}
   step_approve["approve"]
   step_build --> step_test
   step_test --> step_pack
   step_pack --> step_stage
-  step_stage --> step_approve
+  step_stage --> approval_approve
+  approval_approve -- approved --> step_approve
 ```
 
 ## Run it
@@ -68,44 +70,72 @@ npm notice Staging to http://localhost:4874/ with tag latest and default access
 
 ⏸ Approval requested: Publish to npm?
   npm staged @acme/greet@1.0.0. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.
-  Approving runs: npm stage approve 8acc4d8c-e333-440b-9ad7-2fc5df392b33
-Publish to npm? [approve=y / reject=n or Enter] y
-npm notice Approving staged package 8acc4d8c-e333-440b-9ad7-2fc5df392b33
+  Approving runs: npm stage approve fead18df-2316-468e-a3fb-adc9ac6415fd
+Publish to npm? [y/N] y
+npm notice Approving staged package fead18df-2316-468e-a3fb-adc9ac6415fd
 Authenticate your account at:
-http://localhost:4874/auth/94f231df-d86c-48b4-b75e-05d5d9a45529
+http://localhost:4874/auth/d06d88dd-eadc-4055-86d7-e48271352874
 Press ENTER to open in the browser...
 
-Staged package 8acc4d8c-e333-440b-9ad7-2fc5df392b33 approved and published successfully.
+Staged package fead18df-2316-468e-a3fb-adc9ac6415fd approved and published successfully.
 
 ✓ build
 ✓ test depends on build
 ✓ pack depends on test
 ✓ stage depends on pack
-✓ approve depends on stage
+✓ Publish to npm? depends on stage
+✓ approve if approved
 ```
 
-`n` or Enter leaves the version staged and fails the run. Approve it later with
-`npm stage approve <id>` or on npmjs.com.
+`n` or Enter leaves the version staged and fails the run. The next run replays
+stage with the same stage id and asks again:
 
-Agents and CI have no terminal. The run stages, then prints how to approve:
+```console
+$ EFFECT_CI_ENV=NPM_TOKEN ci run
+Publish to npm? [y/N]
+Error [CI_APPROVAL_REJECTED]: approve was rejected
+$ EFFECT_CI_ENV=NPM_TOKEN ci run
+⏸ Approval requested: Publish to npm?
+  Approving runs: npm stage approve 70e9642e-b214-4de1-8da2-4a68b708b0ae
+Publish to npm? [y/N] y
+Staged package 70e9642e-b214-4de1-8da2-4a68b708b0ae approved and published successfully.
+✓ stage ⚡ cached depends on pack
+✓ Publish to npm? depends on stage
+```
+
+Or approve it later with `npm stage approve <id>` or on npmjs.com.
+
+Agents and CI have no terminal, and a phone can't answer npm's 2FA, so the
+approval gets no one-tap links. The run stages, then prints how to approve:
 
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run < /dev/null
 npm notice Staging to http://localhost:4874/ with tag latest and default access
 Error [CI_APPROVAL_UNAVAILABLE]: Publish to npm? npm staged @acme/greet@1.0.0. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.
-  Approve: npm stage approve 77665619-1586-4010-aa56-122650a82433
+  Approve: npm stage approve 75013543-2a8b-4900-b8c4-5cf4c6ef5bcc
   Or run it here: EFFECT_CI_APPROVAL_APPROVE=true
 ```
 
 ## Run it again
 
-Build, test and pack replay. npm refuses to stage a version twice:
+Nothing changed, so every step replays and the approval shows as previously
+approved. `npm stage approve` doesn't run again:
 
 ```console
-$ EFFECT_CI_ENV=NPM_TOKEN ci run -v
-[build] npm run build: cache hit, replaying
-[test] npm test: cache hit, replaying
-[pack] npm pack: cache hit, replaying
+$ EFFECT_CI_ENV=NPM_TOKEN ci run
+Publish to npm? ⚡ previously approved
+✓ build ⚡ cached
+✓ test ⚡ cached depends on build
+✓ pack ⚡ cached depends on test
+✓ stage ⚡ cached depends on pack
+✓ Publish to npm? ⚡ previously approved depends on stage
+✓ approve if approved
+```
+
+`--force` runs every step. npm refuses to stage a version twice:
+
+```console
+$ EFFECT_CI_ENV=NPM_TOKEN ci run --force
 npm error You cannot publish over the previously published versions: 1.0.0.
 Error [CI_COMMAND_FAILED]: Command failed (1): npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json
 ```

@@ -8,7 +8,7 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  return yield* workspace.exec("npm ci", { cache: false })
+  return yield* workspace.exec("npm ci")
 })
 
 export const build = CI.action("build applications", () => function* () {
@@ -28,7 +28,6 @@ const deployBackend = CI.action("deploy backend", () => function* () {
 
   return yield* workspace.exec(
     "cd apps/backend && npx cf deploy --prebuilt --mode production --dry-run",
-    { cache: false },
   )
 })
 
@@ -37,7 +36,6 @@ const deployFrontend = CI.action("deploy frontend", () => function* () {
 
   return yield* workspace.exec(
     "cd apps/frontend && npx cf deploy --prebuilt --mode production --dry-run",
-    { cache: false },
   )
 })
 

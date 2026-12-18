@@ -9,6 +9,7 @@
     "!src/**/*.oracle.ts"
   ],
   "bin": {
+    "ci": "./src/effect-ci.ts",
     "effect-ci": "./src/effect-ci.ts"
   },
   "scripts": {

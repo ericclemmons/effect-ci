@@ -12,7 +12,7 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", function* () {
   const workspace = yield* checkout()
-  return () => workspace.exec("npm ci", { cache: false })
+  return () => workspace.exec("npm ci")
 })
 
 export default CI.workflow("turbo-distributed", function* () {

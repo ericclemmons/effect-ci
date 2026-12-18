@@ -17,6 +17,53 @@ approval does not independently authorize credentials or deployment targets.
 
 [GitHub](../../examples/hitl-deploy) · [Slack](../../examples/cloudflare-hitl-release)
 
+## approval
+
+`yield* CI.approval({ title, summary })` asks right there, with no service to
+bind. Each approval splits the step it is in: the work before it, the question,
+then the rest. Whatever depends on the step waits for the rest. In a workflow
+body, the approval gates every step the workflow yields after it. Every plan
+format draws the split:
+
+[Approve between the preview and the deploy](../../examples/approval-split/.agents/ci.ts#symbol=deploy "source")
+
+```console
+$ ci plan
+○ deploy before Ship it? depends on build
+  $ echo cf preview
+⏸ Ship it? depends on deploy before Ship it?
+○ deploy if approved
+  $ echo cf deploy
+```
+
+A step that asks for approval never replays whole from a cache, because that
+would skip the question. The work before and after the question replays on its
+own terms.
+
+## Replay an earlier approval
+
+A runner that provides the replay hook remembers approvals. A rerun replays
+one when everything before it replayed in this run, the question is unchanged
+and the run isn't forced:
+
+```console
+$ ci run
+Ship it? ⚡ previously approved
+…
+✓ Ship it? ⚡ previously approved depends on build
+✓ deploy if approved
+```
+
+The approval keeps its own record; the rest of the step shows its own status.
+
+Any work that ran before it, a changed title, summary or label, or `--force`
+asks again. A refusal is never remembered: an unchanged retry asks again under
+the same request id. Asking the same question twice in one step gives each its
+own id: `<workflow>:<step>:1`, then `:2`, or the request's `id`. A workflow-body
+approval is `<workflow>:1`, `<workflow>:2`, …
+
+[Replay hook](./src/internal.ts#symbol=ApprovalReplay "source")
+
 ## command
 
 When another system already asks for proof of presence, make its approval the
@@ -25,9 +72,27 @@ value from a registry stays one argument. Approving runs it as the approver, in
 their terminal, without the step's `CI.env` secrets. Its own prompts (npm's 2FA)
 appear there, and a nonzero exit rejects.
 
-[Approve a staged npm package](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {11}")
+[Approve a staged npm package](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {10}")
 
 Only a host that sets `runsCommands` runs it: the local CLI does. Every other
 host, including hosted runs and `effect-ci push`, fails the request with the
 command to run, instead of approving without it. Without a terminal (agents,
 CI), `EFFECT_CI_APPROVAL_<STEP>=true` runs it.
+
+A request with a command gets no one-tap links: a phone can't answer npm's 2FA in
+your terminal. A replayed approval (`⚡ previously approved`) never runs the
+command again.
+
+## Host wiring
+
+A host that approves through environment variables reads one per action:
+`EFFECT_CI_APPROVAL_DEPLOY=approved` answers only the `deploy` action's request.
+Without one, a local `effect-ci run` in a terminal asks there
+([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
+signed one-tap links, so a phone, Slack or Google Chat can answer
+([Approve from your phone](../../examples/approve-from-phone)).
+
+A host that mints links implements `links` on its `ApprovalHandler`: it returns
+`{ approve, reject }` for a request before the run announces it. Each link is
+bound to the run, the request id and the request's `key` (its hash), and
+expires; the host answers each request once.

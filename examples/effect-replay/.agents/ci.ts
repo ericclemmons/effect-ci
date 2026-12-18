@@ -114,7 +114,7 @@ export const jobWorkflow = (job: Job) => {
   return CI.workflow(job.name, function* () {
     yield* CI.check(job.name, function* () {
       const workspace = yield* checkout()
-      return () => Effect.asVoid(workspace.exec(command(job, installSteps), { cache: false }))
+      return () => Effect.asVoid(workspace.exec(command(job, installSteps)))
     }, { timeout })()
   })
 }
@@ -133,7 +133,7 @@ export default CI.workflow("effect check.yml", function* () {
   for (const job of jobs) {
     yield* CI.check(job.name, function* () {
       const workspace = yield* (yield* CI.Source).checkout()
-      return () => Effect.asVoid(workspace.exec(command(job, installSteps), { cache: false }))
+      return () => Effect.asVoid(workspace.exec(command(job, installSteps)))
     }, { timeout })()
   }
 })

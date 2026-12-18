@@ -15,7 +15,7 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  return yield* workspace.exec(commands.install, { cache: false })
+  return yield* workspace.exec(commands.install)
 })
 
 export const lint = CI.action("lint", () => function* () {

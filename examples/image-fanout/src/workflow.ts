@@ -22,18 +22,18 @@ export const imageFanout = (shape: Shape) => {
   })
   const installed = CI.action("install", function* () {
     const workspace = yield* checkout()
-    return () => workspace.exec(install, { cache: false })
+    return () => workspace.exec(install)
   })
   return CI.workflow("image-fanout", function* () {
     for (const check of checks)
       yield* CI.check(check, shape === "image"
         ? function* () {
           const workspace = yield* checkout()
-          return () => Effect.asVoid(workspace.exec(`${install} && pnpm ${check}`, { cache: false }))
+          return () => Effect.asVoid(workspace.exec(`${install} && pnpm ${check}`))
         }
         : function* () {
           const workspace = yield* installed()
-          return () => Effect.asVoid(workspace.exec(`pnpm ${check}`, { cache: false }))
+          return () => Effect.asVoid(workspace.exec(`pnpm ${check}`))
         })()
   })
 }

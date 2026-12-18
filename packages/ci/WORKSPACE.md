@@ -7,6 +7,71 @@ its dependency lineage.
 
 [Run the local example](../../examples/workspace)
 
+## exec
+
+`workspace.exec(command)` runs a command. Locally, effect-ci records the files
+each command read and wrote. A step whose inputs are unchanged since its last
+passing run replays as a whole: it restores the files, prints each command's
+output and returns the same value, without running a command or resolving its
+`CI.env` secrets. An approval is its own step: it counts as approved again when
+everything before it replayed and the same request was approved before.
+
+```ts
+export const build = CI.step("build", function* () {
+  const workspace = yield* (yield* CI.Source).checkout()
+  return yield* workspace.exec("mkdir -p dist && cp src/app.js dist/app.js && echo built dist/app.js")
+})
+
+export const deploy = CI.step("deploy", function* () {
+  const output = yield* build
+  const approval = yield* CI.Approval
+
+  yield* approval.request({ title: "Ship it?", summary: "Build passed." })
+  return yield* output.exec("node deploy.mjs")
+})
+```
+
+A deploy replays until the build output changes (`-v` shows each decision):
+
+```console
+$ EFFECT_CI_APPROVAL=approved ci run -v
+[build] cache miss, no previous run
+built dist/app.js
+[deploy] cache miss, no previous run
+deployed v1
+✓ build
+✓ Ship it? depends on build
+✓ deploy if approved
+$ ci run -v
+[build] mkdir -p dist && cp src/app.js dist/app.js && echo built dist/app.js ⚡ cached
+built dist/app.js
+Ship it? ⚡ previously approved
+[deploy] node deploy.mjs ⚡ cached
+deployed v1
+✓ build ⚡ cached
+✓ Ship it? ⚡ previously approved depends on build
+✓ deploy ⚡ cached if approved
+$ echo v2 > src/app.js
+$ ci run -v
+[build] cache miss, 'src/app.js' changed
+built dist/app.js
+Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
+  Build passed.
+```
+
+The key is the step's id and source, the workflow file and every local file it
+imports, and the `CLOUDFLARE_*`, `VITE_*` and `NODE_ENV` variables. Editing any
+imported helper runs every step again. A Cloudflare credential (a
+`CLOUDFLARE_*` name ending in `TOKEN`, `SECRET`, `PASSWORD` or `KEY`) counts by
+its name and `CLOUDFLARE_ACCOUNT_ID`, never its value: a rotated token for the
+same account replays. With a credential set and no `CLOUDFLARE_ACCOUNT_ID`, the
+account is unknown and no step replays. A step replays only when every command it ran was traced:
+a step that installs dependencies (writes `node_modules`), runs a Vite+ package
+script (Vite+ caches those itself), runs a command with `{ trace: false }` or
+runs no command always runs, and so does an approval after it. A replayed
+step still registers its rollback. `ci run --force` runs every step, approvals
+included.
+
 ## yield* CI.workspace
 
 `yield* CI.workspace` returns this run's checkout with its dependencies
@@ -27,7 +92,7 @@ many steps ask:
 The manager comes from `packageManager` in `package.json`, then
 `devEngines.packageManager.name`, then the lockfile, else npm. For another
 install, such as one in a subdirectory, check out with `CI.Source` and run it
-yourself with `workspace.exec(…, { cache: false })`.
+yourself with `workspace.exec(…)`.
 
 ## changed
 

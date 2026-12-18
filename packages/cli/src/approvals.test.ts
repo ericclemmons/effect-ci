@@ -4,10 +4,11 @@ import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
+import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
 import { approvalEnvironmentName, approvalRequestMarker, environmentApprovalHandler, environmentDecision } from "./approvals.ts"
 
-const request = { stepId: "approve PR", title: "Approve?", summary: "Build passed", requestId: "w:approve PR", workflowId: "w" }
+const request = { stepId: "approve PR", title: "Approve?", summary: "Build passed", requestId: "w:approve PR", workflowId: "w", key: "0123456789abcdef" }
 
 test("a step's own variable answers only that step; EFFECT_CI_APPROVAL answers all", () => {
   assert.equal(approvalEnvironmentName("approve PR"), "EFFECT_CI_APPROVAL_APPROVE_PR")
@@ -26,8 +27,10 @@ test("without a decision the request fails unavailable, and a hosted run reports
   try {
     const exit = await Effect.runPromiseExit(environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1" }).request(request))
     assert.ok(Exit.isFailure(exit))
-    const plain = await Effect.runPromiseExit(environmentApprovalHandler({}).request(request))
+    const plain = await Effect.runPromiseExit(environmentApprovalHandler({}, undefined, "ci run deploy").request(request))
     assert.ok(Exit.isFailure(plain))
+    assert.match(String(Exit.isFailure(plain) ? Cause.squash(plain.cause) : undefined),
+      /approve PR waits for approval: Approve\?\n  Build passed\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_APPROVE_PR=approved ci run deploy, or EFFECT_CI_APPROVAL=approved for every step/)
   } finally { process.stderr.write = write }
   assert.equal(writes.length, 1)
   assert.ok(writes[0]!.startsWith(approvalRequestMarker))
