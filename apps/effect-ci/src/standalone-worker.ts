@@ -132,7 +132,7 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
-        queue: (repo, branch) => mergeQueue((context.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, branch),
+        queue: (repo, branch) => mergeQueue((context.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
           const internal = crypto.randomUUID();
