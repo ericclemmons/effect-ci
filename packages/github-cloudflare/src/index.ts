@@ -29,7 +29,7 @@ class GitHubIntegrationError extends Error {
   }
 }
 export { worker } from "./worker.ts"
-export { additionalRunId, approvalEventType } from "./worker.ts"
+export { additionalRunId } from "./worker.ts"
 export type {
   GitHubAdditionalRun,
   GitHubClient,
@@ -160,18 +160,6 @@ export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.
   readonly notificationChannels?: (environment: Environment, parameters: WorkflowParameters) => NotificationChannels
   /** Additional host-only destinations; credentials stay in provider closures. */
   readonly notificationProviders?: (environment: Environment, parameters: WorkflowParameters) => ReadonlyArray<NotificationProvider>
-  /** Host-only: after a run announces a pending approval and before it waits,
-   * such as minting one-tap answer links and sending them. Use `step.do` for
-   * every side effect: the run replays this on each wake-up. */
-  readonly approvalRequested?: (context: {
-    readonly environment: Environment
-    readonly exports: unknown
-    readonly instanceId: string
-    readonly step: WorkflowStep
-    /** Unique per approval within the run, for step names. */
-    readonly name: string
-    readonly request: CI.ApprovalRuntimeRequest
-  }) => Promise<void>
   /** Trusted host continuation, outside CI actions. Success remains pending until it returns.
    * Use sibling step.do/waitForEvent calls for durable side effects; never uploaded project code.
    */
@@ -226,7 +214,6 @@ const approvalHandler = (
   step: WorkflowStep,
   notify: (requestId: string, url: string) => Promise<void>,
   details?: string,
-  requested?: (name: string, request: CI.ApprovalRuntimeRequest) => Promise<void>,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
     try: async () => {
@@ -252,7 +239,6 @@ const approvalHandler = (
       if (hasNotificationChannels(environment) && url) {
         await notify(request.requestId, url)
       }
-      await requested?.(name, request)
 
       const event = await step.waitForEvent<CI.ApprovalResult>(
         `approval:${name}`,
@@ -584,9 +570,7 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl,
-          options.approvalRequested ? (name, request) => options.approvalRequested!({ environment: this.env, exports: this.ctx.exports,
-            instanceId: event.instanceId, step, name, request }) : undefined),
+          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,
