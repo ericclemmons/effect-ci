@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
+import { execFileSync } from "node:child_process"
 import { createPrivateKey, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -70,6 +71,12 @@ export const prepareDeployment = async () => {
   process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
   return login
 }
+
+/** Build the repository browser (repo-browser/) the Worker serves at /repos.
+ * Packaged hosts ship it built inside host/index.js. */
+export const buildRepoBrowser = (app: string) =>
+  execFileSync(process.execPath, [join(app, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "repo-browser/vite.config.ts"), "--logLevel", "warn"],
+    { cwd: app, stdio: ["ignore", "inherit", "inherit"] })
 
 // Discover the existing Access application once when adopting a host.
 const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
@@ -263,8 +270,15 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // The custom resources own registration; these bindings only link the classes.
   yield* worker.bind("EffectCIWorkflow", { bindings: [{ type: "workflow", name: "EffectCIWorkflow", workflowName: profile.name, className: "EffectCIWorkflow" }] })
   yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
-  yield* run.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
-  yield* push.bind("host", { scriptName: worker.workerName, versionId: worker.versionId })
+  // The secrets runs get (host-secrets.ts), copied from the environment `ci setup` runs in,
+  // e.g. `EFFECT_CI_SECRET_GITHUB_TOKEN=… ci setup`. Runs pin the version that holds them.
+  const secrets = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
+    value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : []))
+  const versionId = Object.keys(secrets).length
+    ? (yield* Providers.WorkerSecrets("RunSecrets", { scriptName: worker.workerName, versionId: worker.versionId, secrets })).versionId
+    : worker.versionId
+  yield* run.bind("host", { scriptName: worker.workerName, versionId })
+  yield* push.bind("host", { scriptName: worker.workerName, versionId })
   yield* Providers.WorkerEventTriggers("PushEvents", {
     scriptName: worker.workerName,
     triggers: [{ type: "cf.artifacts.repo.pushed", filter: { namespace: profile.artifactsNamespace },
@@ -293,6 +307,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
   await prepareDeployment()
+  if (source.kind === "source") buildRepoBrowser(source.app)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
       operation: "deploy", adopt: options.adopt })

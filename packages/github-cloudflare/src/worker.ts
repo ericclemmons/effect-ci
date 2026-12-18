@@ -332,6 +332,18 @@ const remoteRun = async (
   }, { status: 202 })
 }
 
+/** The Workflow instance, or undefined when no run has this ID (the binding throws `instance.not_found`). */
+const runInstance = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
+  try {
+    return await workflow.get(instanceId)
+  } catch (error) {
+    if (/not.?found/i.test(String(error))) return undefined
+    throw error
+  }
+}
+
+const noSuchRun = () => new Response("No such run\n", { status: 404 })
+
 const streamEvents = async (
   request: Request,
   environment: WorkerEnvironment,
@@ -344,7 +356,8 @@ const streamEvents = async (
 
   const cursorValue = new URL(request.url).searchParams.get("cursor")
   const cursor = cursorValue === null ? undefined : Number.parseInt(cursorValue, 10)
-  const instance = await workflow.get(instanceId)
+  const instance = await runInstance(workflow, instanceId)
+  if (!instance) return noSuchRun()
   const subscription = await instance.subscribe(
     cursor === undefined || Number.isNaN(cursor) ? undefined : { cursor },
   )
@@ -537,9 +550,8 @@ export const worker = (options: WorkerOptions = {}) => {
           return new Response("Unauthorized", { status: 401 })
         }
 
-        const instance = await workflow.get(
-          decodeURIComponent(statusRoute[1]!),
-        )
+        const instance = await runInstance(workflow, decodeURIComponent(statusRoute[1]!))
+        if (!instance) return noSuchRun()
 
         return Response.json(await instance.status())
       }
