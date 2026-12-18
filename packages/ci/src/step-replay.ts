@@ -14,6 +14,7 @@ import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 
 /** One traced command a running step finished: its record, or undefined when it can't be cached. */
@@ -134,31 +135,25 @@ export const writeStep = (root: string, key: string, record: StepRecord): void =
  * it never matches forever. Undefined outside a Git checkout with a commit.
  */
 export const checkoutKey = (root: string, key: string): string | undefined => {
-  const git = (args: ReadonlyArray<string>, index?: string) => {
-    try {
-      return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-        ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}) }).trim()
-    } catch {
-      return undefined
-    }
-  }
-  const commit = git(["rev-parse", "--verify", "-q", "HEAD"])
+  const commit = Supersede.headCommit(root)
+  if (!commit) return undefined
+  // Git is there and the checkout has a commit, so these only fail on a broken checkout: say why.
+  const git = (args: ReadonlyArray<string>, index?: string) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}) }).trim()
   const index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"])
-  if (!commit || !index) return undefined
   const scratch = mkdtempSync(join(tmpdir(), "effect-ci-tree-"))
   try {
     const copy = join(scratch, "index")
-    // Keep the index's time: Git rehashes a file changed in the same second as its index only when
-    // it can tell, and a copy made now would hide a same-size edit.
-    if (existsSync(index)) {
-      copyFileSync(index, copy)
-      const { atime, mtime } = statSync(index)
-      utimesSync(copy, atime, mtime)
-    }
-    const tree = git(["add", "-A"], copy) === undefined ? undefined : git(["write-tree"], copy)
-    return tree ? sha256(JSON.stringify({ key, commit, tree })) : undefined
+    // Starting from the index, Git rehashes only the files that changed. Keep its time: Git
+    // rehashes a file changed in the same second as its index only when it can tell, and a copy
+    // made now would hide a same-size edit.
+    copyFileSync(index, copy)
+    const { atime, mtime } = statSync(index)
+    utimesSync(copy, atime, mtime)
+    git(["add", "-A"], copy)
+    return sha256(JSON.stringify({ key, commit, tree: git(["write-tree"], copy) }))
   } finally {
-    rmSync(scratch, { recursive: true, force: true })
+    rmSync(scratch, { recursive: true })
   }
 }
 
