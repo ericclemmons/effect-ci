@@ -214,6 +214,16 @@ www-authenticate: Basic realm="effect-ci"
 effect-ci: sign in to https://effect-ci.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci.<subdomain>.workers.dev
 ```
 
+### Browse your repositories
+
+Open `https://effect-ci.<subdomain>.workers.dev/repos`, behind the same Access
+login: the host's repositories, their files, commits, diffs and compare, in the
+[Kumo Artifacts block](https://kumo-ui.com/blocks/artifacts/). It only reads:
+`/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
+(`handleArtifacts`), so there is no create, fork, delete or token button.
+
+[Repository browser routes](./src/repo-browser.ts#symbol=repoBrowser "source")
+
 ### Agents and CI
 
 Use the service token instead of a browser login:
@@ -354,12 +364,11 @@ writes them again.
 
 ## Secrets
 
-Like a GitHub repository secret, set each secret once on the host Worker. Put
-the value in a file rather than on the command line:
+Like a GitHub repository secret, set each secret once on the host Worker. Pass it
+to setup in the environment, and setup stores it as a Worker secret:
 
 ```sh
-# {"EFFECT_CI_SECRET_GITHUB_TOKEN": {"type": "secret_text", "text": "<value>"}}
-cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
+EFFECT_CI_SECRET_GITHUB_TOKEN="$(cat token.txt)" ci setup
 ```
 
 | Worker secret | What a run gets |
@@ -367,8 +376,8 @@ cf workers secrets bulk-edit --worker <host> --secrets @secrets.json
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment, so `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
-Runs use the Worker version the last host deploy pinned, so deploy the host
-again after adding or changing a secret. Deploys keep these secrets.
+Runs start using it as soon as setup finishes. A later deploy without the
+variable keeps the secret, and passing it again replaces the value.
 
 An environment variable becomes a secret when `CI.secret` asks for it: the CLI
 keeps it out of the commands it runs and scrubs its value from their output.
