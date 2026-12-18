@@ -165,11 +165,27 @@ jobs:
           git -C "$example_root" commit -m "Stage $EXAMPLE"
 
           cd "$example_root"
+          # act's shared action folder races across matrix shards: each deletes the
+          # action's .gitignore before copying it (act v0.2.89 removeGitIgnore). Clone
+          # every remote action once and pass it as --local-repository, which act
+          # reads as a tar stream and never edits.
+          actions_root="$RUNNER_TEMP/act-actions/$EXAMPLE"
+          local_actions=()
+          while read -r use; do
+            ref="${use##*@}"
+            repo="$(cut -d/ -f1-2 <<<"${use%@*}")"
+            dir="$actions_root/${repo/\//-}@$ref"
+            [ -d "$dir" ] || git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ref" "https://github.com/$repo" "$dir"
+            local_actions+=(--local-repository "$repo@$ref=$dir")
+          done < <(grep -oE 'uses:[[:space:]]*[^[:space:]#]+' .github/workflows/github.yml \
+            | sed -E 's/uses:[[:space:]]*//; s/["'\'']//g' | grep -vE '^(\./|docker://)' | sort -u)
+
           act "$ACT_EVENT" \
             --bind \
             --concurrent-jobs 1 \
             --platform ubuntu-latest=ghcr.io/catthehacker/ubuntu:act-latest \
             --secret GITHUB_TOKEN \
+            "${local_actions[@]}" \
             --workflows .github/workflows/github.yml
 
   local:
