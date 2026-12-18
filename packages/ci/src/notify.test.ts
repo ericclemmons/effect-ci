@@ -37,7 +37,8 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const { port } = server.address() as AddressInfo
   try {
-    const run = spawn(process.execPath, [cli, "run", "--format=text"], {
+    // --force: an earlier run of this shared example would replay every step.
+    const run = spawn(process.execPath, [cli, "run", "--force", "--format=text"], {
       cwd: example,
       env: {
         ...process.env,

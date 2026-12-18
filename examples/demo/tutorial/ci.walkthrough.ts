@@ -19,7 +19,7 @@ const deploy = CI.action("deploy", function* () {
       summary: "Lint and build passed.",
     });
     yield* CI.secret("CLOUDFLARE_API_TOKEN");
-    return yield* workspace.exec("pnpm exec cf deploy", { cache: false });
+    return yield* workspace.exec("pnpm exec cf deploy");
   };
 });
 

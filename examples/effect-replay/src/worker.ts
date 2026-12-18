@@ -110,7 +110,7 @@ const imageWorkflow = (image: string) => {
     return () => repository.exec(`start=$(date +%s); docker build --platform linux/amd64 --file .cloudflare/ci/Dockerfile --tag effect-replay/${image} . ` +
       ">/tmp/build.log 2>&1 || { tail -c 4000 /tmp/build.log; exit 1; }; " +
       `echo "REPLAY_BUILD seconds=$(( $(date +%s) - start )) bytes=$(docker image inspect --format '{{.Size}}' effect-replay/${image})"; ` +
-      "grep -E 'DONE|pnpm-store|/images' /tmp/build.log | tail -c 600", { cache: false })
+      "grep -E 'DONE|pnpm-store|/images' /tmp/build.log | tail -c 600")
   }, { timeout: "60 minutes" })
   const push = CI.action("push image", function* () {
     const repository = yield* build()
@@ -120,7 +120,7 @@ const imageWorkflow = (image: string) => {
       `docker tag effect-replay/${image} "$REGISTRY_REPOSITORY:${image}"`,
       `docker push "$REGISTRY_REPOSITORY:${image}" >/tmp/push.log 2>&1 || { tail -c 3000 /tmp/push.log; exit 1; }`,
       "tail -3 /tmp/push.log",
-    ].join("\n"), { cache: false })
+    ].join("\n"))
   }, { timeout: "30 minutes" })
   return CI.workflow(`build ${image}`, () => push())
 }

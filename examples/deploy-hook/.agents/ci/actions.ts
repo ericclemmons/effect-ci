@@ -8,7 +8,7 @@ export const checkout = CI.action("checkout", function* () {
 
 export const install = CI.action("install", () => function* () {
   const workspace = yield* checkout()
-  return yield* workspace.exec("npm ci", { cache: false })
+  return yield* workspace.exec("npm ci")
 })
 
 export const build = CI.action("build", () => function* () {
@@ -22,6 +22,5 @@ export const deploy = CI.action("deploy", () => function* () {
 
   return yield* workspace.exec(
     "npx cf deploy --prebuilt --mode production --dry-run",
-    { cache: false },
   )
 })

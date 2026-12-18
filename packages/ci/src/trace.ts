@@ -4,8 +4,8 @@
  * A miss runs `effect-ci-trace <record.json> sh -c <command>`, which writes every path the
  * command read and wrote. A successful, completely traced run is stored: the digest of each
  * file it read (or that it was missing), the entries of each folder it listed, the files it
- * wrote (as blobs), the folders it made and its output. A later run hits when every read still
- * matches; it then restores the written files and folders and replays the output instead of running.
+ * wrote (as blobs), the folders it made and its output. Its step replays from these records
+ * (step-replay.ts); a command's own record also predicts what a new commit supersedes.
  */
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -40,10 +40,78 @@ export interface TraceRecord {
   readonly outputs: Readonly<Record<string, string>>
   /** Folders the command made. A hit makes them again, empty ones too. */
   readonly folders?: ReadonlyArray<string>
+  /** The command can't run traced (it starts effect-ci or a cached Vite+ task), so it runs
+   * untraced and uncached instead of trying the trace first every time. */
+  readonly untraceable?: true
 }
+
+const fileHashes = new Map<string, { readonly stamp: string; readonly digest: string }>()
+/** A file's hash, remembered while its size and modification time stay the same. */
+const binaryHash = (path: string): string | undefined => {
+  try {
+    const stat = statSync(path)
+    const stamp = `${stat.size} ${stat.mtimeMs}`
+    const known = fileHashes.get(path)
+    if (known?.stamp === stamp) return known.digest
+    const digest = sha256(readFileSync(path))
+    fileHashes.set(path, { stamp, digest })
+    return digest
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The program a shell command starts: its first word after variable assignments, found on PATH
+ * (or relative to `cwd`), as its real path and binary hash. Undefined for a builtin or a program
+ * not found: the command alone keys it.
+ */
+export const programIdentity = (command: string, cwd: string, env: NodeJS.ProcessEnv): string | undefined => {
+  const [name = ""] = command.trim().split(/\s+/).filter(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))
+  const candidates = name.includes("/")
+    ? [resolve(cwd, name)]
+    : (env.PATH ?? "").split(":").filter(Boolean).map(directory => join(resolve(cwd, directory), name))
+  for (const candidate of candidates) {
+    try {
+      // A folder or a missing file has no hash: try the next directory.
+      const path = realpathSync(candidate)
+      const digest = binaryHash(path)
+      if (digest) return `${path}@${digest}`
+    } catch {
+      // Not here: try the next directory.
+    }
+  }
+  return undefined
+}
+
+/**
+ * Where a command found untraceable is remembered: its trace key, the program it starts and the
+ * tracer. An upgrade of either is a new key, so the command is traced again.
+ */
+export const untraceableKey = (key: string, command: string, cwd: string, env: NodeJS.ProcessEnv, tracer: string): string =>
+  sha256(JSON.stringify({ key, program: programIdentity(command, cwd, env), tracer: binaryHash(tracer) ?? tracer }))
+
+/** A record for a command that can't run traced. */
+export const untraceableRecord = (command: string): TraceRecord =>
+  ({ version: 1, command, files: {}, dirs: {}, outputs: {}, untraceable: true })
 
 /** Variables that change what a build produces. Every other variable still reaches the command. */
 const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
+
+/** A Cloudflare credential: it keys a run by its name and CLOUDFLARE_ACCOUNT_ID, never its value. */
+const credential = /^CLOUDFLARE_.*(TOKEN|SECRET|PASSWORD|KEY)$/
+
+/** The variables that key a cached run, sorted. A credential counts by its name only. */
+export const keyedVariables = (env: NodeJS.ProcessEnv) =>
+  Object.entries(env).filter(([name]) => keyedEnvironment.test(name))
+    .map(([name, value]) => credential.test(name) ? [name, "credential"] : [name, value]).sort()
+
+/** Whether a credential in `env` names its account: none is set, or CLOUDFLARE_ACCOUNT_ID is. */
+export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
+  !!env.CLOUDFLARE_ACCOUNT_ID || !Object.keys(env).some(name => credential.test(name))
+
+/** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
+const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp)(\/|$)/.test(path)
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 
@@ -138,7 +206,7 @@ export const traceKey = (root: string, cwd: string, command: string, env: NodeJS
   sha256(JSON.stringify({
     command,
     cwd: relative(root, cwd),
-    env: Object.entries(env).filter(([name]) => keyedEnvironment.test(name)).sort(),
+    env: keyedVariables(env),
     platform: `${process.platform}-${process.arch}`,
   }))
 
@@ -180,11 +248,18 @@ const covers = (path: string, written: ReadonlySet<string>) =>
  * uses these as they are.
  */
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
-  const writes = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
+  const writes = new Set(trace.writes.map(path => inside(root, path)).filter((path): path is string => path !== undefined && !toolCache(path)))
   let installed = false
+  // A path inside a folder the command made didn't exist before it ran: the command wrote it, even
+  // when the tracer saw only a read (macOS `cp` copies with a call fspy doesn't see as a write).
+  const made = (path: string) => [...writes].some(written => path.startsWith(`${written}/`))
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
-    if (relativePath === undefined || covers(relativePath, writes)) return undefined
+    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath, writes)) return undefined
+    if (made(relativePath)) {
+      writes.add(relativePath)
+      return undefined
+    }
     if (!isInstalledDependency(relativePath)) return relativePath
     installed = true
     return undefined
@@ -202,12 +277,24 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
   return { files: [...files], dirs: [...dirs], lockfiles: lockfilePaths, writes }
 }
 
+/** Why a finished run can't be cached, or undefined when it can. */
+export const uncacheable = (root: string, trace: RawTrace): string | undefined => {
+  if (trace.exitCode !== 0) return "it failed"
+  if (trace.incomplete) return trace.incomplete
+  // A package manager owns installed dependencies, and keeps an up-to-date install fast.
+  if (trace.writes.some(path => {
+    const relativePath = inside(root, path) ?? ""
+    return isInstalledDependency(relativePath) && !toolCache(relativePath)
+  })) return "it installs dependencies"
+  return undefined
+}
+
 /**
- * The record for a finished run, or undefined when it can't be cached: it failed, the trace is
- * incomplete, or it read nothing in the checkout (so there is nothing to invalidate it).
+ * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
+ * read nothing in the checkout (so there is nothing to invalidate it).
  */
 export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
-  if (trace.exitCode !== 0 || trace.incomplete) return undefined
+  if (uncacheable(root, trace)) return undefined
   const inputs = tracedInputs(root, cwd, trace)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
@@ -219,6 +306,14 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
+  // Everything inside a folder the command made is its output: tools such as tar, ditto, rsync and
+  // `cp -c` write files the macOS tracer doesn't see.
+  const made = (path: string): Array<string> => readdirSync(join(root, path), { withFileTypes: true })
+    .flatMap(entry => {
+      const child = `${path}/${entry.name}`
+      return toolCache(child) ? [] : entry.isDirectory() ? [child, ...made(child)] : [child]
+    })
+  for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory()) for (const child of made(path)) writes.add(child)
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute)) continue
@@ -233,7 +328,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
 }
 
 /** The first input that changed since `record` ran, or undefined when every input matches. */
-export const changedInput = (root: string, record: TraceRecord): string | undefined => {
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs">): string | undefined => {
   for (const [path, digest] of Object.entries(record.files))
     if (fileDigest(join(root, path)) !== digest) return path
   for (const [path, digest] of Object.entries(record.dirs))
@@ -242,7 +337,7 @@ export const changedInput = (root: string, record: TraceRecord): string | undefi
 }
 
 /** Writes the stored outputs back into the checkout. */
-export const restoreOutputs = (root: string, record: TraceRecord): void => {
+export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs" | "folders">): void => {
   for (const path of record.folders ?? []) mkdirSync(join(root, path), { recursive: true })
   const blobs = join(cacheDirectory(root), "blobs")
   for (const [path, digest] of Object.entries(record.outputs)) {

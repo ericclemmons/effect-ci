@@ -8,7 +8,7 @@ const checkout = CI.action("checkout", function* () {
 
 const install = CI.action("install", function* () {
   const workspace = yield* checkout();
-  return () => workspace.exec("npm ci", { cache: false });
+  return () => workspace.exec("npm ci");
 });
 
 const script = (name: string) =>
@@ -42,7 +42,7 @@ export const build = CI.action("build", function* () {
  * identities, and do not upload or claim an external deployment. */
 export const deploy = CI.action("deploy preview", function* () {
   const [, workspace] = yield* CI.all([test(), build()]);
-  return () => workspace.exec("node .agents/ci/deploy.ts", { cache: false });
+  return () => workspace.exec("node .agents/ci/deploy.ts");
 });
 
 export const syntax = CI.check(

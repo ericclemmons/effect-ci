@@ -53,7 +53,7 @@ request `effect-ci run test` directly. The test action must own its required val
 ## Keep the runner out of the program
 
 `CI.workspace` installs with a command, and custom installs are commands too,
-such as `workspace.exec("pnpm install --ignore-workspace", { cache: false })`. Remote
+such as `workspace.exec("pnpm install --ignore-workspace")`. Remote
 runners point npm, pnpm, Yarn and Bun caches at `.effect-ci/cache`, which they
 persist.
 The experimental [distributed Turbo recipe](../../examples/turbo-distributed)

@@ -137,11 +137,11 @@ export function imageBuildProgram(required: RequiredImage) {
   });
   const build = CI.action(`build ${required.image}`, () => function* () {
     const repository = yield* checkout();
-    return yield* repository.exec(buildCommand(required), { cache: false });
+    return yield* repository.exec(buildCommand(required), { [CIInternal.uncached]: true });
   });
   const push = CI.action(`push ${required.image}`, () => function* () {
     const repository = yield* build();
-    return yield* repository.exec(pushCommand(required.image), { cache: false });
+    return yield* repository.exec(pushCommand(required.image), { [CIInternal.uncached]: true });
   });
   return CI.workflow(`build ${required.image}`, () => push());
 }
@@ -325,8 +325,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[own]), { cache: false });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { cache: false });
+    if (own) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -337,7 +337,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
     yield* repository.exec(installedSnapshotInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { cache: false });
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { [CIInternal.uncached]: true });
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -474,7 +474,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         ? `rm -f ${written} ${traceFile}; if [ -x ${tracer} ]; then EFFECT_CI_TRACED=1 ${tracer} ${traceFile} /bin/sh -c ${quote(planCommand)} || ` +
           `{ rm -f ${traceFile}; /bin/sh -c ${quote(planCommand)}; }; else /bin/sh -c ${quote(planCommand)}; fi`
         : `rm -f ${written}; ${planCommand}`;
-      yield* workspace.exec(traced, { cache: false });
+      yield* workspace.exec(traced, { [CIInternal.uncached]: true });
       const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
       let plan: unknown;
       try { plan = text ? JSON.parse(text) : undefined; } catch { plan = undefined; }

@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
 import type { ActionTarget, ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
+export { uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -18,6 +19,8 @@ export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
+import * as StepReplay from "./step-replay.ts"
+import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Action factories `CI.action` created; `isAction` recognizes them. */
@@ -181,6 +184,24 @@ export const TraceBinary = Context.Reference<() => string | undefined>(
 )
 
 /**
+ * The project folder whose `.effect-ci/cache` keeps replayable steps (see step-replay.ts).
+ * Undefined turns step replay off. The CLI provides it for local runs.
+ */
+export const StepCacheRoot = Context.Reference<() => string | undefined>(
+  "@effect-ci/StepCacheRoot",
+  { defaultValue: () => () => undefined },
+)
+
+/**
+ * The workflow file whose module graph keys every replayable step (see step-replay.ts). Undefined
+ * turns step replay off. The CLI provides it for local runs.
+ */
+export const WorkflowModule = Context.Reference<() => string | undefined>(
+  "@effect-ci/WorkflowModule",
+  { defaultValue: () => () => undefined },
+)
+
+/**
  * Whether the host can run `vp` in a workspace. When it can, `workspace.exec` runs a
  * package.json script such as `pnpm lint` through Vite+. The CLI enables it for local workspaces where `vp` resolves.
  */
@@ -265,6 +286,23 @@ export const ApprovalReplay = Context.Reference<{
   defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
 })
 
+/**
+ * A local run's approval replay (see step-replay.ts): an approval replays when the run isn't
+ * forced, every node before it replayed (or was verified from cache) and the same approval, asked
+ * by the same source in the same workflow and keyed variables, was approved before.
+ */
+export const localApprovalReplay = (root: string, workflowFile: string): typeof ApprovalReplay.Service => {
+  const store = StepReplay.approvalStore(Trace.cacheRoot(root), workflowFile)
+  const identity = (input: ApprovalReplayInput) => ({ id: input.approval.id, key: input.approval.key, source: input.source })
+  return {
+    decide: input => Effect.sync(() =>
+      !input.force && input.upstream.every(({ status }) => status === "reused" || status === "verified") && store.approved(identity(input))
+        ? "replay" as const
+        : "ask" as const),
+    approved: input => Effect.sync(() => store.remember(identity(input))),
+  }
+}
+
 /** One part of a step: work, or an approval the step waits for. */
 export type PlanSegment =
   | { readonly kind: "work"; readonly id: string; readonly label: string; readonly commands: ReadonlyArray<PlannedCommand> }
@@ -303,10 +341,8 @@ export const planSegments = (node: PlanNode): ReadonlyArray<PlanSegment> => {
   return segments
 }
 
-const statusSymbol = (status: PlanNode["status"]) => status === "complete"
+const statusSymbol = (status: PlanNode["status"]) => status === "complete" || status === "reused"
   ? "✓"
-  : status === "reused"
-  ? "↻"
   : status === "verified"
   ? "◆"
   : status === "warning"
@@ -351,7 +387,9 @@ export const formatPlan = (plan: WorkflowPlan): string => {
           : `${answer === "approved" ? "✓" : answer === "rejected" ? "×" : "⏸"} ${title}${entry}`)
       } else {
         const gate = previous?.kind === "approval" ? " if approved" : previous ? entry : `${dependencies}${after}`
-        lines.push(`${status} ${segment.label}${gate}${segment === final ? `${rollback}${optional}` : ""}`)
+        // Only the continuation can replay: work before an approval always runs.
+        const cached = segment === final && node.status === "reused" ? " ⚡ cached" : ""
+        lines.push(`${status} ${segment.label}${cached}${gate}${segment === final ? `${rollback}${optional}` : ""}`)
       }
       if (segment === final && node.condition) {
         lines.push(`  if: ${formatCondition(node.condition)}`)

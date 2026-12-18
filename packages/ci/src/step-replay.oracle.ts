@@ -1,0 +1,497 @@
+/**
+ * This oracle owns whole-step replay on a local run: whether a step runs or is
+ * replayed, checked on what each `effect-ci run` executes, asks and prints. It
+ * owns src/step-replay.ts, src/trace.ts and the traced `workspace.exec` path.
+ *
+ * ```ts
+ * effect-ci run            // → Ship it? asks (install ran), then deploy ⚡ cached: no CI.env, no command, when its traced inputs match its last passing run
+ * effect-ci run            // → deploy binds its secret and runs, when a file it read, its body or a keyed variable changed
+ * effect-ci run --force    // → every step runs, approval included
+ * effect-ci run            // → a step that writes node_modules always runs
+ * ```
+ *
+ * Why replay the whole step? A deploy that passed with `dist/` as it is now
+ * already shipped those bytes, so running it again only repeats the work.
+ * Per-command replay is the plausible implementation and the wrong one: it
+ * replays `cf deploy` but still asks the host for the token. An approval is
+ * its own implicit step (approval-replay.oracle.ts owns when it replays), so a
+ * step that asks is split there: the work after its last approval is the part
+ * that replays whole, decided at its first own operation after the approval.
+ *
+ * Three parts decide it. The record is what a step's last passing run kept:
+ * its body's source, the workflow's module graph (the workflow file and every
+ * file it imports, transitively), the keyed variables (`CLOUDFLARE_*`, `VITE_*`,
+ * `NODE_ENV`; a credential such as `CLOUDFLARE_API_TOKEN` by its name and the
+ * account in `CLOUDFLARE_ACCOUNT_ID`, never its value), and for each command the files it read, the folders it listed,
+ * the files it wrote and its output. The gate is the step's first own
+ * operation (a command, `CI.env` or `CI.secret`; after an approval, the first
+ * one after it), reached after
+ * the dependencies it yielded before that have run, so the record is compared
+ * with the files those dependencies just wrote or restored. A replay restores
+ * every written file, prints every command's output in order, returns the
+ * recorded value and reports the step as `⚡ cached`.
+ *
+ * For every sequence of local runs, with edits to files a step reads or does
+ * not read, fresh checkouts, an edited step body, an edited helper the workflow
+ * imports, a changed keyed variable,
+ * `--force`, and approvals granted or refused, a step is replayed exactly when
+ * the run is not forced, the step has a record from a passing run with the same
+ * body, module graph and keyed variables, every command in it was traced and cached, and every
+ * file and folder those commands read is unchanged; otherwise it runs in full.
+ * A step that installs into `node_modules` is never recorded, so it always runs;
+ * a tool's own cache there (`node_modules/.vite`, `.vite-temp`, `.cache`) is
+ * neither an install, an input nor an output. A rotated credential for the same
+ * account replays; with a credential set and no `CLOUDFLARE_ACCOUNT_ID`, the
+ * account is unknown, so no step replays or records.
+ * A changed file in the module graph runs every step, steps that never call it
+ * included: the graph is the workflow's, not the step's. A forced run never
+ * replays, and records its pass. A refused approval fails the step and keeps
+ * its last record.
+ *
+ * The model keeps, per step, body and keyed variables, the inputs of the last
+ * passing run with them, and
+ * predicts from the plan alone which steps run, how many approvals and secrets
+ * the host is asked for, what each step prints, what `dist/out.txt` holds after
+ * the run, each step's final status and its summary line. The driver runs real
+ * workflows through `CI.runPromise` with the real tracer on a Git checkout in a
+ * temporary directory, and reads an append-only log outside the checkout to see
+ * which commands really ran.
+ *
+ * A step may tolerate a command that fails: a failed command is never cached,
+ * so that step runs in full every time.
+ *
+ * The histories give build two commands, the second reading what the first
+ * wrote (including a folder it unpacked with tar, whose writes the macOS
+ * tracer doesn't see), an optional file and a folder that may be missing; two steps share one
+ * body; the workflow imports a package, a folder index, an absolute path and
+ * itself back; and a run may see another platform.
+ *
+ * Limits: dependencies a step yields after its first own operation are not
+ * compared before the decision; package imports (node_modules) are not part of
+ * the module graph; changes to a deploy target made outside the checkout are not
+ * seen; Vite+ package scripts and remote runners are not generated (they keep
+ * their own caches); the tracer is the one built for this platform.
+ */
+import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracles"
+import * as Effect from "effect/Effect"
+import * as Redacted from "effect/Redacted"
+import * as fc from "fast-check"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type * as CI from "./index.ts"
+import type * as Internal from "./internal.ts"
+import type * as Trace from "./trace.ts"
+
+const LAW = "a step replays whole exactly when its traced inputs match its last passing run"
+
+// ---------------------------------------------------------------------------
+// Histories: local runs of one workflow: `install`, two steps `check` and `recheck` that share
+// one body, then `deploy`, which yields `build`.
+
+/** a: read by build, check, recheck and (through dist/) deploy. b: only by install. opt: a
+ * root file build reads when present. extra: a root folder build lists (0 absent, 1 empty, 2 with
+ * a file). decoy: .agents/effect.ts, which the workflow never imports (it imports the package). */
+type Edit = "none" | "a" | "b" | "opt" | "extra" | "decoy"
+interface Run {
+  /** `a` is read by build (and, through dist/, by deploy); `b` only by install. */
+  readonly edit: Edit
+  readonly value: 0 | 1 | 2
+  /** Another platform: the run sees a different process.arch. */
+  readonly arch: 0 | 1
+  /** A fresh checkout: the build output and node_modules are gone. */
+  readonly fresh: boolean
+  /** Which body deploy has: a different source text. */
+  readonly variant: 0 | 1
+  /** CLOUDFLARE_ACCOUNT_ID, a keyed variable. */
+  readonly env: 0 | 1 | "unset"
+  /** CLOUDFLARE_API_TOKEN, the secret deploy binds with CI.env: a credential, never an input. */
+  readonly token: 0 | 1 | "unset"
+  /** Which text .agents/helper.ts, imported through .agents/util/index.ts, has, or none. */
+  readonly helper: 0 | 1 | "missing"
+  /** Whether check also runs a command that fails, which its body tolerates. */
+  readonly tolerate: boolean
+  readonly force: boolean
+  readonly approve: boolean
+}
+interface ReplayHistory { readonly runs: ReadonlyArray<Run> }
+
+const run: fc.Arbitrary<Run> = fc.record<Run>({
+  edit: fc.constantFrom<Edit>("none", "none", "a", "b", "opt", "extra", "decoy"),
+  value: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+  arch: fc.constantFrom<0 | 1>(0, 0, 0, 1),
+  fresh: fc.boolean(),
+  variant: fc.constantFrom<0 | 1>(0, 0, 0, 1),
+  env: fc.constantFrom<0 | 1 | "unset">(0, 0, 0, 1, "unset"),
+  token: fc.constantFrom<0 | 1 | "unset">(0, 0, 1, "unset"),
+  helper: fc.constantFrom<0 | 1 | "missing">(0, 0, 0, 1, "missing"),
+  tolerate: fc.constantFrom(false, false, false, true),
+  force: fc.constantFrom(false, false, false, true),
+  approve: fc.constantFrom(true, true, true, false),
+})
+const replayHistory: fc.Arbitrary<ReplayHistory> = fc.record({ runs: fc.array(run, { minLength: 1, maxLength: 4 }) })
+
+// ---------------------------------------------------------------------------
+// Model: the rule a user relies on, from the plan alone.
+
+const STEPS = ["install", "check", "recheck", "build", "deploy"] as const
+type StepId = typeof STEPS[number]
+const content = (value: number) => `a${value}\n`
+const deployOutput = (value: number, variant: number) => `${variant ? "v2 " : ""}${content(value)}`
+
+interface RunOwed {
+  readonly executed: ReadonlyArray<string>
+  readonly approvals: number
+  readonly secrets: number
+  readonly statuses: Readonly<Record<StepId, string>>
+  readonly output: Readonly<Record<string, string>>
+  readonly dist: string | null
+  readonly errors: Readonly<Record<string, string>>
+  /** dist/empty, an empty folder build makes, after the run. */
+  readonly empty: boolean
+  readonly conclusion: "success" | "failure"
+  readonly lines: Readonly<Record<string, string>> | null
+}
+interface Owed { readonly runs: ReadonlyArray<RunOwed>; readonly replayed: ReadonlyArray<ReadonlyArray<StepId>> }
+
+const owed = (h: ReplayHistory): Owed => {
+  const files = { a: 0, b: 0, opt: 0, extra: 0, decoy: 0 }
+  // Per step, body and keyed variable: what the last passing run with them read.
+  const record: Record<string, string> = {}
+  const runs: Array<RunOwed> = []
+  const replayed: Array<Array<StepId>> = []
+  for (const r of h.runs) {
+    if (r.edit !== "none") files[r.edit] = r.value
+    // What picks a record: the step, its body and the keyed variable.
+    // A credential keys by its name and the account it acts for, never its value. Without
+    // CLOUDFLARE_ACCOUNT_ID the account is unknown, and no step replays or records.
+    const identity = r.token === "unset" ? `account=${r.env}` : r.env === "unset" ? undefined : `account=${r.env} credential=CLOUDFLARE_API_TOKEN`
+    // The workflow's module graph is part of every step's key: a changed helper changes them all.
+    // So is the platform. The decoy is not in the graph.
+    const shared = `${identity} helper=${r.helper} arch=${r.arch}`
+    const key: Record<StepId, string> = {
+      install: "install", check: `check ${shared} tolerate=${r.tolerate}`, recheck: `recheck ${shared}`,
+      build: `build ${shared}`, deploy: `deploy ${shared} body=${r.variant}`,
+    }
+    // The gate: each step's inputs as they are when it reaches its first own operation. Deploy
+    // reads dist/out.txt as build just wrote or restored it.
+    // Build's second command reads only what its first wrote, besides opt and extra.
+    const inputs: Record<StepId, string> = {
+      install: `b=${files.b}`, check: `a=${files.a}`, recheck: `a=${files.a}`,
+      build: `a=${files.a} opt=${files.opt} extra=${files.extra}`, deploy: `dist=${files.a}`,
+    }
+    // A failed command is never cached, so a step that ran one (and tolerated it) never replays or records.
+    const cacheable = (step: StepId) => step !== "install" && !(step === "check" && r.tolerate)
+    const replays = (step: StepId) => cacheable(step) && !r.force && identity !== undefined && record[key[step]] === inputs[step]
+    const executed: Array<string> = []
+    const statuses = {} as Record<StepId, string>
+    const output: Record<string, string> = {}
+    const errors: Record<string, string> = {}
+    let approvals = 0, secrets = 0
+    const done: Array<StepId> = []
+    for (const step of STEPS) {
+      // Deploy's approval is its own node, upstream of the work after it. Install always runs,
+      // so that approval never replays here (see approval-replay.oracle.ts) and is asked every run.
+      if (step === "deploy" && (approvals++, !r.approve)) {
+        statuses[step] = "failed"
+        continue
+      } else if (replays(step)) {
+        statuses[step] = "reused"
+        done.push(step)
+      } else {
+        // CI.secret and CI.env each resolve one.
+        if (step === "deploy") secrets += 2
+        executed.push(step === "recheck" ? "check" : step)
+        if (step === "check" && r.tolerate) executed.push("failed check")
+        statuses[step] = "complete"
+        // An install writes node_modules: never recorded.
+        if (cacheable(step) && identity !== undefined) record[key[step]] = inputs[step]
+      }
+      if (step === "build") output.build = content(files.a)
+      if (step === "build") errors.build = content(files.a)
+      if (step === "deploy") output.deploy = deployOutput(files.a, r.variant)
+    }
+    const conclusion = statuses.deploy === "failed" ? "failure" : "success"
+    const cached = (step: StepId) => statuses[step] === "reused"
+    runs.push({
+      executed, approvals, secrets, statuses, output,
+      dist: content(files.a),
+      errors,
+      empty: true,
+      conclusion,
+      lines: conclusion === "failure" ? null : {
+        install: "✓ install",
+        build: `✓ build${cached("build") ? " ⚡ cached" : ""}`,
+        approval: "✓ Ship it? depends on build after recheck",
+        deploy: `✓ deploy${cached("deploy") ? " ⚡ cached" : ""} if approved`,
+      },
+    })
+    replayed.push(done)
+  }
+  return { runs, replayed }
+}
+
+const states = (h: ReplayHistory, e: Owed): Array<string> => {
+  const s = new Set<string>()
+  h.runs.forEach((r, i) => {
+    const replayed = e.replayed[i]!
+    if (replayed.includes("deploy")) s.add("deploy replayed")
+    if (replayed.includes("deploy") && r.fresh) s.add("replay after a fresh checkout")
+    if (replayed.includes("deploy") && r.edit === "b" && i > 0) s.add("replay beside an unrelated edit")
+    if (replayed.includes("build") && !replayed.includes("deploy") && !r.force) s.add("dependency replayed, step runs")
+    if (r.force && i > 0 && e.runs[i - 1]!.conclusion === "success") s.add("forced after a pass")
+    if (e.runs[i]!.statuses.deploy === "failed") s.add("approval refused")
+    if (replayed.includes("deploy") && i > 0 && e.runs[i - 1]!.statuses.deploy === "failed") s.add("replay after a refusal")
+    if (i > 0 && r.variant !== h.runs[i - 1]!.variant) s.add("body changed")
+    if (i > 0 && r.env !== h.runs[i - 1]!.env) s.add("keyed variable changed")
+    if (i > 0 && r.helper !== h.runs[i - 1]!.helper && !r.force) s.add("helper changed")
+    if (replayed.includes("deploy") && i > 0 && r.token !== h.runs[i - 1]!.token) s.add("replay after a rotated token")
+    if (i > 0 && r.env === "unset" && r.token !== "unset" && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("unknown account runs")
+    if (replayed.includes("deploy") && r.token === "unset") s.add("replay without a credential")
+    const last = i > 0 ? h.runs[i - 1]! : undefined
+    if (last && r.arch !== last.arch && !r.force) s.add("platform changed")
+    if (last && r.helper !== last.helper && (r.helper === "missing" || last.helper === "missing") && !r.force) s.add("helper removed or restored")
+    if (replayed.includes("build") && r.edit === "decoy") s.add("replay beside an unimported file")
+    if (i > 0 && !r.force && r.edit === "opt" && !replayed.includes("build")) s.add("optional file changed")
+    if (i > 0 && !r.force && r.edit === "extra" && !replayed.includes("build")) s.add("listed folder changed")
+    if (replayed.includes("build") && r.fresh) s.add("build replayed on a fresh checkout")
+    if (r.tolerate && last?.tolerate && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("tolerated failure runs again")
+  })
+  return [...s]
+}
+
+// ---------------------------------------------------------------------------
+// Driver: real workflows, the real tracer, a real Git checkout.
+
+/** What the step bodies read. Module-level so each body keeps one source text across runs. */
+const lab = {} as { ci: typeof CI; project: string; log: string; build: Effect.Effect<CI.Workspace, unknown, never> }
+
+function* installBody() {
+  const workspace = lab.ci.Workspace.local(lab.project)
+  yield* workspace.exec(`mkdir -p node_modules/pkg && cp src/b.txt node_modules/pkg/b.txt && echo install >> '${lab.log}'`)
+}
+function* buildBody() {
+  const workspace = lab.ci.Workspace.local(lab.project)
+  // Like Vite, it also writes its own cache under node_modules: not an install. It makes two
+  // folders, one left empty, and a temporary file it deletes. It unpacks dist/pkg with tar, whose
+  // writes the macOS tracer doesn't see.
+  yield* workspace.exec(`rm -rf dist/empty dist/gen dist/pkg && mkdir -p dist/empty dist/gen dist/pkg node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && (cd src && tar -cf - a.txt) | tar -xf - -C dist/pkg && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${lab.log}'`)
+  // Reads what the first command wrote, an optional file, and lists a folder that may be missing.
+  return yield* workspace.exec(`cat dist/out.txt >&2 && ls dist/gen > /dev/null && cat dist/gen/x dist/pkg/a.txt > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`)
+}
+function* checkBody() {
+  const workspace = lab.ci.Workspace.local(lab.project)
+  yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
+}
+function* checkBodyTolerant() {
+  const workspace = lab.ci.Workspace.local(lab.project)
+  yield* workspace.exec(`cat src/a.txt > /dev/null && echo check >> '${lab.log}'`)
+  // A check that fails and is tolerated: it was never cached, so it must run every time.
+  yield* workspace.exec(`echo failed check >> '${lab.log}' && false`).pipe(Effect.ignore)
+}
+function* deployBody() {
+  const output = yield* lab.build
+  const approval = yield* lab.ci.Approval
+  yield* approval.request({ title: "Ship it?", summary: "Build passed." })
+  // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
+  yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
+  yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
+  return yield* output.exec(`cat dist/pkg/a.txt > /dev/null && cat dist/out.txt && echo deploy >> '${lab.log}'`)
+}
+function* deployBodyV2() {
+  const output = yield* lab.build
+  const approval = yield* lab.ci.Approval
+  yield* approval.request({ title: "Ship it?", summary: "Build passed." })
+  // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
+  yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
+  yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
+  return yield* output.exec(`cat dist/pkg/a.txt > /dev/null && printf 'v2 ' && cat dist/out.txt && echo deploy >> '${lab.log}'`)
+}
+
+const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unknown) => void) => {
+  const root = mkdtempSync(join(tmpdir(), "oracle-step-replay-"))
+  const project = join(root, "project"), log = join(root, "log")
+  const saved = process.env.CLOUDFLARE_ACCOUNT_ID, savedToken = process.env.CLOUDFLARE_API_TOKEN
+  const arch = Object.getOwnPropertyDescriptor(process, "arch")!
+  const trace = await import("./trace.ts") as typeof Trace
+  try {
+    mkdirSync(join(project, "src"), { recursive: true })
+    writeFileSync(join(project, "src/a.txt"), content(0))
+    writeFileSync(join(project, "src/b.txt"), "b0\n")
+    writeFileSync(log, "")
+    // The workflow file the CLI would load, and a helper it imports.
+    mkdirSync(join(project, ".agents"))
+    const workflowFile = join(project, ".agents/ci.ts")
+    // It imports a package (never followed), a folder by its index, which imports the helper by its
+    // absolute path and the workflow file back (a cycle).
+    writeFileSync(workflowFile, `import * as Effect from "effect"\nimport { value } from "./util"\nexport default [Effect, value]\n`)
+    mkdirSync(join(project, ".agents/util"))
+    writeFileSync(join(project, ".agents/util/index.ts"),
+      `import { value } from "${join(project, ".agents/helper.ts")}"\nimport "../ci.ts"\nexport { value }\n`)
+    const tracer = trace.traceBinary()
+    execFileSync("git", ["init", "-q"], { cwd: project })
+    const [ci, internal] = await Promise.all([
+      import("./index.ts"), import("./internal.ts") as Promise<typeof Internal & { StepCacheRoot?: typeof Internal.TraceBinary; WorkflowModule?: typeof Internal.TraceBinary }>,
+    ])
+    const runs: Array<unknown> = []
+    for (const r of h.runs) {
+      if (r.edit === "a") writeFileSync(join(project, "src/a.txt"), content(r.value))
+      if (r.edit === "b") writeFileSync(join(project, "src/b.txt"), `b${r.value}\n`)
+      const optional = (path: string, text: string | undefined) => text === undefined ? rmSync(path, { force: true }) : writeFileSync(path, text)
+      if (r.edit === "opt") optional(join(project, "opt.txt"), r.value ? `o${r.value}\n` : undefined)
+      if (r.edit === "decoy") optional(join(project, ".agents/effect.ts"), r.value ? `export const decoy = ${r.value}\n` : undefined)
+      if (r.edit === "extra") {
+        rmSync(join(project, "extra"), { recursive: true, force: true })
+        if (r.value) mkdirSync(join(project, "extra"))
+        if (r.value === 2) writeFileSync(join(project, "extra/f"), "f\n")
+      }
+      optional(join(project, ".agents/helper.ts"), r.helper === "missing" ? undefined : `export const value = ${r.helper}\n`)
+      Object.defineProperty(process, "arch", { ...arch, value: r.arch ? "oracle-other" : arch.value })
+      if (r.fresh) for (const path of ["dist", "node_modules"]) rmSync(join(project, path), { recursive: true, force: true })
+      if (r.env === "unset") delete process.env.CLOUDFLARE_ACCOUNT_ID
+      else process.env.CLOUDFLARE_ACCOUNT_ID = `account-${r.env}`
+      if (r.token === "unset") delete process.env.CLOUDFLARE_API_TOKEN
+      else process.env.CLOUDFLARE_API_TOKEN = `token-${r.token}`
+      const build = ci.step("build", buildBody)
+      Object.assign(lab, { ci, project, log, build })
+      const install = ci.step("install", installBody)
+      const check = ci.step("check", r.tolerate ? checkBodyTolerant : checkBody)
+      const recheck = ci.step("recheck", checkBody)
+      const deploy = ci.step("deploy", r.variant ? deployBodyV2 : deployBody)
+      let effect = ci.workflow("ship", function* () {
+        yield* install
+        yield* check
+        yield* recheck
+        return yield* deploy
+      }).effect.pipe(Effect.provideService(internal.TraceBinary, () => tracer))
+      if (internal.StepCacheRoot) effect = effect.pipe(Effect.provideService(internal.StepCacheRoot, () => project))
+      if (internal.WorkflowModule) effect = effect.pipe(Effect.provideService(internal.WorkflowModule, () => workflowFile))
+      const before = readFileSync(log, "utf8").split("\n").filter(Boolean).length
+      let approvals = 0, secrets = 0
+      const statuses: Record<string, string> = {}, output: Record<string, string> = {}, errors: Record<string, string> = {}
+      let lines: Record<string, string> | null = null, conclusion = "success"
+      try {
+        const result = await ci.runPromise(ci.workflow("ship", effect), {
+          output: "silent",
+          ...(r.force ? { force: true } : {}),
+          approval: { request: () => Effect.sync(() => (approvals++, { decision: r.approve ? "approved" as const : "rejected" as const })) },
+          secrets: {
+            allowEnv: ["CLOUDFLARE_DEPLOY_TOKEN"],
+            resolve: () => Effect.sync(() => (secrets++, Redacted.make("token"))),
+          },
+          onEvent: event => {
+            if (event.type === "step.status") statuses[event.stepId] = event.status
+            if (event.type === "step.output" && event.stream === "stdout") output[event.stepId] = (output[event.stepId] ?? "") + event.text
+            if (event.type === "step.output" && event.stream === "stderr") errors[event.stepId] = (errors[event.stepId] ?? "") + event.text
+          },
+        })
+        lines = {}
+        for (const line of internal.formatPlan(result.plan).split("\n")) {
+          const step = /^\S+ (install|build|deploy)\b/.exec(line)?.[1]
+          if (step) lines[step] = line
+          if (line.includes("Ship it?")) lines.approval = line
+        }
+      } catch {
+        conclusion = "failure"
+      }
+      const executed = readFileSync(log, "utf8").split("\n").filter(Boolean).slice(before)
+      const dist = existsSync(join(project, "dist/out.txt")) ? readFileSync(join(project, "dist/out.txt"), "utf8") : null
+      const empty = existsSync(join(project, "dist/empty"))
+      runs.push({ executed, approvals, secrets, statuses, output, dist, errors, empty, conclusion, lines })
+    }
+    observe("runs", runs)
+  } finally {
+    Object.defineProperty(process, "arch", arch)
+    if (saved === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID
+    else process.env.CLOUDFLARE_ACCOUNT_ID = saved
+    if (savedToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN
+    else process.env.CLOUDFLARE_API_TOKEN = savedToken
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+const R = (o: Partial<Run> = {}): Run =>
+  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, tolerate: false, force: false, approve: true, ...o })
+const H = (...runs: ReadonlyArray<Partial<Run>>): ReplayHistory => ({ runs: runs.map(R) })
+
+oracleProperty({
+  id: "step-replay/whole-step",
+  law: {
+    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, an edited file the workflow imports, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable, a credential (a CLOUDFLARE_* name ending in TOKEN, SECRET, PASSWORD or KEY) set, unset or rotated, CLOUDFLARE_ACCOUNT_ID set, changed or unset, --force, approvals granted or refused), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source, workflow module graph (the workflow file and every local file it imports, transitively) and keyed variables (a credential counts by its name and CLOUDFLARE_ACCOUNT_ID, never its value; with a credential set and no CLOUDFLARE_ACCOUNT_ID the account is unknown and no step replays or records), every command in it was traced and cached, and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`. A step that asks for an approval is never replayed whole across it: the approval is its own implicit step (see step-replay/implicit-approval), and only the work after the step's last approval replays, by these rules, decided at its first own operation after the approval and reported on the step's own line as `⚡ cached`. Otherwise it runs in full; a changed file in the module graph runs every step, those that never use it included. A forced run never replays and records its pass. A step that installs into node_modules always runs; a tool's own cache there (node_modules/.vite, .vite-temp, .cache) is not an install, an input or an output. A refused approval fails the step and keeps its last record.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: \"when traced inputs match, replay the entire step, including skipping approval and CI.env; show `deploy ⚡ cached (previously approved)`. `--force` executes every step including approval.\" Superseded for the approval by Eric's decision, 2026-12-16: every approval is its own implicit step and plan node; the enclosing step is never replayed whole across it; the approval shows `⚡ previously approved` on its own node and the continuation reports its own status. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: the decision is at the first own operation after the initial dependencies; the key includes the step body source and the workflow module graph (the workflow file and transitive imports), so changing any helper invalidates every step; later dependencies stay outside the comparison; a successful forced run records. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: key a credential by its variable name plus the resolved account identity (an explicit CLOUDFLARE_ACCOUNT_ID), never the secret; rotation within the same account can replay, a different account must execute; when the account can't be established, don't assume it matches. Named tool caches under node_modules may be ignored; dependency installs still prevent replay. Shape A design (effect-composition.md): \"The runner replays any step whose traced inputs are unchanged … `cf deploy` replays the same way when the build output is unchanged.\" packages/ci/WORKSPACE.md § exec: an install always runs.",
+    limits: "Dependencies a step yields after its first own operation are not compared before the decision. Package imports (node_modules) are not part of the module graph. A deploy target changed outside the checkout is not seen. Vite+ package scripts and remote runners are not generated. One platform's tracer.",
+  },
+  owns: ["src/step-replay.ts", "src/trace.ts", "src/index.ts#traceExec"],
+  timeout: 600_000,
+  histories: {
+    arbitrary: replayHistory,
+    runs: 10, fixedSeeds: [20261205],
+    states: ["deploy replayed", "replay after a fresh checkout", "replay beside an unrelated edit", "dependency replayed, step runs",
+      "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
+      "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential",
+      "platform changed", "helper removed or restored", "replay beside an unimported file", "optional file changed", "listed folder changed",
+      "build replayed on a fresh checkout", "tolerated failure runs again"],
+    constructed: [
+      { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
+      { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
+        build: (): ReplayHistory => H({}, { fresh: true }) },
+      { name: "an edit no step's command reads", enters: ["deploy replayed", "replay beside an unrelated edit"],
+        build: (): ReplayHistory => H({}, { edit: "b", value: 1 }) },
+      { name: "an edited input runs build and deploy", enters: [], build: (): ReplayHistory => H({}, { edit: "a", value: 1 }) },
+      // The recording run finds dist/ already there, so only build's own folders are new: what the
+      // second command reads in them is an output on the fresh checkout, not an input.
+      { name: "a fresh checkout replays a build recorded over an existing dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
+        build: (): ReplayHistory => H({}, { edit: "a", value: 1 }, { fresh: true }) },
+      { name: "an edited deploy body", enters: ["dependency replayed, step runs", "body changed"], build: (): ReplayHistory => H({}, { variant: 1 }) },
+      { name: "a changed keyed variable", enters: ["keyed variable changed"], build: (): ReplayHistory => H({}, { env: 1 }) },
+      { name: "another platform runs every step", enters: ["platform changed"], build: (): ReplayHistory => H({}, { arch: 1 }) },
+      { name: "a removed helper runs every step", enters: ["helper removed or restored"], build: (): ReplayHistory => H({}, { helper: "missing" }) },
+      { name: "a file the workflow doesn't import", enters: ["deploy replayed", "replay beside an unimported file"],
+        build: (): ReplayHistory => H({}, { edit: "decoy", value: 1 }) },
+      { name: "an optional file appears", enters: ["optional file changed"], build: (): ReplayHistory => H({}, { edit: "opt", value: 1 }) },
+      { name: "a listed folder appears", enters: ["listed folder changed"], build: (): ReplayHistory => H({}, { edit: "extra", value: 1 }) },
+      { name: "a listed folder gets a file", enters: ["listed folder changed"],
+        build: (): ReplayHistory => H({ edit: "extra", value: 1 }, { edit: "extra", value: 2 }) },
+      { name: "an edited helper runs every step", enters: ["helper changed"], build: (): ReplayHistory => H({}, { helper: 1 }) },
+      { name: "a rotated token for the same account still replays", enters: ["deploy replayed", "replay after a rotated token"],
+        build: (): ReplayHistory => H({}, { token: 1 }) },
+      { name: "another token without an account id runs", enters: ["unknown account runs"],
+        build: (): ReplayHistory => H({ env: "unset" }, { env: "unset", token: 1 }) },
+      { name: "no credential replays by account", enters: ["deploy replayed", "replay without a credential"],
+        build: (): ReplayHistory => H({ token: "unset" }, { token: "unset" }) },
+      { name: "a tolerated failed command runs again", enters: ["tolerated failure runs again"],
+        build: (): ReplayHistory => H({ tolerate: true }, { tolerate: true }) },
+      { name: "force asks again", enters: ["forced after a pass"], build: (): ReplayHistory => H({}, { force: true }) },
+      { name: "a refusal keeps the last record", enters: ["approval refused", "replay after a refusal", "deploy replayed", "forced after a pass"],
+        build: (): ReplayHistory => H({}, { force: true, approve: false }, {}) },
+      { name: "an edit back to an older passing input runs again", enters: [],
+        build: (): ReplayHistory => H({}, { edit: "a", value: 1 }, { edit: "a", value: 0 }) },
+    ],
+  },
+  model: h => owed(h),
+  reached: (h, _trace, expected) => states(h, expected as Owed),
+  driver,
+  check: (_h, trace: ReadonlyArray<Observation>, expected) =>
+    differs("runs", LAW, trace.find(o => o.checkpoint === "runs")?.value, (expected as Owed).runs) ?? pass,
+  calibrations: [
+    { name: "deploys again when nothing changed", law: LAW, history: { constructed: "an unchanged deploy replays" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install", "deploy"], secrets: 2 } : r) } : o) },
+    { name: "replays a deploy whose dist changed", law: LAW, history: { constructed: "an edited input runs build and deploy" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"] } : r) } : o) },
+    { name: "replays a deploy for an unknown account", law: LAW, history: { constructed: "another token without an account id runs" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"], approvals: 0, secrets: 0 } : r) } : o) },
+    { name: "replays after a helper changed", law: LAW, history: { constructed: "an edited helper runs every step" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"], approvals: 0, secrets: 0 } : r) } : o) },
+    { name: "replays a step whose command failed", law: LAW, history: { constructed: "a tolerated failed command runs again" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: r.executed.filter(step => step !== "check" && step !== "failed check").concat() } : r) } : o) },
+    { name: "does not restore dist on a fresh checkout", law: LAW, history: { constructed: "a fresh checkout replays and restores dist" },
+      corrupt: trace => trace.map(o => o.checkpoint === "runs"
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, dist: null } : r) } : o) },
+  ],
+})
