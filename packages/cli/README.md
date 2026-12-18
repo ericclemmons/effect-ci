@@ -275,7 +275,9 @@ remote: effect-ci: ✓ my-branch 5df4365: checks passed
 ```
 
 Push and merge use `origin` when it points at the host. Otherwise the first push
-adds a `cloudflare` remote. Plain `git push` does the same after `ci login`.
+adds a `cloudflare` remote. After `ci login`, a plain `git push` to the host
+runs the same checks, but only `ci push` and `ci merge` in a terminal ask for
+[approvals](#approvals).
 
 ### Land on main
 
