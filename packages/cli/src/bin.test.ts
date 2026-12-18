@@ -60,7 +60,8 @@ test("bare effect-ci shows help, Mermaid usage and project targets just like --h
 })
 
 test("run without a target still executes the default workflow", () => {
-  const result = run(["run", "--format=json"], example)
+  // --force: an earlier run in this checkout may have recorded the step, which would replay it.
+  const result = run(["run", "--force", "--format=json"], example)
   assert.equal(result.status, 0, result.stderr)
   const output = JSON.parse(result.stdout)
   assert.equal(output.ok, true)
