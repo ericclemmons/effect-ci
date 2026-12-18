@@ -214,6 +214,16 @@ www-authenticate: Basic realm="effect-ci"
 effect-ci: sign in to https://effect-ci.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci.<subdomain>.workers.dev
 ```
 
+### Browse your repositories
+
+Open `https://effect-ci.<subdomain>.workers.dev/repos`, behind the same Access
+login: the host's repositories, their files, commits, diffs and compare, in the
+[Kumo Artifacts block](https://kumo-ui.com/blocks/artifacts/). It only reads:
+`/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
+(`handleArtifacts`), so there is no create, fork, delete or token button.
+
+[Repository browser routes](./src/repo-browser.ts#symbol=repoBrowser "source")
+
 ### Agents and CI
 
 Use the service token instead of a browser login:
