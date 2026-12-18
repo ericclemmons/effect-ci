@@ -14,6 +14,7 @@ export const hostHome = (request: Request, version: string | undefined): Respons
     status: "ready",
     nextSteps: [`effect-ci login ${url.origin}`, "effect-ci push"],
     docs: docsUrl,
+    repositories: `${url.origin}/repos`,
   };
   if (request.headers.get("accept")?.includes("application/json")) return Response.json(home);
   const steps = home.nextSteps.map((step) => `<pre><code>${escape(step)}</code></pre>`).join("\n");
@@ -24,6 +25,7 @@ export const hostHome = (request: Request, version: string | undefined): Respons
 </head><body>
 <h1>Effect CI</h1>
 <p><strong>${escape(home.host)}</strong> · effect-ci ${escape(home.version)} · ${home.status}</p>
+<p><a href="/repos">Browse repositories</a></p>
 <h2>Next steps</h2>
 <p>From your project:</p>
 ${steps}

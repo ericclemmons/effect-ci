@@ -16,6 +16,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 
 import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
+import { isRepoBrowserRoute, repoBrowser } from "./repo-browser.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
@@ -69,20 +70,25 @@ const runContainers = (environment: Environment) => {
 };
 
 const defaultBranches = new Map<string, Promise<string>>();
-/** Vite+'s remote cache at cache.ci: every run reads; only a default-branch run writes,
- * so a pull request's tasks never seed what main replays (TaskCacheOutbound). */
-const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
-  if (!environment.TASK_CACHE) return {};
+/** Whether a run is on its repository's default branch: only those save installed workspaces and write the task cache. */
+const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
   const repo = artifactsRepoName(environment, parameters.repository);
-  let branch = repo ? defaultBranches.get(repo) : undefined;
   const binding = environment.ARTIFACTS;
-  if (repo && !branch && binding) {
+  if (!repo || !binding || !parameters.ref) return false;
+  let branch = defaultBranches.get(repo);
+  if (!branch) {
     branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
     branch.catch(() => defaultBranches.delete(repo));
     defaultBranches.set(repo, branch);
   }
-  const write = branch !== undefined && parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: write ? "read-write" : "read" };
+  return parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
+};
+
+/** Vite+'s remote cache at cache.ci: every run reads; only a default-branch run writes,
+ * so a pull request's tasks never seed what main replays (TaskCacheOutbound). */
+const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+  if (!environment.TASK_CACHE) return {};
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: await defaultBranchRun(environment, parameters) ? "read-write" : "read" };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -162,12 +168,18 @@ async function route(request: Request, environment: Environment, context: Execut
       const namespace = (context.exports as unknown as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator;
       return Response.json(await Cloudflare.branchCoordinator(namespace, repository, branch).timeline());
     }
+    const token = environment.EFFECT_CI_API_TOKEN;
+    const signedIn = access || Boolean(token && request.headers.get("authorization") === `Bearer ${token}`);
     // The signed-in landing page: Access, or the configured API token.
     if (path === "/" && request.method === "GET") {
-      const token = environment.EFFECT_CI_API_TOKEN;
-      if (!access && !(token && request.headers.get("authorization") === `Bearer ${token}`))
-        return new Response("Unauthorized", { status: 401 });
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
       return hostHome(request, environment.EFFECT_CI_CLI_VERSION);
+    }
+    // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
+    if (isRepoBrowserRoute(path)) {
+      if (!signedIn) return new Response("Unauthorized", { status: 401 });
+      if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
     }
     return new Response("Not found", { status: 404 });
   }
@@ -318,6 +330,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
             ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
         ...await taskCacheEnvironment(environment as unknown as Environment, parameters),
+        ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},

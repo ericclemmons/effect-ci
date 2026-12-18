@@ -72,8 +72,11 @@ for (const name of readdirSync(types)) {
 const app = join(packages, "..", "apps", "effect-ci")
 const host = join(here, "host")
 rmSync(host, { recursive: true, force: true })
+// The repository browser it serves at /repos goes inside, as text.
+execFileSync(process.execPath, [join(app, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(app, "repo-browser", "vite.config.ts"), "--logLevel", "warn"],
+  { cwd: app, stdio: "inherit" })
 await build({
   entryPoints: [join(app, "src", "standalone-worker.ts")], outfile: join(host, "index.js"),
-  bundle: true, format: "esm", platform: "neutral", target: "es2022",
+  bundle: true, format: "esm", platform: "neutral", target: "es2022", loader: { ".txt": "text" },
   conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"], logLevel: "warning",
 })
