@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -6,19 +8,21 @@ import { defineConfig, type Plugin } from "vite";
 // a Worker with assets loses `ctx.access`, which the host's Access check reads.
 // So the build writes one file, dist/page.txt, that the Worker imports as text:
 // `{ html, files }`, the page and every script and stylesheet by URL path.
-// Code-highlighting grammars stay separate chunks the browser loads on demand.
+// Code-highlighting grammars and diagram types stay separate chunks the browser
+// loads on demand. It reads the written bundle, after Vite's own post-processing
+// (preload helpers) has run.
 const page: Plugin = {
   name: "effect-ci-page",
-  enforce: "post",
-  generateBundle(_options, bundle) {
+  writeBundle(options, bundle) {
     const files: Record<string, string> = {};
     let html = "";
     for (const [name, file] of Object.entries(bundle)) {
       if (name === "index.html" && file.type === "asset") html = String(file.source);
       else files[`/repos/${name}`] = file.type === "chunk" ? file.code : String(file.source);
-      delete bundle[name];
+      rmSync(join(options.dir!, name));
     }
-    this.emitFile({ type: "asset", fileName: "page.txt", source: JSON.stringify({ html, files }) });
+    rmSync(join(options.dir!, "assets"), { recursive: true, force: true });
+    writeFileSync(join(options.dir!, "page.txt"), JSON.stringify({ html, files }));
   },
 };
 
@@ -31,5 +35,7 @@ export default defineConfig({
     emptyOutDir: true,
     // Fonts and images go inside the stylesheet, so every file is text.
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
+    // React, Kumo and the block are one entry chunk, about 1.2 MB.
+    chunkSizeWarningLimit: 2000,
   },
 });
