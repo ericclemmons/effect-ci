@@ -200,6 +200,39 @@ export function alertCallouts() {
   return (tree) => walk(tree)
 }
 
+/**
+ * For HTML only: consecutive fences that each carry `tab="Label"` become one
+ * tab group. GitHub and Markdown exports show them as consecutive fences.
+ */
+export function codeTabs() {
+  const label = (node) => node.type === "code" ? node.meta?.match(/(?:^|\s)tab="([^"]+)"/)?.[1] : undefined
+  const escape = (value) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+  const walk = (node) => {
+    if (!node.children) return
+    const children = []
+    for (let index = 0; index < node.children.length; index++) {
+      const child = node.children[index]
+      walk(child)
+      if (label(child) === undefined) {
+        children.push(child)
+        continue
+      }
+      const group = []
+      while (index < node.children.length && label(node.children[index]) !== undefined) group.push(node.children[index++])
+      index--
+      children.push({ type: "html", value: '<div data-nb-tabs data-slot="tabs" class="code-tabs"><div data-nb-tabs-list role="tablist" data-slot="tabs-list" class="relative flex overflow-x-auto overscroll-x-contain border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"><span class="pointer-events-none absolute bottom-0 h-0.5 rounded-t-sm bg-brand transition-[left,width] duration-200 ease-out" data-nb-tabs-indicator data-slot="tabs-indicator" aria-hidden="true"></span></div><div class="mt-3">' })
+      for (const code of group) {
+        const name = label(code)
+        code.meta = code.meta.replace(/(?:^|\s)tab="[^"]+"/, "").trim() || null
+        children.push({ type: "html", value: `<div role="tabpanel" data-nb-tabs-content data-slot="tabs-content" data-nb-tab-label="${escape(name)}">` }, code, { type: "html", value: "</div>" })
+      }
+      children.push({ type: "html", value: "</div></div>" })
+    }
+    node.children = children
+  }
+  return (tree) => walk(tree)
+}
+
 // ```dot fences render as SVG here. ```mermaid fences stay source for agents' Markdown;
 // the HTML draws them with Pele (see mermaidSvg).
 const viz = await graphviz()

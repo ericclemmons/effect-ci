@@ -90,3 +90,8 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   {entry.id === "examples/features" && <ReadinessMatrix />}
   {entry.id === "examples/supersede-by-inputs" && <SupersedeVsGitHub />}
 </DocsLayout>
+
+<script>
+  // Markdown pages draw tab groups from fences (codeTabs in src/repository.mjs).
+  import "../components/ui/tabs/tabs.client";
+</script>
