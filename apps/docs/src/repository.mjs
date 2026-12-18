@@ -178,6 +178,28 @@ export function alert(blockquote) {
   paragraph.children.splice(0, 1, label, ...(rest || paragraph.children.length > 1 ? [{ type: "text", value: ` ${rest}` }] : []))
 }
 
+/** For HTML only: an alert blockquote (after `alert`) becomes a styled callout. */
+export function alertCallouts() {
+  const kinds = new Map(Object.entries(alerts).map(([kind, label]) => [`${label}:`, kind.toLowerCase()]))
+  const walk = (node) => {
+    if (!node.children) return
+    node.children = node.children.flatMap((child) => {
+      walk(child)
+      const [paragraph] = child.type === "blockquote" ? child.children : []
+      const [label] = paragraph?.type === "paragraph" ? paragraph.children : []
+      const [text] = label?.type === "strong" ? label.children : []
+      const kind = text?.type === "text" ? kinds.get(text.value) : undefined
+      if (!kind) return [child]
+      return [
+        { type: "html", value: `<div class="markdown-alert markdown-alert-${kind}">` },
+        ...child.children,
+        { type: "html", value: "</div>" },
+      ]
+    })
+  }
+  return (tree) => walk(tree)
+}
+
 // ```dot fences render as SVG here. ```mermaid fences stay source for agents' Markdown;
 // the HTML draws them with Pele (see mermaidSvg).
 const viz = await graphviz()

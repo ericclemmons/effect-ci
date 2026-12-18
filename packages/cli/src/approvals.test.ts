@@ -7,7 +7,7 @@ import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
 import { approvalEnvironmentName, approvalRequestMarker, environmentApprovalHandler, environmentDecision } from "./approvals.ts"
 
-const request = { stepId: "approve PR", title: "Approve?", summary: "Build passed", requestId: "w:approve PR", workflowId: "w" }
+const request = { stepId: "approve PR", title: "Approve?", summary: "Build passed", requestId: "w:approve PR", workflowId: "w", key: "0123456789abcdef" }
 
 test("a step's own variable answers only that step; EFFECT_CI_APPROVAL answers all", () => {
   assert.equal(approvalEnvironmentName("approve PR"), "EFFECT_CI_APPROVAL_APPROVE_PR")
