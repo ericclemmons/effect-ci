@@ -67,6 +67,21 @@ const runContainers = (environment: Environment) => {
   return Number.isInteger(value) && value >= 1 && value <= 100 ? value : defaultRunContainers;
 };
 
+const defaultBranches = new Map<string, Promise<string>>();
+/** Whether a run is on its repository's default branch: only those save installed workspaces. */
+const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+  const repo = artifactsRepoName(environment, parameters.repository);
+  const binding = environment.ARTIFACTS;
+  if (!repo || !binding || !parameters.ref) return false;
+  let branch = defaultBranches.get(repo);
+  if (!branch) {
+    branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
+    branch.catch(() => defaultBranches.delete(repo));
+    defaultBranches.set(repo, branch);
+  }
+  return parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
+};
+
 /** Images runs built (CI.image) are recorded beside the receipts too. */
 const imageStore = (exports: unknown) =>
   (exports as { CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
@@ -305,6 +320,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       ? { ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
             ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }),
+        ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
