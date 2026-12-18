@@ -67,8 +67,12 @@ its name and `CLOUDFLARE_ACCOUNT_ID`, never its value: a rotated token for the
 same account replays. With a credential set and no `CLOUDFLARE_ACCOUNT_ID`, the
 account is unknown and no step replays. A step replays only when every command it ran was traced:
 a step that installs dependencies (writes `node_modules`), runs a Vite+ package
-script (Vite+ caches those itself), runs a command with `{ trace: false }` or
-runs no command always runs, and so does an approval after it. A replayed
+script (Vite+ caches those itself) or runs a command with `{ trace: false }`
+always runs, and so does an approval after it. A step that runs no command, such
+as a checkout-only step, is reused while its source, the workflow's imports, the
+keyed variables, the checked-out commit and the working tree all match; a new
+commit asks the approval after it again. One that only resolves `CI.env` or
+`CI.secret` always runs. A replayed
 step still registers its rollback. `ci run --force` runs every step, approvals
 included.
 

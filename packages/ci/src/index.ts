@@ -110,6 +110,8 @@ interface StepAttemptReplay {
   readonly gate: Effect.Effect<void>
   readonly commands: Array<StepReplay.StepCommand>
   uncached: boolean
+  /** Whether the step reached an own operation: a command, CI.env or CI.secret. */
+  touched: boolean
   /** At an approval: the work after it is a new segment with its own record. */
   readonly split: () => void
 }
@@ -2231,6 +2233,7 @@ const makeRuntime = (
           const replay: StepAttemptReplay = {
             commands: [],
             uncached: false,
+            touched: false,
             split: () => {
               opened = force
               segment++
@@ -2238,6 +2241,7 @@ const makeRuntime = (
               replay.uncached = false
             },
             gate: Effect.suspend(() => {
+              replay.touched = true
               if (opened) return Effect.void
               opened = true
               const stored = StepReplay.readStep(root, segmentKey())
@@ -2285,7 +2289,14 @@ const makeRuntime = (
               ...(attempt ? { replay: attempt.replay } : {}),
             }).pipe(Effect.catchCauseIf(cause => Cause.squash(cause) instanceof StepReplayed,
               cause => Effect.succeed((Cause.squash(cause) as StepReplayed).value)))
-            if (attempt && !replayed) recordStep(attempt, value)
+            if (attempt && !replayed) {
+              // A step that performed no own operation is reused while its key and the checkout match.
+              const checkout = !attempt.replay.touched && node.executedCommands === 0 && node.approvals.length === 0
+                ? StepReplay.checkoutKey(attempt.root, attempt.key()) : undefined
+              if (checkout === undefined) recordStep(attempt, value)
+              else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
+              else StepReplay.rememberCheckout(attempt.root, checkout)
+            }
             return value
           })
           // A step yields its dependencies inside its body, so by default it can't sit in one
