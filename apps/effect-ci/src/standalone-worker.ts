@@ -1,4 +1,5 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import type * as CI from "@effect-ci/ci";
 import { operatorRemote } from "./remote-identity.ts";
 import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
@@ -283,6 +284,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged plan or check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
+        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
@@ -347,6 +349,18 @@ const prefixedSteps = (step: WorkflowStep, prefix: string): WorkflowStep => {
 
 const hostRegistry = (environment: Environment) =>
   registry(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!, environment.EFFECT_CI_HOST_NAME || environment.EFFECT_CI_ARTIFACTS_NAMESPACE || "effect-ci");
+/** Deletes a run's approval checkpoint (a Container snapshot) with the run's own short-lived
+ * Containers token. 404 (already gone) and 409 (in use, or a parent) leave it to the platform's
+ * 30-day TTL, as does a host without the token issuer. */
+const releaseSnapshot = async (environment: Environment, instanceId: string, handle: CI.WorkspaceCheckpointHandle): Promise<void> => {
+  const id = (handle.value as { readonly id?: unknown } | undefined)?.id;
+  if (handle.provider !== "cloudflare-container" || typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id) ||
+    !deployCredentialsEnabled(environment)) return;
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}/containers/snapshots/${id}`, {
+    method: "DELETE", headers: { authorization: `Bearer ${await imageToken(environment, instanceId)}` },
+  });
+  console.info("[approval-checkpoint] released", { instanceId, snapshot: id, status: response.status });
+};
 /** The images API needs Workers Containers Write; the token is the run's, revoked when it ends. */
 const imageToken = (environment: Environment, instanceId: string) => mintRunToken(environment, instanceId, ["Workers Containers Write"]);
 
