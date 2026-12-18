@@ -3,13 +3,13 @@
 Restore external state when deployment fails, or when a later check fails.
 
 The runner exhausts retries, then runs rollback once. Later failures unwind
-completed reversible actions in reverse completion order. Recovery does not
+completed reversible steps in reverse completion order. Recovery does not
 erase the original failure.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Define the actions
+## Define the steps
 
 Create `.agents/ci/actions.ts`. Start with the SDK import:
 
@@ -19,18 +19,18 @@ Add a checkout that both the deployment and its rollback use:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=checkout "source")
 
-Define the recovery action. Here it redeploys the previous version:
+Define the recovery step. Here it redeploys the previous version:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=rollback "source")
 
-Attach it to the deployment with the `rollback` option. The deployment retries
-twice before the runner gives up and runs the rollback:
+Attach it to the deployment with `.pipe(CI.rollback(rollback))`. The deployment
+retries twice before the runner gives up and runs the rollback:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {6-7}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source {5}")
 
 The deployment and reversal print messages; they do not change a real release.
 A filesystem snapshot cannot reverse a database migration or deployment—supply
-the appropriate recovery action.
+the appropriate recovery step.
 
 ## Define the workflow
 
