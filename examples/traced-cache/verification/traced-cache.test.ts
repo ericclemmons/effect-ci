@@ -50,7 +50,7 @@ test("a folder the build makes is its output: a fresh checkout hits, and gets th
 
     const second = run(directory, "build")
     console.log(second)
-    assert.match(second, /node build.mjs: cache hit, replaying/)
+    assert.match(second, /node build.mjs ⚡ cached/)
     assert.match(second, /built out\/greeting.txt/)
     assert.equal(readFileSync(join(directory, "out/greeting.txt"), "utf8"), "HELLO\n")
     assert.ok(existsSync(join(directory, "out/logs")), "the empty folder comes back too")
@@ -70,7 +70,7 @@ test("bun test reruns when a module it imports changes", { skip: noTracer || noB
   try {
     assert.match(run(directory, "test"), /bun test: cache miss, no previous run/)
     fresh()
-    assert.match(run(directory, "test"), /bun test: cache hit, replaying/)
+    assert.match(run(directory, "test"), /bun test ⚡ cached/)
     // Only Bun's module loader reads src/greeting.ts.
     writeFileSync(join(directory, "src/greeting.ts"), "export const greeting = (name: string) => `hello there, ${name}`\n")
     const changed = run(directory, "test")

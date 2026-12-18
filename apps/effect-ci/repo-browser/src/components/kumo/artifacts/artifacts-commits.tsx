@@ -44,6 +44,7 @@ import type {
   ArtifactsPerson,
 } from "./artifacts-types";
 import { messageBody, shortHash, subject, toMillis } from "./artifacts-utils";
+import { useArtifactsSlots } from "./artifacts-slots";
 
 // =============================================================================
 // Author: avatar, name, inline role
@@ -342,6 +343,7 @@ function CommitRowSkeleton(index: number) {
 /** One commit in a list: subject, author, time, hash and Browse files. */
 export function ArtifactsCommitRow({ commit }: { commit: ArtifactsCommit }) {
   const { location, labels } = useArtifactsView();
+  const { commitStatus: CommitStatus } = useArtifactsSlots();
   if (!location) return null;
   const short = shortHash(commit.hash);
   const committed = toMillis(commit.committedAt);
@@ -377,6 +379,7 @@ export function ArtifactsCommitRow({ commit }: { commit: ArtifactsCommit }) {
           )}
         </span>
       </span>
+      {CommitStatus && <CommitStatus repo={location.repo} hash={commit.hash} />}
       {/* Phones give the author the room; the commit view has both. */}
       <span
         className="shrink-0 font-mono text-xs text-kumo-subtle @max-[640px]/artifacts:hidden"
@@ -472,6 +475,7 @@ export type ArtifactsCommitViewProps = { className?: string };
  */
 export function ArtifactsCommitView({ className }: ArtifactsCommitViewProps) {
   const { queries, location, labels, hasCommitDiff } = useArtifactsView();
+  const { commitStatus: CommitStatus, commitDetails: CommitDetails } = useArtifactsSlots();
   const diff = useArtifactsCommitDiff(hasCommitDiff);
   const paths = queries.commit;
   // With diffs, the diff decides when the view is ready; the path-only
@@ -499,6 +503,7 @@ export function ArtifactsCommitView({ className }: ArtifactsCommitViewProps) {
         {labels.allCommits}
       </ArtifactsLink>
       <span className="flex-1" />
+      {CommitStatus && <CommitStatus repo={location.repo} hash={hash} />}
       <span className="font-mono text-xs text-kumo-subtle" title={hash}>
         {shortHash(hash)}
       </span>
@@ -531,6 +536,7 @@ export function ArtifactsCommitView({ className }: ArtifactsCommitViewProps) {
           parent={parent}
           parentMissing={Boolean(detail.parentMissing)}
         />
+        {CommitDetails && <CommitDetails repo={location.repo} hash={hash} />}
         {hasCommitDiff ? (
           diff?.data ? (
             <CommitDiffFiles resource={diff} hash={hash} parent={parent} />

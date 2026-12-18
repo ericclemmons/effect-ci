@@ -36,9 +36,9 @@ Environment: development
 ○ build depends on test
   $ pnpm build`,
   hit: `$ effect-ci run build -v
-[lint] pnpm lint: cache hit, replaying
-[test] pnpm test: cache hit, replaying
-[build] pnpm build: cache hit, replaying
+[lint] pnpm lint ⚡ cached
+[test] pnpm test ⚡ cached
+[build] pnpm build ⚡ cached
 
 $ echo '// edit' >> src/index.js && effect-ci run build -v
 [lint] pnpm lint: cache miss, 'examples/node-pnpm/src/index.js' changed
