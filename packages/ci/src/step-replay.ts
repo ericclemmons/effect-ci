@@ -27,7 +27,8 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  readonly version: 2
+  /** 3: output is stored scrubbed. Older records may hold secret values, so they never replay. */
+  readonly version: 3
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, string | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -116,7 +117,7 @@ const stepsDirectory = (root: string) => join(root, ".effect-ci", "cache", "step
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 2 ? record : undefined
+    return record.version === 3 ? record : undefined
   } catch {
     return undefined
   }
