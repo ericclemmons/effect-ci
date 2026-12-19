@@ -531,6 +531,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | --- | --- |
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
 | Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once. Each check in its own Container |
+| Cron trigger `*/10 * * * *` | Keeps a Container snapshot only while runs reuse it. It deletes snapshots not restored in 24 hours, ones a newer snapshot replaced, every snapshot of a Container application that no longer exists, and any of the host's own (`<worker>-workspace`) over 24 hours old that the ledger never recorded. An approval's checkpoint goes when the approval is answered. The ledger is the `WorkspaceContainer` named `snapshots:v1` ([`snapshot-sweep.ts`](./src/snapshot-sweep.ts "source")) |
 | Durable Object `BranchCoordinator` | One per repository and branch: a new commit supersedes only the checks whose inputs it changed |
 | Workflow `<worker>-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run, and on a default-branch push re-reads `export const schedule` |
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |

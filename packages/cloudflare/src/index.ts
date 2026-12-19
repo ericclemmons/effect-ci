@@ -78,6 +78,11 @@ export interface ContainerSnapshotValue {
   readonly checkout?: true
 }
 
+/** The WorkspaceContainer instance that records the host's snapshots. */
+export const snapshotLedgerName = "snapshots:v1"
+const snapshotKeepMs = 24 * 60 * 60 * 1000
+interface LedgerEntry { readonly at: number; readonly keepMs: number }
+
 const snapshotValue = (snapshot: ContainerSnapshotValue): ContainerSnapshotValue => ({
   id: snapshot.id,
   ...(snapshot.name ? { name: snapshot.name } : {}),
@@ -386,6 +391,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         enableInternet: true,
       })
       await this.waitUntilReady(options)
+      await this.restoredSnapshot(activeCheckpoint)
       this.workingCheckpointId = activeCheckpoint.id
       this.dirty = false
 
@@ -411,6 +417,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         await this.waitUntilReady(options)
         this.installedRestored = snapshot === installed
         console.info("[workspace] started from snapshot", { kind, installedKey })
+        await this.restoredSnapshot(snapshot)
         return
       } catch (error) {
         // A deleted or broken snapshot is only a missed shortcut: provision from the image.
@@ -431,7 +438,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
       // Taken before any checkout or project command, so it holds only the host's own provisioning.
       if (provisioned) {
-        try { await provisioned.put(await container.snapshotContainer({ name: "provisioned" })) }
+        try {
+          const snapshot = await container.snapshotContainer({ name: "provisioned" })
+          await provisioned.put(snapshot)
+          await this.tookSnapshot(snapshot, { slot: provisioned.slot })
+        }
         catch (error) { console.warn("[workspace] provisioned image not saved", String(error)) }
       }
     }
@@ -445,8 +456,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
     if (!namespace) return undefined
     const week = Math.floor(Date.now() / (7 * 86_400_000))
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([image, setupCommand, week])))),
+    const sha256 = async (value: unknown) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)))),
       byte => byte.toString(16).padStart(2, "0")).join("")
+    const digest = await sha256([image, setupCommand, week])
     const cached = (name: string) => {
       const store = namespace.get(namespace.idFromName(name))
       return {
@@ -459,7 +471,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
     // An installed workspace is the provisioned image plus one lockfile's install, so it
     // lives and expires with that provisioned image.
-    return { ...cached(`provisioned:v1:${digest}`), installed: (key: string) => cached(`installed:v1:${digest}:${key}`) }
+    // Next week's snapshot of the same image and setup replaces this one.
+    return { ...cached(`provisioned:v1:${digest}`), slot: `provisioned:${await sha256([image, setupCommand])}`, installed: (key: string) => cached(`installed:v1:${digest}:${key}`) }
   }
 
   /** The installed-workspace key of `revision`, from the host's own read of its lockfiles,
@@ -489,7 +502,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
     try {
       const started = Date.now()
-      await store.put(await this.container().snapshotContainer({ name: "installed" }))
+      const snapshot = await this.container().snapshotContainer({ name: "installed" })
+      await store.put(snapshot)
+      await this.tookSnapshot(snapshot)
       console.info("[workspace] installed workspace saved", { key: this.installedKey, ms: Date.now() - started })
     } catch (error) { console.warn("[workspace] installed workspace not saved", String(error)) }
   }
@@ -581,6 +596,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         enableInternet: true,
       })
       await this.waitUntilReady(options)
+      await this.restoredSnapshot(revision)
       this.workingCheckpointId = revision.id
       this.dirty = false
     }
@@ -657,6 +673,57 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async interrupt(reason: string): Promise<void> {
     const container = this.container()
     if (container.running) await container.destroy(reason)
+  }
+
+  /** The host's snapshot ledger (instance `snapshots:v1`): when each snapshot was taken or last
+   * restored. Snapshots are kept only while they're reused; the host deletes `dueSnapshots`. */
+  private snapshotLedger() {
+    // No exports (a test harness's context): no ledger, so nothing is recorded or swept.
+    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace<WorkspaceContainer> } | undefined)?.WorkspaceContainer
+    return namespace?.get(namespace.idFromName(snapshotLedgerName))
+  }
+
+  private async tookSnapshot(snapshot: ContainerSnapshotValue, options: { readonly slot?: string; readonly keepMs?: number } = {}) {
+    await this.snapshotLedger()?.recordSnapshot(snapshot.id, options).catch(error => console.warn("[snapshots] not recorded", String(error)))
+  }
+
+  private async restoredSnapshot(snapshot: ContainerSnapshotValue) {
+    await this.snapshotLedger()?.touchSnapshot(snapshot.id).catch(() => undefined)
+  }
+
+  /** Records a snapshot. A newer snapshot in the same slot makes the previous one due at once. */
+  async recordSnapshot(id: string, options: { readonly slot?: string; readonly keepMs?: number } = {}): Promise<void> {
+    const replaced = options.slot ? await this.ctx.storage.get<string>(`slot:${options.slot}`) : undefined
+    await this.ctx.storage.put<unknown>({
+      [`snapshot:${id}`]: { at: Date.now(), keepMs: options.keepMs ?? snapshotKeepMs },
+      ...(options.slot ? { [`slot:${options.slot}`]: id } : {}),
+      ...(replaced && replaced !== id ? { [`snapshot:${replaced}`]: { at: 0, keepMs: 0 } } : {}),
+    })
+  }
+
+  async touchSnapshot(id: string): Promise<void> {
+    const entry = await this.ctx.storage.get<LedgerEntry>(`snapshot:${id}`)
+    if (entry?.keepMs) await this.ctx.storage.put(`snapshot:${id}`, { ...entry, at: Date.now() })
+  }
+
+  /** Snapshots not restored within their keep time (24 hours by default), or replaced. */
+  async dueSnapshots(now: number = Date.now()): Promise<ReadonlyArray<string>> {
+    const entries = await this.ctx.storage.list<LedgerEntry>({ prefix: "snapshot:" })
+    return [...entries].filter(([, entry]) => entry.at + entry.keepMs <= now).map(([key]) => key.slice("snapshot:".length))
+  }
+
+  /** The ids the ledger has never recorded (taken before it existed). */
+  async untrackedSnapshots(ids: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+    const untracked: Array<string> = []
+    for (let i = 0; i < ids.length; i += 128) {
+      const known = await this.ctx.storage.get(ids.slice(i, i + 128).map(id => `snapshot:${id}`))
+      untracked.push(...ids.slice(i, i + 128).filter(id => !known.has(`snapshot:${id}`)))
+    }
+    return untracked
+  }
+
+  async forgetSnapshots(ids: ReadonlyArray<string>): Promise<void> {
+    for (let i = 0; i < ids.length; i += 128) await this.ctx.storage.delete(ids.slice(i, i + 128).map(id => `snapshot:${id}`))
   }
 
   async getCachedSnapshot(key: string): Promise<ContainerSnapshotValue | undefined> {
@@ -892,6 +959,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (!this.container().running || await this.workingMutation() ||
         await this.ctx.storage.get<string | null>("liveRevision") !== revisionId) throw new Error(liveRevisionLost)
       const snapshot = await this.container().snapshotContainer({ name: `realize-${revisionId.slice(5)}` })
+      await this.tookSnapshot(snapshot)
       await this.ctx.storage.put({ [`realized:${revisionId}`]: snapshot, activeCheckpoint: snapshot })
       return snapshotValue(snapshot)
     })
@@ -1062,6 +1130,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       throw new Error(uncheckpointedContainerLost)
     }
     const snapshot = await this.container().snapshotContainer({ name })
+    // A run waiting for an approval restores its checkpoint when answered; the host deletes it then.
+    await this.tookSnapshot(snapshot, name.startsWith("awaiting approval") ? { keepMs: 7 * snapshotKeepMs } : {})
 
     await this.ctx.storage.put({
       activeCheckpoint: snapshot,
@@ -1115,6 +1185,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       enableInternet: true,
     })
     await this.waitUntilReady(options)
+    await this.restoredSnapshot(snapshot)
     this.activeStepId = undefined
     this.dirty = false
     this.workingCheckpointId = snapshot.id
