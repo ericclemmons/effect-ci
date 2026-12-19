@@ -619,6 +619,13 @@ class SecretStore extends Context.Service<SecretStore, SecretResolver>()(
  * `CI.secret` asks for it. */
 const markedSecrets = { names: new Set<string>(), values: new Set<string>() }
 
+/** `text` without the values bound to a command (any length) or any resolved secret value. */
+const redactBound = (bindings: CommandBindings | undefined) => {
+  const values = Array.from(bindings?.values() ?? [], value => Redacted.value(value))
+    .filter(Boolean).sort((a, b) => b.length - a.length)
+  return (text: string) => scrubSecrets(values.reduce((out, value) => out.replaceAll(value, "[redacted]"), text))
+}
+
 /** Replace every resolved secret value in `text` (values under 4 characters are not scrubbed). */
 export const scrubSecrets = (text: string, values: Iterable<string> = markedSecrets.values): string => {
   let result = text
@@ -1141,7 +1148,9 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
     const next = Trace.recordRun(root, cwd, command, trace)
-    const captured = (stream: string) => existsSync(`${run}.${stream}`) ? readFileSync(`${run}.${stream}`, "utf8") : ""
+    // Stored as the run printed it: a replay must never show a secret, even one rotated since.
+    const redact = redactBound(bindings)
+    const captured = (stream: string) => existsSync(`${run}.${stream}`) ? redact(readFileSync(`${run}.${stream}`, "utf8")) : ""
     replay?.commands.push({ root, record: next, stdout: captured("stdout"), stderr: captured("stderr") })
     for (const stream of ["stdout", "stderr"]) rmSync(`${run}.${stream}`, { force: true })
     if (next) {
@@ -1986,9 +1995,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     child.once("error", () => resume(Effect.fail(new CommandError(stepId, command, workspace.cwd, 1))))
     child.once("close", (code) => {
       // Buffer bound streams until exit: a write boundary may split a credential.
-      const values = Array.from(bindings?.values() ?? [], value => Redacted.value(value))
-        .filter(Boolean).sort((a, b) => b.length - a.length)
-      const redact = (text: string) => scrubSecrets(values.reduce((out, value) => out.replaceAll(value, "[redacted]"), text))
+      const redact = redactBound(bindings)
       const stdoutText = redact(stdout.join("")), stderrText = redact(stderr.join(""))
       if (bindings && stdoutText) onOutput("stdout", stdoutText)
       if (bindings && stderrText) onOutput("stderr", stderrText)
@@ -2265,7 +2272,7 @@ const makeRuntime = (
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 2, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 3, ...combined, value: stored })
           } catch {
             // The next run only loses the replay.
           }
