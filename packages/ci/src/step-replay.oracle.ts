@@ -112,6 +112,9 @@ interface Run {
   readonly env: 0 | 1 | "unset"
   /** CLOUDFLARE_API_TOKEN, the secret deploy binds with CI.env: a credential, never an input. */
   readonly token: 0 | 1 | "unset"
+  /** The values the deploy secrets resolve to: long, under 4 characters, empty, or one the prefix of the other;
+   * or long, with CF_API_TOKEN, an ordinary variable commands inherit, holding the value CI.secret resolved. */
+  readonly secret: "long" | "short" | "empty" | "prefix" | "alias"
   /** Which text .agents/helper.ts, imported through .agents/util/index.ts, has, or none. */
   readonly helper: 0 | 1 | "missing"
   /** Whether check also runs a command that fails, which its body tolerates. */
@@ -137,6 +140,7 @@ const run: fc.Arbitrary<Run> = fc.record<Run>({
   variant: fc.constantFrom<0 | 1>(0, 0, 0, 1),
   env: fc.constantFrom<0 | 1 | "unset">(0, 0, 0, 1, "unset"),
   token: fc.constantFrom<0 | 1 | "unset">(0, 0, 1, "unset"),
+  secret: fc.constantFrom<Run["secret"]>("long", "long", "short", "empty", "prefix", "alias"),
   helper: fc.constantFrom<0 | 1 | "missing">(0, 0, 0, 1, "missing"),
   tolerate: fc.constantFrom(false, false, false, true),
   force: fc.constantFrom(false, false, false, true),
@@ -155,8 +159,22 @@ const replayHistory: fc.Arbitrary<ReplayHistory> = fc.record({
 const STEPS = ["install", "check", "recheck", "build", "deploy"] as const
 type StepId = typeof STEPS[number]
 const content = (value: number) => `a${value}\n`
-// Deploy prints the secret CI.env bound for it: every run sees it scrubbed, live or replayed.
-const deployOutput = (value: number, variant: number) => `${variant ? "v2 " : ""}${content(value)}key=[redacted]\n`
+// Deploy prints the two secrets CI.env bound for it: every run sees them scrubbed, live or
+// replayed, whatever their length or overlap. An empty value has nothing to hide. A resolved
+// secret that reaches a command another way, here under another name, is scrubbed too.
+const printedKeys = (secret: Run["secret"]) =>
+  `key=${secret === "empty" ? "" : "[redacted]"}/[redacted] alias=${secret === "alias" ? "[redacted]" : ""}`
+const deployOutput = (value: number, variant: number, keys: string) => `${variant ? "v2 " : ""}${content(value)}${keys}\n`
+/** What the host resolves `name` to in run `r`. Each token resolves its own values: a rotation changes every value. */
+const secretValue = (name: string, r: Run): string => {
+  const token = r.token === "unset" ? "u" : r.token
+  if (name === "CLOUDFLARE_DEPLOY_TOKEN" && r.secret === "short") return `~${token}`
+  if (name === "CLOUDFLARE_DEPLOY_TOKEN" && r.secret === "empty") return ""
+  // The first value bound is the start of the second.
+  if (name === "CLOUDFLARE_DEPLOY_TOKEN" && r.secret === "prefix") return `pfx-${token}`
+  if (name === "CLOUDFLARE_DEPLOY_KEY" && r.secret === "prefix") return `pfx-${token}-key`
+  return `${name.toLowerCase()}-value-${r.token}`
+}
 
 interface RunOwed {
   readonly executed: ReadonlyArray<string>
@@ -197,6 +215,8 @@ const owed = (h: ReplayHistory): Owed => {
   let stamp = false
   // Per step, body and keyed variable: what the last passing run with them read.
   const record: Record<string, string> = {}
+  // Per deploy record: the secrets as its run printed them.
+  const printed: Record<string, string> = {}
   // The gated workflow: fetch's records (keyed by the checkout too) and the approvals remembered.
   const fetched = new Set<string>(), approvedGates = new Set<string>()
   let commits = 1
@@ -246,17 +266,20 @@ const owed = (h: ReplayHistory): Owed => {
         replays.push(...COMMANDS[step === "deploy" && r.variant ? "deployV2" : step === "recheck" ? "check" : step]("<log>").map(command => `${command} ⚡ cached`))
       } else {
         // CI.secret and CI.env each resolve one.
-        if (step === "deploy") secrets += 2
+        if (step === "deploy") secrets += 3
         executed.push(step === "recheck" ? "check" : step)
         if (step === "check" && r.tolerate) executed.push("failed check")
         statuses[step] = "complete"
         if (step === "build") stamp = true
         // An install writes node_modules: never recorded. Nor is a step whose trace was incomplete.
-        if (cacheable(step) && identity !== undefined && !r.incomplete) record[key[step]] = inputs[step]
+        if (cacheable(step) && identity !== undefined && !r.incomplete) {
+          record[key[step]] = inputs[step]
+          if (step === "deploy") printed[key[step]] = printedKeys(r.secret)
+        }
       }
       if (step === "build") output.build = content(files.a)
       if (step === "build") errors.build = content(files.a)
-      if (step === "deploy") output.deploy = deployOutput(files.a, r.variant)
+      if (step === "deploy") output.deploy = deployOutput(files.a, r.variant, statuses.deploy === "reused" ? printed[key.deploy]! : printedKeys(r.secret))
     }
     const conclusion = statuses.deploy === "failed" ? "failure" : "success"
     const cached = (step: StepId) => statuses[step] === "reused"
@@ -315,6 +338,11 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (replayed.includes("deploy") && i > 0 && r.token !== h.runs[i - 1]!.token) s.add("replay after a rotated token")
     if (i > 0 && r.env === "unset" && r.token !== "unset" && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("unknown account runs")
     if (replayed.includes("deploy") && r.token === "unset") s.add("replay without a credential")
+    const deployed = e.runs[i]!.statuses.deploy === "complete"
+    if (deployed && r.secret === "short") s.add("a short secret printed")
+    if (deployed && r.secret === "empty") s.add("an empty secret printed")
+    if (deployed && r.secret === "prefix") s.add("one secret the start of another printed")
+    if (deployed && r.secret === "alias") s.add("a resolved secret printed under another name")
     const last = i > 0 ? h.runs[i - 1]! : undefined
     if (last && r.arch !== last.arch && !r.force) s.add("platform changed")
     if (last && r.helper !== last.helper && (r.helper === "missing" || last.helper === "missing") && !r.force) s.add("helper removed or restored")
@@ -353,8 +381,8 @@ const COMMANDS = {
   // It also reads the tool cache build wrote, when there is one: not an input.
   check: (log: string) => [`cat src/a.txt > /dev/null && (cat node_modules/.vite/stamp > /dev/null 2>&1 || true) && echo check >> '${log}'`],
   failing: (log: string) => [`echo failed check >> '${log}' && false`],
-  deploy: (log: string) => [`cat dist/pkg/a.txt > /dev/null && cat dist/out.txt && echo "key=$CLOUDFLARE_DEPLOY_TOKEN" && echo deploy >> '${log}'`],
-  deployV2: (log: string) => [`cat dist/pkg/a.txt > /dev/null && printf 'v2 ' && cat dist/out.txt && echo "key=$CLOUDFLARE_DEPLOY_TOKEN" && echo deploy >> '${log}'`],
+  deploy: (log: string) => [`cat dist/pkg/a.txt > /dev/null && cat dist/out.txt && echo "key=$CLOUDFLARE_DEPLOY_TOKEN/$CLOUDFLARE_DEPLOY_KEY alias=$CF_API_TOKEN" && echo deploy >> '${log}'`],
+  deployV2: (log: string) => [`cat dist/pkg/a.txt > /dev/null && printf 'v2 ' && cat dist/out.txt && echo "key=$CLOUDFLARE_DEPLOY_TOKEN/$CLOUDFLARE_DEPLOY_KEY alias=$CF_API_TOKEN" && echo deploy >> '${log}'`],
 }
 
 /** What the step bodies read. Module-level so each body keeps one source text across runs. */
@@ -391,6 +419,7 @@ function* deployBody() {
   // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
   yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
+  yield* lab.ci.env("CLOUDFLARE_DEPLOY_KEY")
   const [deploy] = COMMANDS.deploy(lab.log)
   return yield* output.exec(deploy!)
 }
@@ -401,6 +430,7 @@ function* deployBodyV2() {
   // The walkthrough's shape: CI.secret for the token cf reads, CI.env for a bound one.
   yield* lab.ci.secret("CLOUDFLARE_API_TOKEN")
   yield* lab.ci.env("CLOUDFLARE_DEPLOY_TOKEN")
+  yield* lab.ci.env("CLOUDFLARE_DEPLOY_KEY")
   const [deploy] = COMMANDS.deployV2(lab.log)
   return yield* output.exec(deploy!)
 }
@@ -421,10 +451,16 @@ function* shipGatedBody() {
   return workspace
 }
 
+/** A run whose command callback throws never settles: it fails, instead of waiting forever. */
+const settled = <A>(run: Promise<A>) => new Promise<A>((resolve, reject) => {
+  process.once("uncaughtException", reject)
+  run.then(resolve, reject).finally(() => process.off("uncaughtException", reject))
+})
+
 const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const root = mkdtempSync(join(tmpdir(), "oracle-step-replay-"))
   const project = join(root, "project"), log = join(root, "log")
-  const saved = process.env.CLOUDFLARE_ACCOUNT_ID, savedToken = process.env.CLOUDFLARE_API_TOKEN
+  const saved = process.env.CLOUDFLARE_ACCOUNT_ID, savedToken = process.env.CLOUDFLARE_API_TOKEN, savedAlias = process.env.CF_API_TOKEN
   const savedTmp = process.env.TMPDIR
   const copyFile = fs.copyFileSync
   let copies = 0
@@ -501,6 +537,8 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       else process.env.CLOUDFLARE_ACCOUNT_ID = `account-${r.env}`
       if (r.token === "unset") delete process.env.CLOUDFLARE_API_TOKEN
       else process.env.CLOUDFLARE_API_TOKEN = `token-${r.token}`
+      if (r.secret === "alias") process.env.CF_API_TOKEN = secretValue("CLOUDFLARE_API_TOKEN", r)
+      else delete process.env.CF_API_TOKEN
       const build = ci.step("build", buildBody)
       Object.assign(lab, { ci, project, log, build })
       const install = ci.step("install", installBody)
@@ -528,16 +566,15 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       const statuses: Record<string, string> = {}, output: Record<string, string> = {}, errors: Record<string, string> = {}
       let lines: Record<string, string> | null = null, conclusion = "success"
       try {
-        const result = await ci.runPromise(ci.workflow("ship", effect), {
+        const result = await settled(ci.runPromise(ci.workflow("ship", effect), {
           output: "silent",
           ...(r.force ? { force: true } : {}),
           approval: { request: () => Effect.sync(() => (approvals++, { decision: r.approve ? "approved" as const : "rejected" as const })) },
           secrets: {
-            allowEnv: ["CLOUDFLARE_DEPLOY_TOKEN"],
-            // Each token value resolves its own secrets: a rotation changes every value.
+            allowEnv: ["CLOUDFLARE_DEPLOY_TOKEN", "CLOUDFLARE_DEPLOY_KEY"],
             resolve: name => Effect.sync(() => {
               secrets++
-              const value = `${name.toLowerCase()}-value-${r.token}`
+              const value = secretValue(name, r)
               resolved.add(value)
               return Redacted.make(value)
             }),
@@ -547,7 +584,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
             if (event.type === "step.output" && event.stream === "stdout") output[event.stepId] = (output[event.stepId] ?? "") + event.text
             if (event.type === "step.output" && event.stream === "stderr") errors[event.stepId] = (errors[event.stepId] ?? "") + event.text
           },
-        })
+        }))
         lines = {}
         for (const line of internal.formatPlan(result.plan).split("\n")) {
           const step = /^\S+ (install|build|deploy)\b/.exec(line)?.[1]
@@ -575,7 +612,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       let asked = 0, gatedPlan = "", gatedSecrets = 0
       const gatedStatuses: Record<string, string> = {}
       try {
-        const gatedResult = await ci.runPromise(ci.workflow("gated", gatedEffect), {
+        const gatedResult = await settled(ci.runPromise(ci.workflow("gated", gatedEffect), {
           output: "silent",
           ...(r.force ? { force: true } : {}),
           approval: { request: () => Effect.sync(() => (asked++, { decision: r.approve ? "approved" as const : "rejected" as const })) },
@@ -583,7 +620,7 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
           onEvent: event => {
             if (event.type === "step.status") gatedStatuses[event.stepId] = event.status
           },
-        })
+        }))
         gatedPlan = internal.formatPlan(gatedResult.plan)
       } catch {
         // A refusal fails the gated run; what it asked is what matters.
@@ -594,7 +631,8 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
       const cached = (directory: string): Array<string> => !existsSync(directory) ? [] : readdirSync(directory, { withFileTypes: true })
         .flatMap(entry => entry.isDirectory() ? cached(join(directory, entry.name)) : [readFileSync(join(directory, entry.name), "utf8")])
       const seen = [...Object.values(output), ...Object.values(errors), ...cached(join(project, ".effect-ci/cache"))].join("\n")
-      const leaked = [...resolved].filter(value => seen.includes(value)).sort()
+      // An empty value has nothing to leak.
+      const leaked = [...resolved].filter(value => value && seen.includes(value)).sort()
       runs.push({ executed, approvals, secrets, statuses, output, dist, errors, empty, conclusion, lines, replays, stamp, leaked, gated, staged, leftovers, copies })
     }
     observe("runs", runs)
@@ -608,22 +646,24 @@ const driver = async (h: ReplayHistory, observe: (checkpoint: string, value: unk
     else process.env.CLOUDFLARE_ACCOUNT_ID = saved
     if (savedToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN
     else process.env.CLOUDFLARE_API_TOKEN = savedToken
+    if (savedAlias === undefined) delete process.env.CF_API_TOKEN
+    else process.env.CF_API_TOKEN = savedAlias
     rmSync(root, { recursive: true, force: true })
   }
 }
 
 const R = (o: Partial<Run> = {}): Run =>
-  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, helper: 0, tolerate: false, force: false, approve: true, incomplete: false, commit: false, ...o })
+  ({ edit: "none", value: 0, arch: 0, fresh: false, variant: 0, env: 0, token: 0, secret: "long", helper: 0, tolerate: false, force: false, approve: true, incomplete: false, commit: false, ...o })
 const H = (...runs: ReadonlyArray<Partial<Run>>): ReplayHistory => ({ runs: runs.map(R), unborn: false })
 
 oracleProperty({
   id: "step-replay/whole-step",
   law: {
-    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, an edited file the workflow imports, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable, a credential (a CLOUDFLARE_* name ending in TOKEN, SECRET, PASSWORD or KEY) set, unset or rotated, CLOUDFLARE_ACCOUNT_ID set, changed or unset, --force, approvals granted or refused, a tracer that reports a run's traces incomplete), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source, workflow module graph (the workflow file and every local file it imports, transitively) and keyed variables (a credential counts by its name and CLOUDFLARE_ACCOUNT_ID, never its value; with a credential set and no CLOUDFLARE_ACCOUNT_ID the account is unknown and no step replays or records), every command in it was traced and cached (a trace the tracer reports incomplete is not cached), and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`. A step that asks for an approval is never replayed whole across it: the approval is its own implicit step (see step-replay/implicit-approval), and only the work after the step's last approval replays, by these rules, decided at its first own operation after the approval and reported on the step's own line as `⚡ cached`. Otherwise it runs in full; a changed file in the module graph runs every step, those that never use it included. A forced run never replays and records its pass. A step that installs into node_modules always runs; a tool's own cache there (node_modules/.vite, .vite-temp, .cache) is not an install, an input or an output. A refused approval fails the step and keeps its last record. A secret value a step resolved (CI.env or CI.secret) never appears in its output, live or replayed, even after the secret was rotated, and never in anything stored under .effect-ci/cache. A step that performs no own operation (no command, CI.env or CI.secret) and asks for no approval, such as a checkout-only step, is reused, and reported as such, exactly when the run is not forced and an earlier passing run of it had the same body source, workflow module graph, keyed variables and platform, the same checked-out commit and the same working tree (the files Git would commit), read without staging anything in the checkout or leaving files behind; a checkout with no commit never matches; a new commit or a changed tree never matches, so an approval after it replays only on an unchanged checkout. A step, or the part after its last approval, that runs no command but resolves CI.env or CI.secret never replays: nothing could invalidate it.",
-    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: \"when traced inputs match, replay the entire step, including skipping approval and CI.env; show `deploy ⚡ cached (previously approved)`. `--force` executes every step including approval.\" Superseded for the approval by Eric's decision, 2026-12-16: every approval is its own implicit step and plan node; the enclosing step is never replayed whole across it; the approval shows `⚡ previously approved` on its own node and the continuation reports its own status. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: the decision is at the first own operation after the initial dependencies; the key includes the step body source and the workflow module graph (the workflow file and transitive imports), so changing any helper invalidates every step; later dependencies stay outside the comparison; a successful forced run records. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: key a credential by its variable name plus the resolved account identity (an explicit CLOUDFLARE_ACCOUNT_ID), never the secret; rotation within the same account can replay, a different account must execute; when the account can't be established, don't assume it matches. Named tool caches under node_modules may be ignored; dependency installs still prevent replay. Shape A design (effect-composition.md): \"The runner replays any step whose traced inputs are unchanged … `cf deploy` replays the same way when the build output is unchanged.\" packages/ci/WORKSPACE.md § exec: an install always runs. Decision by Eric Clemmons via the effect-ci Manager, 2026-12-18 (replay secret leak): \"a replayed step must never print a secret value, live or rotated, and a step record on disk must never contain one.\" Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-18, via the effect-ci Manager (zero-command-step-reused): \"a step that runs no commands counts as reused when its replay key matches. The key is the step source, the workflow import graph, the credential identity AND the checked-out commit (or tree). A new commit always asks again, and a zero-command step must never match forever.\"",
+    statement: "For every sequence of local runs (edits to files a step reads or does not read, fresh checkouts, an edited step body, an edited file the workflow imports, a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable, a credential (a CLOUDFLARE_* name ending in TOKEN, SECRET, PASSWORD or KEY) set, unset or rotated, CLOUDFLARE_ACCOUNT_ID set, changed or unset, --force, approvals granted or refused, a tracer that reports a run's traces incomplete), a step is replayed exactly when the run is not forced, the step has a record from a passing run with the same body source, workflow module graph (the workflow file and every local file it imports, transitively) and keyed variables (a credential counts by its name and CLOUDFLARE_ACCOUNT_ID, never its value; with a credential set and no CLOUDFLARE_ACCOUNT_ID the account is unknown and no step replays or records), every command in it was traced and cached (a trace the tracer reports incomplete is not cached), and every file and folder those commands read is unchanged when the step reaches its first own operation (after the dependencies it yielded before that); a replayed step runs none of its commands, resolves no secret for CI.env, restores the files its commands wrote, prints their recorded output, returns its recorded value and is reported as `⚡ cached`. A step that asks for an approval is never replayed whole across it: the approval is its own implicit step (see step-replay/implicit-approval), and only the work after the step's last approval replays, by these rules, decided at its first own operation after the approval and reported on the step's own line as `⚡ cached`. Otherwise it runs in full; a changed file in the module graph runs every step, those that never use it included. A forced run never replays and records its pass. A step that installs into node_modules always runs; a tool's own cache there (node_modules/.vite, .vite-temp, .cache) is not an install, an input or an output. A refused approval fails the step and keeps its last record. A secret value a step resolved (CI.env or CI.secret) never appears in its output, even when a command gets it another way (such as an ordinary variable holding the same value), live or replayed, even after the secret was rotated, and never in anything stored under .effect-ci/cache; each value CI.env bound is replaced whole by [redacted], whatever its length, even when it starts another bound value, and an empty value prints as nothing. A step that performs no own operation (no command, CI.env or CI.secret) and asks for no approval, such as a checkout-only step, is reused, and reported as such, exactly when the run is not forced and an earlier passing run of it had the same body source, workflow module graph, keyed variables and platform, the same checked-out commit and the same working tree (the files Git would commit), read without staging anything in the checkout or leaving files behind; a checkout with no commit never matches; a new commit or a changed tree never matches, so an approval after it replays only on an unchanged checkout. A step, or the part after its last approval, that runs no command but resolves CI.env or CI.secret never replays: nothing could invalidate it.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: \"when traced inputs match, replay the entire step, including skipping approval and CI.env; show `deploy ⚡ cached (previously approved)`. `--force` executes every step including approval.\" Superseded for the approval by Eric's decision, 2026-12-16: every approval is its own implicit step and plan node; the enclosing step is never replayed whole across it; the approval shows `⚡ previously approved` on its own node and the continuation reports its own status. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: the decision is at the first own operation after the initial dependencies; the key includes the step body source and the workflow module graph (the workflow file and transitive imports), so changing any helper invalidates every step; later dependencies stay outside the comparison; a successful forced run records. Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16: key a credential by its variable name plus the resolved account identity (an explicit CLOUDFLARE_ACCOUNT_ID), never the secret; rotation within the same account can replay, a different account must execute; when the account can't be established, don't assume it matches. Named tool caches under node_modules may be ignored; dependency installs still prevent replay. Shape A design (effect-composition.md): \"The runner replays any step whose traced inputs are unchanged … `cf deploy` replays the same way when the build output is unchanged.\" packages/ci/WORKSPACE.md § exec: an install always runs. packages/ci/SECRET.md § CI.env: \"The runner scrubs literal bound values of any length from stdout, stderr and failure diagnostics\" and \"scrubs both streams before caching or checkpointing.\" Decision by Eric Clemmons via the effect-ci Manager, 2026-12-18 (replay secret leak): \"a replayed step must never print a secret value, live or rotated, and a step record on disk must never contain one.\" Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-18, via the effect-ci Manager (zero-command-step-reused): \"a step that runs no commands counts as reused when its replay key matches. The key is the step source, the workflow import graph, the credential identity AND the checked-out commit (or tree). A new commit always asks again, and a zero-command step must never match forever.\"",
     limits: "Dependencies a step yields after its first own operation are not compared before the decision. Package imports (node_modules) are not part of the module graph. A deploy target changed outside the checkout is not seen. Vite+ package scripts and remote runners are not generated. One platform's tracer.",
   },
-  owns: ["src/step-replay.ts", "src/trace.ts", "src/index.ts#traceExec"],
+  owns: ["src/step-replay.ts", "src/trace.ts", "src/index.ts#traceExec", "src/index.ts#redactBound"],
   timeout: 600_000,
   histories: {
     arbitrary: replayHistory,
@@ -635,7 +675,8 @@ oracleProperty({
       "build replayed on a fresh checkout", "tolerated failure runs again", "lockfile edited beside a tool cache read",
       "an incomplete trace never records", "an incomplete run still replays", "approval after a checkout-only step replays",
       "a new commit runs a checkout-only step", "a changed checkout-only step runs", "another account runs a checkout-only step",
-      "a checkout with no commit never reuses"],
+      "a checkout with no commit never reuses", "a short secret printed", "an empty secret printed", "one secret the start of another printed",
+      "a resolved secret printed under another name"],
     constructed: [
       { name: "an unchanged deploy replays", enters: ["deploy replayed"], build: (): ReplayHistory => H({}, {}) },
       { name: "a fresh checkout replays and restores dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
@@ -662,6 +703,14 @@ oracleProperty({
         build: (): ReplayHistory => H({}, { token: 1 }) },
       { name: "another token without an account id runs", enters: ["unknown account runs"],
         build: (): ReplayHistory => H({ env: "unset" }, { env: "unset", token: 1 }) },
+      { name: "a short secret is scrubbed, then replays", enters: ["a short secret printed", "deploy replayed"],
+        build: (): ReplayHistory => H({ secret: "short" }, { token: 1 }) },
+      { name: "an empty secret prints as nothing, then replays", enters: ["an empty secret printed", "deploy replayed"],
+        build: (): ReplayHistory => H({ secret: "empty" }, {}) },
+      { name: "a secret that starts another is scrubbed whole", enters: ["one secret the start of another printed", "deploy replayed"],
+        build: (): ReplayHistory => H({ secret: "prefix" }, { secret: "short" }) },
+      { name: "a resolved secret under another name is scrubbed", enters: ["a resolved secret printed under another name", "deploy replayed"],
+        build: (): ReplayHistory => H({ secret: "alias" }, { token: 1 }) },
       { name: "no credential replays by account", enters: ["deploy replayed", "replay without a credential"],
         build: (): ReplayHistory => H({ token: "unset" }, { token: "unset" }) },
       { name: "a tolerated failed command runs again", enters: ["tolerated failure runs again"],
@@ -697,7 +746,7 @@ oracleProperty({
   calibrations: [
     { name: "deploys again when nothing changed", law: LAW, history: { constructed: "an unchanged deploy replays" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
-        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install", "deploy"], secrets: 2 } : r) } : o) },
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install", "deploy"], secrets: 3 } : r) } : o) },
     { name: "replays a deploy whose dist changed", law: LAW, history: { constructed: "an edited input runs build and deploy" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"] } : r) } : o) },
