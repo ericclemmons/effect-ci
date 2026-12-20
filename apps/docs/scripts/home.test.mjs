@@ -91,7 +91,9 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const hero = landing.slice(race, landing.indexOf('class="stats"'))
   assert.match(hero, /Effect CI · ci push[^]*?GitHub Actions · ubuntu-latest/)
   for (const check of ["lint", "typecheck", "test", "build"]) assert.match(hero, new RegExp(`<code[^>]*>${check}</code>`))
-  assert.match(hero, /&lt;account&gt;\.artifacts\.cloudflare\.net\/git\/&lt;namespace&gt;\/my-app\.git/, "placeholder URLs")
+  assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch/, "only the lines that carry the point")
+  assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?checks succeeded/)
+  assert.doesNotMatch(landing, /--delete-branch|--set-upstream|Prototype\.<\/strong> CI experiments/, "examples show intent only")
   assert.doesNotMatch(landing, /effect-ci-bench|0db135ec/, "no real account or namespace")
   // Real-world runs and the Effect case study come after the features.
   assert.ok(landing.indexOf('id="trusted-checks"') < landing.indexOf('id="real-world"'))

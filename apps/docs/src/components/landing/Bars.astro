@@ -1,5 +1,6 @@
 ---
-// A number shown as a bar. `rows`: paired bars on one scale (Effect CI vs GitHub).
+// A number shown as a bar. `rows`: bars stacked on one scale and one left edge, typical
+// CI above Effect CI, so the difference in length reads at a glance.
 // `segments`: one bar split into parts of a whole (25% of the week's minutes).
 // Rendered finished; play.client.ts grows the bars when they scroll into view.
 type Tone = "effect" | "github" | "skip" | "bad" | "muted"
@@ -14,7 +15,7 @@ const pct = (value: number, of: number) => `${Math.max(0, Math.min(100, (value /
   {rows && <div class="rows">
     {rows.map((row, i) => <div class="row">
       <span class="name">{row.label}</span>
-      <span class="track"><span class={`fill ${row.tone ?? (i === 0 ? "effect" : "github")}`} style={`--w:${pct(row.value, max)}`} data-at={150 + i * 250}></span></span>
+      <span class="track"><span class={`fill ${row.tone ?? (i === 0 ? "github" : "effect")}`} style={`--w:${pct(row.value, max)}`} data-at={150 + i * 250}></span></span>
       <span class="text">{row.text}</span>
     </div>)}
   </div>}
@@ -30,8 +31,8 @@ const pct = (value: number, of: number) => `${Math.max(0, Math.min(100, (value /
 
 <style>
   .bars { display: grid; gap: .45rem; margin: .35rem 0 .2rem; }
-  .rows { display: grid; gap: .35rem; }
-  .row { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr) auto; align-items: center; gap: .6rem; font-size: .76rem; }
+  .rows { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: .35rem .6rem; font-size: .76rem; }
+  .row { display: contents; }
   .name { color: var(--nb-muted-foreground); white-space: nowrap; }
   .text { font: 600 .78rem/1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--nb-foreground); white-space: nowrap; }
   .track { position: relative; display: flex; height: .7rem; border-radius: 999px; background: color-mix(in oklab, var(--nb-muted-foreground) 14%, transparent); overflow: hidden; }
