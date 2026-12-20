@@ -6,7 +6,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Code } from "../ui/code"
-import EffectWeek from "../EffectWeek.astro"
 import week from "../../effect-week.json"
 import Section from "./Section.astro"
 import Terminal from "./Terminal.astro"
@@ -108,15 +107,7 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
     source={{ label: "examples/supersede-by-inputs/data/branch-run.txt", href: `${repo}/examples/supersede-by-inputs/data/branch-run.txt` }} />
 </Section>
 
-<Section id="effect-week-intro" kicker="A real week, both ways" wide title={`Effect-TS/effect's CI, replayed: ${n(e.runnerMinutes)} runner minutes instead of ${n(g.runnerMinutes)}.`}
-  stat={{ value: `−${Math.round((1 - e.runnerMinutes / g.runnerMinutes) * 100)}%`, label: `runner minutes on the same ${g.pushes} pushes and ${g.merges} merges`, note: "GitHub measured; Effect CI simulated from traced reads and measured Cloudflare job times", href: "/examples/effect-replay/" }}>
-  <Fragment slot="pitch">
-    <p>Twenty merged pull requests from Effect's own repository, every push at its real time. Above: what GitHub Actions actually did. Below: the same pushes with reuse, supersede by inputs and a merge queue.</p>
-  </Fragment>
-  <EffectWeek />
-</Section>
-
-<h2 class="chapter" id="runs-once"><span>02</span> Or runs only once</h2>
+<h2 class="chapter" id="know-what-runs"><span>02</span> Know what will run</h2>
 
 <Section id="planning" kicker="Planning for free" title="See the whole pipeline before anything runs."
   docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
@@ -142,27 +133,6 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
     "⏸ Ship it? depends on build, lint",
     "○ deploy if approved",
   ]} />
-</Section>
-
-<Section id="concurrent" kicker="Concurrent by default" title="Order comes from what a step needs, not from where you wrote it."
-  docs={{ label: "Let the calls set the order", href: "/examples/why/" }}>
-  <Fragment slot="pitch">
-    <p>Steps that don't depend on each other run side by side. A step waits only for the results it asks for, and asking twice runs it once. Rerun one failed check and only it and what depends on it run again.</p>
-  </Fragment>
-  <div class="pair">
-    <Terminal title="yield* CI.all([lint, build])" lines={[
-      "$ ci plan",
-      "○ install",
-      "○ build depends on install",
-      "○ lint depends on install",
-    ]} />
-    <Terminal title="yield* lint; yield* build" lines={[
-      "$ ci plan",
-      "○ install",
-      "○ lint depends on install",
-      "○ build depends on install after lint",
-    ]} />
-  </div>
 </Section>
 
 <h2 class="chapter" id="typescript"><span>03</span> TypeScript, not YAML. Effect underneath.</h2>
@@ -285,7 +255,7 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
 </Section>
 
 <Section id="merge-queue" kicker="Stacking merge queue" title="Every merge is verified before it lands, not after."
-  stat={{ value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before landing, vs ${g.mainVerified} / ${g.merges} on GitHub for the same PRs`, note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "#effect-week" }}
+  stat={{ value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before landing, vs ${g.mainVerified} / ${g.merges} on GitHub for the same PRs`, note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "/examples/effect-replay/#the-week-on-the-docs-homepage" }}
   docs={{ label: "Walkthrough: agent-friendly merge queues", href: "/walkthrough/#11-agent-friendly-merge-queues" }}>
   <Fragment slot="pitch">
     <p>Ten agents landing at once? Pushes to <code>main</code> wait their turn, and the host rebases a commit built on an older <code>main</code> and checks the result before it moves the branch. Your branch's checks don't need to pass first; <code>main</code>'s do.</p>

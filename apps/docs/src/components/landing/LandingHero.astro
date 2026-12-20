@@ -15,9 +15,9 @@ const stats = [
   { value: "~25%", label: "of a week of Effect-TS/effect's GitHub runner time would never run",
     note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#what-effect-ci-would-skip" },
   { value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before they land, vs ${g.mainVerified} / ${g.merges} on GitHub`,
-    note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "#effect-week" },
+    note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "/examples/effect-replay/#the-week-on-the-docs-homepage" },
   { value: "79%", label: "of checks on main skipped by input reuse, vs 0% by commit ID",
-    note: "10 agents landing by squash merge · fan-out bench", href: "/examples/fanout-reuse-bench/" },
+    note: "10 agents landing by squash merge · reuse benchmark", href: "/examples/fanout-reuse-bench/" },
 ]
 const lines = merge.effect.lines.map(([at, text]) => ({ text: String(text), at: Math.round(Number(at) * 1000) }))
 ---

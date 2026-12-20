@@ -28,25 +28,18 @@ test("the homepage replays a real run of each scenario side by side, finished be
   assert.doesNotMatch(homepage, /data-node="runner"/, "the factory animation is gone")
 })
 
-test("Effect's week replays every pilot push on both sides, finished before JavaScript loads", () => {
-  assert.match(homepage, /id="effect-week"/)
-  const src = homepage.match(/data-week data-src="([^"]+)"/)?.[1]
-  assert.ok(src && existsSync(resolve(output, src.replace(/^\//, ""))), "the replay's data is a built asset")
-  assert.equal(week.lanes.length, 21)
+test("the hero's week numbers come from the pilot week's data", () => {
   for (const side of ["github", "effect"]) {
     const { runs, totals } = week[side]
     assert.equal(runs.filter(run => run.kind === "push").length, totals.pushes)
     assert.equal(runs.filter(run => run.kind === "merge").length, totals.merges)
-    assert.ok(runs.every((run, i) => i === 0 || run.push >= runs[i - 1].push), `${side} runs are in push order`)
-    assert.match(homepage, new RegExp(`data-side="${side}"[^]*?<dd[^>]*>${totals.runnerMinutes.toLocaleString("en-US")}</dd>`), `${side} counters are rendered finished`)
   }
   // GitHub's half is measured: its runs and pushes are the same commits Effect CI's half replays.
   assert.deepEqual(week.effect.runs.map(run => run.sha), week.github.runs.map(run => run.sha))
   assert.equal(week.effect.totals.mainVerified, week.effect.totals.merges, "the merge queue verifies every merge before it lands")
   assert.ok(!week.effect.runs.some(run => run.kind === "merge" && run.jobs.some(job => job[4] === "c")), "main is never cancelled")
-  if (week.predictions === "pending") assert.match(homepage, /prediction pending/)
-  else assert.doesNotMatch(homepage, /prediction pending/i)
-  assert.match(homepage, /href="\/examples\/effect-replay\/"/)
+  assert.match(homepage, new RegExp(`${week.effect.totals.mainVerified} / ${week.effect.totals.merges}[^]*?vs ${week.github.totals.mainVerified} / ${week.github.totals.merges}`))
+  assert.doesNotMatch(homepage, /id="effect-week"/, "the week widget was cut from the landing page")
 })
 
 test("About is separate from Getting started and Install keeps the setup instructions", () => {
@@ -79,30 +72,13 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
 })
 
 test("How it beats GitHub Actions follows the replay; the walkthrough stays on Effect CI", () => {
-  const replayEnd = homepage.indexOf('id="effect-week"')
+  const replayEnd = homepage.indexOf('id="never-runs"')
   const table = homepage.indexOf('id="how-it-beats-github-actions"')
-  assert.ok(homepage.indexOf('id="run-replay"') < table && table < replayEnd, "the table sits between the replay and Effect's week")
+  assert.ok(homepage.indexOf('id="run-replay"') < table && table < replayEnd, "the table sits between the replay and the first chapter")
   assert.match(homepage.slice(table, replayEnd), /<table>[^]*?Merge commits[^]*?Credentials/)
   const walkthrough = readFileSync(resolve(output, "walkthrough/index.html"), "utf8")
   assert.doesNotMatch(walkthrough, /id="effect-ci-vs-github-actions"/)
   assert.doesNotMatch(walkthrough.slice(walkthrough.indexOf('<h1')), /GitHub Actions/)
-})
-
-test("How it works and Why Effect CI show files and terminal output in tabs", () => {
-  const text = html => html.replace(/<[^>]*>/g, "")
-  const how = homepage.slice(homepage.indexOf('id="how-it-works"'), homepage.indexOf('id="why-effect-ci"'))
-  for (const label of ["package.json", "vite.config.ts", ".agents/ci.ts"]) assert.ok(how.includes(`data-nb-tab-label="${label}"`), label)
-  assert.match(text(how), /CI plan: node-pnpm\/build/)
-  const why = homepage.slice(homepage.indexOf('id="why-effect-ci"'))
-  const tabs = why.slice(0, why.indexOf("</section>"))
-  assert.equal([...tabs.matchAll(/data-nb-tab-label="/g)].length, 5)
-  assert.match(text(tabs), /⚡ cached/)
-  assert.match(text(tabs), /These files already passed in/)
-  for (const [, href] of tabs.matchAll(/href="(\/[^"]+)"/g)) {
-    const url = new URL(href, "https://docs.example")
-    const page = readFileSync(resolve(output, `.${url.pathname}`, "index.html"), "utf8")
-    if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
-  }
 })
 
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof and sourced numbers", () => {
@@ -111,8 +87,8 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.ok(landing.indexOf("Effect Days") < landing.indexOf('id="run-replay"'), "the banner comes before the replay")
   // Every section names one differentiator and shows it running: a terminal, a graph or code.
   const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<h2 class="landing-chapter")/g)]
-  assert.ok(sections.length >= 14, `${sections.length} sections`)
-  for (const [html, id] of sections) assert.match(html, /class="term"|class="graph"|astro-code|id="effect-week"/, `${id} shows its proof`)
+  assert.ok(sections.length >= 13, `${sections.length} sections`)
+  for (const [html, id] of sections) assert.match(html, /class="term"|class="graph"|astro-code/, `${id} shows its proof`)
   // Every number links to where it was measured.
   for (const [, href] of landing.matchAll(/<a class="stat" href="([^"]+)"/g)) {
     const url = new URL(href, "https://docs.example")
@@ -122,4 +98,5 @@ test("the homepage is a landing page: prototype banner, then each value proposit
     if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
   }
   assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
+  for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })

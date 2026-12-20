@@ -49,15 +49,9 @@ Right after the replay, the home page renders `ABOUT.md`: "How it beats GitHub
 Actions" is a table of the differences behind the replay, each true of the current
 release. The walkthrough links to it instead of keeping its own copy.
 
-After it, "A real week of Effect's CI" replays every push of the effect-replay pilot (20 merged
-Effect-TS/effect PRs and their merges, Dec 3–10) at its real time, compressed to 80 seconds with
-quiet stretches shortened: GitHub's measured runs above, Effect CI's simulated runs below, one lane
-per PR plus `main`, with live counters. The data is `src/effect-week.json`, written by the case
-study's `scripts/effect-week.ts`; its README says what is measured and what is predicted. The page
-renders the whole week finished; the browser fetches the same file and plays it when it scrolls
-into view, or shows the finished week with reduced motion.
-
-[Effect week](./src/components/EffectWeek.astro "source")
+The hero's "merges verified before they land" number comes from `src/effect-week.json`,
+written by the effect-replay case study's `scripts/effect-week.ts`; its README says what is
+measured and what is predicted.
 
 `/examples/supersede-by-inputs/` ends with "The next push", which compares what
 happens when a new push lands while CI runs. GitHub's column is Effect-TS/effect's

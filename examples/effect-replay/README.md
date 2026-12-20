@@ -718,8 +718,8 @@ where those reads predict.
 ## The week on the docs homepage
 
 [`scripts/effect-week.ts`](./scripts/effect-week.ts "source") writes `apps/docs/src/effect-week.json`,
-which the docs homepage replays as "A real week of Effect's CI". Every push of the pilot's 20 PRs
-and their merge commits plays at its real time, GitHub above and Effect CI below.
+which the docs homepage quotes: merges verified before they land, GitHub vs Effect CI. It holds
+every push of the pilot's 20 PRs and their merge commits at its real time, on both sides.
 
 | | source |
 |---|---|
@@ -731,8 +731,7 @@ and their merge commits plays at its real time, GitHub above and Effect CI below
 | Effect CI: merges | the merge queue verifies each merge commit at its real merge time, before it lands; no run on `main` afterwards |
 
 GitHub cancelled three pilot commits (two merges, one push) before any job started, so nothing
-predicts them: Effect CI runs that event's usual checks for them. Without `data/predictions.json`, every job runs and every in-flight job is cancelled, and the page
-says "prediction pending". Quiet stretches longer than 4 minutes are shortened in playback.
+predicts them: Effect CI runs that event's usual checks for them. Without `data/predictions.json`, every job runs and every in-flight job is cancelled.
 
 ```sh
 node scripts/effect-week.ts > ../../apps/docs/src/effect-week.json
