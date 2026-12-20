@@ -37,13 +37,13 @@ const squash = events.find(event => event.id === "squash")!.scene
 const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
   .map(line => line.replace(/^\[(check-\w)\] node check\.mjs \w: /, "$1: "))
 // The walkthrough's deploy (examples/demo/tutorial/ci.conditional.ts), written for intent.
-// `CI.Event` is the API being designed; the shipped form is CI.when(CI.Condition.ref(…)).
+// `CI.Event` and `event.branch` land in #663; the shipped form is CI.when(CI.Condition.ref(…)).
 const conditional = `import * as CI from "effect-ci"
 
 export default CI.workflow("ci", function* () {
   const event = yield* CI.Event
   yield* CI.all([lint, build])
-  if (event.ref === "main") yield* deploy
+  if (event.branch === "main") yield* deploy
 })
 
 export const deploy = CI.step("deploy", function* () {
@@ -211,8 +211,8 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 <Section id="typescript" kicker="TypeScript when you need more" title="Deploy only from main, after a human says yes: in TypeScript, not YAML."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
-    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.ref === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition.</p>
-    <p class="note">API in progress: today the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
+    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition.</p>
+    <p class="note"><code>event.branch</code> is landing in <a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>. Until then, the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />
@@ -250,7 +250,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     "○ build",
     "⏸ Ship it? depends on build, lint",
     "○ deploy if approved",
-    "  if: ref is main",
+    "  if: branch is main",
   ]} source={{ label: "walkthrough §13", href: "/walkthrough/#13-conditional-steps" }} />
 </Section>
 
