@@ -122,8 +122,8 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
-    <p>Every check is reusable by default, <code>package.json</code> scripts included: the host signs its pass and skips it on any ref with the same inputs. Opting out is the exception: a step with side effects, like a deploy, always runs.</p>
-    <p class="note">Reuse by default is landing now. Until it merges, a step opts in with <code>.pipe(CI.check)</code>.</p>
+    <p>Every check is reusable by default, <code>package.json</code> scripts included: the host signs its pass and skips it on any ref with the same inputs. Opting out is the exception: a step marked <code>CI.sideEffect</code>, like a deploy, always runs.</p>
+    <p class="note">Reuse by default is landing in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, with <code>CI.sideEffect</code> to opt a step out. Until it merges, a step opts in with <code>.pipe(CI.check)</code>.</p>
   </Fragment>
   <div class="matrix">
     <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
