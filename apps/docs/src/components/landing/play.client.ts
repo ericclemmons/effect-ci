@@ -9,12 +9,13 @@ const play = (root: HTMLElement) => {
   const items = [...root.querySelectorAll<HTMLElement>("[data-at]")]
   for (const item of items) item.setAttribute("data-pending", "")
   root.classList.add("playing")
-  const scroller = root.querySelector<HTMLElement>(".body")
-  if (scroller) scroller.scrollTop = 0
+  const scrollers = [...root.querySelectorAll<HTMLElement>(".body")]
+  for (const scroller of scrollers) scroller.scrollTop = 0
   const ids = items.map(item => window.setTimeout(() => {
     item.removeAttribute("data-pending")
     // Follow the newest line inside the terminal only; never scroll the page.
-    if (scroller && scroller.contains(item)) {
+    const scroller = item.closest<HTMLElement>(".body")
+    if (scroller) {
       const bottom = item.offsetTop + item.offsetHeight
       if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = bottom - scroller.clientHeight + 16
     }

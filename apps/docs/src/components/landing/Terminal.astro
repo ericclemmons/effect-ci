@@ -3,8 +3,9 @@
 // into view (play.client.ts). Every line is real output copied from an example,
 // the walkthrough, or a recorded run; `source` links to where it came from.
 type Line = string | { text: string; at?: number }
-interface Props { title: string; lines: Line[]; source?: { label: string; href: string }; step?: number; tall?: boolean }
-const { title, lines, source, step = 240, tall = false } = Astro.props
+// `embedded`: part of a larger replay (the hero side-by-side), which owns playback.
+interface Props { title: string; lines: Line[]; source?: { label: string; href: string }; step?: number; tall?: boolean; embedded?: boolean; total?: string }
+const { title, lines, source, step = 240, tall = false, embedded = false, total } = Astro.props
 const kind = (text: string) =>
   /^\$ .*(⚡|○ cache miss)/.test(text) ? (text.includes("⚡") ? "skip" : "cmd")
   : /^\$ /.test(text) ? "cmd"
@@ -21,11 +22,12 @@ const rows = lines.map((line) => {
   return { text, at: Math.round(clock), kind: kind(text) }
 })
 ---
-<figure class="term" data-play>
+<figure class="term" data-play={embedded ? undefined : ""}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="title">{title}</span>
-    <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>
+    {total && <span class="total">{total}</span>}
+    {!embedded && <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>}
   </figcaption>
   <pre class:list={["body", { tall }]}>{rows.map(row => <span class={`l ${row.kind}`} data-at={row.at}>{row.text || " "}</span>)}</pre>
   {source && <a class="src" href={source.href}>Source: {source.label}</a>}
@@ -36,6 +38,7 @@ const rows = lines.map((line) => {
   figcaption { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; border-bottom: 1px solid #1f2630; font: 500 .75rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
   .dots { display: inline-flex; gap: 5px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: #2b3340; }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .total { color: #7ee2a8; font-weight: 600; }
   .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
   .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
   .body { position: relative; margin: 0; padding: .9rem 1rem 1rem; font: .78rem/1.6 var(--nb-font-mono, ui-monospace, monospace); overflow-x: auto; min-height: 9rem; max-height: 22rem; overflow-y: auto; background: transparent; }

@@ -72,11 +72,11 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
   }
 })
 
-test("How it beats GitHub Actions follows the replay; the walkthrough stays on Effect CI", () => {
-  const replayEnd = homepage.indexOf('id="never-runs"')
-  const table = homepage.indexOf('id="how-it-beats-github-actions"')
-  assert.ok(homepage.indexOf('id="run-replay"') < table && table < replayEnd, "the table sits between the replay and the first chapter")
-  assert.match(homepage.slice(table, replayEnd), /<table>[^]*?Merge commits[^]*?Credentials/)
+test("Typical CI vs Effect CI follows the hero; the walkthrough stays on Effect CI", () => {
+  const firstChapter = homepage.indexOf('id="reuse"')
+  const table = homepage.indexOf('id="typical-ci-vs-effect-ci"')
+  assert.ok(homepage.indexOf('class="race') < table && table < firstChapter, "the table sits between the hero and the first chapter")
+  assert.match(homepage.slice(table, firstChapter), /<table>[^]*?Typical CI[^]*?Cloudflare Artifacts[^]*?Merge commits[^]*?Credentials/)
   const walkthrough = readFileSync(resolve(output, "walkthrough/index.html"), "utf8")
   assert.doesNotMatch(walkthrough, /id="effect-ci-vs-github-actions"/)
   assert.doesNotMatch(walkthrough.slice(walkthrough.indexOf('<h1')), /GitHub Actions/)
@@ -85,10 +85,22 @@ test("How it beats GitHub Actions follows the replay; the walkthrough stays on E
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof and sourced numbers", () => {
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
   assert.match(landing, /Prototype[^]*?Effect Days[^]*?December 2026/, "the prototype banner leads")
-  assert.ok(landing.indexOf("Effect Days") < landing.indexOf('id="run-replay"'), "the banner comes before the replay")
+  const race = landing.indexOf('class="race')
+  assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
+  // The hero runs one merge commit on both CIs and names the checks.
+  const hero = landing.slice(race, landing.indexOf('class="stats"'))
+  assert.match(hero, /Effect CI · ci push[^]*?GitHub Actions · ubuntu-latest/)
+  for (const check of ["lint", "typecheck", "test", "build"]) assert.match(hero, new RegExp(`<code[^>]*>${check}</code>`))
+  assert.match(hero, /&lt;account&gt;\.artifacts\.cloudflare\.net\/git\/&lt;namespace&gt;\/my-app\.git/, "placeholder URLs")
+  assert.doesNotMatch(landing, /effect-ci-bench|0db135ec/, "no real account or namespace")
+  // Real-world runs and the Effect case study come after the features.
+  assert.ok(landing.indexOf('id="trusted-checks"') < landing.indexOf('id="real-world"'))
+  assert.ok(landing.indexOf('id="real-world"') < landing.indexOf('id="run-replay"') && landing.indexOf('id="run-replay"') < landing.indexOf('id="case-study"'))
   // Every section names one differentiator and shows it running: a terminal, a graph or code.
-  const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<h2 class="landing-chapter")/g)]
-  assert.ok(sections.length >= 13, `${sections.length} sections`)
+  const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<section class="case|<h2 class="chapter")/g)]
+  assert.ok(sections.length >= 12, `${sections.length} sections`)
+  // Most features compare Typical CI (GitHub Actions) on the left with Effect CI on the right.
+  assert.ok(sections.filter(([html]) => /class="side typical[^]*?class="side effect/.test(html)).length >= 11, "features are side-by-side comparisons")
   for (const [html, id] of sections) assert.match(html, /class="term"|class="graph"|astro-code/, `${id} shows its proof`)
   // Every number links to where it was measured.
   for (const [, href] of landing.matchAll(/<a class="stat" href="([^"]+)"/g)) {
@@ -102,5 +114,5 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Every number is drawn as a bar.
   const stats = [...landing.matchAll(/<a class="stat"[^]*?<\/a>/g), ...homepage.matchAll(/<ul class="stats"[^]*?<\/ul>/g)]
   for (const [html] of stats) for (const card of html.split(/<li>|<a class="stat"/).slice(1)) assert.match(card, /class="bars"/, card.slice(0, 120))
-  for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
+  for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })

@@ -2,7 +2,6 @@
 import LandingHero from "../components/landing/LandingHero.astro";
 import LandingBody from "../components/landing/LandingBody.astro";
 import LandingEnd from "../components/landing/LandingEnd.astro";
-import RunReplay from "../components/RunReplay.astro";
 import SupersedeVsGitHub from "../components/SupersedeVsGitHub.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
@@ -80,13 +79,12 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   collection={entry.collection}
   entryId={entry.id}
 >
-  {/* The homepage is a landing page: the payoff, the replay Eric likes, then one
-      value proposition per section, each with its proof running. The docs sit behind it. */}
+  {/* The homepage is a landing page: the payoff with both CIs running one commit,
+      Typical CI vs Effect CI at a glance, then one comparison per feature, each with
+      its proof running, and the real-world runs last. The docs sit behind it. */}
   {entry.id === "index" && <div class="landing">
     <LandingHero />
-    <h2 class="landing-chapter" id="fast"><span>00</span> It's fast. Here's why.</h2>
-    <RunReplay />
-    {/* ABOUT.md explains the replay above it. */}
+    {/* ABOUT.md: the Typical CI vs Effect CI table. */}
     <article class="docs-content"><Content components={components} /></article>
     <LandingBody />
     <LandingEnd />
@@ -98,8 +96,6 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
 
 <style is:global>
   .landing { max-width: 1180px; margin: 0 auto; padding: 0 24px 4rem; }
-  .landing-chapter { display: flex; align-items: baseline; gap: .9rem; margin: 3.5rem 0 1.25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); }
-  .landing-chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
   .landing > .docs-content { margin-top: 2.5rem; }
   .landing table { display: block; max-width: 100%; overflow-x: auto; }
   .landing figure, .landing pre { max-width: 100%; min-width: 0; }

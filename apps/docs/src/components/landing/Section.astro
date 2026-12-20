@@ -1,12 +1,16 @@
 ---
 // One value proposition: a claim, the number behind it (linked to its source), the
 // method in one line, then the proof running beside it. Every number links out.
+// With a `typical` slot, the proof is a left/right comparison: typical CI (GitHub
+// Actions) on the left, Effect CI on the right.
 import Bars, { type Bar } from "./Bars.astro"
 type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
 interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
-const { id, kicker, title, stat, docs, wide = false } = Astro.props
+const { id, kicker, title, stat, docs } = Astro.props
+const compare = Astro.slots.has("typical")
+const wide = Astro.props.wide || compare
 ---
-<section class:list={["feature", { wide }]} id={id} aria-labelledby={`${id}-title`}>
+<section class:list={["feature", { wide, compare }]} id={id} aria-labelledby={`${id}-title`}>
   <div class="copy">
     <p class="kicker">{kicker}</p>
     <h3 id={`${id}-title`}>{title}</h3>
@@ -19,13 +23,24 @@ const { id, kicker, title, stat, docs, wide = false } = Astro.props
     </a>}
     {docs && <a class="docs" href={docs.href}>{docs.label} →</a>}
   </div>
-  <div class="proof"><slot /></div>
+  {compare ? <div class="vs">
+    <div class="side typical"><p class="side-label"><i></i>Typical CI <span>GitHub Actions</span></p><slot name="typical" /></div>
+    <div class="side effect"><p class="side-label"><i></i>Effect CI</p><slot /></div>
+  </div> : <div class="proof"><slot /></div>}
 </section>
 
 <style>
   .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; padding-block: 3rem; border-top: 1px solid var(--nb-border); }
   .feature.wide { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
-  .feature.wide .copy { max-width: 44rem; }
+  .feature.wide .copy { max-width: 46rem; }
+  .compare .copy { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .vs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .side { display: grid; gap: .75rem; min-width: 0; align-content: start; }
+  .side-label { display: flex; align-items: center; gap: .45rem; margin: 0; font: 600 .78rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .04em; text-transform: uppercase; color: var(--nb-foreground); }
+  .side-label span { color: var(--nb-muted-foreground); text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .side-label i { width: .6rem; height: .6rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
+  .side.effect .side-label i { background: #22a06b; }
+  .side :global(.note) { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
   .kicker { margin: 0 0 .4rem; font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--nb-muted-foreground); }
   h3 { margin: 0 0 .75rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
   .pitch { color: var(--nb-muted-foreground); font-size: 1rem; line-height: 1.65; text-wrap: pretty; }
@@ -40,5 +55,6 @@ const { id, kicker, title, stat, docs, wide = false } = Astro.props
   .docs { display: inline-block; margin-top: 1rem; font-size: .9rem; font-weight: 500; color: var(--nb-foreground); text-decoration: none; border-bottom: 1px solid var(--nb-border-strong, var(--nb-border)); }
   .docs:hover { border-bottom-color: var(--nb-foreground); }
   .proof { min-width: 0; display: grid; gap: .9rem; }
+  @media (max-width: 760px) { .vs { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2.25rem; } }
 </style>

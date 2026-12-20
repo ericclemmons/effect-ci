@@ -11,7 +11,7 @@ type Side = { total: number; phases: Phase[]; lines: Line[]; url?: string }
 type Scene = { id: string; title: string; sample: string; n: number; median: { github: number; effect: number }; github: Side; effect: Side }
 // `ci` is the CLI alias of `effect-ci`; the recorded runs typed the long name.
 const scenes = (data.scenes as Scene[]).map(scene => ({ ...scene, effect: { ...scene.effect,
-  lines: scene.effect.lines.map(([at, text, kind]) => [at, text.replace(/^\$ effect-ci /, "$ ci "), kind] as Line) } }))
+  lines: scene.effect.lines.map(([at, text, kind]) => [at, tidy(text), kind] as Line) } }))
 const sides = [
   ["effect", "Effect CI", "ci push"],
   ["github", "GitHub Actions", "ubuntu-latest"],
@@ -58,6 +58,7 @@ const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
 const pct = (n: number, max: number) => `${(n / max) * 100}%`
 // Log-style stamp, from the push: 0:04.56
 const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padStart(5, "0")}`
+import { tidy } from "./landing/recorded"
 ---
 <section class="replay" aria-labelledby="run-replay" data-replay>
   <div class="top">
