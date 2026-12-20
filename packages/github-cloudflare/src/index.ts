@@ -549,9 +549,10 @@ export const workflowEntrypoint = <A>(
       const rerun = await options.rerun?.(this.env, { runner, exports: this.ctx.exports,
         instanceId: event.instanceId, parameters: event.payload, step })
       const schedule = event.payload.trigger === "remote" ? event.payload.schedule : undefined
-      const runEvent = CIInternal.eventFromName(github ? "push" : schedule ? "schedule" : "workflow_dispatch", {
+      const queue = event.payload.trigger === "remote" ? event.payload.queue : undefined
+      const runEvent = CIInternal.eventFromName(github ? "push" : schedule ? "schedule" : queue ? "merge_queue" : "workflow_dispatch", {
         provider: github ? "github" : "cloudflare",
-        payload: schedule ?? event.payload,
+        payload: schedule ?? (queue ? { merge_group: { base_ref: `refs/heads/${queue.base}`, head_sha: event.payload.revision } } : event.payload),
         ...(event.payload.ref ? { ref: event.payload.ref } : {}),
         sha: event.payload.revision,
         source: {
