@@ -109,7 +109,7 @@ const typicalDeploy = `jobs:
     environment: production
     steps:
       - run: cf deploy`
-// The GitHub Actions bridge (examples/github-actions-bridge, #665), signal only.
+// The GitHub Actions bridge (examples/github-actions-bridge, merged in #665), signal only.
 const githubBridge = `- uses: actions/checkout@v4
 - run: npx effect-ci push
   env:
@@ -396,7 +396,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     <div class="github-bridge">
       <p><b>Already on GitHub?</b> Keep your pull-request flow. One Actions job runs <code>npx effect-ci push</code>: the host runs the checks, streams them into the job log, and the job goes red when one fails. No GitHub App.</p>
       <Code code={githubBridge} lang="yaml" meta='title=".github/workflows/ci.yml: the step"' />
-      <p class="note">Trimmed to intent: <a href="https://github.com/ericclemmons/effect-ci/pull/665">the full example</a> also fetches full history and names a pull request's branch. It lands with a CLI fix in <a href="https://github.com/ericclemmons/effect-ci/pull/665">#665</a>; until that's released, run it as <code>GITHUB_ACTIONS=false npx effect-ci push</code>. One result per pull request; per-check results need the GitHub App on the <a href="/apps/effect-ci/demo-host/">complete demo host</a>.</p>
+      <p class="note">Trimmed to intent: <a href="https://github.com/ericclemmons/effect-ci/blob/main/examples/github-actions-bridge/.github/workflows/ci.yml">the full example</a> also fetches full history and names a pull request's branch. Its CLI fix is merged (<a href="https://github.com/ericclemmons/effect-ci/pull/665">#665</a>) but not released yet; until it is, run it as <code>GITHUB_ACTIONS=false npx effect-ci push</code>. One result per pull request; per-check results need the GitHub App on the <a href="/apps/effect-ci/demo-host/">complete demo host</a>.</p>
     </div>
   </Fragment>
   <Fragment slot="typical">
