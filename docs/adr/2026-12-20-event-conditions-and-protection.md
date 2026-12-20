@@ -3,7 +3,7 @@
 Status: proposed (API-1). Eric picks.
 
 - Event conditions (this PR, #663): `if (event.branch === "main") yield* deploy`.
-- Merge-queue fix (#QUEUE_PR): queued commits run as a `MergeQueue` event, and deploy waits until the commit lands.
+- Merge-queue fix (#666): queued commits run as a `MergeQueue` event, and deploy waits until the commit lands.
 - Protection: §3. The recommendation is to approve CI changes, not to read CI from `main`.
 
 ## 1. `if (event…)`
@@ -19,7 +19,7 @@ export default CI.workflow("conditional-deploy-event", function* ({ event }) {
 
 - `event.branch` is new and additive: `"main"` for `refs/heads/main`, and absent for a pull request.
 - `event.ref === "main"` is always false, because `ref` holds the full ref.
-- `event.branch === "main"` is enough. Neither a pull request (`refs/pull/1/merge`) nor a queued commit (#QUEUE_PR) has branch `main`.
+- `event.branch === "main"` is enough. Neither a pull request (`refs/pull/1/merge`) nor a queued commit (#666) has branch `main`.
 - `_tag` is not needed. The docs build already rejects reading `_tag` directly in examples.
 
 ### The plan follows the event, like a run (what this PR ships)
@@ -71,7 +71,7 @@ What this loses compared with `CI.when`:
 
 ### Naming
 
-| | GitHub | GitLab | Effect CI (#QUEUE_PR) |
+| | GitHub | GitLab | Effect CI (#666) |
 |---|---|---|---|
 | Concept | merge queue | merge train | merge queue |
 | Event | `merge_group` | pipeline with `CI_MERGE_REQUEST_EVENT_TYPE=merge_train` | `MergeQueue` (GitHub's `merge_group` maps to it) |
@@ -105,7 +105,7 @@ Reading the gate from `main`'s tree (option B in the first draft) breaks this.
 
 | | Who decides | A PR can fix CI | The agent scenario |
 |---|---|---|---|
-| **A. Host-owned + MergeQueue (today plus #QUEUE_PR)** | the candidate | yes | lands silently |
+| **A. Host-owned + MergeQueue (today plus #666)** | the candidate | yes | lands silently |
 | **B. Gate read from main's tree** | `main` | **no**: deadlocks on its own fix | blocked |
 | **C. A + approval for changes to CI (recommended)** | the candidate, and a person for changes to CI | yes | waits for a person |
 
@@ -122,4 +122,4 @@ Trust limits of C:
 
 Not recommended: `CI.protect("main", false)`, which turns protection off in code. It changes the always-on default, and Eric decides that.
 
-**Recommendation: C.** It keeps "host-owned + MergeQueue", which Eric leans toward. It keeps CI fixable in a PR, and it turns the silent removal into a question for a person. Build it after #QUEUE_PR, on the approvals machinery from #531.
+**Recommendation: C.** It keeps "host-owned + MergeQueue", which Eric leans toward. It keeps CI fixable in a PR, and it turns the silent removal into a question for a person. Build it after #666, on the approvals machinery from #531.
