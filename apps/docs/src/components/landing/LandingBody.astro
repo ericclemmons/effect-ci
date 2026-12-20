@@ -100,6 +100,7 @@ const approvalDiff = `export default CI.workflow("notifications", function* () {
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
+    <p>A step opts in with <code>.pipe(CI.check)</code>: it promises no side effects, so the host signs its pass and skips it on any ref with the same inputs. Steps that aren't checks still use the command cache, but they run on every ref. Zero-config <code>package.json</code> scripts aren't checks yet.</p>
   </Fragment>
   <div class="matrix" role="table" aria-label="The same Vite+ app, four ways to land it">
     <div class="mrow head" role="row"><span role="columnheader">Event</span><span role="columnheader"><i class="dot github"></i>Typical CI</span><span role="columnheader"><i class="dot effect"></i>Effect CI</span></div>
@@ -111,7 +112,7 @@ const approvalDiff = `export default CI.workflow("notifications", function* () {
         <span role="cell"><Bars max={slowest} rows={[{ label: reused ? "reused" : "ran all 4", value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" }]} /></span>
       </div>
     })}
-    <p class="note">Medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). The runs replay line by line in <a href="#real-world">Real world</a>.</p>
+    <p class="note">Medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). The runs replay line by line in <a href="#real-world">Real world</a>. Recorded before <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree; it now reuses each <code>CI.check</code> from its signed receipt.</p>
   </div>
   <Terminal title="A squash merge, recorded: ci push" lines={replayLines(squash.effect.lines)}
     source={{ label: `paired run ${squash.sample}`, href: "#run-replay" }} />
@@ -184,7 +185,7 @@ const approvalDiff = `export default CI.workflow("notifications", function* () {
 <Section id="typescript" kicker="TypeScript when you need more" title="Deploy only from main, after a human says yes: in TypeScript, not YAML."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
-    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code> gates the deploy, and its approval, to <code>main</code>, and the plan shows that condition. <code>CI.check</code> marks lint as a check whose pass can be reused.</p>
+    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code> gates the deploy, and its approval, to <code>main</code>, and the plan shows that condition. <code>.pipe(CI.check)</code> declares lint side-effect free, so after a merge, a pass the host signed skips it on <code>main</code>. Without it, lint still hits the command cache but runs again.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />
@@ -338,9 +339,10 @@ const approvalDiff = `export default CI.workflow("notifications", function* () {
   ]} source={{ label: "CLI: land on main", href: "/packages/cli/#land-on-main" }} />
 </Section>
 
-<Section id="trusted-checks" kicker="Trusted checks, thin clients" title="Run checks anywhere. Only the host signs a pass."
+<Section id="trusted-checks" kicker="Trusted checks, thin clients" title="Signed, reusable checks."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <Fragment slot="pitch">
+    <p class="lede">Laptops and agents run checks fast. Only a pass the host signed lets a check skip.</p>
     <p>Your laptop and your agents are thin clients: <code>ci run</code> uses the same cache and finishes in seconds, but its result stays on that machine. Only the host's own runs sign receipts, and only a signed receipt lets a later run skip a check. A pull request can't enroll its own key, and no signing key lives on a developer's or agent's machine.</p>
   </Fragment>
   <Fragment slot="typical">
@@ -416,6 +418,7 @@ const approvalDiff = `export default CI.workflow("notifications", function* () {
 </div>
 
 <style>
+  .lede { font-size: 1.12rem; color: var(--nb-foreground); font-weight: 500; }
   .chapters { margin-top: 1rem; }
   .chapter { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
   .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }

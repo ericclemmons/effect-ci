@@ -8,7 +8,7 @@ Every section below shows one of these rows working, typical CI on the left and 
 | ---------------- | ----------------------------------------- | ------------------------------------------------------- |
 | Where code lives | GitHub; a runner VM clones it             | Cloudflare Artifacts; your host is the Git remote       |
 | Start            | Queue for a runner VM                     | A Workflow on your host, from a warm workspace snapshot |
-| Merge commits    | Every check runs again                    | Checks that passed on the same files are reused         |
+| Merge commits    | Every check runs again                    | A `CI.check` that passed on the same files is reused |
 | Caching          | `actions/cache` keys by hand              | Vite+ traces each command's inputs; nothing to configure |
 | A new push       | `cancel-in-progress` cancels the whole run | Cancels only the checks whose inputs changed            |
 | Configuration    | YAML per workflow                         | Your `package.json` scripts, or one TypeScript file, `.agents/ci.ts` |
