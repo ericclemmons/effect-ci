@@ -1,7 +1,8 @@
 ---
 // One value proposition: a claim, the number behind it (linked to its source), the
 // method in one line, then the proof running beside it. Every number links out.
-type Stat = { value: string; label: string; href: string; note?: string }
+import Bars, { type Bar } from "./Bars.astro"
+type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
 interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
 const { id, kicker, title, stat, docs, wide = false } = Astro.props
 ---
@@ -13,6 +14,7 @@ const { id, kicker, title, stat, docs, wide = false } = Astro.props
     {stat && <a class="stat" href={stat.href}>
       <strong>{stat.value}</strong>
       <span>{stat.label}</span>
+      {(stat.rows || stat.segments) && <Bars rows={stat.rows} max={stat.max} segments={stat.segments} label={stat.label} />}
       {stat.note && <small>{stat.note} ↗</small>}
     </a>}
     {docs && <a class="docs" href={docs.href}>{docs.label} →</a>}

@@ -10,6 +10,7 @@ import week from "../../effect-week.json"
 import Section from "./Section.astro"
 import Terminal from "./Terminal.astro"
 import Graph from "./Graph.astro"
+import Bars from "./Bars.astro"
 import replay from "../../run-replay.json"
 
 const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
@@ -19,7 +20,9 @@ const g = week.github.totals, e = week.effect.totals
 const n = (x: number) => x.toLocaleString("en-US")
 
 const squash = replay.scenes.find(scene => scene.id === "squash")!
-const squashLines = squash.effect.lines.map(([at, text]) => ({ text: String(text), at: Math.round(Number(at) * 1000) }))
+// `ci` is the CLI alias of `effect-ci`; the recorded run typed the long name.
+const asCi = (text: string) => text.replace(/^\$ effect-ci /, "$ ci ")
+const squashLines = squash.effect.lines.map(([at, text]) => ({ text: asCi(String(text)), at: Math.round(Number(at) * 1000) }))
 const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
 const walkthroughCi = read("examples/demo/tutorial/ci.walkthrough.ts")
 
@@ -65,18 +68,26 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
 <h2 class="chapter" id="never-runs"><span>01</span> The best check is one that never runs</h2>
 
 <Section id="checks-that-never-run" kicker="Check reuse by tree" title="A check that passed on these exact files doesn't run again."
-  stat={{ value: "27%", label: "of GitHub's runner minutes on Effect's merge commits re-checked work the PR already proved", note: "1,552 of 5,662 min · predicted from traced reads", href: "/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces" }}
+  stat={{ value: "27%", label: "of GitHub's runner minutes on Effect's merge commits re-checked work the PR already proved", note: "1,552 of 5,662 min · predicted from traced reads",
+    segments: [{ label: "already proved by the PR", value: 1552, text: "1,552 min", tone: "skip" }, { label: "needed to run", value: 5662 - 1552, text: "4,110 min", tone: "github" }], href: "/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces" }}
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, rebase or squash: the files on <code>main</code> are often the files that already passed on the branch. The host signs a receipt for every check it runs, keyed by the files that check read, and any later commit with the same inputs reuses it. You don't wait on CI to tell you what it already knows.</p>
   </Fragment>
-  <Terminal title={`A squash merge, recorded: effect-ci push`} lines={squashLines}
+  <Terminal title={`A squash merge, recorded: ci push`} lines={squashLines}
     source={{ label: `paired run ${squash.sample}`, href: "#run-replay" }} />
-  <p class="caption">GitHub Actions took {Math.round(squash.github.total)}s on the same commit: a fresh VM, a cache restore, all four checks again. Effect CI saw the same files had already passed.</p>
+  <div class="caption">
+    <Bars label="The same squash merge to green" rows={[
+      { label: "Effect CI", value: squash.effect.total, text: `${squash.effect.total.toFixed(1)}s` },
+      { label: "GitHub", value: squash.github.total, text: `${Math.round(squash.github.total)}s` },
+    ]} />
+    GitHub Actions ran a fresh VM, a cache restore and all four checks again. Effect CI saw the same files had already passed.
+  </div>
 </Section>
 
 <Section id="automatic-caching" kicker="Traced caching" title="Caching with no cache keys."
-  stat={{ value: "25%", label: "of a week of Effect's GitHub runner minutes went to jobs whose inputs matched an earlier green run", note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces" }}
+  stat={{ value: "25%", label: "of a week of Effect's GitHub runner minutes went to jobs whose inputs matched an earlier green run", note: "26,814 of 107,757 min · predicted from traced reads",
+    segments: [{ label: "inputs matched a green run", value: 26814, text: "26,814 min", tone: "skip" }, { label: "needed to run", value: 107757 - 26814, text: "80,943 min", tone: "github" }], href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces" }}
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
   <Fragment slot="pitch">
     <p>Every command is traced as it runs, so Effect CI knows exactly which files it read. Same contents, same result: it replays. <code>touch</code> changes nothing. Edit a file a command read, and only that command runs again. No <code>actions/cache</code> keys, no input globs.</p>
@@ -98,7 +109,8 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
 </Section>
 
 <Section id="supersede" kicker="Supersede by inputs" title="A new push cancels only the checks it changed."
-  stat={{ value: "31%", label: "of the in-flight minutes GitHub cancelled in Effect's week were jobs the next push didn't touch", note: "11,411 of 36,234 min · predicted from traced reads", href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces" }}
+  stat={{ value: "31%", label: "of the in-flight minutes GitHub cancelled in Effect's week were jobs the next push didn't touch", note: "11,411 of 36,234 min · predicted from traced reads",
+    segments: [{ label: "inputs unchanged: keep running", value: 11411, text: "11,411 min", tone: "effect" }, { label: "inputs changed: cancel", value: 36234 - 11411, text: "24,823 min", tone: "bad" }], href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces" }}
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
   <Fragment slot="pitch">
     <p>GitHub's <code>cancel-in-progress</code> throws away the whole run, finished jobs included. Effect CI compares the files each running check read between the two commits. Only the checks whose inputs changed restart; the rest keep running and count for the new commit. <code>main</code> is never cancelled.</p>
@@ -150,11 +162,11 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
         "$ ci list",
         "Workflow: effect-ci-github-baseline",
         "Run commands:",
-        "  effect-ci run build",
-        "  effect-ci run dev",
-        "  effect-ci run lint",
-        "  effect-ci run test",
-        "  effect-ci run typecheck",
+        "  ci run build",
+        "  ci run dev",
+        "  ci run lint",
+        "  ci run test",
+        "  ci run typecheck",
       ]} source={{ label: "effect-ci-github-baseline", href: "https://github.com/ericclemmons/effect-ci-github-baseline" }} />
     </div>
   </div>
@@ -239,7 +251,8 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
 </Section>
 
 <Section id="protected-main" kicker="Protected main, on by default" title="main only moves to a commit that passed."
-  stat={{ value: "59 of 199", label: "commits pushed to Effect's main in a week got a green Check on GitHub; 138 had theirs cancelled", note: "measured on GitHub, Dec 3–10, 2026", href: "/examples/effect-replay/#main-is-mostly-unverified" }}
+  stat={{ value: "59 of 199", label: "commits pushed to Effect's main in a week got a green Check on GitHub; 138 had theirs cancelled", note: "measured on GitHub, Dec 3–10, 2026",
+    segments: [{ label: "green", value: 59, text: "59", tone: "effect" }, { label: "cancelled", value: 138, text: "138", tone: "bad" }, { label: "other", value: 2, text: "2", tone: "muted" }], href: "/examples/effect-replay/#main-is-mostly-unverified" }}
   docs={{ label: "Walkthrough: protect main on push", href: "/walkthrough/#8-protect-main-on-push" }}>
   <Fragment slot="pitch">
     <p>No branch-protection settings to find. The host checks the commit before it accepts the push; a failing commit is rejected and <code>main</code> stays green.</p>
@@ -255,7 +268,8 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
 </Section>
 
 <Section id="merge-queue" kicker="Stacking merge queue" title="Every merge is verified before it lands, not after."
-  stat={{ value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before landing, vs ${g.mainVerified} / ${g.merges} on GitHub for the same PRs`, note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "/examples/effect-replay/#the-week-on-the-docs-homepage" }}
+  stat={{ value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before landing, vs ${g.mainVerified} / ${g.merges} on GitHub for the same PRs`, note: "Effect's pilot week · GitHub measured, Effect CI simulated", max: e.merges,
+    rows: [{ label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }, { label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }], href: "/examples/effect-replay/#the-week-on-the-docs-homepage" }}
   docs={{ label: "Walkthrough: agent-friendly merge queues", href: "/walkthrough/#11-agent-friendly-merge-queues" }}>
   <Fragment slot="pitch">
     <p>Ten agents landing at once? Pushes to <code>main</code> wait their turn, and the host rebases a commit built on an older <code>main</code> and checks the result before it moves the branch. Your branch's checks don't need to pass first; <code>main</code>'s do.</p>
@@ -309,7 +323,7 @@ const swapDiff = `export default CI.workflow("notifications", function* () {
   .chapters { margin-top: 1rem; }
   .chapter { display: flex; align-items: baseline; gap: .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
   .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
-  .caption { margin: 0; font-size: .82rem; color: var(--nb-muted-foreground); }
+  .caption { display: grid; gap: .4rem; margin: 0; font-size: .82rem; color: var(--nb-muted-foreground); }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .9rem; align-items: start; }
   .stack { display: grid; gap: .9rem; min-width: 0; }
   .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 26rem; overflow: auto; }

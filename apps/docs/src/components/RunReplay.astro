@@ -1,6 +1,6 @@
 ---
 // Real runs, replayed at real speed. For each scenario, the paired sample closest to
-// the medians: GitHub's own job log beside what `effect-ci push` printed, each line at
+// the medians: GitHub's own job log beside what `ci push` printed, each line at
 // the moment it appeared. Data: src/run-replay.json, written by the benchmark's
 // replay.py. Server-rendered finished; the client replays the selected tab.
 import data from "../run-replay.json"
@@ -9,9 +9,11 @@ type Line = [number, string, string]
 type Phase = { key: string; start: number; end: number }
 type Side = { total: number; phases: Phase[]; lines: Line[]; url?: string }
 type Scene = { id: string; title: string; sample: string; n: number; median: { github: number; effect: number }; github: Side; effect: Side }
-const scenes = data.scenes as Scene[]
+// `ci` is the CLI alias of `effect-ci`; the recorded runs typed the long name.
+const scenes = (data.scenes as Scene[]).map(scene => ({ ...scene, effect: { ...scene.effect,
+  lines: scene.effect.lines.map(([at, text, kind]) => [at, text.replace(/^\$ effect-ci /, "$ ci "), kind] as Line) } }))
 const sides = [
-  ["effect", "Effect CI", "effect-ci push"],
+  ["effect", "Effect CI", "ci push"],
   ["github", "GitHub Actions", "ubuntu-latest"],
 ] as const
 // One row per step, the same commands on both sides. Each reason is read from that side's
@@ -146,7 +148,7 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(2).padSta
 
       <p class="foot">
         One real run of each, replayed at real speed: run <code>{scene.sample}</code>, near the median of {scene.n} paired runs
-        ({s(scene.median.effect)} on Effect CI, {s(scene.median.github)} on GitHub). Effect CI's side is what <code>effect-ci push</code>
+        ({s(scene.median.effect)} on Effect CI, {s(scene.median.github)} on GitHub). Effect CI's side is what <code>ci push</code>
         printed; GitHub's is its own job log{scene.github.url && <>{" "}<a href={scene.github.url}>from the run</a></>}, with groups
         collapsed as in the Actions UI. Every line is stamped with its time since the push. Open a step to see the lines each side printed during it; hover a timeline to compare any moment.
       </p>

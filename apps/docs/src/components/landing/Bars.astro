@@ -1,0 +1,53 @@
+---
+// A number shown as a bar. `rows`: paired bars on one scale (Effect CI vs GitHub).
+// `segments`: one bar split into parts of a whole (25% of the week's minutes).
+// Rendered finished; play.client.ts grows the bars when they scroll into view.
+type Tone = "effect" | "github" | "skip" | "bad" | "muted"
+export type Bar = { label: string; value: number; text: string; tone?: Tone }
+interface Props { rows?: Bar[]; max?: number; segments?: Bar[]; label?: string }
+const { rows, segments, label } = Astro.props
+const max = Astro.props.max ?? Math.max(...(rows ?? []).map(row => row.value), 1)
+const total = (segments ?? []).reduce((sum, part) => sum + part.value, 0) || 1
+const pct = (value: number, of: number) => `${Math.max(0, Math.min(100, (value / of) * 100))}%`
+---
+<div class="bars" data-play aria-label={label}>
+  {rows && <div class="rows">
+    {rows.map((row, i) => <div class="row">
+      <span class="name">{row.label}</span>
+      <span class="track"><span class={`fill ${row.tone ?? (i === 0 ? "effect" : "github")}`} style={`--w:${pct(row.value, max)}`} data-at={150 + i * 250}></span></span>
+      <span class="text">{row.text}</span>
+    </div>)}
+  </div>}
+  {segments && <>
+    <span class="track stack" role="img" aria-label={segments.map(part => `${part.label}: ${part.text}`).join(", ")}>
+      {segments.map((part, i) => <span class={`fill ${part.tone ?? "muted"}`} style={`--w:${pct(part.value, total)}`} data-at={150 + i * 300}></span>)}
+    </span>
+    <span class="legend">
+      {segments.map(part => <span><i class={part.tone ?? "muted"}></i>{part.text} {part.label}</span>)}
+    </span>
+  </>}
+</div>
+
+<style>
+  .bars { display: grid; gap: .45rem; margin: .35rem 0 .2rem; }
+  .rows { display: grid; gap: .35rem; }
+  .row { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr) auto; align-items: center; gap: .6rem; font-size: .76rem; }
+  .name { color: var(--nb-muted-foreground); white-space: nowrap; }
+  .text { font: 600 .78rem/1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--nb-foreground); white-space: nowrap; }
+  .track { position: relative; display: flex; height: .7rem; border-radius: 999px; background: color-mix(in oklab, var(--nb-muted-foreground) 14%, transparent); overflow: hidden; }
+  .track.stack { height: .9rem; }
+  .fill { display: block; height: 100%; width: var(--w); min-width: 2px; border-radius: 999px; transition: width .7s cubic-bezier(.2, .8, .2, 1); }
+  .stack .fill { border-radius: 0; }
+  .stack .fill:first-child { border-radius: 999px 0 0 999px; }
+  .stack .fill:last-child { border-radius: 0 999px 999px 0; }
+  .effect { background: #22a06b; }
+  .github { background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
+  .skip { background: #d99a17; }
+  .bad { background: #e5484d; }
+  .muted { background: color-mix(in oklab, var(--nb-muted-foreground) 35%, transparent); }
+  .legend { display: flex; flex-wrap: wrap; gap: .25rem .8rem; font-size: .74rem; color: var(--nb-muted-foreground); }
+  .legend span { display: inline-flex; align-items: center; gap: .35rem; }
+  .legend i { width: .6rem; height: .6rem; border-radius: 2px; display: inline-block; }
+  .bars.playing .fill[data-pending] { width: 0; min-width: 0; transition: none; }
+  @media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
+</style>

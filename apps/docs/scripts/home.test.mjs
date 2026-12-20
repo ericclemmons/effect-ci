@@ -23,7 +23,8 @@ test("the homepage replays a real run of each scenario side by side, finished be
     assert.ok(scene.effect.total < scene.github.total)
     assert.match(homepage, new RegExp(`id="replay-${scene.id}"[^]*?data-scrub`), `${scene.id} has a scrubbable timeline`)
   }
-  assert.match(homepage, /\$ effect-ci push/)
+  assert.match(homepage, /\$ ci push/)
+  assert.doesNotMatch(homepage, /\$ effect-ci /, "commands use the ci alias")
   assert.match(homepage, /These files already passed in/)
   assert.doesNotMatch(homepage, /data-node="runner"/, "the factory animation is gone")
 })
@@ -98,5 +99,8 @@ test("the homepage is a landing page: prototype banner, then each value proposit
     if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
   }
   assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
+  // Every number is drawn as a bar.
+  const stats = [...landing.matchAll(/<a class="stat"[^]*?<\/a>/g), ...homepage.matchAll(/<ul class="stats"[^]*?<\/ul>/g)]
+  for (const [html] of stats) for (const card of html.split(/<li>|<a class="stat"/).slice(1)) assert.match(card, /class="bars"/, card.slice(0, 120))
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })
