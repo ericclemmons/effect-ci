@@ -50,7 +50,7 @@ export const deploy = CI.step("deploy", function* () {
   const approval = yield* CI.Approval
   yield* approval.request({ title: "Ship it?" })
   yield* workspace.exec("cf deploy")
-})
+}).pipe(CI.always)
 
 export const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace
@@ -125,12 +125,12 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <h2 class="chapter" id="reuse"><span>01</span> Reuse <em>The best check is one that never runs.</em></h2>
 
-<Section id="reused-checks" wide kicker="Reused checks" title="A pass on these exact files counts for every commit that has them."
+<Section id="reused-checks" wide kicker="Reused by default" title="A result on these exact files counts for every commit that has them."
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
-    <p>Every check is reusable by default, <code>package.json</code> scripts included: the host signs its pass and skips it on any ref with the same inputs. Opting out is the exception: a step with side effects, like a deploy, always runs.</p>
-    <p class="note">Reuse by default is a draft in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, with <code>CI.sideEffect</code> as the proposed opt-out; which steps count as side effects is still being decided. Until it ships, a step opts in with <code>.pipe(CI.check)</code>.</p>
+    <p>Every step is cached, signed and reused by default when its inputs are unchanged, <code>package.json</code> scripts included, on any branch, outputs included: a reused build restores its files. The only opt-out is <code>CI.always</code>, for work that must run every time, like a deploy.</p>
+    <p class="note">Reuse by default is being reworked in draft <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>. On main today, fewer steps are reused across branches.</p>
   </Fragment>
   <div class="matrix">
     <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
@@ -148,7 +148,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         <figure class="flow" data-play>
           <figcaption>
             <span>{reused
-              ? "A new commit with the same files. Effect CI reuses the pass; GitHub Actions runs every check again."
+              ? "A new commit with the same files. Effect CI reuses each result; GitHub Actions runs every check again."
               : "New code. Both run all four checks; Effect CI starts from a warm workspace."} Recorded paired run {scene.sample}{reused ? ", at its recorded timing; Effect CI lines in today's per-check format." : ", real time."}</span>
             <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
           </figcaption>
@@ -230,8 +230,8 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 <Section id="typescript" kicker="TypeScript when you need more" title="Deploy only from main, after a human says yes: in TypeScript, not YAML."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
-    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition.</p>
-    <p class="note">Proposed API: <code>CI.Event</code> and <code>event.branch</code> are a draft in <a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>, pending design. Today the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
+    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time.</p>
+    <p class="note">Proposed API: <code>CI.always</code> is in draft <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>; <code>CI.Event</code> and <code>event.branch</code> are a draft in <a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>, pending design. Today the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />

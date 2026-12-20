@@ -8,7 +8,7 @@ Every section below shows one of these rows working, Effect CI on the left and t
 | ---------------- | ------------------------------------------------------- | ----------------------------------------- |
 | Where code lives | Cloudflare Artifacts; your host is the Git remote       | GitHub; a runner VM clones it             |
 | Start            | A Workflow on your host, from a warm workspace snapshot | Queue for a runner VM                     |
-| Merge commits    | Checks that passed on the same files are reused | Every check runs again                    |
+| Merge commits    | Steps that passed on the same files are reused, outputs included | Every check runs again                    |
 | Caching          | Vite+ traces each command's inputs; nothing to configure | `actions/cache` keys by hand              |
 | A new push       | Cancels only the checks whose inputs changed            | `cancel-in-progress` cancels the whole run |
 | Configuration    | Your `package.json` scripts, or one TypeScript file, `.agents/ci.ts` | YAML per workflow                         |
