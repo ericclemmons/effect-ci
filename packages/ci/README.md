@@ -77,9 +77,11 @@ restoration. Neither storage policy nor provider credentials belong in portable
 
 ## Checks, conditions and recovery
 
-A trusted runner may reuse a `CI.check` pass. Missing or invalid evidence means execute;
-an ordinary cache hit is not a signed attestation. Builds and deployments do not
-become reusable checks just because their prerequisites were verified.
+A trusted runner may reuse a step's pass: every step is reusable by default,
+except side effects ([which steps](./CHECK.md#every-step-is-reusable-by-default)).
+Missing or invalid evidence means execute;
+an ordinary cache hit is not a signed attestation. A build whose later steps read
+its output and a deployment never skip on a receipt.
 
 Optional check/result cache outages execute the work normally, including when an
 adapter throws. A failed cache write does not fail successful work. Cancellation

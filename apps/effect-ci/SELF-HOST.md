@@ -259,11 +259,14 @@ git push origin my-branch             # the helper trades the service token for 
 
 ### The host reuses its own passes
 
-The host can skip a check one of its own runs already passed for the same files.
-Every check qualifies when it runs a package.json script with
+The host can skip a step one of its own runs already passed for the same files.
+Every zero-config script (`ci run lint`, `ci run build`…) qualifies with no
+configuration, and so does every step that runs a package.json script with
 `workspace.exec("pnpm lint")`. That runs through Vite+, which traces what it reads.
 A command that isn't a script, such as `workspace.exec("vp lint")`, is not traced
-and gets no receipt:
+and gets no receipt. Side effects (`deploy`, `release`, `publish`, a step with a
+secret…) always run; see [which steps](../../packages/ci/CHECK.md#every-step-is-reusable-by-default).
+A plain step is reused only when its pass wrote no files; `CI.check` drops that rule:
 
 ```ts
 export const lint = CI.step("lint", function* () {

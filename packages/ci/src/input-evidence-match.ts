@@ -29,7 +29,15 @@ export interface InputEvidence {
   readonly env: Readonly<Record<string, string | null>>
   /** Present when the run read `node_modules`: those reads are covered by this instead. */
   readonly lockfile?: LockfileEvidence
+  /** The files the run wrote, as Vite+ recorded them. Absent: unknown. A step that is reusable by
+   * default (not an explicit `CI.check`) reuses only a pass that wrote nothing, since a later step
+   * may read what it writes. */
+  readonly writes?: ReadonlyArray<string>
 }
+
+/** Whether a pass is known to have written no files, so skipping it leaves the workspace as it would be. */
+export const writesNothing = (evidence: InputEvidence): boolean =>
+  Array.isArray(evidence.writes) && evidence.writes.length === 0
 
 export interface SignedInputEvidence {
   readonly evidence: InputEvidence

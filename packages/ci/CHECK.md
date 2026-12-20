@@ -21,4 +21,45 @@ Missing or invalid evidence runs the check normally.
 Use a plain step for builds and deployments. Use [CI.optional](./WORKFLOW.md#optional)
 when a failed assertion may be reported as a warning.
 
+## Every step is reusable by default
+
+You rarely need `CI.check`. Every step is reusable unless it has a side effect:
+
+| Step | Reused when the inputs match |
+| --- | --- |
+| `ci run lint` (zero-config package.json script) | any pass: each script is a check |
+| `CI.step("lint", …)` | a pass that wrote no files |
+| `CI.step("build", …)` writing `dist/` | never: a later step reads `dist/` (Vite+ still replays it) |
+| `CI.step("lint", …).pipe(CI.check)` | any pass, even one that wrote files |
+| `deploy`, `release:npm`, `"ci": "wrangler deploy"` | never |
+| `CI.step(…).pipe(CI.sideEffect)` | never |
+
+A step always runs when any of these is true:
+
+- Its name has a side-effect word: deploy, release, publish, ship, push, upload,
+  promote, rollback, migrate, seed, provision, apply, destroy, teardown, tag,
+  version, changeset, notify, sync, install, prepare. npm hooks count too, such
+  as `prepublishOnly` or `postversion`.
+- A zero-config script's command deploys, publishes, releases, pushes, uploads,
+  promotes, rolls back or migrates (`"ci": "wrangler deploy"`).
+- It has a `CI.rollback`, a `concurrency` group, a `CI.secret` or `CI.env`,
+  an approval or a published `CI.Artifact`.
+- It is piped through `CI.sideEffect`:
+
+```ts
+export const warm = CI.step("warm cache", function* () {
+  const workspace = yield* CI.workspace
+  yield* workspace.exec("pnpm warm") // writes to a remote cache
+}).pipe(CI.sideEffect)
+```
+
+A step is reused only through a host receipt or signed evidence for a traced
+command (a package.json script run through Vite+). `effect-ci run --force` runs
+everything.
+
+The word lists are `CI.sideEffectWords` and `CI.sideEffectCommandWords`.
+`CI.looksLikeSideEffect("release:npm")` applies them to a name and an optional
+command, and `CI.reusableBy` gives a step's rule: `"check"`, `"step"` or
+`undefined` (always runs).
+
 [Reuse](../../examples/verification-evidence)

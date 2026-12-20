@@ -673,6 +673,7 @@ const inferJavaScriptProgram = (root: string): Program => {
   }
 
   return CI.fromPackageJson(manifest, {
+    checks: true,
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
   })
