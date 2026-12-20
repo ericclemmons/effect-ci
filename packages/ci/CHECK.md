@@ -42,8 +42,7 @@ A step always runs when any of these is true:
   as `prepublishOnly` or `postversion`.
 - A zero-config script's command deploys, publishes, releases, pushes, uploads,
   promotes, rolls back or migrates (`"ci": "wrangler deploy"`).
-- It has a `CI.rollback`, a `concurrency` group, a `CI.secret` or `CI.env`,
-  an approval or a published `CI.Artifact`.
+- It has a `CI.rollback`.
 - It is piped through `CI.sideEffect`:
 
 ```ts
@@ -52,6 +51,11 @@ export const warm = CI.step("warm cache", function* () {
   yield* workspace.exec("pnpm warm") // writes to a remote cache
 }).pipe(CI.sideEffect)
 ```
+
+An approval, a `CI.secret`, a `concurrency` group or a published `CI.Artifact`
+does not stop reuse, just as it does not stop step replay: an approved step with
+the same inputs reuses its pass and its approval. A step that writes the files it
+publishes wrote files, so it runs.
 
 A step is reused only through a host receipt or signed evidence for a traced
 command (a package.json script run through Vite+). `effect-ci run --force` runs

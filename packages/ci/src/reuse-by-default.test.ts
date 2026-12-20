@@ -3,6 +3,7 @@ import test from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
 import { writesNothing } from "./input-evidence-match.ts"
+import { ApprovalReplay, type ApprovalReplayInput } from "./internal.ts"
 
 const traced = (task: string) => ({ trace: { tool: "vite-plus" as const, task } })
 
@@ -41,10 +42,9 @@ test("every step is reusable by default; explicit side effects never are", () =>
   assert.equal(CI.reusableBy({ ...plain, check: true }), "check")
   assert.equal(CI.reusableBy({ ...plain, sideEffect: true }), undefined)
   assert.equal(CI.reusableBy({ id: "deploy" }), undefined)
-  assert.equal(CI.reusableBy(plain, { secrets: 1 }), undefined)
-  assert.equal(CI.reusableBy(plain, { approvals: 1 }), undefined)
-  assert.equal(CI.reusableBy(plain, { published: 1 }), undefined)
-  assert.equal(CI.reusableBy({ ...plain, concurrency: "production" }), undefined)
+  assert.equal(CI.reusableBy({ ...plain, rollback: { id: "undo", effect: Effect.void } }), undefined)
+  // Like step replay, a concurrency group alone does not stop reuse.
+  assert.equal(CI.reusableBy({ ...plain, concurrency: "production" } as Parameters<typeof CI.reusableBy>[0]), "step")
   // An explicit check stays a check: the author vouched it has no side effects.
   assert.equal(CI.reusableBy({ id: "deploy", check: true }), "check")
 })
@@ -122,4 +122,44 @@ test("zero-config scripts are checks, except side effects", () => {
   // Composed into a workflow, a script keeps its workspace for later steps: reusable by default, as a step.
   assert.deepEqual(kinds(CI.fromPackageJson(manifest)),
     { lint: "step", build: "step", deploy: "side effect", ci: "side effect" })
+})
+
+test("an approved step with the same inputs reuses its pass and its approval", async () => {
+  // A replay store with the host's rule: an earlier approval of the same request replays
+  // when everything before it was reused or verified.
+  const approved = new Set<string>()
+  const keyOf = (input: ApprovalReplayInput) => `${input.approval.id}@${input.approval.key}`
+  const replay = {
+    decide: (input: ApprovalReplayInput) => Effect.succeed(!input.force &&
+      input.upstream.every(({ status }) => status === "reused" || status === "verified") && approved.has(keyOf(input)) ? "replay" as const : "ask" as const),
+    approved: (input: ApprovalReplayInput) => Effect.sync(() => { approved.add(keyOf(input)) }),
+  }
+  const review = CI.step("review", function* () {
+    const workspace = CI.Workspace.local("/fixture")
+    yield* workspace.exec("vp run test", traced("test"))
+    yield* CI.approval({ title: "Looks right?", summary: "Tests passed." })
+    yield* workspace.exec("vp run e2e", traced("e2e"))
+  })
+  const run = async (passes: boolean) => {
+    const asked: Array<string> = [], ran: Array<string> = [], looked: Array<string> = []
+    const workflow = CI.workflow("approved", () => review)
+    const result = await CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(ApprovalReplay, replay))), {
+      output: "silent",
+      approval: { request: request => Effect.sync(() => { asked.push(request.requestId); return { decision: "approved" as const, actor: "eric" } }) },
+      executor: { execute: ({ command }) => Effect.sync(() => { ran.push(command); return { exitCode: 0, stdout: "", stderr: "" } }) },
+      checkCache: {
+        reusesSteps: true,
+        lookup: request => Effect.sync(() => { looked.push(request.command); return passes }),
+        record: () => Effect.void,
+      },
+    })
+    const node = result.plan.nodes.find(node => node.id === "review")
+    return { asked, ran, looked, status: node?.status, approval: node?.approvals?.[0]?.status }
+  }
+  const first = await run(false)
+  assert.deepEqual(first, { asked: ["approved:review:1"], ran: ["vp run test", "vp run e2e"], looked: ["vp run test", "vp run e2e"],
+    status: "complete", approval: "approved" })
+  // Same inputs: both commands are verified by their receipts, and the approval replays without asking.
+  const second = await run(true)
+  assert.deepEqual(second, { asked: [], ran: [], looked: ["vp run test", "vp run e2e"], status: "verified", approval: "reused" })
 })

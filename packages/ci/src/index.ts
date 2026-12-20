@@ -1922,8 +1922,7 @@ export const check = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>)
 /**
  * Marks a step that changes something outside its workspace, so it is never reused:
  * `CI.step("migrate", …).pipe(CI.sideEffect)`. Every other step is reusable by default
- * (see `reusableBy`); a step named like a side effect, with a rollback, a concurrency group,
- * a secret, an approval or a published artifact needs no marker.
+ * (see `reusableBy`); a step named like a side effect or with a rollback needs no marker.
  */
 export const sideEffect = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
   const definition = actionDefinitions.get(self as object)
@@ -1961,12 +1960,13 @@ export const looksLikeSideEffect = (name: string, command?: string): boolean =>
 /**
  * How a step's passing commands may be reused: `check` (an explicit `CI.check`: any pass of the
  * same inputs), `step` (reusable by default: a pass that wrote no files), or undefined (always runs).
+ * Like step replay, an approval, a secret or a concurrency group does not stop reuse: an approved
+ * step with the same inputs reuses its pass and its approval. A rollback does, as it does for the
+ * step result cache.
  */
-export const reusableBy = (definition: Pick<StepDefinition, "check" | "sideEffect" | "id" | "rollback" | "concurrency">,
-  used: { readonly secrets?: number; readonly approvals?: number; readonly published?: number } = {}): "check" | "step" | undefined =>
+export const reusableBy = (definition: Pick<StepDefinition, "check" | "sideEffect" | "id" | "rollback">): "check" | "step" | undefined =>
   definition.check ? "check"
-  : definition.sideEffect || definition.rollback || definition.concurrency || looksLikeSideEffect(definition.id) ||
-    (used.secrets ?? 0) > 0 || (used.approvals ?? 0) > 0 || (used.published ?? 0) > 0 ? undefined
+  : definition.sideEffect || definition.rollback || looksLikeSideEffect(definition.id) ? undefined
   : "step"
 
 export const workflow = <A>(
@@ -2739,10 +2739,7 @@ const makeRuntime = (
         // Every other step is reusable by default, with a traced command, from an adapter that
         // keeps what the pass wrote: a skipped command must leave the workspace as running it would.
         const stepDefinition = definitions.get(stepId)
-        const reuse = stepDefinition && !execOptions?.diagnostic ? reusableBy(stepDefinition, {
-          secrets: node.secrets.size, approvals: node.approvals.length,
-          published: node.artifacts.filter(artifact => artifact.direction === "publish").length,
-        }) : undefined
+        const reuse = stepDefinition && !execOptions?.diagnostic ? reusableBy(stepDefinition) : undefined
         const checkCacheRequest: CheckCacheRequest | undefined = reuse === "check" ||
           reuse === "step" && checkCache?.reusesSteps && execOptions?.trace
           ? { command: execOptions?.[displayedCommand] ?? command, event, stepId, workflowId, workspace,

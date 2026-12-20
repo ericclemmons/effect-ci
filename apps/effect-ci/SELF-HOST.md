@@ -265,7 +265,7 @@ configuration, and so does every step that runs a package.json script with
 `workspace.exec("pnpm lint")`. That runs through Vite+, which traces what it reads.
 A command that isn't a script, such as `workspace.exec("vp lint")`, is not traced
 and gets no receipt. Side effects (`deploy`, `release`, `publish`, a step with a
-secret…) always run; see [which steps](../../packages/ci/CHECK.md#every-step-is-reusable-by-default).
+rollback…) always run; see [which steps](../../packages/ci/CHECK.md#every-step-is-reusable-by-default).
 A plain step is reused only when its pass wrote no files; `CI.check` drops that rule:
 
 ```ts
