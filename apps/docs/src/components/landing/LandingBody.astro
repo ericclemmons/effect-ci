@@ -109,6 +109,13 @@ const typicalDeploy = `jobs:
     environment: production
     steps:
       - run: cf deploy`
+// The GitHub Actions bridge (examples/github-actions-bridge, #665), signal only.
+const githubBridge = `- uses: actions/checkout@v4
+- run: npx effect-ci push
+  env:
+    EFFECT_CI_REMOTE_URL: \${{ vars.EFFECT_CI_REMOTE_URL }}
+    CF_ACCESS_CLIENT_ID: \${{ secrets.CF_ACCESS_CLIENT_ID }}
+    CF_ACCESS_CLIENT_SECRET: \${{ secrets.CF_ACCESS_CLIENT_SECRET }}`
 const approvalDiff = `export default CI.workflow("ci", function* () {
   // …
 -})
@@ -386,8 +393,11 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
   <Fragment slot="pitch">
     <p><code>ci setup</code> deploys the host to your account, behind Cloudflare Access. Your code lives in <a href="https://developers.cloudflare.com/artifacts/">Cloudflare Artifacts</a>, the host serves it over Git, and each push runs on Workflows and Containers. No runners to patch.</p>
-    <p><b>Code on GitHub?</b> Keep <code>origin</code> there. <code>ci push</code> adds a <code>cloudflare</code> remote beside it and runs CI on your host; you open pull requests on GitHub as usual. To fail a pull request when a check fails, without the GitHub App, a GitHub Actions job runs <code>npx effect-ci push</code> with the host's Access service token: it streams the run into the job log and exits 1 on a failed check (<a href="https://github.com/ericclemmons/effect-ci/blob/t3/github-actions-bridge-example/examples/github-actions-bridge/.github/workflows/ci.yml">the whole workflow</a>). A plain <code>git push</code> of a branch exits 0 even when its checks fail, so the job doesn't use it. One result per pull request, not one per check; per-check results still need the GitHub App, which the <a href="/apps/effect-ci/demo-host/">complete demo host</a> has.</p>
-    <p class="note">Draft: proven in <a href="https://github.com/ericclemmons/effect-ci/pull/665">#665</a>, not merged or released. It includes a CLI fix; until that ships, the workflow sets <code>GITHUB_ACTIONS=false</code> so the CLI accepts the service token.</p>
+    <div class="github-bridge">
+      <p><b>Already on GitHub?</b> Keep your pull-request flow. One Actions job runs <code>npx effect-ci push</code>: the host runs the checks, streams them into the job log, and the job goes red when one fails. No GitHub App.</p>
+      <Code code={githubBridge} lang="yaml" meta='title=".github/workflows/ci.yml: the step"' />
+      <p class="note">Trimmed to intent: <a href="https://github.com/ericclemmons/effect-ci/pull/665">the full example</a> also fetches full history and names a pull request's branch. It lands with a CLI fix in <a href="https://github.com/ericclemmons/effect-ci/pull/665">#665</a>; until that's released, run it as <code>GITHUB_ACTIONS=false npx effect-ci push</code>. One result per pull request; per-check results need the GitHub App on the <a href="/apps/effect-ci/demo-host/">complete demo host</a>.</p>
+    </div>
   </Fragment>
   <Fragment slot="typical">
     <p class="note">Code and CI live on GitHub. Its runners are rented by the minute; self-hosted runners are machines you patch, scale and secure yourself.</p>
@@ -438,6 +448,8 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 </div>
 
 <style>
+  .github-bridge { display: grid; gap: .6rem; margin-top: .4rem; padding: 1rem 1.1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); }
+  .github-bridge p { margin: 0; }
   .lede { font-size: 1.12rem; color: var(--nb-foreground); font-weight: 500; }
   .chapters { margin-top: 1rem; }
   .chapter { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
