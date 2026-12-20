@@ -93,6 +93,13 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   for (const check of ["lint", "typecheck", "test", "build"]) assert.match(hero, new RegExp(`<code[^>]*>${check}</code>`))
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch/, "only the lines that carry the point")
   assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?checks succeeded/)
+  // Effect CI names each check it reused, in today's per-check receipt format.
+  assert.match(hero, /◆ lint: verified by the receipt[^]*?◆ typecheck:[^]*?◆ test:[^]*?◆ build:[^]*?Workflow completed/)
+  for (const id of ["merge", "squash", "rebase"]) {
+    const row = landing.match(new RegExp(`Recorded paired run ${id}-[^]*?</details>`))?.[0]
+    assert.ok(row, id)
+    for (const check of ["lint", "typecheck", "test", "build"]) assert.match(row, new RegExp(`◆ ${check}: verified by the receipt`), `${id} ${check}`)
+  }
   assert.doesNotMatch(landing, /--delete-branch|--set-upstream|Prototype\.<\/strong> CI experiments/, "examples show intent only")
   assert.doesNotMatch(landing, /effect-ci-bench|0db135ec/, "no real account or namespace")
   // Real-world runs and the Effect case study come after the features.
