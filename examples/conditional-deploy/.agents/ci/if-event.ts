@@ -11,7 +11,7 @@ export default CI.workflow("conditional-deploy-event", function* ({ event }) {
   yield* test
 
   // Plain JavaScript. `ci plan` still prints the condition under deploy.
-  if (event._tag === "Push" && event.branch === "main") {
+  if (CI.Event.$is("Push")(event) && event.branch === "main") {
     yield* actions.deploy
   }
 })

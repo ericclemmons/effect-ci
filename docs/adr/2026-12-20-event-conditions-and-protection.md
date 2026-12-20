@@ -17,7 +17,7 @@ Short answers: **yes to 1, built and tested here**, and `ci plan` still prints t
 
 | | A. `CI.when` (today) | B. Plain `if` (prototyped, **recommended**) | C. Yielded predicate |
 |---|---|---|---|
-| Code | `yield* CI.when(production, deploy)` | `if (event._tag === "Push" && event.branch === "main") yield* deploy` | `if (yield* CI.on.push("main")) yield* deploy` |
+| Code | `yield* CI.when(production, deploy)` | `if (CI.Event.$is("Push")(event) && event.branch === "main") yield* deploy` | `if (yield* CI.on.push("main")) yield* deploy` |
 | Reads as | a combinator | JavaScript | JavaScript, with a yield |
 | How `ci plan` sees both branches | plan mode always takes the branch and records the `Condition` | plans each representative event and merges the graphs (below) | the predicate returns `true` in plan mode |
 | Run summary when skipped | `– deploy` (skipped) and `if:` | deploy is absent | deploy is absent |
@@ -42,7 +42,7 @@ B ([`.agents/ci/if-event.ts`](../../examples/conditional-deploy/.agents/ci/if-ev
 ```ts
 export default CI.workflow("conditional-deploy-event", function* ({ event }) {
   yield* test
-  if (event._tag === "Push" && event.branch === "main") {
+  if (CI.Event.$is("Push")(event) && event.branch === "main") {
     yield* actions.deploy
   }
 })
@@ -113,8 +113,8 @@ It already is one, under a different name: `refs/effect-ci/candidates/<sha>` is 
 ```ts
 export default CI.workflow("ci", function* ({ event }) {
   yield* CI.all([lint, test])
-  if (event._tag === "Stage") yield* e2e                                    // gates main
-  if (event._tag === "Push" && event.branch === "main") yield* deploy      // after it lands
+  if (CI.Event.$is("Stage")(event)) yield* e2e                              // gates main
+  if (CI.Event.$is("Push")(event) && event.branch === "main") yield* deploy  // after it lands
 })
 ```
 
@@ -169,7 +169,7 @@ deploy  on push main
 
 ### Recommendation
 
-1. **Ship §1 B now** (this branch). Teach `if (event._tag === "Push" && event.branch === "main")`.
+1. **Ship §1 B now** (this branch). Teach `if (CI.Event.$is("Push")(event) && event.branch === "main")`.
 2. **Next, §2 A's `Stage` event.** It is small: the queue already has the ref and the run. It fixes the speculative deploy with no new config.
 3. **Then §2 B:** `on` triggers, with the gating workflow read from `main`'s tree. This is the multi-workflow model and it closes the trust gap.
 4. **C waits for Eric.** It changes the always-on default.
@@ -178,7 +178,7 @@ deploy  on push main
 
 - **`Stage` and `on` aren't built.** They touch the host Worker and the queue DO, and the brief said no host deploy. The sketches above are the API to approve first.
 - **Skipped-branch lines in the run summary for B.** Not needed to prove the API.
-- **A `CI.on.*` helper for `if` (`if (CI.on.push(event, "main"))`).** It saves little over `event._tag === "Push" && event.branch === "main"` and adds API surface.
+- **A `CI.on.*` helper for `if` (`if (CI.on.push(event, "main"))`).** It saves little over `CI.Event.$is("Push")(event) && event.branch === "main"` and adds API surface.
 
 ### Alternatives considered
 
