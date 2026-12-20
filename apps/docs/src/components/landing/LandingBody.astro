@@ -1,6 +1,6 @@
 ---
 // The landing page's value propositions. Each section is a left/right comparison:
-// typical CI (GitHub Actions) on the left, Effect CI on the right, with the proof
+// Effect CI on the left, typical CI (GitHub Actions) on the right, with the proof
 // running. Effect CI output is copied from the walkthrough, the CLI reference, an
 // example's recorded run or the replay data; code is read from the examples CI runs.
 // Typical-CI snippets are minimal, standard GitHub Actions syntax and say so.
@@ -126,28 +126,28 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     <p class="note">Reuse by default is landing now. Until it merges, a step opts in with <code>.pipe(CI.check)</code>.</p>
   </Fragment>
   <div class="matrix">
-    <div class="mhead"><span>Event</span><span><i class="dot github"></i>Typical CI <i class="dot effect"></i>Effect CI, same scale</span><span>Open a row to watch both runs</span></div>
+    <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
     {events.map(({ id, label, sub, scene }) => {
       const reused = scene.effect.lines.some(([, text]) => String(text).includes("already passed"))
       return <details class="mrow" open={id === "merge"}>
         <summary>
           <span class="event"><b>{label}</b><small>{sub}</small></span>
-          <Bars max={slowest} label={`${label}: Typical CI ${s(scene.median.github)}, Effect CI ${s(scene.median.effect)}`} rows={[
-            { label: "Typical CI · ran all 4", value: scene.median.github, text: s(scene.median.github), tone: "github" },
+          <Bars max={slowest} label={`${label}: Effect CI ${s(scene.median.effect)}, Typical CI ${s(scene.median.github)}`} rows={[
             { label: `Effect CI · ${reused ? "reused" : "ran all 4"}`, value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" },
+            { label: "Typical CI · ran all 4", value: scene.median.github, text: s(scene.median.github), tone: "github" },
           ]} />
           <span class="chev" aria-hidden="true">▸</span>
         </summary>
         <figure class="flow" data-play>
           <figcaption>
             <span>{reused
-              ? "A new commit with the same files. GitHub Actions runs every check again; Effect CI reuses the pass."
+              ? "A new commit with the same files. Effect CI reuses the pass; GitHub Actions runs every check again."
               : "New code. Both run all four checks; Effect CI starts from a warm workspace."} Recorded paired run {scene.sample}, real time.</span>
             <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
           </figcaption>
           <div class="flow-sides">
-            <Terminal embedded title="GitHub Actions" total={s(scene.github.total)} lines={signalLines(scene.github.lines)} />
             <Terminal embedded title="Effect CI" total={s(scene.effect.total)} lines={signalLines(scene.effect.lines)} />
+            <Terminal embedded title="GitHub Actions" total={s(scene.github.total)} lines={signalLines(scene.github.lines)} />
           </div>
         </figure>
       </details>
@@ -429,7 +429,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
       <small>measured on GitHub</small></a></li>
     <li><a href="/examples/effect-replay/#the-week-on-the-docs-homepage">
       <b>{e.mainVerified} / {e.merges}</b> merges verified before they land, vs {g.mainVerified} / {g.merges} on GitHub
-      <Bars max={e.merges} rows={[{ label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }, { label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }]} />
+      <Bars max={e.merges} rows={[{ label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }, { label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }]} />
       <small>the pilot's 20 PRs · GitHub measured, Effect CI simulated</small></a></li>
   </ul>
 </section>

@@ -1,8 +1,8 @@
 ---
 // One value proposition: a claim, the number behind it (linked to its source), the
 // method in one line, then the proof running beside it. Every number links out.
-// With a `typical` slot, the proof is a left/right comparison: typical CI (GitHub
-// Actions) on the left, Effect CI on the right.
+// With a `typical` slot, the proof is a left/right comparison: Effect CI on the
+// left, typical CI (GitHub Actions) on the right.
 import Bars, { type Bar } from "./Bars.astro"
 type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
 interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
@@ -24,8 +24,8 @@ const wide = Astro.props.wide || compare
     {docs && <a class="docs" href={docs.href}>{docs.label} →</a>}
   </div>
   {compare ? <div class="vs">
-    <div class="side typical"><p class="side-label"><i></i>Typical CI <span>GitHub Actions</span></p><slot name="typical" /></div>
     <div class="side effect"><p class="side-label"><i></i>Effect CI</p><slot /></div>
+    <div class="side typical"><p class="side-label"><i></i>Typical CI <span>GitHub Actions</span></p><slot name="typical" /></div>
   </div> : <div class="proof"><slot /></div>}
 </section>
 

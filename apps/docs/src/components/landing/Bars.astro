@@ -1,6 +1,6 @@
 ---
-// A number shown as a bar. `rows`: bars stacked on one scale and one left edge, typical
-// CI above Effect CI, so the difference in length reads at a glance.
+// A number shown as a bar. `rows`: bars stacked on one scale and one left edge, Effect
+// CI above typical CI, so the difference in length reads at a glance.
 // `segments`: one bar split into parts of a whole (25% of the week's minutes).
 // Rendered finished; play.client.ts grows the bars when they scroll into view.
 type Tone = "effect" | "github" | "skip" | "bad" | "muted"
@@ -15,7 +15,7 @@ const pct = (value: number, of: number) => `${Math.max(0, Math.min(100, (value /
   {rows && <div class="rows">
     {rows.map((row, i) => <div class="row">
       <span class="name">{row.label}</span>
-      <span class="track"><span class={`fill ${row.tone ?? (i === 0 ? "github" : "effect")}`} style={`--w:${pct(row.value, max)}`} data-at={150 + i * 250}></span></span>
+      <span class="track"><span class={`fill ${row.tone ?? (i === 0 ? "effect" : "github")}`} style={`--w:${pct(row.value, max)}`} data-at={150 + i * 250}></span></span>
       <span class="text">{row.text}</span>
     </div>)}
   </div>}

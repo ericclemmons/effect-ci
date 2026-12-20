@@ -23,7 +23,7 @@ The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with 
 docs behind it. It opens with the prototype banner (Effect Days, December 2026), the
 payoff, and Effect CI and GitHub Actions running the same merge commit side by side, then
 four sourced numbers. The "Typical CI vs Effect CI" table follows. After that, each section
-names one differentiator and compares it: Typical CI (GitHub Actions) on the left, Effect CI
+names one differentiator and compares it: Effect CI on the left, Typical CI (GitHub Actions)
 on the right, each shown working: a terminal that replays line by line, a plan graph, or
 code. "Real world" closes with the paired-run replay and the Effect-TS/effect case study. Terminal
 output is copied from the walkthrough, an example's recorded run or the replay data; anything

@@ -14,16 +14,16 @@ const g = week.github.totals, e = week.effect.totals
 const stats: { value: string; label: string; note: string; href: string; rows?: Bar[]; max?: number; segments?: Bar[] }[] = [
   { value: `${s(merge.median.effect)} vs ${s(merge.median.github)}`, label: "a merge commit to green, Effect CI vs GitHub Actions",
     note: `median of ${merge.n} paired runs, same repo and commands`, href: "#run-replay",
-    rows: [{ label: "GitHub", value: merge.median.github, text: s(merge.median.github) }, { label: "Effect CI", value: merge.median.effect, text: s(merge.median.effect) }] },
+    rows: [{ label: "Effect CI", value: merge.median.effect, text: s(merge.median.effect) }, { label: "GitHub", value: merge.median.github, text: s(merge.median.github) }] },
   { value: "~25%", label: "of a week of Effect-TS/effect's GitHub runner time would never run",
     note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#what-effect-ci-would-skip",
     segments: [{ label: "never runs", value: 26814, text: "25%", tone: "skip" }, { label: "still runs", value: 107757 - 26814, text: "75%", tone: "github" }] },
   { value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before they land, vs ${g.mainVerified} / ${g.merges} on GitHub`,
     note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "/examples/effect-replay/#the-week-on-the-docs-homepage",
-    max: e.merges, rows: [{ label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }, { label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }] },
+    max: e.merges, rows: [{ label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }, { label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }] },
   { value: "79%", label: "of checks on main skipped by input reuse, vs 0% by commit ID",
     note: "10 agents landing by squash merge · reuse benchmark", href: "/examples/fanout-reuse-bench/",
-    max: 100, rows: [{ label: "by commit ID", value: 0, text: "0%" }, { label: "by inputs", value: 79, text: "79%" }] },
+    max: 100, rows: [{ label: "by inputs", value: 79, text: "79%" }, { label: "by commit ID", value: 0, text: "0%" }] },
 ]
 // Both sides of one recorded paired run, replayed at the speed they ran, trimmed to
 // the lines that carry the point.
@@ -60,8 +60,8 @@ const githubLines = signalLines(merge.github.lines)
   </figure>
   <div class="verdict">
     <Bars label="This merge commit to green" rows={[
-      { label: "GitHub", value: merge.github.total, text: `${s(merge.github.total)} · ran all four again` },
       { label: "Effect CI", value: merge.effect.total, text: `${s(merge.effect.total)} · reused the pass` },
+      { label: "GitHub", value: merge.github.total, text: `${s(merge.github.total)} · ran all four again` },
     ]} />
     <p>Effect CI saw these exact files pass on the branch, so it reused that pass. GitHub Actions queued a runner, installed, and ran <code>lint</code>, <code>typecheck</code>, <code>test</code> and <code>build</code> again. <a href="#run-replay">Paired run {merge.sample} and every scene →</a></p>
   </div>
