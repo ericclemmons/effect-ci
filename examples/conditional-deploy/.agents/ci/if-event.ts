@@ -10,8 +10,8 @@ const test = CI.step("test", function* () {
 export default CI.workflow("conditional-deploy-event", function* ({ event }) {
   yield* test
 
-  // Plain JavaScript. `ci plan` still prints the condition under deploy.
-  if (CI.Event.$is("Push")(event) && event.branch === "main") {
+  // A push or manual run on main. Pull requests and merge-queue checks have another branch.
+  if (event.branch === "main") {
     yield* actions.deploy
   }
 })

@@ -188,12 +188,17 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
     assert.ok(dot.stdout.includes(`label="${edgeKind}"`))
   }
 
-  // `if (event...)` in plain JavaScript: plan shows the branch and its condition.
+  // `if (event.branch === "main")` in plain JavaScript: the plan follows the event it is given.
   const conditional = fileURLToPath(new URL("../../../examples/conditional-deploy/", import.meta.url))
-  const eventPlan = run(["--workflow", ".agents/ci/if-event.ts", "plan", "--format=text"], conditional)
-  assert.equal(eventPlan.status, 0, eventPlan.stderr)
-  assert.match(eventPlan.stdout, /deploy depends on checkout after test\n  if: event in \[Push\] and ref in \[refs\/heads\/main\]/)
-  assert.doesNotMatch(eventPlan.stdout, /○ test\n  if:/)
+  const planFor = (EFFECT_CI_EVENT: string, GITHUB_REF: string) => spawnSync(process.execPath,
+    [bin, "--workflow", ".agents/ci/if-event.ts", "plan", "--format=text"],
+    { cwd: conditional, encoding: "utf8", env: { ...process.env, EFFECT_CI_EVENT, GITHUB_REF } })
+  const onMain = planFor("push", "refs/heads/main")
+  assert.equal(onMain.status, 0, onMain.stderr)
+  assert.match(onMain.stdout, /○ deploy depends on checkout after test/)
+  const onPullRequest = planFor("pull_request", "refs/pull/1/merge")
+  assert.equal(onPullRequest.status, 0, onPullRequest.stderr)
+  assert.doesNotMatch(onPullRequest.stdout, /○ deploy/)
 
   const advisory = CI.step<void>("a-b", () => Effect.void)
   // A sequential yield follows the one before it.

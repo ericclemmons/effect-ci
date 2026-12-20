@@ -65,25 +65,26 @@ Read the event the workflow callback receives and branch with plain JavaScript:
 
 [`.agents/ci/if-event.ts`](./.agents/ci/if-event.ts "source")
 
-`ci plan` still shows the condition. When the body reads the event, the plan
-runs it once for each representative event (a push to `main`, a push to a
-feature branch, a pull request, a manual run) and merges the results:
+`event.branch` is the short name (`main`); `event.ref` is the full
+`refs/heads/main`. Pull requests and merge-queue checks have another branch, so
+they never deploy.
+
+A plan follows the event it is given, like a run. Preview the run on main:
+
+```sh
+EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main effect-ci --workflow .agents/ci/if-event.ts plan --format=text
+```
 
 ```text
-$ effect-ci --workflow .agents/ci/if-event.ts plan --format=text
 CI plan: conditional-deploy-event
 ○ checkout
-  if: event in [Push] and ref in [refs/heads/main]
 ○ test
   $ echo test
 ○ deploy depends on checkout after test
-  if: event in [Push] and ref in [refs/heads/main]
   $ echo deploy
 ```
 
-`event.branch` is the short name (`main`); `event.ref` is the full
-`refs/heads/main`. A branch that no representative event takes, such as a tag
-push, is missing from the plan. When a condition must hold as data before
-planning, use `CI.when`, which also marks the step skipped in the run summary:
+To print the condition in every plan, whatever the event, use `CI.when`. It
+also marks the step skipped in the run summary:
 
 [`.agents/ci.ts`](./.agents/ci.ts#L5-L12 "source")

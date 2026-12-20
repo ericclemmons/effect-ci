@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
 import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
-export { mergeEventPlans, representativeEvents, watchEvent } from "./plan-events.ts"
 export { uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"

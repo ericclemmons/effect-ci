@@ -70,41 +70,24 @@ for (const [paths, shouldDeploy] of [
   assert.equal(result.plan.nodes.some(node => node.id === "deploy"), shouldDeploy)
 }
 
-// A plain `if (event...)` keeps its condition in the plan: plan each
-// representative event, as `ci plan` does, and merge.
-{
-  const base = CIInternal.eventFromName("workflow_dispatch", { provider: "local", ref: "refs/heads/feature" })
-  const watched = CIInternal.watchEvent(base)
-  await CI.runPromise(ifEvent, { event: watched.event, mode: "plan", output: "silent" })
-  assert.equal(watched.read(), true)
-  const runs = []
-  for (const event of CIInternal.representativeEvents(base)) {
-    runs.push({ event, plan: (await CI.runPromise(ifEvent, { event, mode: "plan", output: "silent" })).plan })
-  }
-  const merged = CIInternal.mergeEventPlans(runs)
-  assert.equal(merged.nodes.find(node => node.id === "test")?.condition, undefined)
-  assert.deepEqual(merged.nodes.find(node => node.id === "deploy")?.condition, production)
-  assert.match(CIInternal.formatPlan(merged), /deploy depends on checkout after test\n  if: event in \[Push\] and ref in \[refs\/heads\/main\]/)
+// A plain `if (event.branch === "main")`: a plan or a run takes the branch its event takes.
+for (const [name, ref, deploys] of [
+  ["push", "refs/heads/main", true],
+  ["workflow_dispatch", "refs/heads/main", true],
+  ["push", "refs/heads/feature", false],
+  ["pull_request", "refs/pull/1/merge", false],
+] as const) {
+  const event = CIInternal.eventFromName(name, { provider: "github", ref })
+  const planned = await CI.runPromise(ifEvent, { event, mode: "plan", output: "silent" })
+  assert.equal(planned.plan.nodes.some(node => node.id === "deploy"), deploys)
 
-  // A body that never reads the event plans once, as before.
-  const untouched = CIInternal.watchEvent(base)
-  await CI.runPromise(ifElse, { event: untouched.event, mode: "plan", output: "silent" })
-  assert.equal(untouched.read(), false)
-
-  // Executing runs only the branch the real event takes.
-  for (const [name, ref, deploys] of [
-    ["push", "refs/heads/main", true],
-    ["push", "refs/heads/feature", false],
-    ["pull_request", "refs/pull/1/merge", false],
-  ] as const) {
-    executions = 0
-    const result = await CI.runPromise(ifEvent, {
-      event: CIInternal.eventFromName(name, { provider: "github", ref }),
-      executor,
-      output: "silent",
-      source: { checkout: Effect.succeed(CI.Workspace.local("/fixture")) },
-    })
-    assert.equal(executions, deploys ? 2 : 1)
-    assert.equal(result.plan.nodes.some(node => node.id === "deploy"), deploys)
-  }
+  executions = 0
+  const result = await CI.runPromise(ifEvent, {
+    event,
+    executor,
+    output: "silent",
+    source: { checkout: Effect.succeed(CI.Workspace.local("/fixture")) },
+  })
+  assert.equal(executions, deploys ? 2 : 1)
+  assert.equal(result.plan.nodes.some(node => node.id === "deploy"), deploys)
 }
