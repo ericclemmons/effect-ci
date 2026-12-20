@@ -31,7 +31,6 @@ const events = [
   { id: "rebase", label: "Rebase and merge", sub: "same files" },
 ].map(event => ({ ...event, scene: replay.scenes.find(scene => scene.id === event.id)! }))
 const slowest = Math.max(...events.map(event => event.scene.median.github))
-const squash = events.find(event => event.id === "squash")!.scene
 
 // The recorded supersede run, with each check's label shortened to its name.
 const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
@@ -119,29 +118,42 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <h2 class="chapter" id="reuse"><span>01</span> Reuse <em>The best check is one that never runs.</em></h2>
 
-<Section id="reused-checks" kicker="Reused checks" title="A pass on these exact files counts for every commit that has them."
+<Section id="reused-checks" wide kicker="Reused checks" title="A pass on these exact files counts for every commit that has them."
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
     <p>Every check is reusable by default, <code>package.json</code> scripts included: the host signs its pass and skips it on any ref with the same inputs. Opting out is the exception: a step with side effects, like a deploy, always runs.</p>
     <p class="note">Reuse by default is landing now. Until it merges, a step opts in with <code>.pipe(CI.check)</code>.</p>
   </Fragment>
-  <div class="matrix" role="table" aria-label="The same Vite+ app, four ways to land it">
-    <div class="mrow head" role="row"><span role="columnheader">Event</span><span role="columnheader"><i class="dot github"></i>Typical CI <i class="dot effect"></i>Effect CI, same scale</span></div>
-    {events.map(({ label, sub, scene }) => {
+  <div class="matrix">
+    <div class="mhead"><span>Event</span><span><i class="dot github"></i>Typical CI <i class="dot effect"></i>Effect CI, same scale</span><span>Open a row to watch both runs</span></div>
+    {events.map(({ id, label, sub, scene }) => {
       const reused = scene.effect.lines.some(([, text]) => String(text).includes("already passed"))
-      return <div class="mrow" role="row">
-        <span role="cell" class="event"><b>{label}</b><small>{sub}</small></span>
-        <span role="cell"><Bars max={slowest} label={`${label}: Typical CI ${s(scene.median.github)}, Effect CI ${s(scene.median.effect)}`} rows={[
-          { label: "Typical CI · ran all 4", value: scene.median.github, text: s(scene.median.github), tone: "github" },
-          { label: `Effect CI · ${reused ? "reused" : "ran all 4"}`, value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" },
-        ]} /></span>
-      </div>
+      return <details class="mrow" open={id === "merge"}>
+        <summary>
+          <span class="event"><b>{label}</b><small>{sub}</small></span>
+          <Bars max={slowest} label={`${label}: Typical CI ${s(scene.median.github)}, Effect CI ${s(scene.median.effect)}`} rows={[
+            { label: "Typical CI · ran all 4", value: scene.median.github, text: s(scene.median.github), tone: "github" },
+            { label: `Effect CI · ${reused ? "reused" : "ran all 4"}`, value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" },
+          ]} />
+          <span class="chev" aria-hidden="true">▸</span>
+        </summary>
+        <figure class="flow" data-play>
+          <figcaption>
+            <span>{reused
+              ? "A new commit with the same files. GitHub Actions runs every check again; Effect CI reuses the pass."
+              : "New code. Both run all four checks; Effect CI starts from a warm workspace."} Recorded paired run {scene.sample}, real time.</span>
+            <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
+          </figcaption>
+          <div class="flow-sides">
+            <Terminal embedded title="GitHub Actions" total={s(scene.github.total)} lines={signalLines(scene.github.lines)} />
+            <Terminal embedded title="Effect CI" total={s(scene.effect.total)} lines={signalLines(scene.effect.lines)} />
+          </div>
+        </figure>
+      </details>
     })}
-    <p class="note">Medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). The runs replay line by line in <a href="#real-world">Real world</a>. Recorded before <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree; it now reuses each check from its signed receipt.</p>
+    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median; every log is in <a href="#real-world">Real world</a>. Recorded before <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree; it now reuses each check from its signed receipt.</p>
   </div>
-  <Terminal title="A squash merge, recorded: ci push" lines={signalLines(squash.effect.lines)}
-    source={{ label: `paired run ${squash.sample}`, href: "#run-replay" }} />
 </Section>
 
 <Section id="automatic-caching" kicker="Zero-config caching" title="Cached by default."
@@ -435,9 +447,21 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   .note { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
   .note a { color: var(--nb-foreground); }
   .matrix { display: grid; gap: .1rem; padding: .9rem 1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); }
-  .mrow { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 4fr); gap: 1rem; align-items: center; padding: .45rem 0; border-bottom: 1px solid var(--nb-border); }
-  .mrow.head { font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); text-transform: uppercase; letter-spacing: .05em; color: var(--nb-muted-foreground); padding-top: 0; }
-  .mrow.head span { display: inline-flex; align-items: center; gap: .4rem; }
+  .mhead, .mrow summary { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 4fr) minmax(1rem, auto); gap: 1rem; align-items: center; }
+  .mhead { font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); text-transform: uppercase; letter-spacing: .05em; color: var(--nb-muted-foreground); padding-bottom: .5rem; border-bottom: 1px solid var(--nb-border); }
+  .mhead span { display: inline-flex; align-items: center; gap: .4rem; }
+  .mhead span:last-child { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .mrow { border-bottom: 1px solid var(--nb-border); }
+  .mrow summary { list-style: none; cursor: pointer; padding: .55rem 0; }
+  .mrow summary::-webkit-details-marker { display: none; }
+  .mrow summary:hover .event b { text-decoration: underline; }
+  .chev { color: var(--nb-muted-foreground); transition: transform .15s; }
+  .mrow[open] .chev { transform: rotate(90deg); }
+  .flow { margin: 0 0 1rem; }
+  .flow figcaption { display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; font-size: .82rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .flow .replay { all: unset; flex: none; margin-left: auto; cursor: pointer; padding: .2rem .55rem; border: 1px solid var(--nb-border); border-radius: 6px; font: .72rem var(--nb-font-mono, ui-monospace, monospace); }
+  .flow .replay:hover { border-color: var(--nb-foreground); color: var(--nb-foreground); }
+  .flow-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
   .dot { width: .6rem; height: .6rem; border-radius: 2px; display: inline-block; }
   .dot.github { background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
   .dot.effect { background: #22a06b; }
@@ -454,5 +478,5 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   .case-stats a:hover { border-color: var(--nb-foreground); }
   .case-stats b { display: block; font-size: 1.5rem; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .case-stats small { font-size: .72rem; color: var(--nb-muted-foreground); }
-  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } .mrow { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .mrow.head { display: none; } }
+  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } .mrow summary { grid-template-columns: minmax(0, 1fr) auto; } .mrow summary .event { grid-column: 1 / -1; } .mhead { display: none; } .flow-sides { grid-template-columns: minmax(0, 1fr); } }
 </style>
