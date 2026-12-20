@@ -9,6 +9,8 @@ export type EventProvider = "local" | "github" | "gitlab" | "artifacts" | "cloud
 export interface EventFields {
   /** The branch or tag, such as `refs/heads/main`. Local runs read the current branch; a detached HEAD has none. */
   readonly ref?: string
+  /** The branch name when `ref` is a branch: `"main"` for `refs/heads/main`. Built events derive it from `ref`. */
+  readonly branch?: string
   /** The commit. Local runs use `HEAD`. */
   readonly sha?: string
   /** Local runs only: the working tree has uncommitted changes, so `sha` alone does not describe the files. */
@@ -61,7 +63,8 @@ export const eventFromName = (
   const body = record(payload)
   // A GitHub push payload carries the ref when the adapter did not pass one.
   const ref = common.ref ?? text(body.ref)
-  const shared = { ...common, ...(ref ? { ref } : {}), raw: { provider, ...(unnamed ? {} : { name }), ...(payload === undefined ? {} : { payload }) } }
+  const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : undefined
+  const shared = { ...common, ...(ref ? { ref } : {}), ...(branch ? { branch } : {}), raw: { provider, ...(unnamed ? {} : { name }), ...(payload === undefined ? {} : { payload }) } }
   switch (name) {
     case "push": {
       const before = text(body.before)

@@ -980,17 +980,31 @@ export const main = async (
       Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
     )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
     const result = await (async () => {
+      const options: CI.RunOptions = {
+        ...configured,
+        mode: invocation.command === "plan" ? "plan" : "execute",
+        ...(invocation.force ? { force: true } : {}),
+        ...(format === "json" || format === "mermaid" || format === "dot"
+          ? { output: "silent" as const }
+          : configured.output
+          ? { output: configured.output }
+          : {}),
+      }
       try {
-        return await CI.runPromise(localWorkflow, {
-          ...configured,
-          mode: invocation.command === "plan" ? "plan" : "execute",
-          ...(invocation.force ? { force: true } : {}),
-          ...(format === "json" || format === "mermaid" || format === "dot"
-            ? { output: "silent" as const }
-            : configured.output
-            ? { output: configured.output }
-            : {}),
-        })
+        // A plan for no particular event: when the body reads the event (`if (event.branch === "main")`),
+        // plan each representative event and merge, so a branch shows with its condition.
+        if (invocation.command !== "plan" || !configured.event || process.env.EFFECT_CI_EVENT || process.env.GITHUB_EVENT_NAME)
+          return await CI.runPromise(localWorkflow, options)
+        const watched = CIInternal.watchEvent(configured.event)
+        const single = await CI.runPromise(localWorkflow, { ...options, event: watched.event, output: "silent" })
+        const runs = []
+        if (watched.read()) {
+          for (const event of CIInternal.representativeEvents(configured.event))
+            runs.push({ event, plan: (await CI.runPromise(localWorkflow, { ...options, event, output: "silent" })).plan })
+        }
+        const plan = runs.length > 0 ? CIInternal.mergeEventPlans(runs) : single.plan
+        if (options.output !== "silent") console.log(`\n${CIInternal.formatPlan(plan)}`)
+        return { ...single, plan }
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }

@@ -188,6 +188,13 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
     assert.ok(dot.stdout.includes(`label="${edgeKind}"`))
   }
 
+  // `if (event...)` in plain JavaScript: plan shows the branch and its condition.
+  const conditional = fileURLToPath(new URL("../../../examples/conditional-deploy/", import.meta.url))
+  const eventPlan = run(["--workflow", ".agents/ci/if-event.ts", "plan", "--format=text"], conditional)
+  assert.equal(eventPlan.status, 0, eventPlan.stderr)
+  assert.match(eventPlan.stdout, /deploy depends on checkout after test\n  if: event in \[Push\] and ref in \[refs\/heads\/main\]/)
+  assert.doesNotMatch(eventPlan.stdout, /○ test\n  if:/)
+
   const advisory = CI.step<void>("a-b", () => Effect.void)
   // A sequential yield follows the one before it.
   const required = CI.step<void>("a_b", () => Effect.void)
