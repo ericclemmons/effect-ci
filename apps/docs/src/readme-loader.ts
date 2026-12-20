@@ -24,7 +24,8 @@ export function readmes(): Loader {
           const data = await parseData({ id: page.id, data: {
             title: page.id === "install" ? "Install" : page.title,
             searchable: page.id !== "examples/demo",
-            ...(page.id === "index" ? {} : { banner: { content: "Prototype. CI experiments by Eric Clemmons." } }),
+            // The homepage is a landing page: full width, no sidebar; the docs sit behind it.
+            ...(page.id === "index" ? { mode: "custom" } : { banner: { content: "Prototype. CI experiments by Eric Clemmons." } }),
             sourceUrl: `${repository}/edit/main/${page.path}`,
           } })
           let body = page.body.replace(/^# .+\r?\n/m, "")

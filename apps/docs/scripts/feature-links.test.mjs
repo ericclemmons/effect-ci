@@ -23,8 +23,10 @@ test("feature links reach the relevant guides and sections", () => {
   assert.doesNotMatch(features, /data-recipe="(demo|runner-selection|blacksmith|dynamic-worker-checks|gitlab-source)"/)
 })
 
-test("About and Features offer a sidebar toggle before the navigation filter", () => {
-  for (const page of [homepage, features]) {
+test("Features offers a sidebar toggle before the navigation filter; the landing page has no sidebar", () => {
+  assert.doesNotMatch(homepage, /aria-label="Toggle sidebar"/, "the homepage is a full-width landing page")
+  assert.match(homepage, /href="\/examples\/features\/"/, "the landing page links into the docs")
+  for (const page of [features]) {
     const [toggle] = page.match(/<button\b[^>]*aria-label="Toggle sidebar"[^>]*>/) ?? []
     assert.ok(toggle?.includes('aria-expanded="true"'))
     assert.ok(toggle.includes('aria-keyshortcuts="Control+B Meta+B"'))

@@ -1,0 +1,347 @@
+---
+// The landing page's value propositions, one section each: a claim, the number behind
+// it (linked to where it was measured), and the proof running. Terminal output is
+// copied from the walkthrough, an example's recorded run, or the replay data; code is
+// read from the examples CI runs. Nothing here is estimated unless it says so.
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { Code } from "../ui/code"
+import EffectWeek from "../EffectWeek.astro"
+import week from "../../effect-week.json"
+import Section from "./Section.astro"
+import Terminal from "./Terminal.astro"
+import Graph from "./Graph.astro"
+import replay from "../../run-replay.json"
+
+const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
+const read = (path: string) => readFileSync(join(root, path), "utf8").trimEnd()
+const repo = "https://github.com/ericclemmons/effect-ci/blob/main"
+const g = week.github.totals, e = week.effect.totals
+const n = (x: number) => x.toLocaleString("en-US")
+
+const squash = replay.scenes.find(scene => scene.id === "squash")!
+const squashLines = squash.effect.lines.map(([at, text]) => ({ text: String(text), at: Math.round(Number(at) * 1000) }))
+const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
+const walkthroughCi = read("examples/demo/tutorial/ci.walkthrough.ts")
+
+// The GitHub Actions workflow the paired replay ran, from the baseline repository.
+const baselineYaml = `name: GitHub CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      - run: pnpm run test
+      - run: pnpm run build`
+const baselineScripts = `{
+  "scripts": {
+    "lint": "oxlint src",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit",
+    "test": "node --test test/*.test.ts",
+    "build": "vite build"
+  }
+}`
+const swapDiff = `export default CI.workflow("notifications", function* () {
+  yield* deploy
+-}).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))
++}).pipe(CI.provide(Ntfy.layer({ topic: "eric-deploys" })))`
+---
+<div class="chapters">
+
+<h2 class="chapter" id="never-runs"><span>01</span> The best check is one that never runs</h2>
+
+<Section id="checks-that-never-run" kicker="Check reuse by tree" title="A check that passed on these exact files doesn't run again."
+  stat={{ value: "27%", label: "of GitHub's runner minutes on Effect's merge commits re-checked work the PR already proved", note: "1,552 of 5,662 min · predicted from traced reads", href: "/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces" }}
+  docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
+  <Fragment slot="pitch">
+    <p>Merge, rebase or squash: the files on <code>main</code> are often the files that already passed on the branch. The host signs a receipt for every check it runs, keyed by the files that check read, and any later commit with the same inputs reuses it. You don't wait on CI to tell you what it already knows.</p>
+  </Fragment>
+  <Terminal title={`A squash merge, recorded: effect-ci push`} lines={squashLines}
+    source={{ label: `paired run ${squash.sample}`, href: "#run-replay" }} />
+  <p class="caption">GitHub Actions took {Math.round(squash.github.total)}s on the same commit: a fresh VM, a cache restore, all four checks again. Effect CI saw the same files had already passed.</p>
+</Section>
+
+<Section id="automatic-caching" kicker="Traced caching" title="Caching with no cache keys."
+  stat={{ value: "25%", label: "of a week of Effect's GitHub runner minutes went to jobs whose inputs matched an earlier green run", note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces" }}
+  docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
+  <Fragment slot="pitch">
+    <p>Every command is traced as it runs, so Effect CI knows exactly which files it read. Same contents, same result: it replays. <code>touch</code> changes nothing. Edit a file a command read, and only that command runs again. No <code>actions/cache</code> keys, no input globs.</p>
+  </Fragment>
+  <Terminal title="walkthrough: build, touch, edit" lines={[
+    "$ ci run build",
+    "$ tsc -b ⚡ cached",
+    "$ vp build ⚡ cached",
+    "vp run: 2/2 cache hit (100%), 2/2 successful, 5.29s saved.",
+    "",
+    "$ touch worker/index.ts && ci run build",
+    "$ tsc -b ⚡ cached",
+    "$ vp build ⚡ cached",
+    "",
+    "$ ci run build   # after editing worker/index.ts",
+    "$ tsc -b ○ cache miss: 'worker/index.ts' modified, executing",
+    "$ vp build ○ cache miss: 'worker/index.ts' modified, executing",
+  ]} source={{ label: "walkthrough §4", href: "/walkthrough/#4-automatic-caching" }} />
+</Section>
+
+<Section id="supersede" kicker="Supersede by inputs" title="A new push cancels only the checks it changed."
+  stat={{ value: "31%", label: "of the in-flight minutes GitHub cancelled in Effect's week were jobs the next push didn't touch", note: "11,411 of 36,234 min · predicted from traced reads", href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces" }}
+  docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
+  <Fragment slot="pitch">
+    <p>GitHub's <code>cancel-in-progress</code> throws away the whole run, finished jobs included. Effect CI compares the files each running check read between the two commits. Only the checks whose inputs changed restart; the rest keep running and count for the new commit. <code>main</code> is never cancelled.</p>
+  </Fragment>
+  <Terminal title="commit 2 touches a/ while both checks run" lines={supersedeRun} step={420}
+    source={{ label: "examples/supersede-by-inputs/data/branch-run.txt", href: `${repo}/examples/supersede-by-inputs/data/branch-run.txt` }} />
+</Section>
+
+<Section id="effect-week-intro" kicker="A real week, both ways" wide title={`Effect-TS/effect's CI, replayed: ${n(e.runnerMinutes)} runner minutes instead of ${n(g.runnerMinutes)}.`}
+  stat={{ value: `−${Math.round((1 - e.runnerMinutes / g.runnerMinutes) * 100)}%`, label: `runner minutes on the same ${g.pushes} pushes and ${g.merges} merges`, note: "GitHub measured; Effect CI simulated from traced reads and measured Cloudflare job times", href: "/examples/effect-replay/" }}>
+  <Fragment slot="pitch">
+    <p>Twenty merged pull requests from Effect's own repository, every push at its real time. Above: what GitHub Actions actually did. Below: the same pushes with reuse, supersede by inputs and a merge queue.</p>
+  </Fragment>
+  <EffectWeek />
+</Section>
+
+<h2 class="chapter" id="runs-once"><span>02</span> Or runs only once</h2>
+
+<Section id="planning" kicker="Planning for free" title="See the whole pipeline before anything runs."
+  docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
+  <Fragment slot="pitch">
+    <p>The workflow is a program, so <code>ci plan</code> can walk it without executing a step: every step, what it depends on, and where it waits for a human. Text for you, JSON for an agent, Mermaid for a PR description. Push, then read the log? Not anymore.</p>
+  </Fragment>
+  <Graph title="ci plan, the walkthrough's deploy" rows={2}
+    nodes={[
+      { id: "install", label: "install", col: 0, row: 0, at: 200, note: "pnpm install" },
+      { id: "lint", label: "lint", col: 1, row: 0, at: 700, state: "cached", note: "pnpm lint" },
+      { id: "build", label: "build", col: 1, row: 1, at: 700, note: "pnpm build" },
+      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait", note: "approval" },
+      { id: "deploy", label: "deploy", col: 3, row: 0, at: 1900, note: "cf deploy" },
+    ]}
+    edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]}
+    source={{ label: "examples/demo/tutorial/ci.walkthrough.ts", href: `${repo}/examples/demo/tutorial/ci.walkthrough.ts` }} />
+  <Terminal title="the same plan, as text" lines={[
+    "$ ci plan",
+    "○ install",
+    "  $ pnpm install --frozen-lockfile",
+    "○ build depends on install",
+    "○ lint depends on install",
+    "⏸ Ship it? depends on build, lint",
+    "○ deploy if approved",
+  ]} />
+</Section>
+
+<Section id="concurrent" kicker="Concurrent by default" title="Order comes from what a step needs, not from where you wrote it."
+  docs={{ label: "Let the calls set the order", href: "/examples/why/" }}>
+  <Fragment slot="pitch">
+    <p>Steps that don't depend on each other run side by side. A step waits only for the results it asks for, and asking twice runs it once. Rerun one failed check and only it and what depends on it run again.</p>
+  </Fragment>
+  <div class="pair">
+    <Terminal title="yield* CI.all([lint, build])" lines={[
+      "$ ci plan",
+      "○ install",
+      "○ build depends on install",
+      "○ lint depends on install",
+    ]} />
+    <Terminal title="yield* lint; yield* build" lines={[
+      "$ ci plan",
+      "○ install",
+      "○ lint depends on install",
+      "○ build depends on install after lint",
+    ]} />
+  </div>
+</Section>
+
+<h2 class="chapter" id="typescript"><span>03</span> TypeScript, not YAML. Effect underneath.</h2>
+
+<Section id="zero-config" kicker="Zero config" title="Your package.json scripts are already the checks."
+  docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
+  <Fragment slot="pitch">
+    <p>Same repository, same four commands. GitHub Actions needs a workflow file before anything runs. Effect CI reads the scripts you already have, installs once and caches each one.</p>
+  </Fragment>
+  <div class="pair">
+    <Code code={baselineYaml} lang="yaml" meta='title=".github/workflows/ci.yml (GitHub Actions)"' />
+    <div class="stack">
+      <Code code={baselineScripts} lang="json" meta='title="package.json (Effect CI: this is the config)"' />
+      <Terminal title="the same repository, no workflow file" lines={[
+        "$ ci list",
+        "Workflow: effect-ci-github-baseline",
+        "Run commands:",
+        "  effect-ci run build",
+        "  effect-ci run dev",
+        "  effect-ci run lint",
+        "  effect-ci run test",
+        "  effect-ci run typecheck",
+      ]} source={{ label: "effect-ci-github-baseline", href: "https://github.com/ericclemmons/effect-ci-github-baseline" }} />
+    </div>
+  </div>
+</Section>
+
+<Section id="typescript-not-yaml" kicker="TypeScript" title="When you need more, it's a TypeScript file, not a YAML dialect."
+  docs={{ label: "Why Effect CI", href: "/examples/why/" }}>
+  <Fragment slot="pitch">
+    <p>Steps are values. <code>yield* CI.all([lint, build])</code> hands <code>deploy</code> the built workspace, and TypeScript knows its type. No <code>needs:</code>, no <code>{"${{ }}"}</code> strings, no expression language to learn. Your editor autocompletes your CI.</p>
+  </Fragment>
+  <Code code={walkthroughCi} lang="ts" meta='title=".agents/ci.ts"' />
+</Section>
+
+<Section id="swappable-layers" kicker="Built on Effect" title="Swap where approvals go with one line."
+  docs={{ label: "CI.Notifier layers", href: "/packages/ci/notifier/" }}>
+  <Fragment slot="pitch">
+    <p>Effect CI is built on <a href="https://effect.website">Effect</a>, so every service is a layer. Ask for approval in a step with <code>approval.request(…)</code>; the layer decides whether it's a Slack card, a phone push via ntfy, Discord or Google Chat. The workflow doesn't change. Tokens stay with the host.</p>
+  </Fragment>
+  <Code code={swapDiff} lang="diff" meta='title="examples/notifications/.agents/ci.ts: Slack → a push to your phone"' />
+  <Terminal title="every notifier keeps one message per run, updated as steps finish" lines={[
+    "notifications: ✓ passed",
+    "✓ lint",
+    "✓ build",
+    "✓ Ship it? approved by eric",
+    "✓ deploy",
+  ]} source={{ label: "CI.Notifier", href: "/packages/ci/notifier/" }} />
+</Section>
+
+<h2 class="chapter" id="agents"><span>04</span> Built for agents</h2>
+
+<Section id="agent-output" kicker="Agent output" title="Humans get a prompt. Agents get JSON and the exact next command."
+  docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
+  <Fragment slot="pitch">
+    <p><code>ci</code> detects a coding agent and switches to JSON with no flag. When a step needs a human, the agent isn't left at a <code>[y/N]</code> it can't answer: it gets the stable error code and the command that approves it.</p>
+  </Fragment>
+  <div class="pair">
+    <Terminal title="you, in a terminal" lines={[
+      "$ ci run",
+      "$ vp lint ⚡ cached",
+      "$ tsc -b ⚡ cached",
+      "$ vp build ⚡ cached",
+      "⏸ Approval requested: Ship it?",
+      "  Lint and build passed.",
+      "Ship it? [y/N] n",
+      "Error [CI_APPROVAL_REJECTED]: deploy was rejected",
+    ]} source={{ label: "walkthrough §10", href: "/walkthrough/#10-interactive-or-agent-approvals" }} />
+    <Terminal title="your agent, same command" lines={[
+      "$ ci run",
+      "{",
+      "  \"schemaVersion\": 1,",
+      "  \"ok\": false,",
+      "  \"error\": {",
+      "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
+      "    \"message\": \"deploy waits for approval: Ship it?",
+      "      🤖 To approve, rerun with",
+      "      EFFECT_CI_APPROVAL_DEPLOY=approved ci run\",",
+      "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"deploy\" }",
+      "  }",
+      "}",
+    ]} source={{ label: "walkthrough §10", href: "/walkthrough/#10-interactive-or-agent-approvals" }} />
+  </div>
+</Section>
+
+<h2 class="chapter" id="trusted"><span>05</span> Trusted by default</h2>
+
+<Section id="git-push" kicker="The host is the Git remote" title="git push runs CI. The result streams back to your terminal."
+  docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
+  <Fragment slot="pitch">
+    <p>Your host is a Git remote on your own Cloudflare account. Push to it and the plan you ran locally runs there, unchanged. No runner to wait for, no tab to refresh.</p>
+  </Fragment>
+  <Terminal title="git push" lines={[
+    "$ git push --set-upstream origin main",
+    "remote: effect-ci: queued for main: first in line",
+    "remote: effect-ci: checking <commit> on main (nothing yet)",
+    "remote: effect-ci: ✓ install",
+    "remote: effect-ci: ✓ build depends on install",
+    "remote: effect-ci: ✓ lint depends on install",
+    "remote: effect-ci: ✓ main <commit>: checks passed",
+    "remote: effect-ci: ✓ main → <commit>",
+    " * [new branch]      main -> main",
+  ]} source={{ label: "walkthrough §7", href: "/walkthrough/#7-run-ci-on-push" }} />
+</Section>
+
+<Section id="protected-main" kicker="Protected main, on by default" title="main only moves to a commit that passed."
+  stat={{ value: "59 of 199", label: "commits pushed to Effect's main in a week got a green Check on GitHub; 138 had theirs cancelled", note: "measured on GitHub, Dec 3–10, 2026", href: "/examples/effect-replay/#main-is-mostly-unverified" }}
+  docs={{ label: "Walkthrough: protect main on push", href: "/walkthrough/#8-protect-main-on-push" }}>
+  <Fragment slot="pitch">
+    <p>No branch-protection settings to find. The host checks the commit before it accepts the push; a failing commit is rejected and <code>main</code> stays green.</p>
+  </Fragment>
+  <Terminal title="push a type error to main" lines={[
+    "$ git push",
+    "remote: effect-ci: checking <commit> on main (<commit>)",
+    "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint",
+    "remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "remote: effect-ci: ✗ main was not updated: <commit> did not pass",
+    " ! [remote rejected] main -> main (checks failed)",
+  ]} source={{ label: "walkthrough §8", href: "/walkthrough/#8-protect-main-on-push" }} />
+</Section>
+
+<Section id="merge-queue" kicker="Stacking merge queue" title="Every merge is verified before it lands, not after."
+  stat={{ value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before landing, vs ${g.mainVerified} / ${g.merges} on GitHub for the same PRs`, note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "#effect-week" }}
+  docs={{ label: "Walkthrough: agent-friendly merge queues", href: "/walkthrough/#11-agent-friendly-merge-queues" }}>
+  <Fragment slot="pitch">
+    <p>Ten agents landing at once? Pushes to <code>main</code> wait their turn, and the host rebases a commit built on an older <code>main</code> and checks the result before it moves the branch. Your branch's checks don't need to pass first; <code>main</code>'s do.</p>
+  </Fragment>
+  <Terminal title="ci merge" lines={[
+    "$ ci merge",
+    "remote: effect-ci: queued for main: first in line",
+    "remote: effect-ci: checking 14382c8 on main (543ab1d)",
+    "remote: effect-ci: ✓ install",
+    "remote: effect-ci: ✓ build depends on install",
+    "remote: effect-ci: ✓ lint depends on install",
+    "remote: effect-ci: ✓ main 14382c8: checks passed",
+    "remote: effect-ci: ✓ main → 14382c8",
+  ]} source={{ label: "walkthrough §11", href: "/walkthrough/#11-agent-friendly-merge-queues" }} />
+</Section>
+
+<Section id="local-trust" kicker="What counts as a pass" title="Your laptop and your agents go fast. Only the host vouches."
+  docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
+  <Fragment slot="pitch">
+    <p>A local run, yours or an agent's, uses the same cache and finishes in seconds, but it never makes the host skip a check. Only the host's own runs sign receipts. A pull request can't enroll its own key, and a signing key never lives on a developer's or agent's machine.</p>
+  </Fragment>
+  <Terminal title="illustration: where a pass comes from" lines={[
+    "$ ci run lint          # on your laptop, or an agent's sandbox",
+    "$ vp lint ⚡ cached     # fast, and private to this machine",
+    "",
+    "$ git push             # the host runs it and signs a receipt",
+    "remote: effect-ci: ✓ lint",
+    "",
+    "$ git push             # same files, any ref, any merge style",
+    "remote: effect-ci: ◆ lint … verified by the receipt for host-run:…",
+  ]} source={{ label: "SELF-HOST.md: only the host's own runs produce receipts", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }} />
+</Section>
+
+<Section id="self-host" kicker="One command" title="Your CI, on your Cloudflare account, behind Cloudflare Access."
+  docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
+  <Fragment slot="pitch">
+    <p>No clone, no Docker, no runners to babysit. <code>ci setup</code> deploys the host and its credentials; rerun it to update.</p>
+  </Fragment>
+  <Terminal title="self-host" lines={[
+    "$ cf auth login",
+    "$ ci setup",
+    "$ ci login https://effect-ci.<subdomain>.workers.dev",
+    "Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)",
+    "$ ci push",
+  ]} source={{ label: "README: run CI on your own Cloudflare host", href: "/install/#run-ci-on-your-own-cloudflare-host" }} />
+</Section>
+
+</div>
+
+<style>
+  .chapters { margin-top: 1rem; }
+  .chapter { display: flex; align-items: baseline; gap: .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
+  .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
+  .caption { margin: 0; font-size: .82rem; color: var(--nb-muted-foreground); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .9rem; align-items: start; }
+  .stack { display: grid; gap: .9rem; min-width: 0; }
+  .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 26rem; overflow: auto; }
+  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+</style>

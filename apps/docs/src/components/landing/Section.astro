@@ -1,0 +1,42 @@
+---
+// One value proposition: a claim, the number behind it (linked to its source), the
+// method in one line, then the proof running beside it. Every number links out.
+type Stat = { value: string; label: string; href: string; note?: string }
+interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
+const { id, kicker, title, stat, docs, wide = false } = Astro.props
+---
+<section class:list={["feature", { wide }]} id={id} aria-labelledby={`${id}-title`}>
+  <div class="copy">
+    <p class="kicker">{kicker}</p>
+    <h3 id={`${id}-title`}>{title}</h3>
+    <div class="pitch"><slot name="pitch" /></div>
+    {stat && <a class="stat" href={stat.href}>
+      <strong>{stat.value}</strong>
+      <span>{stat.label}</span>
+      {stat.note && <small>{stat.note} ↗</small>}
+    </a>}
+    {docs && <a class="docs" href={docs.href}>{docs.label} →</a>}
+  </div>
+  <div class="proof"><slot /></div>
+</section>
+
+<style>
+  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; padding-block: 3rem; border-top: 1px solid var(--nb-border); }
+  .feature.wide { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .feature.wide .copy { max-width: 44rem; }
+  .kicker { margin: 0 0 .4rem; font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--nb-muted-foreground); }
+  h3 { margin: 0 0 .75rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
+  .pitch { color: var(--nb-muted-foreground); font-size: 1rem; line-height: 1.65; text-wrap: pretty; }
+  .pitch :global(p) { margin: 0 0 .6rem; }
+  .pitch :global(code) { font-size: .85em; padding: .05rem .3rem; border-radius: 4px; background: var(--nb-muted, rgb(127 127 127 / .12)); color: var(--nb-foreground); }
+  .pitch :global(a) { color: var(--nb-foreground); text-decoration: underline; text-underline-offset: 2px; }
+  .stat { display: grid; gap: .1rem; margin-top: 1rem; padding: .8rem 1rem; border: 1px solid var(--nb-border); border-left: 3px solid #22a06b; border-radius: 8px; text-decoration: none; color: inherit; background: var(--nb-card); }
+  .stat:hover { border-color: var(--nb-foreground); border-left-color: #22a06b; }
+  .stat strong { font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--nb-foreground); letter-spacing: -.02em; }
+  .stat span { font-size: .9rem; color: var(--nb-foreground); }
+  .stat small { font-size: .74rem; color: var(--nb-muted-foreground); }
+  .docs { display: inline-block; margin-top: 1rem; font-size: .9rem; font-weight: 500; color: var(--nb-foreground); text-decoration: none; border-bottom: 1px solid var(--nb-border-strong, var(--nb-border)); }
+  .docs:hover { border-bottom-color: var(--nb-foreground); }
+  .proof { min-width: 0; display: grid; gap: .9rem; }
+  @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2.25rem; } }
+</style>

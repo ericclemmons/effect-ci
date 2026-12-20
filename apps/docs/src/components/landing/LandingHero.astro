@@ -1,0 +1,82 @@
+---
+// The landing page's first screen: the prototype banner, the payoff, and the four
+// numbers behind it. Each number is computed from the same data the page's demos
+// replay, or quoted from the study that measured it, and links to its source.
+import replay from "../../run-replay.json"
+import week from "../../effect-week.json"
+import Terminal from "./Terminal.astro"
+
+const merge = replay.scenes.find(scene => scene.id === "merge")!
+const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
+const g = week.github.totals, e = week.effect.totals
+const stats = [
+  { value: `${s(merge.median.effect)} vs ${s(merge.median.github)}`, label: "a merge commit to green, Effect CI vs GitHub Actions",
+    note: `median of ${merge.n} paired runs, same repo and commands`, href: "#run-replay" },
+  { value: "~25%", label: "of a week of Effect-TS/effect's GitHub runner time would never run",
+    note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#what-effect-ci-would-skip" },
+  { value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before they land, vs ${g.mainVerified} / ${g.merges} on GitHub`,
+    note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "#effect-week" },
+  { value: "79%", label: "of checks on main skipped by input reuse, vs 0% by commit ID",
+    note: "10 agents landing by squash merge · fan-out bench", href: "/examples/fanout-reuse-bench/" },
+]
+const lines = merge.effect.lines.map(([at, text]) => ({ text: String(text), at: Math.round(Number(at) * 1000) }))
+---
+<header class="hero">
+  <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
+    <span class="pill">Prototype</span>
+    <span>Built in 2026 by Eric Clemmons to learn <b>Effect</b> on a real need, CI. Presented at <b>Effect Days</b>, Italy, December 2026.</span>
+    <span class="arrow" aria-hidden="true">→</span>
+  </a>
+
+  <div class="grid">
+    <div class="copy">
+      <h1>The fastest check is the one that never runs.</h1>
+      <p class="lead">Effect CI skips every check a change can't affect, and runs the rest only once. Write it in TypeScript, not YAML. Run it on your laptop, then unchanged on your own Cloudflare account.</p>
+      <div class="cta">
+        <a class="primary" href="/install/">Install Effect CI</a>
+        <a href="/walkthrough/">Start the walkthrough</a>
+        <a href="/examples/features/">Read the docs</a>
+      </div>
+      <pre class="install" aria-label="Install"><span class="dim">$</span> pnpm add --global effect-ci cf</pre>
+    </div>
+    <div class="demo">
+      <Terminal title="A merge commit, recorded: effect-ci push" lines={lines}
+        source={{ label: `paired run ${merge.sample}`, href: "#run-replay" }} />
+      <p class="caption">GitHub Actions ran all four checks again for this commit and took {s(merge.github.total)}. Effect CI had already seen these exact files pass.</p>
+    </div>
+  </div>
+
+  <ul class="stats" aria-label="By the numbers">
+    {stats.map(stat => <li><a href={stat.href}>
+      <strong>{stat.value}</strong>
+      <span>{stat.label}</span>
+      <small>{stat.note}</small>
+    </a></li>)}
+  </ul>
+</header>
+
+<style>
+  .hero { padding-top: 1.5rem; }
+  .banner { display: flex; align-items: center; gap: .75rem; padding: .7rem 1rem; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: color-mix(in oklab, #f38020 9%, var(--nb-background)); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; font-size: .92rem; line-height: 1.45; }
+  .banner:hover { border-color: #f38020; }
+  .pill { flex: none; font: 700 .68rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; padding: .35rem .5rem; border-radius: 999px; background: #f38020; color: #1a0e02; }
+  .arrow { margin-left: auto; color: var(--nb-muted-foreground); }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: center; padding-block: 3.5rem 2.5rem; }
+  h1 { margin: 0 0 1.1rem; font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; color: var(--nb-foreground); }
+  .lead { margin: 0 0 1.6rem; font-size: 1.15rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; max-width: 34rem; }
+  .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.1rem; }
+  .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
+  .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
+  .cta a:hover { border-color: var(--nb-foreground); }
+  .install { margin: 0; display: inline-block; padding: .5rem .8rem; border-radius: 8px; border: 1px dashed var(--nb-border-strong, var(--nb-border)); font: .82rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); background: transparent; }
+  .install .dim { color: var(--nb-muted-foreground); }
+  .caption { margin: .6rem 0 0; font-size: .82rem; color: var(--nb-muted-foreground); }
+  .stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
+  .stats a { display: grid; gap: .25rem; height: 100%; padding: 1rem 1.1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); color: inherit; text-decoration: none; }
+  .stats a:hover { border-color: var(--nb-foreground); }
+  .stats strong { font-size: 1.75rem; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .stats span { font-size: .88rem; line-height: 1.4; color: var(--nb-foreground); }
+  .stats small { font-size: .72rem; line-height: 1.4; color: var(--nb-muted-foreground); }
+  @media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding-block: 2.25rem 2rem; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 520px) { .stats { grid-template-columns: minmax(0, 1fr); } .banner { font-size: .85rem; } }
+</style>

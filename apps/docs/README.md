@@ -19,8 +19,17 @@ The loader resolves repository links and source snippets before Nimbus renders
 them, so HTML, search, and Markdown exports share the same content. The committed
 `nimbus.json` records the reviewed starter version; `.nimbus/` is a generated cache.
 
-The About homepage lives outside Getting started. Its checklist links to runnable
-examples and distinguishes current capabilities from the simulated future flow.
+The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
+docs behind it. It opens with the prototype banner (Effect Days, December 2026), the
+payoff and four sourced numbers, then the run replay below. After that, each section names
+one differentiator, gives the number behind it with a link to where it was measured, and
+shows it working: a terminal that replays line by line, a plan graph, or code. Terminal
+output is copied from the walkthrough, an example's recorded run or the replay data; anything
+assembled for illustration says so in its title. It ends with a dated lineage
+(artifacts-ci → effect-ci) and links into the docs.
+
+The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
+
 Getting started → Install renders the root README's setup instructions at `/install/`.
 
 The homepage replays one real run of each scenario (a commit on a branch, then

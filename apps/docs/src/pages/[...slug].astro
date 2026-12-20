@@ -1,9 +1,10 @@
 ---
 import HomeAbout from "../components/HomeAbout.astro";
-import HomeIntro from "../components/HomeIntro.astro";
+import LandingHero from "../components/landing/LandingHero.astro";
+import LandingBody from "../components/landing/LandingBody.astro";
+import LandingEnd from "../components/landing/LandingEnd.astro";
 import RunReplay from "../components/RunReplay.astro";
 import SupersedeVsGitHub from "../components/SupersedeVsGitHub.astro";
-import EffectWeek from "../components/EffectWeek.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
 import {
@@ -80,18 +81,37 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   collection={entry.collection}
   entryId={entry.id}
 >
-  {entry.id === "index" && <HomeIntro />}
-  {entry.id === "index" && <RunReplay />}
-  {/* On the home page, ABOUT.md explains the replay above it. */}
-  {entry.id === "index" && <Content components={components} />}
-  {entry.id === "index" && <EffectWeek />}
-  {entry.id === "index" && <HomeAbout />}
+  {/* The homepage is a landing page: the payoff, the replay Eric likes, then one
+      value proposition per section, each with its proof running. The docs sit behind it. */}
+  {entry.id === "index" && <div class="landing">
+    <LandingHero />
+    <h2 class="landing-chapter" id="fast"><span>00</span> It's fast. Here's why.</h2>
+    <RunReplay />
+    {/* ABOUT.md explains the replay above it. */}
+    <article class="docs-content"><Content components={components} /></article>
+    <LandingBody />
+    <h2 class="landing-chapter" id="under-the-hood"><span>06</span> Under the hood</h2>
+    <div class="under-the-hood"><HomeAbout /></div>
+    <LandingEnd />
+  </div>}
   {entry.id !== "index" && <Content components={components} />}
   {entry.id === "examples/features" && <ReadinessMatrix />}
   {entry.id === "examples/supersede-by-inputs" && <SupersedeVsGitHub />}
 </DocsLayout>
 
+<style is:global>
+  .landing { max-width: 1180px; margin: 0 auto; padding: 0 24px 4rem; }
+  .landing-chapter { display: flex; align-items: baseline; gap: .9rem; margin: 3.5rem 0 1.25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); }
+  .landing-chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
+  .landing > .docs-content { margin-top: 2.5rem; }
+  .landing table { display: block; max-width: 100%; overflow-x: auto; }
+  .landing figure, .landing pre { max-width: 100%; min-width: 0; }
+  .landing .under-the-hood :where(h2) { margin: 2.5rem 0 .75rem; font-size: 1.35rem; font-weight: 650; letter-spacing: -.015em; }
+  @media (max-width: 640px) { .landing { padding: 0 16px 3rem; } }
+</style>
+
 <script>
+  import "../components/landing/play.client";
   // Markdown pages draw tab groups from fences (codeTabs in src/repository.mjs).
   import "../components/ui/tabs/tabs.client";
 </script>
