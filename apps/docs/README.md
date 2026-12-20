@@ -25,8 +25,7 @@ payoff and four sourced numbers, then the run replay below. After that, each sec
 one differentiator, gives the number behind it with a link to where it was measured, and
 shows it working: a terminal that replays line by line, a plan graph, or code. Terminal
 output is copied from the walkthrough, an example's recorded run or the replay data; anything
-assembled for illustration says so in its title. It ends with a dated lineage
-(artifacts-ci → effect-ci) and links into the docs.
+assembled for illustration says so in its title. It ends with links into the docs.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 

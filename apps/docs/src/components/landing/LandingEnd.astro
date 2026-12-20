@@ -1,28 +1,9 @@
 ---
-// Where the ideas came from, dated, then the way into the docs.
-const timeline = [
-  { when: "Apr 2026", title: "artifacts-ci", href: "https://github.com/ericclemmons/artifacts-ci",
-    text: "git push to Cloudflare, backed by Artifacts, triggers a Workflow that runs the checks in a Sandbox. The host is the Git remote." },
-  { when: "Sep 2026", title: "effect-ci", href: "https://github.com/ericclemmons/effect-ci",
-    text: "The same idea, rewritten on Effect: a typed graph you can plan, run locally, and run unchanged on the host." },
-  { when: "Dec 2026", title: "Effect's own CI, replayed", href: "/examples/effect-replay/",
-    text: "A week of Effect-TS/effect's pushes, traced and replayed to measure what never needed to run." },
-  { when: "Dec 2026", title: "Effect Days, Italy", href: "https://github.com/ericclemmons/effect-days-2026",
-    text: "Presented as a prototype: what a year of learning Effect on a real problem turned into." },
-]
+// The way into the docs.
 ---
-<section class="end" aria-labelledby="lineage">
-  <h2 id="lineage">How it got here</h2>
-  <ol class="timeline">
-    {timeline.map(item => <li>
-      <time>{item.when}</time>
-      <a href={item.href}><b>{item.title}</b></a>
-      <p>{item.text}</p>
-    </li>)}
-  </ol>
-
+<section class="end" aria-labelledby="try-it">
   <div class="final">
-    <h2>Try it on your own repository.</h2>
+    <h2 id="try-it">Try it on your own repository.</h2>
     <p>Everything up to <code>ci push</code> runs on your machine, no account needed.</p>
     <pre><span class="dim">$</span> pnpm add --global effect-ci cf
 <span class="dim">$</span> ci list
@@ -37,16 +18,9 @@ const timeline = [
 </section>
 
 <style>
-  .end { margin-top: 4rem; padding-top: 3rem; border-top: 1px solid var(--nb-border); }
+  .end { margin-top: 3rem; }
   .end h2 { margin: 0 0 1.25rem; font-size: 1.6rem; letter-spacing: -.02em; font-weight: 700; color: var(--nb-foreground); }
-  .timeline { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
-  .timeline li { padding: 1rem 0 0; border-top: 2px solid var(--nb-border-strong, var(--nb-border)); }
-  .timeline li:first-child { border-top-color: #f38020; }
-  .timeline time { display: block; font: 600 .74rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); margin-bottom: .45rem; }
-  .timeline a { color: var(--nb-foreground); text-decoration: none; }
-  .timeline a:hover { text-decoration: underline; }
-  .timeline p { margin: .35rem 0 0; font-size: .88rem; line-height: 1.5; color: var(--nb-muted-foreground); }
-  .final { margin: 4rem 0 2rem; padding: 2.5rem; border-radius: 14px; border: 1px solid var(--nb-border); background: var(--nb-card); text-align: center; }
+  .final { margin: 0 0 2rem; padding: 2.5rem; border-radius: 14px; border: 1px solid var(--nb-border); background: var(--nb-card); text-align: center; }
   .final p { margin: 0 0 1rem; color: var(--nb-muted-foreground); }
   .final code { font-size: .9em; }
   .final pre { display: inline-block; text-align: left; margin: 0 0 1.5rem; padding: .9rem 1.2rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .85rem/1.7 var(--nb-font-mono, ui-monospace, monospace); }
@@ -55,6 +29,5 @@ const timeline = [
   .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
   .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
   .cta a:hover { border-color: var(--nb-foreground); }
-  @media (max-width: 860px) { .timeline { grid-template-columns: repeat(2, minmax(0, 1fr)); } .final { padding: 1.75rem 1.1rem; } }
-  @media (max-width: 480px) { .timeline { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 860px) { .final { padding: 1.75rem 1.1rem; } }
 </style>

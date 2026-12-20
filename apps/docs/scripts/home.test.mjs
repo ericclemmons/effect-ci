@@ -110,7 +110,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.match(landing, /Prototype[^]*?Effect Days[^]*?December 2026/, "the prototype banner leads")
   assert.ok(landing.indexOf("Effect Days") < landing.indexOf('id="run-replay"'), "the banner comes before the replay")
   // Every section names one differentiator and shows it running: a terminal, a graph or code.
-  const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end")/g)]
+  const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<h2 class="landing-chapter")/g)]
   assert.ok(sections.length >= 14, `${sections.length} sections`)
   for (const [html, id] of sections) assert.match(html, /class="term"|class="graph"|astro-code|id="effect-week"/, `${id} shows its proof`)
   // Every number links to where it was measured.
@@ -121,6 +121,5 @@ test("the homepage is a landing page: prototype banner, then each value proposit
     const page = readFileSync(resolve(output, `.${url.pathname}`, "index.html"), "utf8")
     if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
   }
-  // The lineage is dated, oldest first.
-  assert.match(landing, /Apr 2026[^]*?artifacts-ci[^]*?Sep 2026[^]*?effect-ci/)
+  assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
 })
