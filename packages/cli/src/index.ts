@@ -153,12 +153,13 @@ const remoteConnection = (root: string) => {
     return { remoteUrl: service.origin + "/api", headers: new Headers(), accessOnly: false, workload: true,
       requestHeaders: () => workloadHeaders(service.origin) }
   }
-  if (process.env.GITHUB_ACTIONS === "true" && !configured.token && !hasWorkloadIdentity())
-    throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable, "GitHub Actions remote authentication requires permissions: id-token: write")
   const headers = remoteHeaders(remoteUrl, configured.token)
-  // An Access session or an Access service token (agents) without an API token.
+  // An Access session or an Access service token (agents, a GitHub Actions job) without an API token.
   const accessOnly = !configured.token && (headers.has("cf-access-token") || headers.has("cf-access-client-id"))
   if (accessOnly) headers.delete("authorization")
+  if (process.env.GITHUB_ACTIONS === "true" && !configured.token && !accessOnly)
+    throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
+      "GitHub Actions remote authentication requires permissions: id-token: write, or the host's Access service token (CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET)")
   if (!configured.token && !accessOnly) {
     throw new CliFailure(
       "CI_REMOTE_AUTH_REQUIRED",

@@ -37,9 +37,9 @@ test("doctor checks Access-only host access (session or service token) and never
       response.end(JSON.stringify({ protocol: "effect-ci-remote-v1", targets: [],
         ...(enrolled ? { authentication: ["api-token", "cloudflare-access-identity"] } : {}) }))
     })
-    const run = (args: string[], serviceOnly = false) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+    const run = (args: string[], serviceOnly = false, githubActions = false) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [bin, ...args, "--format=json"], { cwd: directory,
-        env: { ...process.env, GITHUB_ACTIONS: "false", EFFECT_CI_OIDC_TOKEN: "",
+        env: { ...process.env, GITHUB_ACTIONS: String(githubActions), EFFECT_CI_OIDC_TOKEN: "",
           ACTIONS_ID_TOKEN_REQUEST_URL: "", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "",
           EFFECT_CI_REMOTE_URL: origin, EFFECT_CI_REMOTE_TOKEN: "",
           EFFECT_CI_REMOTE_PROFILE: join(directory, "missing-profile.json"), CF_ACCESS_TOKEN: serviceOnly ? "" : "fixture-owner-access",
@@ -67,6 +67,9 @@ test("doctor checks Access-only host access (session or service token) and never
     const service = await run(["doctor"], true)
     assert.equal(service.code, 0, service.output)
     assert.doesNotMatch(service.output, /fixture-service-secret|fixture-owner-access/)
+    // A GitHub Actions job without OIDC signs in with the host's service token (the Actions bridge).
+    const actions = await run(["doctor"], true, true)
+    assert.equal(actions.code, 0, actions.output)
     assert.deepEqual([...new Set(paths)], ["/demo/capabilities"])
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
