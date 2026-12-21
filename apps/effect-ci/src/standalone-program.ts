@@ -540,6 +540,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
+  /** The plan file's JSON, or nothing: a plan the CLI couldn't write. */
+  const parsedPlan = (text: string | undefined): unknown => {
+    try { return text ? JSON.parse(text) as unknown : undefined; } catch { return undefined; }
+  };
   const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck> }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // An earlier run planned the same inputs: no Container, checkout or install to plan again.
@@ -572,7 +576,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planIn = (workspace: CI.Workspace) => Effect.gen(function* () {
         yield* workspace.exec(traced, { [CIInternal.uncached]: true });
         const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
-        try { return text ? JSON.parse(text) as unknown : undefined; } catch { return undefined; }
+        return parsedPlan(text);
       });
       // The CLI brings its own @effect-ci/ci and effect, so most workflows plan before any
       // install (seconds, not the install's minute). One that imports the project's own
