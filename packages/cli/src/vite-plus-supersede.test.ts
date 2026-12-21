@@ -72,8 +72,13 @@ test("on a branch, a commit that changes a Vite+ script's input cancels it and r
     let second = ""
     const output = await run(root, [], () => { second = commit("three") })
     assert.match(output, new RegExp(`npm run check: superseded by ${second}: 'src/input.txt' changed, cancelled and rerunning on ${second}`), output)
-    assert.match(output, /checked three/)
-    assert.doesNotMatch(output, /checked two/)
+    // What counts is the rerun after the supersede: it runs on the new files, never a replay of the old
+    // pass. The superseded attempt may still print its own output first: on a busy machine the cancel
+    // lands after it finished (a late supersede), which clears Vite+'s cache before the rerun (#752).
+    const rerun = output.slice(output.indexOf(`superseded by ${second}`))
+    assert.match(rerun, /checked three/, output)
+    assert.doesNotMatch(rerun, /checked two/, output)
+    assert.doesNotMatch(rerun, /⚡ cached/, output)
     // The rerun on the new commit is what Vite+ cached: the next run replays it.
     const again = await run(root)
     assert.match(again, /⚡ cached/, again)
