@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill, prefetchCheckout } from "./git-checkout-proxy.ts"
+import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill, prefetchCheckout, checkoutBaseline, checkoutPackKey } from "./git-checkout-proxy.ts"
 
 const repository = "https://github.com/owner/private.git"
 const token = "host-only-secret-canary"
@@ -186,4 +186,18 @@ test("a prefetch started with the Container is what the checkout's fetch reads: 
   assert.deepEqual(asked.sort(), ["capabilities", "pack"], "the checkout's requests wait on the prefetch, not on Artifacts")
   await prefetchCheckout(repository, "not-a-commit", token, cache, upstream)
   assert.equal(asked.length, 2, "only an exact commit is prefetched")
+})
+
+test("a checkout's baseline is its nearest stored ancestor, only when its own pack isn't stored", async () => {
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const [revision, parent, grandparent] = ["a", "b", "c"].map(letter => letter.repeat(40))
+  const stored = new Set<string>()
+  const cache = { take: async () => undefined, put: async () => {}, release: async () => {}, has: async (key: string) => stored.has(key) }
+  assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), undefined, "nothing stored")
+  stored.add(await checkoutPackKey(repository, grandparent!))
+  assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), grandparent)
+  stored.add(await checkoutPackKey(repository, parent!))
+  assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), parent, "the nearest")
+  stored.add(await checkoutPackKey(repository, revision!))
+  assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), undefined, "its own pack: no delta")
 })

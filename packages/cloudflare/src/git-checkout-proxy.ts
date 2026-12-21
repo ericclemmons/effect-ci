@@ -81,6 +81,8 @@ export interface GitPackCache {
   readonly take: (key: string) => Promise<Uint8Array | undefined>
   readonly put: (key: string, pack: Uint8Array) => Promise<void>
   readonly release: (key: string) => Promise<void>
+  /** Whether the pack is stored now, without claiming its fill. */
+  readonly has?: (key: string) => Promise<boolean>
 }
 
 const pktLines = (bytes: Uint8Array): ReadonlyArray<string> | undefined => {
@@ -213,4 +215,16 @@ export async function prefetchCheckout(
       body: canonicalFetch({ wants: [revision], sidebandAll: false }),
     })),
   ])
+}
+
+/** The depth-1 pack key a checkout of `revision` reads (the form `prefetchCheckout` fills). */
+export const checkoutPackKey = (repository: string, revision: string) => gitPackKey(repository, { wants: [revision], sidebandAll: false })
+
+/** The nearest of `ancestors` (nearest first) whose depth-1 pack is stored, when `revision`'s own
+ * isn't: a checkout fetches it from the store and only the commits after it from upstream
+ * (1.0-1.4 s for 32-636 KiB, against 3.3-4.5 s for the 16 MB pack). */
+export async function checkoutBaseline(repository: string, revision: string, ancestors: ReadonlyArray<string>, cache: GitPackCache): Promise<string | undefined> {
+  if (!cache.has || await cache.has(await checkoutPackKey(repository, revision))) return undefined
+  const stored = await Promise.all(ancestors.map(async ancestor => cache.has!(await checkoutPackKey(repository, ancestor))))
+  return ancestors[stored.indexOf(true)]
 }

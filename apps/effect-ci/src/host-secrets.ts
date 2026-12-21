@@ -148,6 +148,21 @@ export class WorkspaceContainer extends Base {
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   }
 
+  /** Up to 20 first parents of `revision`, nearest first, read from Artifacts (a checkout's baseline). */
+  protected override async checkoutAncestors(repository: string, revision: string): Promise<ReadonlyArray<string>> {
+    const environment = this.env as ArtifactsEnvironment;
+    const repo = artifactsRepoName(environment, repository);
+    if (!repo || !environment.ARTIFACTS || !/^[0-9a-f]{40}$/.test(revision)) return [];
+    using artifacts = await environment.ARTIFACTS.get(repo);
+    const ancestors: string[] = [];
+    for (let hash = revision; ancestors.length < 20;) {
+      const parent = (await artifacts.readCommit(hash).catch(() => null))?.parents[0];
+      if (!parent) break;
+      ancestors.push(hash = parent);
+    }
+    return ancestors;
+  }
+
   protected override secretValues(): ReadonlyArray<string> {
     const environment = this.env as HostSecretsEnvironment;
     return [...Object.values(hostSecrets(environment)),
