@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { gitFetch, gitPush, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
+import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
@@ -247,10 +247,10 @@ const pushThroughHost = async (options: {
   const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
   const began = Date.now()
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await gitPush(root, target, refspecs, env, format === "text", (approval, signal) => answerPushApproval(approval, {
+  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal,
-  }))
+  })))
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
