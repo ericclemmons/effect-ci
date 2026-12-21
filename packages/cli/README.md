@@ -354,7 +354,14 @@ remote: effect-ci: ✓ main 3094609: checks passed
 remote: effect-ci: ✓ main → 3094609
 ```
 
-The branch's checks don't decide the merge; main's do.
+The branch's checks don't decide the merge; main's do. `ci merge` ends once main
+moved or refused it; a branch run that is still going (waiting for an approval,
+say) keeps running on the host:
+
+```console
+remote: effect-ci: ✓ main → 3094609
+remote: effect-ci: retitle 648c636: still running; follow it at https://<host>/runs/artifacts-app-648c636…
+```
 
 ### Approvals
 

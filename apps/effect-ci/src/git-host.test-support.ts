@@ -188,10 +188,11 @@ export const setup = async (options: StorageOptions = {}) => {
   const commit = (message: string) => { writeFileSync(join(work, "file.txt"), `${message}\n`); git(work, "add", "."); git(work, "commit", "--quiet", "-m", message); return git(work, "rev-parse", "HEAD"); };
   // Async: the host serves from this same process.
   // A command other than git: its stdout too. `onOutput` sees everything so far, as it arrives.
-  const run = (cwd: string, args: string[], options: { command?: string; env?: NodeJS.ProcessEnv;
+  // `timeout` kills the command: a hang fails the test, not the whole run.
+  const run = (cwd: string, args: string[], options: { command?: string; env?: NodeJS.ProcessEnv; timeout?: number;
     onOutput?: (output: string, child: ChildProcessWithoutNullStreams) => void } = {}) =>
     new Promise<{ status: number | null; output: string }>(resolve => {
-      const child = spawn(options.command ?? "git", args, { cwd, ...(options.env ? { env: options.env } : {}) });
+      const child = spawn(options.command ?? "git", args, { cwd, ...(options.env ? { env: options.env } : {}), ...(options.timeout ? { timeout: options.timeout } : {}) });
       let output = "";
       const take = (chunk: Buffer) => { output += chunk; options.onOutput?.(output, child); };
       child.stderr.on("data", take);

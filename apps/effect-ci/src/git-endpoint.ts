@@ -262,13 +262,19 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
 
   const finish = async (progress: (line: string) => void) => {
     const tasks: Promise<void>[] = [];
+    // A push that also moves the default branch ends once it decided (ci merge): a branch run
+    // pushed with it, which may wait days for an approval, is no longer followed then.
+    const decided = new AbortController();
     // Pushed branches: start each commit's run and stream it; the branch already moved.
     const runBranch = (update: RefUpdate) => {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
       tasks.push((async () => {
         const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after);
         if (!run) return;
-        await follow(context, run.instanceId, progress, `${update.ref.slice(11)} ${update.after.slice(0, 7)}`);
+        const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
+        const signal = gated.length ? decided.signal : undefined;
+        if (await follow(context, run.instanceId, progress, label, signal) === "running" && signal?.aborted)
+          progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
     updates.filter(update => !held.includes(update)).forEach(runBranch);
@@ -277,6 +283,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       results.set(update.ref, await gate(context, update, progress));
     })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
+    if (gates.length) void Promise.all(gates).then(() => decided.abort());
     if (held.length) {
       await Promise.all(gates);
       if (gated.some(update => results.get(update.ref))) {

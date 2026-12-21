@@ -224,3 +224,28 @@ test("effect-ci push --force replaces a rewritten branch (a rebased PR the bridg
   assert.equal(forced.status, 0, forced.output);
   assert.equal(storageHead("refs/heads/feature"), rewritten);
 });
+
+test("effect-ci merge ends once main decides, even while the branch pushed with it waits for approval", { timeout: 60_000 }, async t => {
+  const context = await setup();
+  const { work, port, commit, run, storageHead, storageGit, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "retitle");
+  // Both runs ask "Ship it?": main's merged commit, and the branch's own run.
+  commit("ship it");
+  const { bin, env } = cli(context);
+  let answered = false;
+  const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env, timeout: 40_000, onOutput: output => {
+    const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+artifacts-queue-\S+)/)?.[1];
+    if (!url || answered) return;
+    answered = true;
+    void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
+  } });
+  assert.equal(merged.status, 0, merged.output);
+  assert.match(merged.output, /remote: effect-ci: ✓ main \w{7}: checks passed/, merged.output);
+  assert.match(merged.output, /remote: effect-ci: ✓ main → \w{7}/, merged.output);
+  assert.match(merged.output, /remote: effect-ci: retitle \w{7}: still running; follow it at http:\/\/127\.0\.0\.1:\d+\/runs\/artifacts-app-\w+/, merged.output);
+  assert.equal(storageGit("log", "-1", "--format=%s", storageHead("refs/heads/main")!), "retitle");
+});
