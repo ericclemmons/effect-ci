@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
@@ -134,4 +135,25 @@ test("GitHub pushes the checks to the Effect CI host, without Cloudflare deploym
   assert.doesNotMatch(reusable, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
   const recipes = readFileSync(".github/workflows/e2e.yml", "utf8");
   assert.doesNotMatch(recipes, /^\s+uses:\s+\.github\//m, "local reusable workflow references require ./");
+});
+
+test("the recipe checks leave 4 of GitHub's 20 runners free for an npm publish", () => {
+  const { parse } = createRequire(new URL("../packages/ci/package.json", import.meta.url))("yaml") as { parse: (text: string) => unknown };
+  type Job = { needs?: string[]; uses?: string; strategy?: { "max-parallel"?: number; matrix: Record<string, unknown[]> } };
+  const { jobs } = parse(readFileSync(".github/workflows/e2e.yml", "utf8")) as { jobs: Record<string, Job> };
+  // The most runners a job uses at once. A call to effect-ci.yml plans and executes side by side.
+  const runners = ([, job]: [string, Job]) => {
+    const { include = [], ...axes } = job.strategy?.matrix ?? {};
+    const size = Object.values(axes).reduce((product, axis) => product * axis.length, 1) * (Object.keys(axes).length ? 1 : include.length || 1);
+    return Math.min(size, job.strategy?.["max-parallel"] ?? size) * (job.uses ? 2 : 1);
+  };
+  const sum = (some: [string, Job][]) => some.reduce((total, job) => total + runners(job), 0);
+  const all = Object.entries(jobs);
+  const second = all.filter(([, job]) => job.needs);
+  const first = new Set(second.flatMap(([, job]) => job.needs!));
+  // Every job of the second stage waits for the whole first stage; the rest can run beside either.
+  for (const [name, job] of second) assert.deepEqual(new Set(job.needs), first, name);
+  const beside = all.filter(([name, job]) => !job.needs && !first.has(name));
+  const most = sum(beside) + Math.max(sum(second), sum(all.filter(([name]) => first.has(name))));
+  assert.ok(most <= 16, `${most} jobs can run at once; lower a max-parallel in .github/workflows/e2e.yml`);
 });
