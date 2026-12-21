@@ -52,6 +52,9 @@ export interface PushResult {
   readonly status: number
   /** What the host said (`remote: effect-ci: …`), without the prefix. */
   readonly lines: ReadonlyArray<string>
+  /** Git said the repository was not found. The host creates a repository on its first
+   * push, so on a push this is transient (a new host or namespace not serving yet). */
+  readonly notFound?: boolean
   /** The approvals the pushed run asked for. */
   readonly approvals: ReadonlyArray<PushApproval>
 }
@@ -70,7 +73,9 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
   let answering: Promise<unknown> = Promise.resolve()
   let buffer = ""
   // One line with its ending, so Git's progress (`\r`) shows as Git wrote it.
+  let notFound = false
   const read = (segment: string) => {
+    if (/^fatal: repository '[^']*' not found/.test(segment)) notFound = true
     const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
@@ -95,7 +100,7 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
   child.on("close", status => {
     if (buffer) read(buffer)
     stop.abort()
-    void answering.then(() => resolve({ status: status ?? 1, lines, approvals }))
+    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(notFound ? { notFound } : {}) }))
   })
 })
 
@@ -116,4 +121,17 @@ export const remoteHead = (root: string, target: HostRemote, env: NodeJS.Process
     const head = listed.match(/^([0-9a-f]{40})\tHEAD$/m)?.[1]
     return { ...(defaultBranch ? { defaultBranch } : {}), ...(head ? { head } : {}) }
   } catch { return undefined }
+}
+
+/** Push again while Git says "not found" and the host has said nothing: the host creates the
+ * repository on push, so that answer only means it is not serving yet. */
+export const pushUntilFound = async (push: () => Promise<PushResult>, wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  log: (line: string) => void = line => process.stderr.write(`${line}\n`), delays: ReadonlyArray<number> = [3000, 5000, 10_000, 15_000, 20_000]): Promise<PushResult> => {
+  for (const delay of delays) {
+    const result = await push()
+    if (result.status === 0 || !result.notFound || result.lines.length) return result
+    log(`effect-ci: the host is not serving this repository yet; pushing again in ${delay / 1000}s`)
+    await wait(delay)
+  }
+  return push()
 }
