@@ -45,13 +45,5 @@ but still runs the install. [Input tracking](./traced-cache) can skip a command
 when the files it read are unchanged. An [unrelated push](./supersede-by-inputs)
 can also leave an in-flight check running.
 
-## Measure the difference
-
-In the [fan-out benchmark](./fanout-reuse-bench), ten agents landed changes by
-squash merge. With one check per package, matching commit IDs skipped **0%**
-of checks on main. Matching inputs skipped **79%**. The benchmark counts real
-skips but assigns a fixed cost per check. For measured elapsed times, compare
-the [paired runs](../apps/docs/ABOUT.md#run-replay).
-
 To run the checks on Cloudflare Containers and report the results in GitHub,
 see [GitHub checks on Cloudflare](./github-cloudflare-ci).

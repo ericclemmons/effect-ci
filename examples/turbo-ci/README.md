@@ -103,8 +103,7 @@ effect-ci run
 
 This recipe does not distribute tasks across Containers or sign execution.
 The distributed recipe demonstrates graph-to-action mapping and describes its
-remaining transport, runtime, and trust limits. Small projects may run faster
-here because they avoid per-task snapshot and orchestration costs.
+remaining transport, runtime, and trust limits.
 
 ## Compare with GitHub Actions
 

@@ -6,6 +6,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      skip_recipes:
+        description: Keep the published Hosted results; don't push to the Effect CI host
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,12 +77,16 @@ jobs:
         if: steps.snapshot.outputs.ready == 'true'
       # Runs every recipe on the host. The build's own hosted step then finds the snapshot.
       - name: Run recipes on the Effect CI host
-        if: steps.snapshot.outputs.ready == 'true'
+        if: steps.snapshot.outputs.ready == 'true' && !inputs.skip_recipes
         env:
           DOCS_HOSTED_REQUIRED: "1"
           EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node apps/docs/scripts/hosted.mjs
+      # Without host credentials, hosted.mjs downloads the published results.
+      - name: Keep the published recipe results
+        if: steps.snapshot.outputs.ready == 'true' && inputs.skip_recipes
         run: node apps/docs/scripts/hosted.mjs
       - run: pnpm docs:build
         if: steps.snapshot.outputs.ready == 'true'

@@ -33,22 +33,21 @@ Run commands:
 
 Run the checks you want. Effect CI installs once, then runs them side by side.
 Each command gets a header, each output line names its step as it arrives, and
-each step ends with its result and time:
+each step ends with its result and time (trimmed here):
 
 ```console
 $ ci run lint build
 ▸ install  $ pnpm install --frozen-lockfile
   install │ Lockfile is up to date, resolution step is skipped
-✓ install  0.1s
+✓ install
 ▸ lint  $ pnpm run lint
 ▸ build  $ pnpm run build
   build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing
   lint    │ $ vp lint src ○ cache miss: 'src/port.ts' modified, executing
   build   │ ✓ 4 modules transformed.
-  build   │ ✓ built in 17ms
   lint    │ Found 0 warnings and 0 errors.
-✓ build  0.3s
-✓ lint  0.3s
+✓ build
+✓ lint
 
 CI execution summary: port-app/lint+build
 Environment: development
@@ -61,7 +60,7 @@ Environment: development
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
 until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
-failed one `× <step>  1.2s  failed`. `--format=json` keeps each step's
+failed one `× <step>  <time>  failed`. `--format=json` keeps each step's
 `durationMs` in its plan node.
 
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+

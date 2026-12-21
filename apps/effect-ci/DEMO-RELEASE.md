@@ -195,9 +195,7 @@ LIVE_DEMO_RELEASE=1 LIVE_DEMO_RELEASE_CURRENT=1 \
 ```
 
 Both retained-history and current-allocation assertions actually passed without
-dispatching, approving, uploading or deploying again. Queue/execution/total were
-2.948/901.301/904.249 seconds, one orchestration sample including fixed eight
-minutes of settling and delegated decision time—not a benchmark. Zero observed
+dispatching, approving, uploading or deploying again. Zero observed
 pointer-health failures are not conclusive app SLO, real-user telemetry or WOBS
 completeness. The original failed histories remain failed and preserved.
 
@@ -227,8 +225,7 @@ and checked asset digest. Its root redirects to the immutable Vite publication;
 it is not a second build or Workers Static Assets upload. The production target
 retained its prior 100% allocation. No HMD window, human decision, graph upload,
 traffic promotion, release commit, repair or model inference occurred.
-Queue/execution/total were 2.699/142.924/145.623 seconds, one orchestration sample,
-not a benchmark. The earlier branch creation at an already-checked SHA produced
+The earlier branch creation at an already-checked SHA produced
 no new suite; that negative evidence remains preserved, not relabeled a pass.
 
 PR260's redacted diagnostics were locally verified and subsequently deployed
