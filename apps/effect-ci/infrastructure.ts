@@ -297,6 +297,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
     policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
   })
+  // Providers (a flag service, Cloudflare Notifications, Slack) can't sign in either: Access skips
+  // /events/*, and the Worker verifies each event's EFFECT_CI_EVENTS_SECRET signature (event-ingest.ts).
+  yield* Cloudflare.Access.Application("EventsAccess", {
+    name: `${profile.name}-events`, type: "self_hosted", appLauncherVisible: false,
+    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/events` }),
+    policies: [{ name: "host verifies event signatures", decision: "bypass", include: [{ everyone: {} }] }],
+  })
   // git-auth.ts accepts JWTs from this team only.
   const accessIssuer = yield* AccessIssuer({ url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), aud: access.aud })
   yield* Providers.WriteOnceWorkerSecret("AccessIssuerBinding", {

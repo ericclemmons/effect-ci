@@ -63,6 +63,11 @@ export interface RemoteWorkflowParameters {
   readonly schedule?: { readonly cron: string; readonly scheduledTime: number }
   /** Set only by the host for a commit waiting in `base`'s merge queue: the run is a `MergeQueue` event. */
   readonly queue?: { readonly base: string }
+  /**
+   * Set only by the host's events endpoint (event-ingest.ts): an event that is not a push, such as
+   * `flag_changed`, with its payload. The run has no `ref`: it never runs as a branch.
+   */
+  readonly event?: { readonly type: string; readonly payload: unknown }
 }
 
 export type WorkflowParameters = GitHubWorkflowParameters | RemoteWorkflowParameters
