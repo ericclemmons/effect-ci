@@ -17,6 +17,8 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
     // The real launchCheck, over a simulated process: the Workflow, RPCs, events and SQLite are real.
     export class WorkspaceContainer extends DurableObject {
+      launching=new Set();launchHeartbeat=60000;
+      alarm(){return Real.prototype.alarm.call(this);}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
@@ -81,7 +83,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
 
 // The Object restarts (a deploy) while its command runs: that incarnation's work and its notifyRun
 // are gone. The next incarnation reports the launch lost, so the run fails now, not at its step's
-// timeout (events.tla.ts waitingRunIsAwaited). A launch it already reported is not reported again.
+// timeout (events.tla.ts waitingRunIsAwaited), even when nothing calls the Object again: its alarm wakes it. A launch it already reported is not reported again.
 test("event-driven checks: a launch lost to the Object's restart fails its run without waiting for the timeout", { timeout: 90_000 }, async () => {
   const require = createRequire(import.meta.url)
   const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
@@ -93,7 +95,8 @@ test("event-driven checks: a launch lost to the Object's restart fails its run w
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
     export class WorkspaceContainer extends DurableObject {
-      constructor(ctx,env){super(ctx,env);Real.prototype.resumeLaunches?.call(this);}
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      alarm(){return Real.prototype.alarm.call(this);}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
@@ -132,8 +135,7 @@ test("event-driven checks: a launch lost to the Object's restart fails its run w
     for (let poll = 0; poll < 2000; poll++) {
       status = await call("status")
       if (["complete", "errored"].includes(status.status)) break
-      // The next incarnation starts on its next request.
-      if (poll % 50 === 0) await call("inspect")
+      // Nothing calls the reset Object: its launch alarm starts the next incarnation.
       await new Promise(resolve => setTimeout(resolve, 10))
     }
         assert.equal(status.status, "errored", JSON.stringify(status))
