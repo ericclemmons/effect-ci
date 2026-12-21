@@ -21,15 +21,16 @@ them, so HTML, search, and Markdown exports share the same content. The committe
 
 The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
 docs behind it. It shows rather than tells. Every Effect CI vs GitHub Actions comparison is
-one window (`Window.astro`) split down the middle, Effect CI left, stacked on narrow screens:
-recorded paired runs race on one timeline with a finish line when Effect CI is done
-(`Race.astro`, the hero and the reuse tabs); code examples are one IDE window, two editor
-tabs over one terminal split on the same line (`Ide.astro`); supersede is a waterfall
-(`Trace.astro`); the rest are two terminals (`SplitTerm.astro`). ABOUT.md's "Typical CI vs
-Effect CI" table is drawn the same way (`Compare.astro`). Effect CI alone where GitHub has
-no equivalent. Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+, 🔏 verified by a
-host-signed receipt. "Real world" closes with the paired-run replay and the Effect-TS/effect
-case study. Brand accent is Cloudflare orange; no red/green pairs.
+one window (`Window.astro`): light on top (editors and timelines follow the site theme),
+dark terminals below, split 50/50 on the same line, Effect CI left, stacked on narrow
+screens. Recorded paired runs race on one light trace with both CIs' steps on a shared
+time axis and a full-height finish line when Effect CI is done (`Race.astro`,
+`Timeline.astro`, in the hero and the reuse tabs); supersede uses the same trace. Code
+examples are an IDE window, two editor tabs over the terminal (`Ide.astro`); the rest are
+two terminals (`SplitTerm.astro`). Effect CI alone where GitHub has no equivalent. Icons
+are the same everywhere: ▸ ran, ⚡ cached by Vite+, 🔏 verified by a host-signed receipt.
+"Real world" closes with the paired-run replay and the Effect-TS/effect case study. Brand
+accent is Cloudflare orange; no red/green pairs.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 
@@ -48,9 +49,6 @@ the paired sample closest to the medians. The page is rendered finished; the
 browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
-
-Right after the hero, the home page renders `ABOUT.md`: "Typical CI vs Effect CI"
-is a table of the differences, each true of the current release. The walkthrough links to it instead of keeping its own copy.
 
 The hero's "merges verified before they land" number comes from `src/effect-week.json`,
 written by the effect-replay case study's `scripts/effect-week.ts`; its README says what is

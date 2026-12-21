@@ -13,10 +13,10 @@ import Terminal from "./Terminal.astro"
 import Graph from "./Graph.astro"
 import Bars from "./Bars.astro"
 import Ide from "./Ide.astro"
-import Trace from "./Trace.astro"
+import Timeline, { type Group } from "./Timeline.astro"
+import TermSplit from "./TermSplit.astro"
 import Race from "./Race.astro"
 import Window from "./Window.astro"
-import Pane from "./Pane.astro"
 import SplitTerm from "./SplitTerm.astro"
 
 const g = week.github.totals, e = week.effect.totals
@@ -30,20 +30,45 @@ const events = [
   { id: "rebase", label: "Rebase and merge", sub: "same files" },
 ].map(event => ({ ...event, scene: replay.scenes.find(scene => scene.id === event.id)! }))
 
-// examples/supersede-by-inputs, as a waterfall: push 2 changes a/ while both checks run.
+// examples/supersede-by-inputs, as a trace: push 2 changes a/ while both checks run.
 // Effect CI restarts check-a and keeps check-b, whose pass counts for push 2; GitHub's
-// concurrency group cancels both and runs both again.
-const trace = { push: 40, max: 110 }
-const effectSpans = [
-  { label: "check-a · 1", start: 0, end: 40, end_as: "cancelled" as const },
-  { label: "check-b · 1", start: 0, end: 70, end_as: "ok" as const, note: "counts for push 2" },
-  { label: "check-a · 2", start: 40, end: 85, end_as: "ok" as const },
+// concurrency group cancels both and runs both again. Units: 40 ms of replay each.
+const supersede = { max: 115, ms: 40, push: 40 }
+const supersedeGroups: Group[] = [
+  { name: "Effect CI", tone: "effect", rows: [
+    { label: "✗ check-a · push 1", start: 0, end: 40, state: "cancelled" },
+    { label: "✓ check-b · counts for push 2", start: 0, end: 70 },
+    { label: "✓ check-a · push 2", start: 40, end: 85 },
+  ] },
+  { name: "GitHub Actions", tone: "github", rows: [
+    { label: "✗ check-a · push 1", start: 0, end: 40, state: "cancelled" },
+    { label: "✗ check-b · push 1", start: 0, end: 40, state: "cancelled" },
+    { label: "✓ check-a · push 2", start: 40, end: 85 },
+    { label: "✓ check-b · push 2", start: 40, end: 110 },
+  ] },
 ]
-const githubSpans = [
-  { label: "check-a · 1", start: 0, end: 40, end_as: "cancelled" as const },
-  { label: "check-b · 1", start: 0, end: 40, end_as: "cancelled" as const },
-  { label: "check-a · 2", start: 40, end: 85, end_as: "ok" as const },
-  { label: "check-b · 2", start: 40, end: 110, end_as: "ok" as const },
+const at = (unit: number) => unit * supersede.ms
+const supersedeEffect = [
+  { text: "$ git push", at: 0 },
+  { text: "▸ check-a", at: at(1) },
+  { text: "▸ check-b", at: at(1) },
+  { text: "$ git push   # changes a/input.txt", at: at(40) },
+  { text: "✗ check-a: superseded, rerunning on push 2", at: at(41) },
+  { text: "▸ check-b: inputs unchanged, keeps running", at: at(41) },
+  { text: "✓ check-b: counts for push 2", at: at(70) },
+  { text: "✓ check-a", at: at(85) },
+]
+const supersedeGithub = [
+  { text: "$ git push", at: 0 },
+  { text: "▸ check-a", at: at(1) },
+  { text: "▸ check-b", at: at(1) },
+  { text: "$ git push", at: at(40) },
+  { text: "✗ check-a: Canceling since a higher priority waiting request exists", at: at(41) },
+  { text: "✗ check-b: Canceling since a higher priority waiting request exists", at: at(41) },
+  { text: "▸ check-a", at: at(42) },
+  { text: "▸ check-b", at: at(42) },
+  { text: "✓ check-a", at: at(85) },
+  { text: "✓ check-b", at: at(110) },
 ]
 // The walkthrough's deploy, written for intent: deploy on main after a human says yes.
 // Like every step, it is skipped when its inputs are unchanged.
@@ -147,7 +172,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
       </button>)}
     </div>
     {events.map(({ id, label, scene }) => <Race panel={id} hidden={id !== "squash"} title={`${label} · recorded paired run ${scene.sample}`} scene={scene}
-      max={Math.max(...events.map(event => event.scene.github.total))} effectTab="Effect CI" githubTab="GitHub Actions" />)}
+      max={Math.max(...events.map(event => event.scene.github.total))} />)}
   </div>
 </Section>
 
@@ -191,9 +216,9 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <Section id="supersede" wide kicker="Supersede by inputs" title="A new push restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Window title="push 2 changes a/ while both checks run" split>
-    <Pane tab="Effect CI"><Trace spans={effectSpans} {...trace} /></Pane>
-    <Pane tab="GitHub Actions · cancel-in-progress: true" tone="github"><Trace spans={githubSpans} {...trace} /></Pane>
+  <Window title="push 2 changes a/ while both checks run" light>
+    <Timeline groups={supersedeGroups} max={supersede.max} ms={supersede.ms} marker={{ at: supersede.push, label: "push 2" }} />
+    <TermSplit effect={supersedeEffect} github={supersedeGithub} />
   </Window>
 </Section>
 

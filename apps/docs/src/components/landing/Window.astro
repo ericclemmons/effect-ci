@@ -1,11 +1,12 @@
 ---
 // One dark window: a title bar with three dots, then its content. It owns replay
 // (play.client.ts). `split`: two panes side by side, Effect CI left, GitHub right,
-// stacked on narrow screens.
-interface Props { title: string; split?: boolean; play?: boolean; class?: string }
-const { title, split = false, play = true } = Astro.props
+// stacked on narrow screens. `light`: the frame follows the site theme (white in light
+// mode), for editors and timelines; terminals inside stay dark.
+interface Props { title: string; split?: boolean; play?: boolean; light?: boolean; class?: string }
+const { title, split = false, play = true, light = false } = Astro.props
 ---
-<figure class:list={["window", Astro.props.class, { split }]} data-play={play ? "" : undefined}>
+<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="title">{title}</span>
@@ -21,6 +22,10 @@ const { title, split = false, play = true } = Astro.props
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
   .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
+  .light { background: var(--nb-background); border-color: var(--nb-border); color: var(--nb-foreground); }
+  .light figcaption { background: var(--nb-card, var(--nb-background)); border-bottom-color: var(--nb-border); color: var(--nb-muted-foreground); }
+  .light .dots i { background: var(--nb-border-strong, var(--nb-border)); }
+  .light .replay:hover, .light .replay:focus-visible { color: var(--nb-foreground); background: var(--nb-border); }
   .split .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .split .content > :global(*) { min-width: 0; }
   .split .content > :global(:nth-child(2n)) { border-left: 1px solid #1f2630; }

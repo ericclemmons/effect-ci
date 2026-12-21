@@ -1,62 +1,38 @@
 ---
-// Both runs of one recorded paired run, racing on one timeline in one split window,
-// like a devtools trace. Each printed line is a row; its bar grows from the moment it
-// printed until the next line, at the recorded speed. When Effect CI finishes, a finish
-// line drops across both panes while GitHub keeps going.
+// Both runs of one recorded paired run, racing in one window: a light trace on top (each
+// printed line is a step whose bar grows at the recorded speed; a dashed line drops the
+// full height when Effect CI is done) and the dark terminal below, split 50/50, where each
+// line appears as its bar starts.
 import Window from "./Window.astro"
-import Pane from "./Pane.astro"
-import { kind } from "./lines"
+import Timeline, { type Group } from "./Timeline.astro"
+import TermSplit from "./TermSplit.astro"
 import { signalLines, withReceipts } from "./recorded"
 type Scene = { effect: { total: number; lines: unknown[][] }; github: { total: number; lines: unknown[][] } }
-interface Props { title: string; scene: Scene; max?: number; effectTab?: string; githubTab?: string; hidden?: boolean; panel?: string }
-const { title, scene, effectTab = "Effect CI · ci push", githubTab = "GitHub Actions · ubuntu-latest", hidden, panel } = Astro.props
-const max = Astro.props.max ?? scene.github.total
+interface Props { title: string; scene: Scene; max?: number; hidden?: boolean; panel?: string }
+const { title, scene, hidden, panel } = Astro.props
+const max = (Astro.props.max ?? scene.github.total) * 1.1
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
-const pct = (n: number) => `${(n / max) * 100}%`
-const finish = scene.effect.total
+const effectRun = withReceipts(signalLines(scene.effect.lines as never))
+const reused = effectRun.some(line => line.text.startsWith("🔏"))
 // Each side's trimmed lines; the last line is the verdict, at the run's end.
-const sides = [
-  { tone: "effect" as const, tab: effectTab, total: scene.effect.total,
-    lines: [...withReceipts(signalLines(scene.effect.lines as never)).slice(0, -1), { text: withReceipts(signalLines(scene.effect.lines as never)).some(line => line.text.startsWith("🔏")) ? "✓ 4 of 4 reused" : "✓ 4 of 4 ran", at: Math.round(scene.effect.total * 1000) }] },
-  { tone: "github" as const, tab: githubTab, total: scene.github.total,
-    lines: [...signalLines(scene.github.lines as never).slice(0, -1), { text: "✓ 4 of 4 ran again", at: Math.round(scene.github.total * 1000) }] },
-].map(side => ({ ...side, rows: side.lines.map((line, i, all) => {
-  const start = line.at / 1000, end = i < all.length - 1 ? all[i + 1]!.at / 1000 : start
-  return { text: line.text, kind: kind(line.text), start, end, last: i === all.length - 1 }
-}) }))
+const effect = [...effectRun.slice(0, -1), { text: reused ? "✓ 4 of 4 reused" : "✓ 4 of 4 ran", at: Math.round(scene.effect.total * 1000) }]
+const github = [...signalLines(scene.github.lines as never).slice(0, -1), { text: "✓ 4 of 4 ran again", at: Math.round(scene.github.total * 1000) }]
+// A step runs from the line that starts it to the next line.
+const steps = (lines: { text: string; at: number }[]) => lines.slice(0, -1).map((line, i) =>
+  ({ label: line.text, start: line.at / 1000, end: lines[i + 1]!.at / 1000 }))
+const groups: Group[] = [
+  { name: "Effect CI", tone: "effect", rows: steps(effect), total: { at: scene.effect.total, text: s(scene.effect.total) } },
+  { name: "GitHub Actions", tone: "github", rows: steps(github), total: { at: scene.github.total, text: s(scene.github.total) } },
+]
+const tickEvery = max > 20 ? 5 : 2
 ---
 <div class="race-wrap" data-tab-panel={panel} hidden={hidden}>
-<Window title={title} split class="race-window">
-  {sides.map(side => <Pane tab={side.tab} tone={side.tone} total={{ text: s(side.total), at: Math.round(side.total * 1000) }}>
-    <div class="trace">
-      <div class="row head"><span></span><span class="lane"><b class="finish" style={`--x:${pct(finish)}`} data-at={Math.round(finish * 1000)}>Effect CI done · {s(finish)}</b></span></div>
-      {side.rows.map(row => <div class="row" data-at={Math.round(row.start * 1000)}>
-        <span class={`text ${row.kind}`}>{row.text}</span>
-        <span class="lane"><b class="finish" style={`--x:${pct(finish)}`} data-at={Math.round(finish * 1000)}></b>{!row.last && <i style={`--l:${pct(row.start)};--w:${pct(row.end - row.start)};--d:${Math.round((row.end - row.start) * 1000)}ms`} data-at={Math.round(row.start * 1000)}></i>}</span>
-      </div>)}
-    </div>
-  </Pane>)}
-</Window>
+  <Window title={title} light>
+    <Timeline groups={groups} max={max} marker={{ at: scene.effect.total, label: `Effect CI done · ${s(scene.effect.total)}` }} tick={{ every: tickEvery, unit: "s" }} />
+    <TermSplit effect={effect} github={github} />
+  </Window>
 </div>
 
 <style>
   .race-wrap[hidden] { display: none; }
-  .trace { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: .1rem .75rem; padding: .7rem 1rem .9rem; font: .76rem/1.5 var(--nb-font-mono, ui-monospace, monospace); }
-  .row { display: contents; }
-  .row > * { transition: opacity .18s ease; }
-  .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cmd { color: #fff; font-weight: 600; }
-  .ok { color: #9cc7ff; }
-  .skip { color: #ffa552; }
-  .err { color: #ff8b8b; }
-  .lane { position: relative; min-height: 1.14rem; }
-  .lane i { position: absolute; top: .3rem; bottom: .3rem; left: var(--l); width: var(--w); min-width: 2px; border-radius: 2px; background: #6b7584; transition: width var(--d) linear; }
-  :global(.effect) .lane i { background: #f38020; }
-  .finish { position: absolute; top: -.1rem; bottom: -.1rem; left: var(--x); border-left: 1px dashed #ffa552; transition: opacity .2s; }
-  .head .finish { padding-left: .35rem; color: #ffa552; font-weight: 500; white-space: nowrap; font-size: .7rem; }
-
-  :global(.playing) .row[data-pending] > .text { opacity: 0; }
-  :global(.playing) .lane i[data-pending] { width: 0; min-width: 0; transition: none; }
-  :global(.playing) .finish[data-pending] { opacity: 0; }
-  @media (prefers-reduced-motion: reduce) { .lane i { transition: none; } }
 </style>

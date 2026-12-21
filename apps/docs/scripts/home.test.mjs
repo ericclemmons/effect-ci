@@ -72,13 +72,8 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
   }
 })
 
-test("Typical CI vs Effect CI follows the hero, shown side by side; the walkthrough stays on Effect CI", () => {
-  const firstChapter = homepage.indexOf('id="reuse"')
-  const table = homepage.indexOf('id="typical-ci-vs-effect-ci"')
-  assert.ok(homepage.indexOf('class="race') < table && table < firstChapter, "the comparison sits between the hero and the first chapter")
-  const compare = homepage.slice(table, firstChapter)
-  assert.match(compare, /Effect CI[^]*?GitHub Actions[^]*?Merge commit[^]*?🔏 lint[^]*?▸ lint[^]*?Credentials/)
-  assert.doesNotMatch(compare, /<table>/, "shown, not a table")
+test("the hero leads straight into the features; the walkthrough stays on Effect CI", () => {
+  assert.doesNotMatch(homepage, /id="typical-ci-vs-effect-ci"|class="compare-all"/, "the at-a-glance table was cut")
   const walkthrough = readFileSync(resolve(output, "walkthrough/index.html"), "utf8")
   assert.doesNotMatch(walkthrough, /id="effect-ci-vs-github-actions"/)
   assert.doesNotMatch(walkthrough.slice(walkthrough.indexOf('<h1')), /GitHub Actions/)
@@ -90,10 +85,10 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const race = landing.indexOf('class="race')
   assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
   // The hero runs one merge commit on both CIs and names the checks.
-  const hero = landing.slice(race, landing.indexOf('id="typical-ci-vs-effect-ci"'))
-  assert.match(hero, /Effect CI · ci push[^]*?GitHub Actions · ubuntu-latest/)
+  const hero = landing.slice(race, landing.indexOf('id="reuse"'))
+  assert.match(hero, /class="timeline"[^]*?Effect CI[^]*?GitHub Actions[^]*?class="terminal"/, "a light trace over a dark terminal")
   assert.equal([...hero.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
-  assert.match(hero, /class="finish"[^]*?Effect CI done/, "a finish line marks when Effect CI is done")
+  assert.match(hero, /class="marker label"[^]*?Effect CI done/, "a finish line marks when Effect CI is done")
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
   assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?4 of 4 ran again/)
   // Effect CI names each check it reused: 🔏 verified by a signed receipt, ⚡ cached.
@@ -115,7 +110,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.ok(sections.length >= 12, `${sections.length} sections`)
   // Features with a GitHub equivalent compare Effect CI on the left with GitHub Actions on the right.
   // One window per comparison, split down the middle: Effect CI left, GitHub Actions right.
-  const split = /class="window[^"]*\b(split|ide)\b/
+  const split = /class="window[^"]*\b(split|ide)\b|class="terminal"/
   assert.ok(sections.filter(([html]) => split.test(html)).length >= 7, "features are split-window comparisons")
   assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
   assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="swappable-layers"')), split, "planning has no GitHub equivalent")

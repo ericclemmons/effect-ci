@@ -2,7 +2,6 @@
 import LandingHero from "../components/landing/LandingHero.astro";
 import LandingBody from "../components/landing/LandingBody.astro";
 import LandingEnd from "../components/landing/LandingEnd.astro";
-import Compare from "../components/landing/Compare.astro";
 import SupersedeVsGitHub from "../components/SupersedeVsGitHub.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
@@ -81,12 +80,10 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   entryId={entry.id}
 >
   {/* The homepage is a landing page: the payoff with both CIs running one commit,
-      Typical CI vs Effect CI at a glance, then one comparison per feature, each with
+      then one comparison per feature, each with
       its proof running, and the real-world runs last. The docs sit behind it. */}
   {entry.id === "index" && <div class="landing">
     <LandingHero />
-    {/* ABOUT.md's Typical CI vs Effect CI table, shown rather than told. */}
-    <Compare />
     <LandingBody />
     <LandingEnd />
   </div>}

@@ -10,7 +10,7 @@ type Side = { file: string; code: string; lang: string; lines: Line[] }
 interface Props { title: string; effect: Side; github: Side; step?: number }
 const { title, effect, github, step } = Astro.props
 ---
-<Window title={title} class="ide">
+<Window title={title} class="ide" light>
   <div class="grid">
     <div class="tab e" style="grid-area: et">{effect.file}</div>
     <div class="tab g" style="grid-area: gt">{github.file}</div>
@@ -25,10 +25,6 @@ const { title, effect, github, step } = Astro.props
 <style>
   /* A light-theme IDE with a dark terminal: the frame, tabs and editors follow the site
      theme (white in light mode); the terminal panel stays dark. */
-  :global(.window.ide) { background: var(--nb-background); border-color: var(--nb-border); color: var(--nb-foreground); }
-  :global(.window.ide > figcaption) { background: var(--nb-card, var(--nb-background)); border-bottom-color: var(--nb-border); color: var(--nb-muted-foreground); }
-  :global(.window.ide > figcaption .dots i) { background: var(--nb-border-strong, var(--nb-border)); }
-  :global(.window.ide > figcaption .replay:hover) { color: var(--nb-foreground); background: var(--nb-border); }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "et gt" "ee ge" "th th" "eo go"; }
   .grid > * { min-width: 0; }
   .tab { padding: .45rem 1rem; background: var(--nb-card, var(--nb-background)); border-bottom: 1px solid var(--nb-border); font: 600 .74rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
