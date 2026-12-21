@@ -10,7 +10,7 @@ import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.t
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -142,6 +142,28 @@ test("a baked image's effect-ci CLI is kept only at the host's version", () => {
     };
     assert.equal(run("0.1.2"), "");
     assert.match(run("0.1.1"), /installed .*effect-ci@0\.1\.2/);
+  } finally { rmSync(bin, { recursive: true, force: true }); }
+});
+
+test("a Container that starts before npm serves the host's version waits for the download, past the CDN's cached 404", () => {
+  const line = selfHostContainerOptions(undefined, "0.1.2").setupCommand.split("\n").find(line => line.includes("effect-ci@0.1.2"))!;
+  const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
+  const stub = (name: string, script: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  try {
+    stub("effect-ci", "exit 127");
+    stub("sleep", "exit 0");
+    // The version is listed; its plain address answers with the cached 404.
+    stub("npm", 'case "$*" in *.tgz\\?t=*) echo "installed $*";; *) exit 1;; esac');
+    const run = (failures: number) => {
+      writeFileSync(join(bin, "asked"), "");
+      stub("curl", `echo "$*" >> ${bin}/asked; [ "$(wc -l < ${bin}/asked)" -gt ${failures} ]`);
+      return spawnSync("/bin/sh", ["-euc", line], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    };
+    assert.match(run(3).stdout, /installed .*effect-ci-0\.1\.2\.tgz\?t=\d+/);
+    for (const asked of readFileSync(join(bin, "asked"), "utf8").trim().split("\n")) assert.match(asked, /\.tgz\?t=\d+$/);
+    const never = run(1000);
+    assert.equal(never.status, 1);
+    assert.match(never.stderr, /effect-ci 0\.1\.2 can't be downloaded from npm/);
   } finally { rmSync(bin, { recursive: true, force: true }); }
 });
 
