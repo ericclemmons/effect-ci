@@ -86,7 +86,10 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
 // The Object restarts (a deploy) while its command runs: that incarnation's work and its notifyRun
 // are gone. The next incarnation reports the launch lost, so the run fails now, not at its step's
 // timeout (events.tla.ts waitingRunIsAwaited), even when nothing calls the Object again: its alarm wakes it. A launch it already reported is not reported again.
-test("event-driven checks: a launch lost to the Object's restart fails its run without waiting for the timeout", { timeout: 90_000 }, async () => {
+// A platform fault (the Object reset, its Container gone) loses a launch, never the check: the run
+// launches it again in a fresh Container, the step's earlier commands first, and completes with the
+// command's own result (models/events.tla.ts faultFree).
+test("event-driven checks: a check lost to the Object's reset launches again in a fresh Container and passes", { timeout: 90_000 }, async () => {
   const require = createRequire(import.meta.url)
   const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
@@ -96,27 +99,36 @@ test("event-driven checks: a launch lost to the Object's restart fails its run w
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    const push=async(storage,key,value)=>{const list=await storage.get(key)??[];list.push(value);await storage.put(key,list);};
     export class WorkspaceContainer extends DurableObject {
       constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
-      async notifyRun(instance,type,payload){
-        const sent=(await this.ctx.storage.get('sent')??0)+1;await this.ctx.storage.put('sent',sent);
-        await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
-      async execute(){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
-      async interrupt(){}
+      async claimLineage(){return false;}
+      async hasForkCheckout(id){return !!await this.ctx.storage.get('running')&&await this.ctx.storage.get('forkCheckout')===id;}
+      async checkoutFork(id){await this.ctx.storage.put('forkCheckout',id);await this.ctx.storage.put('running',true);await push(this.ctx.storage,'log','checkout');}
+      async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
+      async execute(text){
+        await push(this.ctx.storage,'log',text);
+        const hangs=(await this.ctx.storage.get('log')).filter(line=>line==='test').length===1;
+        if(text==='test'&&hangs){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+        return{exitCode:0,stdout:text+' ok',stderr:''};}
+      async interrupt(reason){await this.ctx.storage.put('running',false);await push(this.ctx.storage,'log','interrupt');}
       async reset(){this.ctx.abort('deploy');}
       async inspect(){return Object.fromEntries(await this.ctx.storage.list());}
     }
     export class Native extends WorkflowEntrypoint {
       async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
         binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
-        await Effect.runPromise(runner.executor.execute({command:'hang',commandIndex:0,stepId:'test',options:{timeout:'45 seconds'},
-          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));}
+        const workspace=CI.Workspace.remote(event.instanceId,'/workspace',{provider:'cloudflare-container',value:{id:'live:checkout',size:0,checkout:true}});
+        const out=[];
+        for(const [commandIndex,command] of ['install','test'].entries())
+          out.push((await Effect.runPromise(runner.executor.execute({command,commandIndex,stepId:'test',options:{timeout:'45 seconds'},workspace,onOutput(){}}))).stdout);
+        return out;}
     }
-    export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName('lost');
+    export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName(p.name??'lost');
       if(p.op==='start'){await ctx.exports.Native.create({id:'lost',params:{}});return Response.json({ok:true});}
       if(p.op==='status')return Response.json(await(await ctx.exports.Native.get('lost')).status());
       if(p.op==='reset'){await object.reset().catch(()=>undefined);return Response.json({ok:true});}
@@ -127,30 +139,26 @@ test("event-driven checks: a launch lost to the Object's restart fails its run w
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
     exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Native: { type: "workflow", name: "check-events-lost" } },
   } }] })
-  const call = async (op: string): Promise<any> => (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op }) })).json()
+  const call = async (op: string, name?: string): Promise<any> =>
+    (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op, name }) })).json()
+  const fork = "lost:step=test"
   try {
     await call("start")
-    for (let poll = 0; poll < 1000 && !(await call("inspect")).started; poll++) await new Promise(resolve => setTimeout(resolve, 20))
-    await call("reset")
-    const reset = Date.now()
+    for (let poll = 0; poll < 1000 && !(await call("inspect", fork)).started; poll++) await new Promise(resolve => setTimeout(resolve, 20))
+    await call("reset", fork)
     let status: any
     for (let poll = 0; poll < 2000; poll++) {
       status = await call("status")
       if (["complete", "errored"].includes(status.status)) break
-      // Nothing calls the reset Object: its launch alarm starts the next incarnation.
       await new Promise(resolve => setTimeout(resolve, 10))
     }
-        assert.equal(status.status, "errored", JSON.stringify(status))
-    assert.ok(Date.now() - reset < 20_000, `failed after ${Date.now() - reset}ms: the step's timeout, not the lost launch`)
-    await call("inspect")
-    assert.equal((await call("inspect")).sent, 1, "reported once")
+    assert.equal(status.status, "complete", JSON.stringify(status))
+    assert.deepEqual(status.output, ["install ok", "test ok"], "the command's own result, as a fault-free run")
+    // The lost launch's Container is stopped; a fresh one checks out and runs the step's earlier command first.
+    assert.deepEqual((await call("inspect", fork)).log, ["checkout", "install", "test", "interrupt", "checkout", "install", "test"])
   } finally { await runtime.dispose() }
 })
 
-// A deploy restarts every Durable Object but keeps its Container running (scheduling policy
-// durable_object): the check's command runs on and writes its result. The next incarnation
-// reattaches to it and reports what the command did, not "result unavailable" (7f23b8e: `test`
-// failed on main three times during a burst of host deploys).
 test("event-driven checks: a deploy that restarts the Object while its Container runs on reports the command's own result", { timeout: 90_000 }, async () => {
   const require = createRequire(import.meta.url)
   const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))

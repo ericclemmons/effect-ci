@@ -269,6 +269,10 @@ interface LaunchRecord {
   readonly capture?: string
 }
 
+/** How many times a check launches before a lost result fails its run: a fault three times in a row
+ * is no blip (a Container out of memory loses every attempt). */
+export const platformAttempts = 3
+
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
   /** The capture directory of the launched check whose command runs next (launchCheck). */
@@ -1605,6 +1609,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const commandSequences = new Map<string, number>()
   const recordedCommands = new Set<string>()
   const launchSequences = new Map<string, number>()
+  /** Each step's commands that ran by event, in order: a relaunch in a fresh Container runs them again first. */
+  const launched = new Map<string, Array<{ readonly command: string; readonly bound?: Record<string, string> }>>()
   const bodyOperation = <A>(stepId: string, name: string, operation: () => Promise<A>): Promise<A> =>
     activeBodies.has(stepId) ? operation() : options.step.do(name, operation as () => Promise<any>) as Promise<A>
   const fileOperation = <A>(stepId: string, kind: "read" | "exists", operation: () => Promise<A>): Promise<A> => {
@@ -1894,23 +1900,49 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             const sequence = commandIndex ?? (launchSequences.get(stepId) ?? 0) + 1
             launchSequences.set(stepId, sequence)
             const name = `command:${JSON.stringify([stepId, sequence])}`
-            // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
-            const id = await options.step.do(`${name}:id`, async () => checkLaunchId())
-            await options.step.do(`${name}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
-              const environment = await options.commandEnvironment?.(stepId, secrets)
-              await forkFrom(stepId, container, input)
-              await container.launchCheck({ id, instance: events.instanceId, command, cwd: workspace.cwd, stepId, root: targetDirectory,
-                ...(supersede ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
-                input, cachePolicy?.paths, stepContainer(stepId), environment, bound)
-            })
-            let outcome: CheckOutcome
-            try {
-              outcome = (await options.step.waitForEvent<CheckOutcome>(`${name}:result`,
-                { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })).payload
-            } catch {
-              await options.step.do(`${name}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
-              throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
+            /** One launch, by event: its outcome, or why there is none. */
+            const launch = async (at: string, text: string, sup: typeof supersede, env?: Record<string, string>): Promise<CheckOutcome> => {
+              // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
+              const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
+              await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
+                const environment = await options.commandEnvironment?.(stepId, secrets)
+                const target = await containerFor(stepId, workspace)
+                await forkFrom(stepId, target, input)
+                await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
+                  ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
+                  input, cachePolicy?.paths, stepContainer(stepId), environment, env)
+              })
+              try {
+                return (await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
+                  { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })).payload
+              } catch {
+                await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
+                throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
+              }
             }
+            // A platform fault (a deploy or reset restarts the Object, its Container is gone) loses a
+            // launch's result, never the check's: it launches again in a fresh Container, the step's
+            // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).
+            const earlier = launched.get(stepId) ?? []
+            let outcome = await launch(name, command, supersede, bound)
+            // Only a forked check's Container can start fresh: the run's own primary holds its state.
+            const route = "error" in outcome ? await routes.get(stepId) : undefined
+            const fork = route !== undefined && route !== primaryName
+            for (let attempt = 2; fork && "error" in outcome && attempt <= platformAttempts; attempt++) {
+              const at = `${name}#${attempt}`
+              await options.step.do(`${at}:fresh`, () => containerFor(stepId, workspace).then(c => c.interrupt("Lost to a platform fault: launching again")).catch(() => undefined))
+              let replayed: CheckOutcome | undefined
+              for (const [index, before] of earlier.entries()) {
+                replayed = await launch(`${at}:before:${index}`, before.command, undefined, before.bound)
+                if ("error" in replayed || replayed.exitCode !== 0) break
+                replayed = undefined
+              }
+              outcome = replayed && "exitCode" in replayed
+                // An earlier command that passed before fails now: that is its own result, not a fault.
+                ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr }
+                : replayed ?? await launch(at, command, supersede, bound)
+            }
+            launched.set(stepId, [...earlier, { command, ...(bound ? { bound } : {}) }])
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd, memoryHint(stepId))
             const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
