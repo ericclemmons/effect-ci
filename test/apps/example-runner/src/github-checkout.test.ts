@@ -60,7 +60,7 @@ test("actual authenticated checkout never passes a credential to VM commands and
     await workspace.checkout("https://github.com/owner/private.git", "b".repeat(40), undefined, {}, token, ["cache"])
     assert.notEqual(props[0]!.capability, props[1]!.capability, "cache checkout creates a fresh host capability")
     fail = true
-    await assert.rejects(workspace.checkout("https://github.com/owner/private.git", "c".repeat(40), undefined, {}, token), /^Error: Authenticated git clone failed$/)
+    await assert.rejects(workspace.checkout("https://github.com/owner/private.git", "c".repeat(40), undefined, {}, token), /^Error: Authenticated git fetch failed$/)
     assert.equal((await workspace.gitCheckoutFetch(request(), props.at(-1)!.capability)).status, 403, "failure also revokes")
     assert.ok(commands.some(command => command.includes("http://github-checkout.ci/owner/private.git")))
     assert.equal(storageWrites.length, 3)
