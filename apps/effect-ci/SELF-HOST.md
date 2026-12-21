@@ -405,13 +405,20 @@ Like a GitHub repository secret, set each secret once on the host Worker. Pass i
 to setup in the environment, and setup stores it as a Worker secret:
 
 ```sh
-EFFECT_CI_SECRET_GITHUB_TOKEN="$(cat token.txt)" ci setup
+EFFECT_CI_SECRET_GITHUB_TOKEN="$(cat token.txt)" \
+EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
+  ci setup
 ```
 
 | Worker secret | What a run gets |
 | --- | --- |
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
+| `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
+
+List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw
+environment variable, as on a GitHub runner, for what isn't HTTPS (an SSH key, a
+database password): any code its step runs can read it.
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
