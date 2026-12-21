@@ -71,7 +71,7 @@ const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEn
   }));
 };
 
-type RunEventSource = { readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
+export type RunEventSource = { readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
   readonly queue?: { readonly base: string }; readonly event?: { readonly type: string; readonly payload: unknown } };
 
 /** The event a run's project sees (EFFECT_CI_EVENT and GITHUB_REF below): a merge-queue

@@ -52,7 +52,7 @@ const relative = (from: string, to: string) => {
 
 /** The SDK module a bare specifier names, the way sdk-loader.ts resolves it; undefined for anything else. */
 const sdkModule = (specifier: string): string | undefined => {
-  if (/^(node:)?fs$/.test(specifier)) return "sdk/files.js";
+  if (/^(node:)?(fs|child_process)$/.test(specifier)) return "sdk/files.js";
   if (specifier === "effect") return "sdk/effect/index.js";
   // The SDK is `@effect-ci/ci` in this workspace and `effect-ci` on npm.
   const own = planSdkSpecifiers[specifier.replace(/^effect-ci(?=\/|$)/, "@effect-ci/ci")];
@@ -61,7 +61,7 @@ const sdkModule = (specifier: string): string | undefined => {
   return match && planSdkModules[`sdk/effect/${match[1]}.js`] !== undefined ? `sdk/effect/${match[1]}.js` : undefined;
 };
 /** Node modules workerd has, and a plan can use. node:fs is the pushed commit's (plan-files.ts). */
-const nodeModule = /^node:(assert|assert\/strict|buffer|child_process|crypto|events|module|os|path|path\/posix|process|querystring|stream|string_decoder|timers|timers\/promises|url|util|zlib)$/;
+const nodeModule = /^node:(assert|assert\/strict|buffer|crypto|events|module|os|path|path\/posix|process|querystring|stream|string_decoder|timers|timers\/promises|url|util|zlib)$/;
 
 const sdkImport = /(?:\bimport|\bexport)\s*(?:[\w*{}\s,$]+?\s*from\s*)?["'](\.[^"']+)["']|\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
 const closures = new Map<string, ReadonlyArray<string>>();
@@ -84,25 +84,33 @@ const sdkClosure = (roots: ReadonlyArray<string>): ReadonlyArray<string> => {
 };
 
 const mainModule = (project: string) => `import { WorkerEntrypoint } from "cloudflare:workers";
-import { provide, takeNeeded } from "./sdk/files.js";
+import { provide, takeNeeded, takeOutside } from "./sdk/files.js";
 import { planProgram } from "./sdk/runtime.js";
 export class Planner extends WorkerEntrypoint {
   async plan(goals, cwd, event, image, files) {
     process.cwd = () => cwd;
+    // The variables a plan Container has (deploy-credentials.ts runEnvironment), all of them in the plan's key.
     process.env.EFFECT_CI_IMAGE = image;
+    if (event) {
+      process.env.EFFECT_CI_EVENT = event.name;
+      if (event.ref) process.env.GITHUB_REF = event.ref;
+      if (event.payload !== undefined) process.env.EFFECT_CI_EVENT_PAYLOAD = JSON.stringify(event.payload);
+    }
     provide(cwd, files);
     try {
       ${project}
       const planned = await planProgram(project, goals, cwd, event);
-      return { planned: JSON.stringify(planned), needed: takeNeeded() };
-    } catch (error) { return { failed: String(error?.message ?? error), needed: takeNeeded() }; }
+      return { planned: JSON.stringify(planned), needed: takeNeeded(), outside: takeOutside() };
+    } catch (error) { return { failed: String(error?.message ?? error), needed: takeNeeded(), outside: takeOutside() }; }
   }
 }
 `;
-interface Answer { readonly planned?: string; readonly failed?: string; readonly needed: ReadonlyArray<string> }
+interface Answer { readonly planned?: string; readonly failed?: string; readonly needed: ReadonlyArray<string>; readonly outside: ReadonlyArray<string> }
 
 /** A file the project names beside its workflow: read with the workflow, so planning it takes one evaluation. */
 const urlLiteral = /new\s+URL\(\s*(["'`])(\.[^"'`$]+)\1\s*,\s*import\.meta\.url\s*\)/g;
+/** Stands for a merge-queue candidate's own commit in the event a plan sees (plan-manifest.ts planEvent). */
+export const candidate = "0".repeat(40);
 const usualScripts = ["check", "lint", "test", "build"];
 
 export const planInIsolate = async (options: {
@@ -202,7 +210,7 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
   const sources = { "main.js": { js: mainModule(project) }, ...modules };
   for (let round = 1; round <= limits.rounds; round++) {
     // A fresh isolate for each set of files: a module that read one at its top level reads it again.
-    const id = `plan-${planSdkVersion}-${await digest(JSON.stringify([sources, image, await Promise.all(Object.entries(files).map(async ([path, found]) =>
+    const id = `plan-${planSdkVersion}-${await digest(JSON.stringify([sources, image, options.event ?? null, await Promise.all(Object.entries(files).map(async ([path, found]) =>
       [path, "file" in found ? await digest(found.file) : found]))]))}`;
     const worker = options.loader.get(id, async () => ({
       compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
@@ -218,6 +226,8 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
     // It read something not sent: only a plan that saw all it asked for counts.
     const needed = answer.needed.filter(path => !files[path]);
     if (needed.length) { await Promise.all(needed.map(read)); continue; }
+    if (answer.outside.length) throw new Refused(`it ${answer.outside[0]}`);
+    if (answer.planned?.includes(candidate)) throw new Refused("its plan depends on the merge-queue candidate's own commit");
     if (answer.planned === undefined) throw new Refused(answer.failed ?? "it returned no plan");
     const paths = Object.keys(files);
     return { planned: JSON.parse(answer.planned), goals, reads: paths.filter(path => !("dir" in files[path]!)), dirs: paths.filter(path => "dir" in files[path]!),

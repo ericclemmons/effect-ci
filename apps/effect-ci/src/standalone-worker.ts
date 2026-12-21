@@ -9,7 +9,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, queueRef, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -19,7 +19,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, revoke
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { planCacheOf } from "./plan-cache.ts";
-import { workflowManifest } from "./plan-manifest.ts";
+import { landManifests, manifestScopes, planEvent, workflowManifest, type WorkflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
@@ -359,8 +359,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
 HostContainer.supersedeWith = runSupersede as typeof HostContainer.supersedeWith;
 
 /** The host's plan cache (plan-cache.ts), keyed by everything outside the checkout that shapes a
- * plan (project, goals, CLI, image, event). A merge-queue run also keeps its plan's checks for
- * the default branch's push, which main's run of the commit it lands reuses. */
+ * plan (project, goals, CLI, image, event): the plans of projects the sandbox refuses. */
 const planCache = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters,
   root: string, targets: ReadonlyArray<string>, workflow: string | undefined) => {
   const repo = artifactsRepoName(environment, parameters.repository);
@@ -371,13 +370,11 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   // The event too: which checks a plan forks depends on its CI.when conditions (a main push
   // forks deploy; a queue candidate reading main's plans must not).
   const event = projectEvent(parameters).event;
-  const base = parameters.trigger === "remote" ? (parameters.queue as { readonly base?: unknown } | undefined)?.base : undefined;
-  const landingEvent = typeof base === "string" ? projectEvent({ trigger: "remote", ref: `refs/heads/${base}` } as GitHubCloudflare.WorkflowParameters).event : undefined;
   // "checks-v2": a planned check carries its declared secrets (least privilege).
   const key = (event: CI.Event | undefined) => JSON.stringify(["checks-v2", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
     ...(event ? [event._tag, event.ref ?? null] : [])]);
-  return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}), ...(landingEvent ? { landingEvent } : {}),
+  return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}),
     namespaces: reuseNamespaces(environment, exports, parameters), changed: Cloudflare.artifactsReadsChanged(artifacts, repo),
     readsOf: (cwd, trace) => Cloudflare.checkReadsOf(checkoutDirectory, cwd, trace as Parameters<typeof Cloudflare.checkReadsOf>[2]) });
 };
@@ -399,20 +396,26 @@ const isolatePlanner = (environment: Environment, exports: unknown, parameters: 
   const artifacts = environment.ARTIFACTS;
   if (!loader || !repo || !artifacts || GitHubCloudflare.runBuild(parameters) || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
   const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
-  const remote = parameters.trigger === "remote" ? parameters : undefined;
-  const named = remote && runEventName({ ...(remote.ref ? { ref: remote.ref } : {}), ...(remote.queue ? { queue: remote.queue } : {}),
-    ...(remote.schedule ? { schedule: remote.schedule } : {}), ...(remote.event ? { event: remote.event } : {}) });
-  const event = named && { ...named, ...(remote?.event ? { payload: remote.event.payload } : {}) };
-  // A queue run's commit lands as a push to its base branch.
-  const base = (remote?.queue as { readonly base?: unknown } | undefined)?.base;
-  const landing = typeof base === "string" ? { name: "push", ref: `refs/heads/${base}` } : undefined;
+  const run = parameters.trigger === "remote" ? { ...(parameters.ref ? { ref: parameters.ref } : {}), ...(parameters.queue ? { queue: parameters.queue } : {}),
+    ...(parameters.schedule ? { schedule: parameters.schedule } : {}), ...(parameters.event ? { event: parameters.event } : {}) } : {};
+  const event = planEvent(run);
   const image = GitHubCloudflare.runImage(parameters);
-  return (goals: ReadonlyArray<string>, workflowPath: string, landed?: boolean) => workflowManifest({
-    ...(image ? { image } : {}),
-    loader, artifacts, repo, revision: parameters.revision, workflowPath, goals, cwd: checkoutDirectory,
-    ...((landed ? landing : event) ? { event: (landed ? landing : event)! } : {}),
-    store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) },
-  });
+  const manifests = { manifest: (repo: string, key: string) => store.manifest(repo, key),
+    setManifest: (repo: string, key: string, manifest: WorkflowManifest) => store.setManifest(repo, key, manifest) };
+  return async (goals: ReadonlyArray<string>, workflowPath: string) => {
+    const plan = { workflowPath, goals, cwd: checkoutDirectory };
+    const manifest = await workflowManifest({ ...plan, event, image, loader, artifacts, repo, revision: parameters.revision,
+      scopes: main => manifestScopes(run.ref, main), store: manifests });
+    // The landed run of this commit: its plans become main's, for later commits with the same inputs.
+    void (async () => {
+      const { own, promote } = await reuseNamespaces(environment, exports, parameters);
+      if (!own || !promote) return;
+      const base = run.ref!.slice("refs/heads/".length);
+      const queued = planEvent({ ref: queueRef(base, parameters.revision), queue: { base } });
+      await landManifests(manifests, repo, parameters.revision, [{ ...plan, event, image }, { ...plan, event: queued }]);
+    })().catch(error => console.warn("[phase] manifests not landed", String(error)));
+    return manifest;
+  };
 };
 
 /** The host's name and account, for a project step that deploys the host (.agents/ci.ts `deploy host`).

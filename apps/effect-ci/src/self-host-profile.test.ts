@@ -831,22 +831,6 @@ test("a sandbox plan that needs a CI.image fails its step before any Container s
   assert.deepEqual(commands, []);
 });
 
-// Two ways to plan with no Container are raced: a plan cache lookup still out never holds up the
-// commit's own sandbox plan (plan-manifest.ts), and neither starts the plan Container.
-test("a sandbox plan that is ready doesn't wait on a plan cache lookup still out", async () => {
-  const project = twoChecks();
-  try {
-    const { planProgram } = await import("./plan-runtime.ts");
-    const planned = await planProgram(await import("../../../examples/supersede-by-inputs/.agents/ci.ts"), [], project);
-    const plans = { lookup: () => new Promise<undefined>(() => {}), save: async () => {}, saveReads: async () => {} };
-    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined,
-      { containers: 20, plans, planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"], dirs: [], goals: [] }) }));
-    assert.equal(failure, undefined, String(failure));
-    assert.deepEqual(planCommands(commands), []);
-    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
-  } finally { rmSync(project, { recursive: true, force: true }); }
-});
-
 // The run's own Container only checked the commit out, and each check does that itself: 4-8 s of
 // every push, and ~60 s on the first one after a deploy (OVERHEAD).
 test("a normal push starts no Container before its checks; a plan that needs one frees it before they start", async () => {
@@ -854,7 +838,7 @@ test("a normal push starts no Container before its checks; a plan that needs one
   try {
     const { planProgram } = await import("./plan-runtime.ts");
     const planned = await planProgram(await import("../../../examples/supersede-by-inputs/.agents/ci.ts"), [], project);
-    const plans = { lookup: async () => undefined, save: async () => {}, saveReads: async () => {} };
+    const plans = { lookup: async () => undefined, save: async () => {} };
     const run = async (sandbox: boolean) => {
       const freed: number[] = [];
       const result = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
