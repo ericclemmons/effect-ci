@@ -28,13 +28,13 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
-import { runSuperseded, type SupersedeOptions } from "./branch-supersede.ts"
+import { runSuperseded, type BranchEvent, type SupersedeOptions } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
   BranchState, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker,
-  type BranchCoordinatorApi, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
+  type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
 class RunnerOperationError extends Error {
@@ -312,6 +312,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     throw new Error("This host has no Workflow to send check results to")
   }
 
+  private readonly branchListeners = new Set<(event: BranchEvent) => void>()
+
+  /** The branch's coordinator pushes its events here while a check listens (push-driven supersession). */
+  async branchEvent(event: BranchEvent): Promise<void> {
+    for (const listener of this.branchListeners) listener(event)
+  }
+
   /** Event-driven checks (check-launch.ts): runs one command once, after this call returns, and
    * sends its outcome to the run. A launch seen again (a lost acknowledgement) never runs again. */
   async launchCheck(launch: CheckLaunch, revision?: ContainerSnapshotValue, cachePaths?: ReadonlyArray<string>,
@@ -327,7 +334,18 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const execute = (text: string) => this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment)
     const work = (async (): Promise<CheckOutcome> => {
       try {
-        const supersede = launch.supersede && await this.checkSupersede(launch.supersede.context)
+        const branch = launch.supersede && await this.checkSupersede(launch.supersede.context)
+        const coordinator = branch?.coordinator
+        // Push-driven: the branch's coordinator sends this Object its events (branchEvent).
+        const supersede = branch && coordinator?.watch && coordinator.unwatch ? { ...branch, subscribe: async (listener: (event: BranchEvent) => void) => {
+          const watcher = this.ctx.id.toString()
+          this.branchListeners.add(listener)
+          await coordinator.watch!(watcher)
+          return async () => {
+            this.branchListeners.delete(listener)
+            if (!this.branchListeners.size) await coordinator.unwatch!(watcher)
+          }
+        } } satisfies SupersedeOptions : branch
         return checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),

@@ -293,6 +293,10 @@ export const workflowEntrypoint = <A>(
     const cache = typeof options.cache === "function" ? options.cache(event.payload) : options.cache
     // Supersede per check, by inputs, on the run's branch (Cloudflare.branchSupersede).
     const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
+    // A run again in another host image (CI.image) gets workspaces of its own.
+    // A run's image build (CI.image) too.
+    const workspaceId = runBuild(event.payload) ? `${event.instanceId}:build-${runBuild(event.payload)}`
+      : runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload } } : {}),
@@ -316,10 +320,7 @@ export const workflowEntrypoint = <A>(
         withCheckoutToken: (checkout: (token: string | undefined) => Promise<void>) =>
           GitHub.withRepositoryCheckoutToken(credentials(this.env), event.payload.repository, checkout),
       } : {}),
-      // A run again in another host image (CI.image) gets workspaces of its own.
-      // A run's image build (CI.image) too.
-      workspaceId: runBuild(event.payload) ? `${event.instanceId}:build-${runBuild(event.payload)}`
-        : runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId,
+      workspaceId,
     })
     let operation = 0
     const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? detailsUrl(
@@ -690,6 +691,10 @@ export const workflowEntrypoint = <A>(
         try { await reporter?.abort() } catch { /* retain the original host failure */ }
       } else await reporter?.abort()
       throw error
+    } finally {
+      // Push-driven supersession: runs waiting for this run's unfinished checks stop waiting.
+      const coordinator = supersede?.coordinator
+      if (coordinator?.ended) try { await step.do("supersede:end", async () => { await coordinator.ended!(workspaceId) }) } catch { /* never replace the run's outcome */ }
     }
   }
 }
