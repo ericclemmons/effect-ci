@@ -26,6 +26,12 @@ export class GitPackStore extends DurableObject {
   })
 
   take() { return this.#fill.take() }
+  /** Stored, without claiming the fill (a checkout's baseline). */
+  has(): boolean {
+    const sql = this.ctx.storage.sql
+    sql.exec("CREATE TABLE IF NOT EXISTS pack (part INTEGER PRIMARY KEY, bytes BLOB NOT NULL)")
+    return sql.exec<{ parts: number }>("SELECT count(*) AS parts FROM pack").one().parts > 0
+  }
   async put(pack: Uint8Array) {
     this.#fill.put(pack)
     await this.ctx.storage.setAlarm(Date.now() + keep)

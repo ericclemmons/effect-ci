@@ -27,7 +27,7 @@ import { makeActionExecutor } from "./action-step.ts"
 import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
-import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, type GitPackCache } from "./git-checkout-proxy.ts"
+import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
 import { runSuperseded, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
@@ -505,7 +505,14 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         catch (error) { console.warn("[git-pack-cache] not stored", error instanceof Error ? error.message : String(error)); throw error }
       },
       release: async key => { await pack(key).release() },
+      has: async key => pack(key).has(),
     }
+  }
+
+  /** `revision`'s nearest first-parent ancestors, nearest first (a host that reads commits
+   * overrides it): a stored one is a checkout's baseline. */
+  protected async checkoutAncestors(_repository: string, _revision: string): Promise<ReadonlyArray<string>> {
+    return []
   }
 
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
@@ -1006,6 +1013,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const prefetch = packs && prefetchCheckout(repository, revision, token!, packs)
       .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
     void prefetch
+    // A stored ancestor's pack: only the commits after it come from upstream.
+    const baselineChoice = packs ? this.checkoutAncestors(repository, revision)
+      .then(ancestors => checkoutBaseline(repository, revision, ancestors, packs)).catch(() => undefined) : Promise.resolve(undefined)
     await this.ensureRunning(options, { repository, revision })
     const running = Date.now()
     await this.markMutation()
@@ -1059,18 +1069,16 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // Persist the canonical, token-free source identity, not the ephemeral proxy.
       const origin = await this.run(["git", ...gitPolicy, "-C", targetDirectory, "remote", "set-url", "origin", repository])
       if (origin.exitCode !== 0) throw new Error("Git source identity update failed")
-      const fetch = await this.run([
-        "git",
-        ...gitPolicy,
-        "-C",
-        targetDirectory,
-        "fetch",
-        // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
-        "--no-tags",
-        "--depth=1",
-        remote,
-        revision,
-      ])
+      // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
+      const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
+      const baseline = existing.exitCode !== 0 ? await baselineChoice : undefined
+      // From a baseline: its pack from the store, then only the commits after it (they descend
+      // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
+      // The baseline needs a ref: Git only offers what refs point at as `have` (FETCH_HEAD alone
+      // got the full pack again).
+      const delta = baseline && (await fetchCommit(["--depth=1"], `${baseline}:refs/effect-ci/baseline`)).exitCode === 0 ? await fetchCommit([], revision) : undefined
+      if (baseline) ms.baseline = delta?.exitCode === 0 ? 1 : 0
+      const fetch = delta?.exitCode === 0 ? delta : await fetchCommit(["--depth=1"], revision)
 
       if (fetch.exitCode !== 0) {
         throw token ? new Error(this.gitCheckout?.failure ? `Authenticated git fetch failed (${this.gitCheckout.failure})` : authenticatedGitFailure("fetch", fetch.stderr).message) : new Error(fetch.stderr || fetch.stdout || "git fetch failed")
