@@ -227,6 +227,10 @@ export const matchesCondition = (
   }
 }
 
+/** In a host check's command: a command it runs can't run under a tracer (`trace: false`), so the
+ * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
+export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
+
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()
 

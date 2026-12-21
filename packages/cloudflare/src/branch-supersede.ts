@@ -16,6 +16,7 @@
  * an Artifacts tree walk instead of `git diff`.
  */
 import * as Supersede from "@effect-ci/ci/supersede"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
 
 export interface CheckResult {
@@ -210,6 +211,8 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
 }
 
 /** How a run supersedes its checks. */
+export const untracedCheckMarker = CIInternal.untracedCheckMarker
+
 export interface SupersedeOptions {
   /** This branch's coordinator (`branchCoordinator`). */
   readonly coordinator: BranchCoordinatorApi
@@ -419,7 +422,9 @@ export const runSuperseded = async (options: SupersedeOptions, check: Superseded
   await say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(prediction.files).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`)
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
   const tracePath = `.effect-ci/cache/supersede-${crypto.randomUUID()}.json`
-  const traced = `if [ -x ${quote(tracer)} ]; then mkdir -p .effect-ci/cache && EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
+  // A check that can't run under a tracer (it starts its own) runs as is: no reads, so it counts as changed.
+  const traced = check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+    : `if [ -x ${quote(tracer)} ]; then mkdir -p .effect-ci/cache && EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
     `else /bin/sh -c ${quote(check.command)}; fi`
   let current = check.commit
   let finished = false

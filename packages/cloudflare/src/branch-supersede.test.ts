@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, BranchState, runSuperseded, supersededExitCode, type CheckResult, type SupersedeOptions } from "./branch-supersede.ts"
+import { artifactsChanges, BranchState, runSuperseded, supersededExitCode, untracedCheckMarker, type CheckResult, type SupersedeOptions } from "./branch-supersede.ts"
 
 const root = "/workspace/repository"
 type Tree = Readonly<Record<string, string>>
@@ -198,4 +198,21 @@ test("a check in flight that keeps its heartbeat is waited for, however long it 
   const b2 = check(options, "run2", "c2", "b", 0.01)
   assert.deepEqual(await b2.result, await b1.result)
   assert.equal(b2.executed(), 0, "it took the result of c1's check")
+})
+
+test("a check that can't run under a tracer (trace: false) runs as is, and passes untraced", async () => {
+  const feature = new BranchState(storage())
+  await feature.push("c0")
+  const executed: Array<string> = []
+  const run = (command: string) => runSuperseded(branch(feature, "feature"), {
+    stepId: "test", command, root, cwd: root, run: "run1", commit: "c0",
+    execute: async text => { executed.push(text); return { exitCode: 0, stdout: "", stderr: "" } },
+    readFile: async () => undefined, interrupt: async () => {},
+  })
+  await run(`${untracedCheckMarker} node --test`)
+  await run("node check.mjs a")
+  assert.equal(executed[0], `/bin/sh -c '${untracedCheckMarker} node --test'`, "no tracer around it")
+  assert.match(executed[1]!, /effect-ci-trace/, "every other check is traced")
+  const timeline = (await feature.timeline()).map(line => line.slice(25))
+  assert.ok(timeline.some(line => line.endsWith("passed untraced: no trace")), timeline.join("\n"))
 })

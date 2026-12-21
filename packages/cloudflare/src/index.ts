@@ -32,7 +32,7 @@ import { runSuperseded, type SupersedeOptions } from "./branch-supersede.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode,
+  BranchState, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker,
   type BranchCoordinatorApi, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
