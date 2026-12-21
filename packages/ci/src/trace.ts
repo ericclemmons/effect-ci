@@ -618,9 +618,9 @@ export const beforeRun = (root: string): Before => {
   }
   const files = new Map<string, string | null>()
   // A large build output is not worth reading before every command: a run that reads and rewrites such a
-  // file isn't recorded.
+  // file isn't recorded. Without Git nothing says which files are the project's, so the limit holds for all.
   let unread = 256 * 1024 * 1024
-  for (const path of found) files.set(path, tracked.has(path) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
+  for (const path of found) files.set(path, (staged && tracked.has(path)) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
   const clock = join(ensureCacheDirectory(root), `clock-${randomUUID()}`)
   writeFileSync(clock, "")
   const at = statSync(clock).ctimeMs
