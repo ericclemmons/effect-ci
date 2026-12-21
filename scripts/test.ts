@@ -12,6 +12,9 @@
 // slots; a shard runs its units heaviest first.
 import { acquire, machineSlots } from "./machine-slots.ts"
 import { spawn } from "node:child_process"
+// Tests never see the event this run is for (a merge queue's merge_group, GitHub's pull_request):
+// a spawned `ci plan`/`ci run` would plan that event's handler instead of a plain push (#842).
+import { localRunEnv } from "../packages/ci/src/local-run-env.test-support.ts"
 import { globSync, readFileSync } from "node:fs"
 
 export const patterns = [
@@ -83,7 +86,7 @@ const run = async (unit: Unit) => {
 const spawnUnit = (unit: Unit) => new Promise<boolean>(resolve => {
   const started = Date.now()
   const child = spawn(process.execPath, [...(unit.part ? ["--import", register] : []), "--test", unit.file], {
-    stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(unit.part ? { TEST_PART: unit.part } : {}) },
+    stdio: ["ignore", "pipe", "pipe"], env: { ...localRunEnv(), ...(unit.part ? { TEST_PART: unit.part } : {}) },
   })
   let output = ""
   child.stdout.on("data", chunk => { output += chunk })

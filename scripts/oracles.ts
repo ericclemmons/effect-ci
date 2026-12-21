@@ -6,6 +6,9 @@
 // A shard runs the tests whose full name hashes to it (scripts/oracle-shard.ts), so even one
 // oracle file's tests split between shards, and every test runs in exactly one.
 import { spawn } from "node:child_process"
+// Tests never see the event this run is for (a merge queue's merge_group, GitHub's pull_request):
+// a spawned `ci plan`/`ci run` would plan that event's handler instead of a plain push (#842).
+import { localRunEnv } from "../packages/ci/src/local-run-env.test-support.ts"
 import { globSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { acquire } from "./machine-slots.ts"
@@ -35,7 +38,7 @@ const runPackage = (directory: string) => new Promise<boolean>(resolve => {
   // which may report its host's CPUs instead.
   const child = spawn("pnpm", ["exec", "vitest", "run", "--config", "vitest.oracle.config.ts", "--maxWorkers=2"], {
     cwd: directory, stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, ...(argument ? { ORACLE_SHARD: argument } : {}) },
+    env: { ...localRunEnv(), ...(argument ? { ORACLE_SHARD: argument } : {}) },
   })
   let output = ""
   child.stdout.on("data", chunk => { output += chunk })
