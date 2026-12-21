@@ -18,3 +18,20 @@ FROM node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b
 #
 # Keep the default user root: the host provisions as root, then runs every
 # project command as `node` (uid 1000).
+#
+# Faster checks: bake your dependencies too. A check whose lockfile matches the
+# one named in /workspace/.effect-ci-node-modules keeps this node_modules, so its
+# own `pnpm install --frozen-lockfile` only re-runs lifecycle scripts (~4 s on
+# effect-ci instead of ~17 s). Any other lockfile installs as usual. Copy, don't
+# hard-link (Cloudflare refuses a layer with over 100,000 hard links), and drop
+# pnpm's workspace state so the check's install still runs your postinstalls:
+#
+# COPY --chown=node:node . /workspace/repository/
+# USER node
+# WORKDIR /workspace/repository
+# RUN pnpm install --frozen-lockfile --package-import-method=copy && \
+#   echo "pnpm-lock.yaml $(sha256sum pnpm-lock.yaml | cut -c1-64)" > /workspace/.effect-ci-node-modules && \
+#   rm -rf "$(pnpm store path)" node_modules/.pnpm-workspace-state-v1.json && \
+#   find . -path '*/node_modules' -prune -o \( -type f -o -type l \) -print0 | xargs -0 rm -f
+# USER root
+# WORKDIR /
