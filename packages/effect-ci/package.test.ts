@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
+import { buildSync } from "esbuild"
 import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL(".", import.meta.url))
@@ -52,9 +53,12 @@ test("the built CLI starts and lists login", () => {
 test("the package ships a standalone Worker bundle without workspace imports", () => {
   const worker = join(root, "host", "index.js")
   execFileSync(process.execPath, ["--check", worker], { stdio: "pipe" })
-  const source = readFileSync(worker, "utf8")
-  for (const [, specifier] of source.matchAll(/from\s+["']([^"']+)["']/g)) {
-    assert.ok(specifier!.startsWith("cloudflare:") || specifier!.startsWith("node:"), `unbundled Worker import: ${specifier}`)
+  // esbuild parses the bundle, so code it carries as text (the plan sandbox's SDK) isn't taken for an import.
+  const { metafile } = buildSync({ entryPoints: [worker], bundle: true, write: false, metafile: true, external: ["*"], format: "esm", logLevel: "silent" })
+  const imports = Object.values(metafile.inputs).flatMap(input => input.imports.map(entry => entry.original ?? entry.path))
+  assert.ok(imports.length > 0, "the bundle imports cloudflare: and node: modules")
+  for (const specifier of imports) {
+    assert.ok(specifier.startsWith("cloudflare:") || specifier.startsWith("node:"), `unbundled Worker import: ${specifier}`)
   }
 })
 
