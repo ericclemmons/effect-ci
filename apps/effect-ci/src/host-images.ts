@@ -78,6 +78,8 @@ export const inRequiredImage = async <P, R>(
   host: ImageHost, event: { readonly payload: P }, step: ImageSteps, root: string,
   /** `image` is set on the run again in a CI.image; it needs step names of its own. */
   run: (event: { readonly payload: P }, image: string | undefined) => Promise<R>,
+  /** The project's dependencies on top of that image (dependency-image.ts), and the image to start instead of it. */
+  dependencies: (image: RequiredImage) => Promise<{ readonly imageRef?: string }>,
 ): Promise<R> => {
   try { return await run(event, undefined) }
   catch (error) {
@@ -103,8 +105,9 @@ export const inRequiredImage = async <P, R>(
         return []
       }))
     }
-    return await run({ ...event, payload: { ...event.payload, image, imageRef: ref,
-      dependencies: { reason: "the workflow runs in its own CI.image" } } as P }, image)
+    const chosen = await dependencies(needed)
+    return await run({ ...event, payload: { ...event.payload, image, imageRef: chosen.imageRef ?? ref,
+      dependencies: { ...chosen, fallback: ref } } as P }, image)
   }
 }
 
@@ -210,7 +213,9 @@ export const builtImageRef = (value: unknown, accountId: string | undefined): st
 
 /** Build a Dockerfile the host wrote (dependency-image.ts), with the checkout as its context. The
  * project's own .dockerignore must not hide manifests: the Dockerfile's takes its place. */
-export const writtenBuildCommand = (image: string, dockerfile: string) => [
+export const writtenBuildCommand = (image: string, dockerfile: string, base?: RequiredImage) => [
+  // On a project's CI.image: built here again from its Dockerfile, so no build needs a registry login to pull it.
+  ...(base ? [dockerBuild(base)] : []),
   `d=/tmp/effect-ci-${image}; mkdir -p "$d" && cat > "$d/Dockerfile" <<'DEPENDENCIES_DOCKERFILE' && printf '.git\\n' > "$d/Dockerfile.dockerignore" || exit 1`,
   `${dockerfile}DEPENDENCIES_DOCKERFILE`,
   `docker build --platform linux/amd64 --file "$d/Dockerfile" --tag effect-ci/${image} . || exit $?`,
@@ -243,10 +248,11 @@ export const buildProcessesGone = [
 
 /** The build step's command: the Dockerfile's own directory is the context, as
  * in a host deploy, so `COPY` reads the run's checkout. */
-export const buildCommand = ({ image, path }: RequiredImage) => {
+const dockerBuild = ({ image, path }: RequiredImage) => {
   const context = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "."
-  return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}' || exit $?\n${buildProcessesGone}`
+  return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}' || exit $?`
 }
+export const buildCommand = (required: RequiredImage) => `${dockerBuild(required)}\n${buildProcessesGone}`
 
 /** A host's own repositories in the account's registry (`<account>/<name>` from the catalog):
  * the images its stack built (`effectci-image-<hash>-<host>-<id>`, older `effectci-workspace-…`

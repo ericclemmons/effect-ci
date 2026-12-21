@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, installedSnapshotInstall } from "./standalone-program.ts";
@@ -116,6 +116,30 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const first = await choose(temporary, true);
   assert.equal(first.imageRef, undefined);
   assert.equal(first.build?.name, name);
+});
+
+test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {
+  const dependencies = await built(project());
+  const base = { image: "image-aaaaaaaaaaaa", path: ".agents/ci/Dockerfile" };
+  const plain = await dependencyImageName("app", dependencies.key);
+  const choose = (current: DependencyImage | undefined, own?: typeof base) => chooseDependencies({ repo: "app", ...(own ? { base: own } : {}),
+    landed: async () => true, key: async () => dependencies, current: async () => current });
+  const { build } = await choose({ image: { name: plain, ref: "default" } }, base);
+  assert.ok(build && build.name !== plain);
+  assert.deepEqual(build.dependencies.base, base);
+  assert.equal((await choose({ image: { name: build.name, ref: "own" } }, base)).imageRef, "own");
+  assert.equal((await choose({ image: { name: build.name, ref: "own" } })).imageRef, undefined);
+  // A changed Dockerfile is another image, recorded where the old one was, so the old one is deleted.
+  assert.ok((await choose({ image: { name: build.name, ref: "own" } }, { ...base, image: "image-bbbbbbbbbbbb" })).build);
+  assert.equal(dependencySlot("app", base), dependencySlot("app", { ...base, image: "image-bbbbbbbbbbbb" }));
+  assert.notEqual(dependencySlot("app", base), dependencySlot("app"));
+  const dockerfile = dependencyDockerfile({ ...build.dependencies, cliVersion: "1.2.3" });
+  assert.match(dockerfile, /^FROM effect-ci\/image-aaaaaaaaaaaa\nUSER root\n/);
+  // Its Dockerfile is built first, on the same machine, and the leftover-process check still ends the step.
+  const command = writtenBuildCommand(build.name, dockerfile, base);
+  assert.ok(command.startsWith("docker build --platform linux/amd64 --file '.agents/ci/Dockerfile' --tag effect-ci/image-aaaaaaaaaaaa '.agents/ci' || exit $?\n"));
+  assert.ok(command.endsWith(buildProcessesGone));
+  assert.equal(spawnSync("/bin/sh", ["-n", "-c", command]).status, 0);
 });
 
 test("setup builds the commit the host landed as main; what it pushed only while there is no main, as a temporary image", async () => {
