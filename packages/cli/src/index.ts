@@ -292,6 +292,33 @@ amended branch, or a mirror of one). --env-file loads host settings from a file.
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
+/** `ci profile <run> [<after run>]`: where a host run's wall clock went, per phase; two runs compare before → after. */
+const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+  if (requested !== undefined && requested !== "text" && requested !== "json")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci profile supports --format=text or --format=json")
+  const format: OutputFormat = requested ?? detected
+  const runs = input.filter(arg => !arg.startsWith("-"))
+  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile <run> [<after run>] [--format=text|json]
+
+Show where a host run's time went: checkout, plan, and each check's preparation
+(its Container's start, clone and install) and its own command. A run is its id
+or its URL (ci push prints it). With two runs, compare them before → after.`)
+  if (runs.length < 1 || runs.length > 2) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile <run> [<after run>]")
+  const { profileOf, renderProfile, runIdOf, parseEvents } = await import("./profile.ts")
+  const connection = hostConnection(cwd)
+  const origin = new URL(connection.remoteUrl).origin
+  const headers = await connection.requestHeaders()
+  const profiles = await Promise.all(runs.map(async run => {
+    const id = runIdOf(run)
+    const response = await fetch(`${origin}/runs/${encodeURIComponent(id)}/events`, { headers })
+    if (!response.ok) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Run ${id}: the host answered ${response.status}`)
+    return profileOf(id, parseEvents(await response.text()))
+  }))
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
+  else console.log(renderProfile(profiles[0]!, profiles[1]))
+}
+
 /** `ci merge [-m <message>] [--into <branch>] [--to <remote>]`: land the current branch on
  * the default branch as one squashed commit, with a `git push` the host gates. The branch
  * must be committed; an unpushed branch is pushed with the merge. */
@@ -478,6 +505,7 @@ Usage:
                                 (on the default branch: it moves only once the commit passed)
   ci merge [-m <message>] [--into <branch>] [--to <git remote>]
                                 Squash this branch onto the default branch (pushing it first), only once it passed
+  ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
   ci oidc [--service https://your-ci-host]
   ci oidc -- <deploy command>
   ci                            Show this help and project targets
@@ -489,7 +517,7 @@ Usage:
   ci run path/to/workflow.ts [target]
   ci --workflow path/to/workflow.ts [run|plan|list] [target]
   ci --workflow path/to/package [run|plan|list] [target]
-  ci --env-file path/to/.env push  Load host settings (push, merge, doctor, oidc)
+  ci --env-file path/to/.env push  Load host settings (push, merge, profile, doctor, oidc)
 
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
@@ -1109,7 +1137,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "doctor", "oidc", "login", "setup"].includes(command ?? "")) {
+    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1147,6 +1175,12 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await runPush(args.slice(1), cwd, format === "json" ? "json" : "text")
+      return
+    }
+    if (args[0] === "profile") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await runProfile(args.slice(1), cwd, format === "json" ? "json" : "text")
       return
     }
     if (args[0] === "merge") {
