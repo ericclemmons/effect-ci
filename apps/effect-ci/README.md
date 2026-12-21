@@ -71,8 +71,8 @@ The `standalone` profile runs each check of a push in its own Container:
    for the action names). It discovers `.agents/ci.ts` or conventional
    package scripts at the repository root by default.
 2. Each check (an action nothing else runs on its way) starts its own Container from
-   the run's image, checks the commit out, starts from the installed workspace a
-   landed run saved for the lockfile (or installs), and runs `effect-ci run <check>`.
+   the project's image, which already has its dependencies, checks the commit out
+   and runs `effect-ci run <check>`. With no image for its lockfile yet, it installs.
    Checks the project ordered (`after`) wait for each other.
 
 The host Worker never imports repository workflow code: the plan

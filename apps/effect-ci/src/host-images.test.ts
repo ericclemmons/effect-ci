@@ -77,8 +77,8 @@ test("the Dockerfile path stays a plain path inside the checkout", () => {
 });
 
 test("the build gets no credentials; only the push step logs in, with its own config", () => {
-  assert.equal(buildCommand({ image, path: "app/.agents/ci/Dockerfile" }),
-    `docker build --platform linux/amd64 --file 'app/.agents/ci/Dockerfile' --tag effect-ci/${image} 'app/.agents/ci'`);
+  assert.equal(buildCommand({ image, path: "app/.agents/ci/Dockerfile" }).split("\n")[0],
+    `docker build --platform linux/amd64 --file 'app/.agents/ci/Dockerfile' --tag effect-ci/${image} 'app/.agents/ci' || exit $?`);
   assert.doesNotMatch(buildCommand({ image, path: "Dockerfile" }), /REGISTRY|TOKEN|PASSWORD/);
   assert.match(pushCommand(image), /DOCKER_CONFIG="\$\(mktemp -d\)"[\s\S]*--password-stdin[\s\S]*docker push "\$EFFECT_CI_REGISTRY_REPOSITORY:image-/);
 });
