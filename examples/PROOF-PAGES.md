@@ -20,8 +20,8 @@ One asserted run produces a manifest containing recipe and scenario, repository,
 full source commit, workflow/policy/toolchain identity, backend, actual runner/browser,
 run/version identifiers, timestamps, expected and actual outcomes, assertion result,
 media digest, video and transcript references, and any editing/speed changes.
-This is the publication contract; the recorder and full manifest publisher are
-still being implemented in issues #165 and #176.
+This is the publication contract. The recorder and full manifest publisher are
+not built (#165 and #176 were closed as not planned).
 
 Record queue, execution, evidence/approval wait and total elapsed time separately
 where the backend exposes them. Unknown is not zero. State dependency/cache state,

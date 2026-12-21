@@ -213,7 +213,8 @@ ci setup
 
 Setup deploys the `effect-ci` release this app installed, so the host and your
 CLI run the same release. It also creates the host's API credentials, including
-a long-lived account token that deploys from `main`
+a long-lived issuer that gives each run on `main` its own 30-minute deploy token,
+which never enters the container
 ([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
 
 ## 6. Log in

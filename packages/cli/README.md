@@ -335,8 +335,9 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
 ```
 
 `ci merge` squashes the current branch into one commit and lands it on
-the default branch the same way. Checks that already passed replay from signed
-receipts. It refuses uncommitted changes. A branch you haven't pushed goes up
+the default branch the same way. The branch's checks don't need to pass first;
+main's do. A branch's passes aren't reused for main: only checks main already
+passed for the same inputs are. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console
@@ -494,12 +495,13 @@ the account and the most a project can get.
 | `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
-| `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch once it passed, pushing the branch with it. |
+| `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
 | `ci profile <run> [<after run>]` | Show where a host run's time went: checkout, plan, and each check's preparation and its own command. Give two runs to compare them before → after. A run is its id or the URL `ci push` prints. |
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
 | `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
+| `ci teardown [--name <worker>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
 | `ci --env-file <path> push\|merge\|profile\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |

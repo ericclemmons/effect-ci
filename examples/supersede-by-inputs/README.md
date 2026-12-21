@@ -4,8 +4,8 @@ When a new commit lands while CI runs, cancel only the checks whose inputs it
 changed. The other checks keep running, and their result counts for the new
 commit. On the protected default branch, nothing is cancelled.
 
-Nobody declares the inputs. effect-ci traces every file a check reads (fspy),
-and compares those files between the commit the check started on and the new
+Nobody declares the inputs. effect-ci traces the files a check reads (fspy;
+seccomp for Bun), and compares those files between the commit the check started on and the new
 one.
 
 ## The workflow
@@ -110,9 +110,9 @@ there, and each check makes the same decision as above.
   whose reads the change didn't touch is reused. A check still running whose
   prediction the change didn't touch is waited for; when it finishes, its real
   reads are checked against the change. Anything else runs here.
-- A check in flight tells the branch every 15 seconds that it still runs. A run
-  waiting for it stops waiting, and runs the check itself, when the run that
-  owns it ended without its result, or after four heartbeats with none.
+- Nothing polls. The branch tells a waiting run when the check it waits for
+  finishes, or is abandoned because the run that owns it ended without its
+  result; then the waiting run runs the check itself.
 - `main` (the default branch) never cancels.
 - What changed between two commits comes from Artifacts: a walk of both trees,
   `git diff --name-status` without a checkout.
@@ -236,13 +236,8 @@ Not yet:
 - On Cloudflare, supersession covers checks: actions whose result nothing
   else consumes. A rerun happens in the new commit's run, which repeats its
   own checkout and install.
-- A `git push` to the protected branch lands the commit once its checks pass,
-  but on the deployed host the push itself stopped streaming after its run
-  started and failed minutes later (`data/host-cloudflare-run.txt`). Pushes to
-  other branches streamed to the end.
 - The branch head is the last commit whose run started. Two runs started out
   of order can move it back; nothing checks ancestry yet.
 
-The data behind the GitHub Actions comparison at the end of this page is in
-[`data/github-week.json`](./data/github-week.json): Effect-TS/effect's measured
-GitHub week, copied from the effect-replay data.
+[`data/github-week.json`](./data/github-week.json) holds Effect-TS/effect's
+measured GitHub Actions week, copied from the effect-replay data.

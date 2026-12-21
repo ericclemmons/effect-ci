@@ -192,8 +192,9 @@ older Vite+ aborted it (exit 134, `oxc_allocator … fixed_size.rs` panic). See
 The host plans a run in one Container: it checks the commit out, installs, and
 asks the project's workflow which checks it has (`effect-ci plan`). It then
 starts each check in a Container of its own, from the run's image. Each check
-checks the commit out itself and installs from the image, so the host never
-snapshots the workspace or saves an environment between runs. Put what every
+checks the commit out itself. A landed run on `main` saves the installed
+workspace for its lockfile, and later checks start from that snapshot instead of
+installing. Put what every
 check needs (tools, a prefetched dependency store) in the image: a `CI.image`
 Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
 changes. If a container is lost mid-run, the run fails and you rerun it.
@@ -457,7 +458,7 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 
 List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw
 environment variable, as on a GitHub runner, for what isn't HTTPS (an SSH key, a
-database password): any code its step runs can read it.
+database password): any code in that check's Container can read it.
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
@@ -484,7 +485,7 @@ and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Ev
 password, so a workflow can `sudo apt-get install` a system package. That
 takes 30–90 seconds, once: the host then snapshots the provisioned container,
 before any checkout, and every later container starts from that snapshot in
-about 4 seconds. A new host version (its CLI) or a new week provisions again.
+about 1 second. A new host version (its CLI) or a new week provisions again.
 An image that already has the tools skips the setup. To install a system package once instead of in
 every run, name a [Dockerfile for the workflow](#an-image-for-one-workflow), as
 [Install system tools](../../examples/system-package) does.
