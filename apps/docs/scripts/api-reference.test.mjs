@@ -106,6 +106,7 @@ const internalEnvironment = {
   EFFECT_CI_LOCAL: "guard the CLI sets when it hands off to a project-installed effect-ci",
   EFFECT_CI_OIDC_TOKEN: "minted by `effect-ci oidc` for its child command",
   EFFECT_CI_SECRET_NAME: "placeholder in a comment for EFFECT_CI_SECRET_<NAME>",
+  EFFECT_CI_SECRET_HOSTS_NAME: "placeholder in a comment for EFFECT_CI_SECRET_HOSTS_<NAME>",
   EFFECT_CI_SHA: "set by the repository's GitHub workflows for packages/github/run.run.ts",
   EFFECT_CI_TRACED: "marks commands already under the file tracer",
   EFFECT_CI_TRUSTED_EVIDENCE: "set by the host for trusted check evidence",

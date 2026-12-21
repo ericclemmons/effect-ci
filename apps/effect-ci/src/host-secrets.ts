@@ -9,7 +9,10 @@
 // `<NAME>` (as a GitHub step's `env:`), where `CI.secret("<NAME>")` resolves it.
 // Never argv, never a snapshot or Workflow checkpoint value; the host scrubs every
 // value from command output (secretValues), and CI.secret keeps the variable from
-// the commands the CLI runs. `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container: the host
+// the commands the CLI runs. A secret the operator lists hosts for
+// (`EFFECT_CI_SECRET_HOSTS_<NAME>`, secret-proxy.ts) never enters the container at all: its
+// commands see a placeholder, which the host replaces on HTTPS to those hosts only.
+// `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container either: the host
 // substitutes it on outbound requests to the fixed `credential.ci` capability.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
@@ -17,6 +20,7 @@ import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
+import { SecretProxy, secretHosts, secretPlaceholder } from "./secret-proxy.ts";
 
 const prefix = "EFFECT_CI_SECRET_";
 
@@ -24,11 +28,13 @@ export interface HostSecretsEnvironment {
   readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket; readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
 }
 
-/** `{ NAME: value }` for every `EFFECT_CI_SECRET_NAME` Worker secret. */
+/** `{ NAME: value }` for every `EFFECT_CI_SECRET_NAME` Worker secret. `EFFECT_CI_SECRET_HOSTS_NAME`
+ * lists a secret's hosts (secret-proxy.ts); it is not a secret itself. */
 export const hostSecrets = (environment: object): Record<string, string> =>
   Object.fromEntries(Object.entries(environment).flatMap(([key, value]) => {
     const name = key.slice(prefix.length);
-    return key.startsWith(prefix) && /^[A-Z_][A-Z0-9_]*$/.test(name) && typeof value === "string" && value ? [[name, value]] : [];
+    return key.startsWith(prefix) && !name.startsWith("HOSTS_") && /^[A-Z_][A-Z0-9_]*$/.test(name) && typeof value === "string" && value
+      ? [[name, value]] : [];
   }));
 
 /** `environment` with each of `names` it sets listed in EFFECT_CI_ENV, the allowlist `CI.env` reads. */
@@ -77,15 +83,23 @@ export class DeployOutbound extends WorkerEntrypoint<unknown, { readonly workspa
   }
 }
 
+/** HTTPS to a host a workflow secret is for: back to its Container's SecretProxy. */
+export class SecretOutbound extends WorkerEntrypoint<unknown, { readonly workspaceId: string; readonly capability: string }> {
+  override fetch(request: Request): Promise<Response> {
+    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
+    return namespace.get(namespace.idFromString(this.ctx.props.workspaceId)).secretFetch(request, this.ctx.props.capability);
+  }
+}
+
 /** The interception CA, trusted by Node (NODE_EXTRA_CA_CERTS), the system store (curl, git)
- * and dockerd's registry client. The runtime mints it per start, so it is trusted again
- * before every credentialed command. */
+ * and dockerd's registry client. The runtime mints it per start, so it is checked again
+ * before every command that has HTTPS intercepted, and installed when it changed. */
 const interceptionCa = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+const trustedCa = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
 const trustInterceptionCa = "test -s " + interceptionCa + " && " +
-  "cp " + interceptionCa + " /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && " +
   "mkdir -p /etc/docker/certs.d/registry.cloudflare.com && " +
   "cp " + interceptionCa + " /etc/docker/certs.d/registry.cloudflare.com/ca.crt && " +
-  "update-ca-certificates >/dev/null";
+  "if ! cmp -s " + interceptionCa + " " + trustedCa + "; then cp " + interceptionCa + " " + trustedCa + " && update-ca-certificates >/dev/null; fi";
 
 /** The Cloudflare credentials a host hands a command: a deploy ref's API token
  * (deploy-credentials.ts) and an image build's registry push login. */
@@ -94,6 +108,15 @@ const deployCredentialNames = ["CLOUDFLARE_API_TOKEN", "EFFECT_CI_REGISTRY_USER"
 export class WorkspaceContainer extends Base {
   /** The running command's Cloudflare credentials, held here: its process gets placeholders. */
   private deployment: { readonly capability: string; readonly proxy: DeploymentProxy } | undefined;
+
+  /** The running command's withheld workflow secrets: its process gets placeholders. */
+  private secrets: { readonly capability: string; readonly proxy: SecretProxy } | undefined;
+
+  /** A command without the secret still reaches the host, unchanged: no placeholder is filled. */
+  async secretFetch(request: Request, capability: string): Promise<Response> {
+    const active = this.secrets;
+    return (active && capability === active.capability ? active.proxy : new SecretProxy([])).fetch(request);
+  }
 
   async deploymentFetch(request: Request, capability: string): Promise<Response> {
     const active = this.deployment;
@@ -123,14 +146,41 @@ export class WorkspaceContainer extends Base {
   }
   protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
     await super.configureOutbound(environment);
-    const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound" | "DeployOutbound", (options?: object) => Fetcher>;
+    const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound" | "DeployOutbound" | "SecretOutbound", (options?: object) => Fetcher>;
     await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
       exports.TaskCacheOutbound({ props: {
         ...(environment?.VP_REMOTE_CACHE === "read-write" && environment.EFFECT_CI_CACHE_WRITE ? { write: environment.EFFECT_CI_CACHE_WRITE } : {}),
         reads: environment?.EFFECT_CI_CACHE_READS?.split(" ").filter(Boolean) ?? [] } }));
-    return this.withheldDeployCredentials(environment, exports.DeployOutbound!);
+    const deploy = (await this.withheldDeployCredentials(environment, exports.DeployOutbound!)) ?? environment;
+    const secrets = (await this.withheldSecrets(deploy, exports.SecretOutbound!)) ?? deploy;
+    return secrets === environment ? undefined : secrets;
+  }
+
+  private async trustInterceptionCa(): Promise<void> {
+    // As root, after registering (the CA exists once HTTPS is intercepted), before the command.
+    const trust = await this.ctx.container!.exec(["sh", "-ec", trustInterceptionCa]);
+    if ((await trust.output()).exitCode !== 0) throw new Error("Could not trust the host's outbound HTTPS certificate");
+  }
+
+  /** Workflow secrets the operator listed hosts for never enter the Container: every command
+   * reaches those hosts through the host, and one given a secret runs with its placeholder,
+   * which the host fills in on requests to that secret's hosts only. */
+  private async withheldSecrets(environment: Record<string, string> | undefined,
+    outbound: (options?: object) => Fetcher): Promise<Record<string, string> | void> {
+    this.secrets = undefined;
+    const values = hostSecrets(this.env), listed = Object.entries(secretHosts(this.env)).filter(([name]) => values[name]);
+    const hosts = [...new Set(listed.flatMap(([, hosts]) => hosts))];
+    if (!hosts.length) return;
+    const withheld = listed.flatMap(([name, hosts]) => environment?.[name] === values[name] ? [{ name, value: values[name]!, hosts }] : []);
+    const capability = crypto.randomUUID();
+    for (const host of hosts)
+      await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
+    await this.trustInterceptionCa();
+    if (withheld.length) this.secrets = { capability, proxy: new SecretProxy(withheld) };
+    return { ...environment, ...Object.fromEntries(withheld.map(secret => [secret.name, secretPlaceholder(secret.name)])),
+      NODE_EXTRA_CA_CERTS: interceptionCa };
   }
 
   /** A command the host gives Cloudflare credentials runs with placeholders: its HTTPS to
@@ -148,9 +198,7 @@ export class WorkspaceContainer extends Base {
     const capability = crypto.randomUUID();
     for (const host of ["api.cloudflare.com", "registry.cloudflare.com"])
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
-    // As root, after registering (the CA exists once HTTPS is intercepted), before the command.
-    const trust = await this.ctx.container!.exec(["sh", "-ec", trustInterceptionCa]);
-    if ((await trust.output()).exitCode !== 0) throw new Error("Could not trust the host's outbound HTTPS certificate");
+    await this.trustInterceptionCa();
     this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry) };
     const placeholders = Object.fromEntries(deployCredentialNames.filter(name => environment![name]).map(name => [name, deploymentToken]));
     return { ...environment, ...placeholders, NODE_EXTRA_CA_CERTS: interceptionCa };
