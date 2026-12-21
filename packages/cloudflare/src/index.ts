@@ -1022,6 +1022,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.armSnapshotSweep()
   }
 
+  /** Every snapshot kept in a slot named `prefix…` is due now: nothing starts from it any more. */
+  async retireSlots(prefix: string): Promise<void> {
+    const slots = await this.ctx.storage.list<string>({ prefix: `slot:${prefix}` })
+    if (!slots.size) return
+    await this.ctx.storage.put<unknown>(Object.fromEntries([...slots.values()].map(id => [`snapshot:${id}`, { at: 0, keepMs: 0 }])))
+    await this.ctx.storage.delete([...slots.keys()])
+    await this.armSnapshotSweep()
+  }
+
   async touchSnapshot(id: string): Promise<void> {
     const entry = await this.ctx.storage.get<LedgerEntry>(`snapshot:${id}`)
     if (entry?.keepMs) await this.ctx.storage.put(`snapshot:${id}`, { ...entry, at: Date.now() })

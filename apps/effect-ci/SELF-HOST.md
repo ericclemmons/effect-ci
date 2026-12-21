@@ -197,10 +197,8 @@ older Vite+ aborted it (exit 134, `oxc_allocator … fixed_size.rs` panic). See
 The host plans a run in one Container: it checks the commit out, installs, and
 asks the project's workflow which checks it has (`effect-ci plan`). It then
 starts each check in a Container of its own, from the run's image. Each check
-checks the commit out itself. It starts from the project's image, which already has
-its dependencies, or installs them when no image has them. The host never saves an
-installed workspace: no key can cover every file an install script reads. Put what every
-check needs (tools, a prefetched dependency store) in the image: a `CI.image`
+checks the commit out itself and starts with the project's [dependencies](#dependencies),
+or installs them. Put what every check needs (tools, a prefetched dependency store) in the image: a `CI.image`
 Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
 changes. If a container is lost mid-run, the run fails and you rerun it.
 
@@ -229,7 +227,7 @@ start from it:
   lockfile installs until it lands.
 - **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
 - **These install in each check:** Yarn and Bun projects, projects in a subdirectory, hosts with their
-  own workspace image, an `.npmrc` that needs a credential, and installs that depend on more than those
+  own workspace image or without a Containers token, an `.npmrc` that needs a credential, and installs that depend on more than those
   files: a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package.
 
 `effect-ci teardown` deletes the images.

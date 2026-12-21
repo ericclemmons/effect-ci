@@ -190,7 +190,7 @@ test("effect-ci merge in a terminal: every run's approval gets its own prompt, m
   assert.equal(merged.status, 0, shown);
   const runs = decisions.map(({ path }) => path.split("/")[2]!);
   assert.equal(new Set(runs).size, 3, shown);
-  assert.match(runs.at(-1)!, /-main$/, "main's own run asks last, after it landed");
+  assert.match(runs.at(-1)!, /^artifacts-landed-app-/, "main's own run asks last, after it landed");
   assert.deepEqual(decisions.map(({ body }) => body), Array(3).fill({ decision: "approved" }));
   assert.equal(shown.split("  Approved.").length - 1, 3, shown);
   // A request that waited behind another prompt is named again at its own, with its run.
