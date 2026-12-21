@@ -26,11 +26,11 @@ export const imageFanout = (shape: Shape) => {
       yield* CI.step(check, shape === "image"
         ? function* () {
           const workspace = yield* checkout
-          return yield* workspace.exec(`${install} && pnpm ${check}`)
+          yield* workspace.exec(`${install} && pnpm ${check}`)
         }
         : function* () {
           const workspace = yield* installed
-          return yield* workspace.exec(`pnpm ${check}`)
-        }).pipe(CI.check)
+          yield* workspace.exec(`pnpm ${check}`)
+        })
   })
 }

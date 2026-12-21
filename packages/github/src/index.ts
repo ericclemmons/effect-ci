@@ -123,7 +123,6 @@ export const updateCheck = async (
 
 export * from "./app.ts"
 export * from "./checkout-auth.ts"
-export * from "./check-cache.ts"
 export * from "@effect-ci/ci/input-evidence"
 export * from "./reporter.ts"
 export * from "./repair.ts"

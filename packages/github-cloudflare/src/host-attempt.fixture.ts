@@ -13,7 +13,7 @@ export function hostAttemptProgram(fail = false, workspace = false, onBody = () 
   const test = CI.step("test", function* () {
     yield* prepare;
     if ((yield* CI.executionMode) === "execute") onBody();
-  }).pipe(CI.check);
+  });
   const build = CI.step<CI.Workspace | string>("build", function* () {
     yield* test;
     if ((yield* CI.executionMode) === "execute") onBody();

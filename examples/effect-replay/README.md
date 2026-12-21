@@ -173,7 +173,7 @@ node scripts/replay.ts pilot --speed 10 --dry-run       # the pilot's schedule (
 It refuses any account but `*.ericclemmons.workers.dev`.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source") is `check.yml`:
-each GitHub job or matrix entry is a `CI.check` with its own `standard-4` Container
+each GitHub job or matrix entry is a step with its own `standard-4` Container
 (4 vCPU, 12 GiB), started from the lockfile's image. There is no shared install and no
 snapshot. Each job:
 

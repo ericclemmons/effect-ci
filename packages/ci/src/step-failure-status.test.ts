@@ -13,7 +13,7 @@ test("thrown and typed failures mark their origin failed and blocked dependents 
       yield* prepare;
       if (typed) return yield* Effect.fail(original);
       throw original;
-    }).pipe(CI.check);
+    });
     const build = CI.step<string>("build", function* () {
       yield* check;
       builds++; return "built";

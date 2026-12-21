@@ -39,7 +39,7 @@ test("a command checkpoint keeps the step deadline without a long-running action
   const commands: CI.WorkflowStepConfig[] = []
   const check = CI.step("test", function* () {
     yield* CI.Workspace.local("/fixture").exec("node --test")
-  }, { timeout: "30 minutes", checkpoint: "command" }).pipe(CI.check)
+  }, { timeout: "30 minutes", checkpoint: "command" })
 
   const result = await CI.runPromise(CI.workflow("command checkpoint", () => check), {
     output: "silent",
@@ -63,18 +63,19 @@ test("a command checkpoint keeps the step deadline without a long-running action
   assert.deepEqual(commands, [{ timeout: "30 minutes" }])
 })
 
-test("a check that ends with a workspace command never commits that workspace", async () => {
-  // The hosted monorepo `test` check returned `workspace.exec(...)`. Committing
+test("a step that runs a workspace command without returning it never commits that workspace", async () => {
+  // The hosted monorepo `test` step returned `workspace.exec(...)`. Committing
   // that post-test workspace snapshotted a VM nothing consumes, after the
   // command had already passed, and failed when the host was redeployed.
+  // A step that only checks runs its command and returns nothing.
   const commits: string[] = []
   const install = CI.step("install", function* () {
     return yield* CI.Workspace.local("/fixture").exec("pnpm install --frozen-lockfile")
   })
   const test = CI.step("test", function* () {
     const workspace = yield* install
-    return yield* workspace.exec("node --test")
-  }, { timeout: "30 minutes", checkpoint: "command" }).pipe(CI.check)
+    yield* workspace.exec("node --test")
+  }, { timeout: "30 minutes", checkpoint: "command" })
 
   const result = await CI.runPromise(CI.workflow("check result", () => test), {
     output: "silent",

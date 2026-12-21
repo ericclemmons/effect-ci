@@ -26,4 +26,4 @@ export const format = CI.step("format source", function* () {
   if (formatted.files[path] !== source) {
     return yield* Effect.fail(new ActionsError(`${path} is not formatted`))
   }
-}).pipe(CI.check)
+})

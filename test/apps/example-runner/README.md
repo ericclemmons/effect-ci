@@ -524,7 +524,7 @@ recorded as a successful cached result. The adapter explicitly defaults command
 retries to zero, matching local execution. Workflow error serialization loses custom
 class identity, so the adapter restores its own command error code and diagnostics.
 
-The optional example uses `CI.check`: a read-only assertion does not return a new
+The optional example's checks return no value: a read-only assertion does not return a new
 workspace or trigger a needless snapshot. Its runner uses `standard-1` consistently.
 Superseded test instances remain in the native history; no instances were restarted.
 

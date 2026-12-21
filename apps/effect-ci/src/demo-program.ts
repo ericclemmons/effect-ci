@@ -26,14 +26,14 @@ const testSuite = CI.step(
     const workspace = yield* inferred.steps.typecheck!;
     yield* workspace.exec(testCommand);
   },
-).pipe(CI.check);
+);
 const syntax = CI.step(
   "syntax",
   function* () {
       const workspace = yield* inferred.checkout;
       yield* workspace.exec(syntaxCommand);
     },
-).pipe(CI.check);
+);
 const verifyBuild = CI.step(
   "verify build",
   function* () {

@@ -12,4 +12,4 @@ export const flaky = CI.step("flaky test", function* () {
   }
 }, {
   retries: { limit: 1, delay: 1000, backoff: "constant" },
-}).pipe(CI.check)
+})

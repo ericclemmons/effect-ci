@@ -15,10 +15,10 @@ export const lint = CI.step("lint", function* () {
   const workspace = yield* install
 
   yield* workspace.exec("npm run lint")
-}).pipe(CI.check)
+})
 
 export const format = CI.step("format", function* () {
   const workspace = yield* install
 
   yield* workspace.exec("npm run format")
-}).pipe(CI.check)
+})

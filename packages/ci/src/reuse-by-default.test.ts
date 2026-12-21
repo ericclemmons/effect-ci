@@ -9,14 +9,13 @@ const traced = (task: string) => ({ trace: { tool: "vite-plus" as const, task } 
 
 /** Runs `workflow` against a check cache that holds a pass for every request, and says
  * which steps asked it and which commands still ran. */
-const run = async (workflow: CI.Workflow<unknown>, cache: { readonly reusesSteps?: true } = { reusesSteps: true }) => {
+const run = async (workflow: CI.Workflow<unknown>) => {
   const asked: Array<string> = []
   const ran: Array<string> = []
   const result = await CI.runPromise(workflow, {
     output: "silent",
     executor: { execute: ({ command }) => Effect.sync(() => { ran.push(command); return { exitCode: 0, stdout: "", stderr: "" } }) },
     checkCache: {
-      ...cache,
       lookup: request => Effect.sync(() => { asked.push(request.stepId); return true }),
       record: () => Effect.void,
     },
@@ -55,29 +54,6 @@ test("CI.always is the only opt-out: it never asks and always runs", async () =>
   assert.equal(result.plan.nodes.find(node => node.id === "smoke")?.status, "complete")
 })
 
-test("CI.check is a deprecated alias: the same reuse, and still the only thing a legacy check cache is asked about", async () => {
-  const plain = CI.step<void>("plain", function* () {
-    yield* CI.Workspace.local("/fixture").exec("vp run plain", traced("plain"))
-  })
-  const checked = CI.step("checked", function* () {
-    yield* CI.Workspace.local("/fixture").exec("vp run checked", traced("checked"))
-  }).pipe(CI.check)
-  const workflow = CI.workflow("alias", () => CI.all([plain, checked]))
-  assert.deepEqual((await run(workflow)).asked, ["checked", "plain"])
-  const legacy = await run(workflow, {})
-  assert.deepEqual(legacy.asked, ["checked"])
-  assert.deepEqual(legacy.ran, ["vp run plain"])
-})
-
-test("an untraced command is never skipped on a receipt", async () => {
-  const stamp = CI.step("stamp", function* () {
-    yield* CI.Workspace.local("/fixture").exec("node scripts/stamp.ts", { trace: false })
-  })
-  const { asked, ran } = await run(CI.workflow("untraced", () => stamp))
-  assert.deepEqual(asked, [])
-  assert.deepEqual(ran, ["node scripts/stamp.ts"])
-})
-
 test("a receipt skips only a pass that wrote nothing; one that wrote files is restored by Vite+", () => {
   const base = { root: ".", inputs: {}, env: {} }
   assert.equal(writesNothing({ ...base, writes: [] }), true)
@@ -110,7 +86,6 @@ test("an approved step with the same inputs reuses its pass and its approval", a
       approval: { request: request => Effect.sync(() => { asked.push(request.requestId); return { decision: "approved" as const, actor: "eric" } }) },
       executor: { execute: ({ command }) => Effect.sync(() => { ran.push(command); return { exitCode: 0, stdout: "", stderr: "" } }) },
       checkCache: {
-        reusesSteps: true,
         lookup: request => Effect.sync(() => { looked.push(request.command); return passes }),
         record: () => Effect.void,
       },

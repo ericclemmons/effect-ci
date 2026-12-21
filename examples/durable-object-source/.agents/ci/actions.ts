@@ -15,4 +15,4 @@ export const verify = CI.step("verify Durable Object source", function* () {
   if ((yield* workspace.readFile("source.txt"))?.trim() !== "source from durable object") {
     return yield* Effect.fail(new ActionsError("Durable Object source was not materialized"))
   }
-}).pipe(CI.check)
+})

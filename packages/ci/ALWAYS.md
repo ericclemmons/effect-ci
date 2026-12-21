@@ -1,4 +1,4 @@
-# CI.check
+# CI.always
 
 Every step is cached, signed and reused by default. When a step's traced inputs
 are unchanged since a pass, the step is not run again, and the files it wrote
@@ -19,10 +19,8 @@ first difference. `effect-ci run --force` runs everything.
 Only traced commands are reused: a package.json script run through Vite+ with
 `workspace.exec("pnpm build")`. A command Vite+ doesn't trace always runs.
 
-## CI.always
-
-The one opt-out. A step that must run every time, such as a smoke test against
-production, opts out of receipts, the Vite+ cache and step replay:
+Pipe a step through `CI.always` to run it every time, such as a smoke test
+against production. It opts out of receipts, the Vite+ cache and step replay:
 
 ```ts
 export const smoke = CI.step("smoke", function* () {
@@ -36,13 +34,6 @@ When its target is not one of its traced inputs, such as a token or account in
 the environment that differs between a branch and main, pipe it through
 `CI.always`.
 
-## CI.check (deprecated)
+[Reusable lint](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
 
-`CI.step("lint", body).pipe(CI.check)` is now the same as `CI.step<void>("lint", body)`:
-a step that returns no workspace, so a runner never snapshots it. A check cache
-without `reusesSteps`, such as commit-keyed notes, is still asked only about
-`CI.check` steps.
-
-[Inspect required files](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
-[Reusable check](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
 [Reuse](../../examples/verification-evidence)

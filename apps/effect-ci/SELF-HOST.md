@@ -267,7 +267,7 @@ nothing is skipped on its receipt; a step that wrote files is restored from the
 Vite+ task cache. Only default-branch runs write that cache, so a step that wrote
 files on a branch runs once more on main; later main runs restore it. Only
 `CI.always` steps run every time
-([CI.check and CI.always](../../packages/ci/CHECK.md)):
+([CI.always](../../packages/ci/ALWAYS.md)):
 
 ```ts
 export const lint = CI.step("lint", function* () {

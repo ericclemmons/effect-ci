@@ -10,4 +10,4 @@ export const verifyPython = CI.step("verify baked-in python", function* () {
   const workspace = yield* checkout
 
   yield* workspace.exec("python3 --version")
-}).pipe(CI.check)
+})

@@ -56,7 +56,6 @@ export const recordHostEvidence = (path: string | undefined): void => { hostEvid
  * for it, a check that ran and passed reports what it read, for the host to sign.
  */
 export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence>, evidencePath?: string): CheckCache => ({
-  reusesSteps: true,
   lookup: request => Effect.gen(function* () {
     const subject = receiptSubject(request, "")
     if (!subject || request.workspace.kind !== "local") return false

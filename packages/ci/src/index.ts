@@ -138,8 +138,6 @@ export type WorkflowBody<A> = Body<A, [context: { readonly event: Event }]> | St
 type StepBody<A> = Body<A, []>
 
 interface StepDefinition<A = unknown> {
-  /** A deprecated `CI.check`: the only steps a check cache without `reusesSteps` is asked about. */
-  readonly check?: true
   /** `CI.always`: runs every time, with no receipt, Vite+ cache or step replay. */
   readonly always?: true
   readonly concurrency?: StepConcurrency
@@ -1429,13 +1427,14 @@ export interface CheckCacheRequest {
   readonly workspace: Workspace
 }
 
-/** Runner policy for reusing side-effect-free checks with the same exact inputs. */
+/**
+ * Runner policy for reusing a passing command with the same exact inputs. It is asked about
+ * every command of every step but a `CI.always` one, so it must only verify a pass whose
+ * skipping leaves the workspace as running it would: one that wrote no files, or a step the
+ * runner itself enrolled. A pass that wrote files runs again through Vite+, whose cache
+ * restores what it wrote.
+ */
 export interface CheckCache {
-  /**
-   * Every step may ask this adapter. It must only verify a pass that wrote no files: a pass
-   * that wrote files runs again through Vite+, whose cache restores what it wrote.
-   */
-  readonly reusesSteps?: true
   readonly lookup: (request: CheckCacheRequest) => Effect.Effect<boolean, unknown>
   /** Called only after successful execution. The result is the runner's output,
    * never an action-provided assertion. Older read-only adapters may ignore it. */
@@ -1902,20 +1901,6 @@ export const rollback = (undo: Effect.Effect<unknown, unknown, any>) =>
     stepDefinitions.add(effect)
     return effect
   }
-
-/**
- * @deprecated Every step is reused by default when its inputs are unchanged, so a check
- * needs no marker: use a plain `CI.step<void>`. Kept as an alias that returns `void` (so a
- * runner never snapshots its workspace), and so check caches without `reusesSteps`, such as
- * commit-keyed notes, keep reusing it.
- */
-export const check = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<void, unknown, Runtime | CurrentStep> => {
-  const definition = actionDefinitions.get(self as object)
-  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.check expects a CI step")
-  const effect = runStep<void>({ ...definition, check: true, body: Effect.asVoid(definition.body) })
-  stepDefinitions.add(effect)
-  return effect
-}
 
 /**
  * Runs a step every time: `CI.step("smoke test production", …).pipe(CI.always)`. Every other
@@ -2697,11 +2682,9 @@ const makeRuntime = (
         // Every check is side-effect free, so every check command may be reused. The adapter decides
         // what evidence it trusts: the same commit, or the same traced inputs. A traced or replayed
         // command is keyed by the command the step wrote, not by its wrapper.
-        // Every step is reused by default: an adapter with `reusesSteps` is asked about every
-        // traced command, one without only about a (deprecated) CI.check. CI.always never asks.
+        // Every step is reused by default, so every command but a CI.always step's asks.
         const stepDefinition = definitions.get(stepId)
-        const asks = stepDefinition && !stepDefinition.always && !execOptions?.diagnostic &&
-          (checkCache?.reusesSteps ? execOptions?.trace !== undefined : stepDefinition.check)
+        const asks = stepDefinition && !stepDefinition.always && !execOptions?.diagnostic
         const checkCacheRequest: CheckCacheRequest | undefined = asks
           ? { command: execOptions?.[displayedCommand] ?? command, event, stepId, workflowId, workspace,
             ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),

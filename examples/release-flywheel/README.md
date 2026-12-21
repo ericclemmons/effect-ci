@@ -25,8 +25,8 @@ with the SDK import and a checkout:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
-The test is a `CI.check`, so the host may skip the command when it finds valid
-signed evidence for this commit. The command runs with an empty environment:
+Like every step, the test is reused: the host may skip the command when it finds valid
+signed evidence for the same inputs. The command runs with an empty environment:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source {3}")
 

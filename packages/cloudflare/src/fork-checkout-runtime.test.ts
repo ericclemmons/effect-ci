@@ -25,8 +25,8 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
         return CI.workflow('fanout',function*(){
           for(const name of ['left','right','third'])
             yield* CI.step(name,shape==='install'
-              ?function*(){const ws=yield* install;return yield* ws.exec('pnpm test '+name)}
-              :function*(){const ws=yield* checkout;return yield* ws.exec('pnpm install --offline --frozen-lockfile && pnpm test '+name)}).pipe(CI.check);
+              ?function*(){const ws=yield* install;yield* ws.exec('pnpm test '+name)}
+              :function*(){const ws=yield* checkout;yield* ws.exec('pnpm install --offline --frozen-lockfile && pnpm test '+name)});
         });
       };
       export default{async fetch(request){const input=await request.json();

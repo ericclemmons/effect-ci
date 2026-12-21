@@ -17,12 +17,12 @@ Check out the source and install dependencies once:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=install "source")
 
-Define each check with `CI.check`. A check runs a command and returns no value.
+Define each check as a step that runs a command and returns no value.
 Both run a package script on the installed workspace:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source 'CI.check'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=lint "source")
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=format "source 'CI.check'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=format "source")
 
 Nothing in the checks says which one is optional. The workflow decides that.
 

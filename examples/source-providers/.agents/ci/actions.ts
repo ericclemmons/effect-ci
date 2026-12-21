@@ -18,4 +18,4 @@ export const verify = CI.step("verify materialized source", function* () {
   if (contents?.trim() !== "portable source") {
     return yield* Effect.fail(new ActionsError("source.txt was not materialized"))
   }
-}).pipe(CI.check)
+})

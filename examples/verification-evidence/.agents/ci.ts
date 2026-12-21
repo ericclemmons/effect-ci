@@ -1,5 +1,5 @@
 import * as CI from "@effect-ci/ci"
-import { gitNotesCheckCache } from "@effect-ci/github"
+import { inputEvidenceCheckCache } from "@effect-ci/github"
 
 import * as actions from "./ci/actions.ts"
 
@@ -11,7 +11,7 @@ export const local = ({ root }: { readonly root: string }): CI.RunConfiguration 
   if (!publicKey) return {}
 
   return {
-    checkCache: gitNotesCheckCache({
+    checkCache: inputEvidenceCheckCache({
       cwd: root,
       ...(process.env.EFFECT_CI_CHECK_PRIVATE_KEY
         ? { privateKey: process.env.EFFECT_CI_CHECK_PRIVATE_KEY }

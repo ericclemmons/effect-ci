@@ -5,7 +5,7 @@ export const test = CI.step("test", function* () {
   const workspace = yield* CI.workspace
 
   yield* workspace.exec("npm test")
-}).pipe(CI.check)
+})
 
 export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace

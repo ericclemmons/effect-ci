@@ -16,4 +16,4 @@ export const verify = CI.step("verify Artifacts source", function* () {
   if (contents?.trim() !== "source from artifacts") {
     return yield* Effect.fail(new ActionsError("Artifacts source was not materialized"))
   }
-}).pipe(CI.check)
+})

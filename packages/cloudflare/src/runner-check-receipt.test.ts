@@ -30,7 +30,7 @@ test("CI.env reuses a signed check across rotations and records only scrubbed ou
     const check = CI.step("test", function* () {
       yield* CI.env(name)
       yield* CI.Workspace.local(process.cwd()).exec(`printf %s "\${DEMO_KEY:-$OTHER_KEY}"`)
-    }).pipe(CI.check)
+    })
     await CI.runPromise(CI.workflow("demo", () => check), {
       event: request.event, output: "silent", onEvent: event => { events.push(event) },
       secrets: { allowEnv: [name], resolve: () => Effect.succeed(Redacted.make(value)) },
@@ -81,7 +81,7 @@ test("real CI remote verification is reused by SCM; actions and changed commits 
       receipts.set(await runnerCheckFingerprint(input.identity), JSON.stringify(await signRunnerCheckReceipt("trusted-host", pair.privateKey, input)))
     },
   }
-  const check = CI.step("test", function* () { yield* request.workspace.exec(identity.command) }).pipe(CI.check)
+  const check = CI.step("test", function* () { yield* request.workspace.exec(identity.command) })
   const build = CI.step("build", function* () { yield* check; return yield* request.workspace.exec("pnpm build") })
   const workflow = CI.workflow(identity.workflowId, () => build)
   const events: CI.RuntimeEvent[][] = []

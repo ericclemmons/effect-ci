@@ -13,7 +13,7 @@ export type Mode =
   | "split"
   /** One action per Turbo task, outputs moved through a Turbo remote cache. */
   | "split-remote-cache"
-  /** The same, with each task a `CI.check`: it returns no workspace to snapshot. */
+  /** The same, with each task returning no workspace to snapshot. */
   | "split-remote-cache-check"
 
 export interface BenchOptions {
@@ -97,8 +97,8 @@ export const benchWorkflow = (options: BenchOptions) => {
           // Dependents read the remote cache, never this workspace.
           ? CI.step(`task:${id}`, function* () {
             yield* CI.all(parents)
-            return yield* planned.exec(command)
-          }).pipe(CI.check)
+            yield* planned.exec(command)
+          })
           : CI.step(`task:${id}`, function* () {
             yield* CI.all(parents)
             return yield* planned.exec(command)
