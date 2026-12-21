@@ -27,7 +27,7 @@ export class MergeQueueObject extends DurableObject<ArtifactsEnvironment & { rea
     if (await this.#queue?.pending() && !await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + 3000);
   }
 
-  async enqueue(repo: string, branch: string, push: { before: string; after: string }, origin?: string) {
+  async enqueue(repo: string, branch: string, push: { before: string; after: string; pushedBy?: string }, origin?: string) {
     await this.ctx.storage.put("where", { repo, branch, ...(origin ? { origin } : {}) });
     const queued = await this.#open(repo, branch, origin).enqueue(push);
     await this.#keepMoving();

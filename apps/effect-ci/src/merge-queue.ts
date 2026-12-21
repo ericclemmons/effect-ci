@@ -20,6 +20,8 @@ export interface QueueEntry {
   /** What the pusher saw the branch at, and what they pushed. */
   readonly before: string;
   readonly after: string;
+  /** The host sign-in that pushed it: it can't approve its own CI change (ci-change.ts). */
+  readonly pushedBy?: string;
   /** The commit it is stacked on, the commit that stacking built, and that commit's run. */
   onto?: string;
   built?: string;
@@ -46,7 +48,7 @@ export interface QueueStatus {
 
 /** What the Git endpoint calls: a Durable Object stub, or a BranchQueue itself. */
 export interface MergeQueue {
-  enqueue(push: { readonly before: string; readonly after: string }): Promise<{ readonly id: string }>;
+  enqueue(push: { readonly before: string; readonly after: string; readonly pushedBy?: string }): Promise<{ readonly id: string }>;
   poll(id: string, seen: number): Promise<QueueStatus>;
 }
 
@@ -98,13 +100,13 @@ export class BranchQueue implements MergeQueue {
     return this.#exclusive(async state => state.entries.length > 0);
   }
 
-  async enqueue(push: { readonly before: string; readonly after: string }) {
+  async enqueue(push: { readonly before: string; readonly after: string; readonly pushedBy?: string }) {
     const id = crypto.randomUUID();
     // The same commit again (a pusher who gave up and pushed again) follows the entry already in line.
     const queued = await this.#exclusive(async state => {
       const same = state.entries.find(entry => entry.after === push.after || entry.built === push.after);
       if (same) return same.id;
-      const entry: QueueEntry = { id, before: push.before, after: push.after, lines: [] };
+      const entry: QueueEntry = { id, before: push.before, after: push.after, ...(push.pushedBy ? { pushedBy: push.pushedBy } : {}), lines: [] };
       const ahead = state.entries.length;
       entry.lines.push(ahead ? `queued for ${this.#dependencies.branch}: ${ahead} ahead of ${short(push.after)}` : `queued for ${this.#dependencies.branch}: first in line`);
       state.entries.push(entry);
@@ -203,7 +205,8 @@ export class BranchQueue implements MergeQueue {
         continue;
       }
       if (stale && stale !== entry.after && stale !== result.built) drop(stale);
-      const run = await startQueueRun(environment, workflow, index, repo, branch, result.built);
+      const run = await startQueueRun(environment, workflow, index, repo, branch, result.built,
+        { onto, ...(entry.pushedBy ? { pushedBy: entry.pushedBy } : {}) });
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
       entry.lines.push(result.built === entry.after

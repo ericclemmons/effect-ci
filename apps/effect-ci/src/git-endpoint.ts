@@ -147,6 +147,8 @@ export interface GitHost {
   readonly queue: (repo: string, branch: string) => MergeQueue;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
+  /** Who signed in to push: they can't approve their own commit's CI change. */
+  readonly pusher?: string;
 }
 
 const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack)$/;
@@ -330,7 +332,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     }
   }
   const queue = context.queue(repo, branch);
-  const { id } = await queue.enqueue({ before: update.before, after: update.after });
+  const { id } = await queue.enqueue({ before: update.before, after: update.after, ...(context.pusher ? { pushedBy: context.pusher } : {}) });
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {

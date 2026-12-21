@@ -3,6 +3,7 @@ import type * as CI from "@effect-ci/ci";
 import { operatorRemote } from "./remote-identity.ts";
 import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
+import { hostCiChange } from "./ci-change-host.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as Supersede from "@effect-ci/ci/supersede";
@@ -167,7 +168,10 @@ async function route(request: Request, environment: Environment, context: Execut
           { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
       const origin = new URL(request.url).origin;
+      // Who pushed: their own CI change waits for someone else (ci-change.ts).
+      const pusher = signIn?.ok ? signIn.identity : request.headers.get("cf-access-authenticated-user-email") ?? undefined;
       return gitEndpoint(request, {
+        ...(pusher ? { pusher } : {}),
         environment: environment as Environment & { ARTIFACTS: Artifacts },
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
@@ -308,6 +312,14 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   };
 };
 
+/** The merge-queue run's CI-change gate (ci-change.ts); undefined for every other run. */
+const ciChangeGate = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, root: string) => {
+  const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
+  const repo = artifactsRepoName(environment, parameters.repository);
+  if (!queue || !repo || !environment.ARTIFACTS) return undefined;
+  return hostCiChange({ artifacts: environment.ARTIFACTS, workflow: effectCIWorkflow({ exports }), repo, root, revision: parameters.revision, queue });
+};
+
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
     const build = buildRequest(parameters);
@@ -332,7 +344,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
             { ...check, run: instanceId, commit: parameters.revision });
         },
-        ...(remote?.force ? {} : { plans: planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow) }) }).workflow;
+        ...(remote?.force ? {} : { plans: planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow) }),
+        // A queued commit that changed the CI definition waits for someone other than its pusher.
+        ciChange: ciChangeGate(environment as unknown as Environment, exports, parameters, project?.root ?? root) }).workflow;
   },
   {
     // No workspace cache: the run's image is its environment. A check's Container

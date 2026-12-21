@@ -265,10 +265,11 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
 /** The run of a commit waiting in `branch`'s merge queue: a `MergeQueue` event on its queue
  * ref, so steps for `branch` (deploys) and its deploy credentials wait until it lands. */
 export const startQueueRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
-  index: RunIndex | undefined, repo: string, branch: string, revision: string) => {
+  index: RunIndex | undefined, repo: string, branch: string, revision: string,
+  queued: { readonly onto?: string; readonly pushedBy?: string } = {}) => {
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index)]);
-  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
+  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch, ...queued } });
   return "retry" in result ? undefined : result;
 };
 
@@ -364,7 +365,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Someone moved the branch again since: theirs is gated by its own event.
   if (reverted !== "ok") { console.info("[artifacts-gate] not reverted", { repo, after, reverted }); return undefined; }
   await index.setPendingMerge(repo, after, { branch: defaultBranch, base: before });
-  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, existing, repo, index, { queue: { base: defaultBranch } });
+  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, existing, repo, index, { queue: { base: defaultBranch, onto: before } });
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
   console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, after, instanceId: started.instanceId });
   return { instanceId: started.instanceId, started: started.started, gated: true };

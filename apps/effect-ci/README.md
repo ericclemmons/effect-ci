@@ -103,6 +103,14 @@ branch only when that run passed, then starts the branch's own `Push` run
 (`artifacts-<repo>-<sha>-<branch>`): checks replay from receipts and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
 See the [Git endpoint](./src/git-endpoint.ts "source").
 
+A queued commit that changes the CI definition (the project's `.agents/**`, or its
+`package.json` when CI runs the package scripts) lands only after a person who
+didn't push it approves. The commit's own CI still runs, so a pull request can fix
+CI. The approval arrives like any other (the push prompt, the approval route,
+Slack) and shows the plan diff, such as `removed check: lint`. An approval from the
+pusher, or from someone not signed in, doesn't count: the host asks again, up to
+five times, and then refuses the commit. See the [CI-change gate](./src/ci-change.ts "source").
+
 The host's `ArtifactsPushWorkflow` is still subscribed to `cf.artifacts.repo.pushed`
 events for the whole namespace (Workflow `events` in [`cloudflare.config.ts`](./cloudflare.config.ts "source")),
 so a push made straight to Artifacts with an account token starts its run too.

@@ -61,8 +61,9 @@ export interface RemoteWorkflowParameters {
   readonly force?: true
   /** Set only by the host when a repository's `export const schedule` fires: the run is a `Schedule` event. */
   readonly schedule?: { readonly cron: string; readonly scheduledTime: number }
-  /** Set only by the host for a commit waiting in `base`'s merge queue: the run is a `MergeQueue` event. */
-  readonly queue?: { readonly base: string }
+  /** Set only by the host for a commit waiting in `base`'s merge queue: the run is a `MergeQueue` event.
+   * `onto` is the commit it is checked on top of; `pushedBy`, the sign-in that pushed it. */
+  readonly queue?: { readonly base: string; readonly onto?: string; readonly pushedBy?: string }
 }
 
 export type WorkflowParameters = GitHubWorkflowParameters | RemoteWorkflowParameters

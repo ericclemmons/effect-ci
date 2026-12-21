@@ -199,7 +199,7 @@ test("git push to main: the commit runs as a MergeQueue event, lands, then main 
   assert.deepEqual(created, [artifactsRunId("walkthrough", squash), landedRunId("walkthrough", "main", squash)],
     "not the branch's run: the queue's, then main's own after it lands");
   // Before it lands, nothing about the run says main: no `event.branch === "main"`, no deploy token.
-  assert.deepEqual(params.get(artifactsRunId("walkthrough", squash)), { ref: queueRef("main", squash), queue: { base: "main" } });
+  assert.deepEqual(params.get(artifactsRunId("walkthrough", squash)), { ref: queueRef("main", squash), queue: { base: "main", onto: base } });
   assert.deepEqual(params.get(landedRunId("walkthrough", "main", squash)), { ref: "refs/heads/main" });
   assert.equal(refs.get("refs/heads/main"), squash);
   assert.equal(refs.has(queueRef("main", squash)), false, "the candidate ref is cleaned up");

@@ -1,7 +1,9 @@
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { approverProblem, ciChangeRequest, type CiChange } from "./ci-change.ts";
 import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
@@ -288,7 +290,29 @@ export interface StandaloneOptions {
     readonly lookup: () => Promise<ReadonlyArray<PlannedCheck> | undefined>;
     readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => Promise<unknown>;
   } | undefined;
+  /** A merge-queue run only: what the commit changed in the CI definition, given its planned
+   * checks (undefined: it ran as one action). A change waits for someone other than the pusher. */
+  readonly ciChange?: ((checks: ReadonlyArray<string> | undefined) => Promise<CiChange | undefined>) | undefined;
 }
+
+/** A queued commit's CI change found no approver who counts. */
+export class CiChangeRefused extends Data.TaggedError("CiChangeRefused")<{ readonly message: string }> {}
+
+/** Most times one run asks before giving up on an approver who counts. */
+const ciChangeAttempts = 5;
+
+/** The CI-change gate: an approval from a signed-in person who didn't push the commit. */
+const approveCiChange = (change: CiChange) => Effect.gen(function* () {
+  const approval = yield* CI.Approval;
+  const request = ciChangeRequest(change);
+  for (let attempt = 1; attempt <= ciChangeAttempts; attempt++) {
+    const answer = yield* approval.request(attempt === 1 ? request : { ...request, id: `ci-change-${attempt}` });
+    const problem = approverProblem(change, answer);
+    if (!problem) return;
+    yield* Effect.logWarning(`CI change: ${problem}; asking again`);
+  }
+  return yield* new CiChangeRefused({ message: `CI change to ${change.base}: no approval from someone other than the pusher` });
+});
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in unprivileged workspaces through the same CLI used locally.
@@ -519,14 +543,21 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   return {
     workflow: CI.workflow("hosted-ci", function* () {
       const planned = yield* project;
-      if (!planned.checks) return;
-      const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
-      // Every check runs to its end, as GitHub runs every job: a failed or cancelled
-      // check doesn't stop the others (a newer commit's run may be waiting for one).
-      // Then the run fails with the first check that failed.
-      yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)),
-        { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
-      yield* Effect.forEach(planned.checks, check => checkAction(check, all), { discard: true });
+      if (planned.checks) {
+        const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
+        // Every check runs to its end, as GitHub runs every job: a failed or cancelled
+        // check doesn't stop the others (a newer commit's run may be waiting for one).
+        // Then the run fails with the first check that failed.
+        yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)),
+          { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
+        yield* Effect.forEach(planned.checks, check => checkAction(check, all), { discard: true });
+      }
+      // Its checks passed. A queued commit that changed CI still waits for someone else to say yes.
+      if (options.ciChange && (yield* CI.executionMode) !== "plan") {
+        const checks = planned.checks?.map(check => check.stepId);
+        const change = yield* Effect.promise(() => options.ciChange!(checks));
+        if (change) yield* approveCiChange(change);
+      }
     }),
   };
 }

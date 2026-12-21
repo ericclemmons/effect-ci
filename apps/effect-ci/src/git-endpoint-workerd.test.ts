@@ -17,6 +17,7 @@ const worker = `
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { BranchQueue } from "./merge-queue.ts";
+import { approverProblem, ciChangeRequest } from "./ci-change.ts";
 
 const zero = "0".repeat(40);
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/app.git";
@@ -65,7 +66,24 @@ export class Run extends WorkflowEntrypoint {
     // What the project's commands would read as their event (deploy-credentials.ts runEnvironment).
     const seen = event.payload.queue ? "MergeQueue into " + event.payload.queue.base + " on " + event.payload.ref : "Push on " + event.payload.ref;
     await step.do("event", async () => ({ stdout: seen }));
-    if (!event.payload.revision.startsWith("d")) return { seen };
+    // A commit starting with "f" changed CI: the host program's gate (standalone-program.ts),
+    // asking until someone other than the pusher approves.
+    if (event.payload.queue && event.payload.revision.startsWith("f")) {
+      const change = { base: event.payload.queue.base, paths: [".agents/ci.ts"], removed: ["lint"], added: [],
+        ...(event.payload.queue.pushedBy ? { pushedBy: event.payload.queue.pushedBy } : {}) };
+      const request = ciChangeRequest(change);
+      for (let attempt = 1; ; attempt++) {
+        const id = attempt === 1 ? request.id : request.id + "-" + attempt;
+        await step.do("approval:request:" + id, async () => ({ approval: { requestId: id, stepId: id, title: request.title,
+          summary: request.summary, path: "runs/" + event.instanceId + "/approvals/" + id } }));
+        const answer = await step.waitForEvent("approval:" + id, { type: "approval-" + id, timeout: "1 minute" });
+        if (answer.payload.decision !== "approved") throw new Error("CI change rejected");
+        const problem = approverProblem(change, answer.payload);
+        if (!problem) break;
+        await step.do("refused " + id, async () => ({ stdout: "CI change: " + problem + "; asking again" }));
+      }
+    }
+    if (!event.payload.revision.startsWith("d")) return { seen, queue: event.payload.queue };
     await step.do("approval:request:deploy", async () => ({ approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?",
       summary: "Lint and build passed.", path: "runs/" + event.instanceId + "/approvals/deploy-request" } }));
     const answer = await step.waitForEvent("approval:deploy", { type: "approval-deploy-request", timeout: "1 minute" });
@@ -87,13 +105,17 @@ export default {
   async fetch(request, env) {
     const run = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/status$/);
     if (run) return Response.json(await (await env.RUN.get(run[1])).status().catch(() => ({ status: "missing" })));
-    const approval = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/approvals\\/deploy-request$/);
+    const approval = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/approvals\\/([^/]+)$/);
     if (approval && request.method === "POST") {
       const { decision } = await request.json();
-      await (await env.RUN.get(approval[1])).sendEvent({ type: "approval-deploy-request", payload: { decision } });
+      // As the host's approval route: the approver is the Access sign-in, when there is one.
+      const actor = request.headers.get("cf-access-authenticated-user-email");
+      await (await env.RUN.get(approval[1])).sendEvent({ type: "approval-" + approval[2], payload: { decision, ...(actor ? { actor } : {}) } });
       return Response.json({ decision });
     }
+    const pusher = request.headers.get("x-test-pusher");
     return gitEndpoint(request, {
+      ...(pusher ? { pusher } : {}),
       environment: environment(env),
       workflow: env.RUN,
       runUrl: id => "https://host.invalid/runs/" + id,
@@ -133,12 +155,13 @@ const runtime = async () => {
 
 /** `git push` of one ref, side-band on: each progress line with when it arrived, and the report. */
 const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => Promise<Response> }, ref: string, after: string,
-  onLine?: (text: string) => void) => {
+  onLine?: (text: string) => void, pusher?: string) => {
   const zero = "0".repeat(40);
   const command = pkt(`${zero} ${after} ${ref}\0 report-status side-band-64k quiet object-format=sha1 agent=git/2.50\n`);
   const body = new Uint8Array([...command, ...new TextEncoder().encode("0000PACK")]);
   const started = Date.now();
-  const response = await host.dispatchFetch("https://host.invalid/git/app.git/git-receive-pack", { method: "POST", body });
+  const response = await host.dispatchFetch("https://host.invalid/git/app.git/git-receive-pack",
+    { method: "POST", body, ...(pusher ? { headers: { "x-test-pusher": pusher } } : {}) });
   const reader = response.body!.getReader();
   const lines: Array<{ at: number; text: string }> = [];
   let pending = new Uint8Array(), report = new Uint8Array();
@@ -209,4 +232,33 @@ test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, 
   }
   assert.equal(status.status, "complete", JSON.stringify(status));
   assert.equal(status.output?.seen, "Push on refs/heads/main");
+});
+
+test("in workerd, a queued CI change: the pusher's own approval doesn't count, someone else's lands it", { timeout: 60_000 }, async t => {
+  const host = await runtime();
+  t.after(() => host.dispose());
+  const after = "f".repeat(40);
+  const answers: Array<Promise<Response>> = [];
+  const approvers = ["agent@example.com", "eric@example.com"];
+  const { lines, report } = await push(host, "refs/heads/main", after, text => {
+    const marker = text.match(/^effect-ci: ::effect-ci-push-approval::(\{.*\})$/)?.[1];
+    const actor = approvers[answers.length];
+    if (marker && actor) answers.push(host.dispatchFetch(JSON.parse(marker).url, { method: "POST",
+      headers: { "cf-access-authenticated-user-email": actor }, body: JSON.stringify({ decision: "approved" }) }));
+  }, "agent@example.com");
+  const shown = lines.map(line => line.text).join("\n");
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"], shown);
+  assert.equal(answers.length, 2, shown);
+  for (const answer of answers) assert.equal((await answer).status, 200);
+  assert.ok(shown.includes([
+    "effect-ci: ⏸ Approval requested: CI changed: land on main?",
+    "effect-ci:   changed: .agents/ci.ts",
+    "effect-ci:   removed check: lint",
+    "effect-ci:   Approve as someone other than agent@example.com.",
+  ].join("\n")), shown);
+  assert.match(shown, /CI change: agent@example\.com pushed this commit and can't approve its CI change; asking again/, shown);
+  // The queue run carried who pushed it and what it was stacked on.
+  const status = await (await host.dispatchFetch(`https://host.invalid/runs/artifacts-app-${after}/status`)).json() as
+    { output?: { queue?: { base: string; onto?: string; pushedBy?: string } } };
+  assert.deepEqual(status.output?.queue, { base: "main", onto: "0".repeat(40), pushedBy: "agent@example.com" });
 });
