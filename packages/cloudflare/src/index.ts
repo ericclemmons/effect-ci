@@ -374,8 +374,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const running: Array<{ key: string; record: LaunchRecord }> = []
       for (const [key, record] of await this.ctx.storage.list<LaunchRecord>({ prefix: "check-launch:" })) {
         if (record.notified) continue
+        const alive = containerRunning()
+        console.info("[check-launch] resume", { key, running: alive, capture: !!record.capture, finished: !!record.outcome, ageMs: record.started ? Date.now() - record.started : undefined })
         // A deploy restarts this Object but keeps its Container running: the command runs on there.
-        if (!record.outcome && record.capture && containerRunning()) { running.push({ key, record }); continue }
+        if (!record.outcome && record.capture && alive) { running.push({ key, record }); continue }
         const outcome: CheckOutcome = record.outcome ?? { error: "Container command result unavailable" }
         if (!record.outcome) await this.ctx.storage.put(key, { ...record, finished: Date.now(), outcome })
         lost.push({ key, instance: record.instance, outcome })
@@ -401,9 +403,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
       outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr) })
         : { error: "Container command result unavailable" }
-    } catch {
+    } catch (error) {
+      console.warn("[check-launch] reattach failed", { key, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : typeof error })
       outcome = { error: "Container command result unavailable" }
     }
+    if ("error" in outcome) console.warn("[check-launch] reattach found no result", { key })
     await this.ctx.storage.put(key, { instance: record.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
     this.launching.delete(key)
     await this.reportLaunch(key, record.instance, outcome)
