@@ -432,6 +432,23 @@ test("a check that fails or is cancelled leaves the run's other checks running t
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+// A check's Container is billed until it stops; left alone it idles ~26 s after its last
+// command (COST-1). The host frees it as soon as the check's step ends, pass or fail.
+test("the host frees each check's Container as soon as the check ends, passed or failed", async () => {
+  const project = twoChecks();
+  try {
+    const released: Array<{ readonly stepId: string; readonly at: number }> = [];
+    const { commands } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+      containers: 20, releaseCheck: async stepId => { released.push({ stepId, at: Date.now() }); } }),
+      stepId => stepId === "check-a" ? 1 : undefined);
+    assert.deepEqual(released.map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+    for (const { stepId, at } of released) {
+      const last = Math.max(...commands.filter(command => command.stepId === stepId).map(({ ended }) => ended));
+      assert.ok(at >= last, `${stepId} was freed after its last command`);
+    }
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("a zero-config project's scripts run as checks of their own on the host", async () => {
   const project = mkdtempSync(join(tmpdir(), "effect-ci-host-zero-config-"));
   try {

@@ -394,6 +394,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       { containers: runContainers(environment as unknown as Environment),
         ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
+        // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
+        releaseCheck: stepId => (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+          .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).interrupt("Check finished"),
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
