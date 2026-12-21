@@ -473,7 +473,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
     if (before && relativePath !== undefined && isInstalledDependency(relativePath) && !tracked(relativePath)) {
-      installed = true
+      if (!toolCache(relativePath)) installed = true
       // A run that installs is never recorded, so these were there, unless the run made the folder they are in.
       const holder = dirname(packagesFolder(relativePath))
       return notInstalledFile(relativePath) || made(holder) || parents.has(holder) ? undefined : relativePath
