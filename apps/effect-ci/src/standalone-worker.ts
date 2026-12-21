@@ -341,7 +341,7 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
     ...(event ? [event._tag, event.ref ?? null] : [])]);
   return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}), ...(landingEvent ? { landingEvent } : {}),
-    namespaces: reuseNamespaces(environment, exports, parameters), changes: Cloudflare.artifactsChanges(artifacts, repo),
+    namespaces: reuseNamespaces(environment, exports, parameters), changed: Cloudflare.artifactsReadsChanged(artifacts, repo),
     readsOf: (cwd, trace) => Cloudflare.checkReadsOf(checkoutDirectory, cwd, trace as Parameters<typeof Cloudflare.checkReadsOf>[2]) });
 };
 
@@ -363,6 +363,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
+    const plans = remote?.force ? undefined : planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow);
+    // Looked up now, while the Workflow journals its first steps: a reused plan is ready when `project workflow` asks.
+    plans?.lookup().catch(() => undefined);
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
         const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
@@ -392,7 +395,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
             { ...check, run: instanceId, commit: parameters.revision });
         },
-        ...(remote?.force ? {} : { plans: planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow) }) }).workflow;
+        ...(plans ? { plans } : {}) }).workflow;
   },
   {
     // No workspace cache: the run's image is its environment. A check's Container

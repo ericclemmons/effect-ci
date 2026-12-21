@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, BranchState, branchSupersede, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -167,6 +167,17 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   const changes = await artifactsChanges(artifacts, "repo")(from, to)
   assert.deepEqual([...changes.files].sort(), ["a/input.txt", "c/old.txt", "d/e/new.txt"])
   assert.deepEqual([...changes.dirs].sort(), ["", "c", "d", "d/e"])
+  // PERF-PLAN: the plan cache compares only what the plan read, and agrees with the full diff.
+  const readsChanged = artifactsReadsChanged(artifacts, "repo")
+  for (const files of [["b/input.txt"], ["a/input.txt"], ["b/input.txt", "c/old.txt"], ["d/e/new.txt"], [".env", "b"]]) {
+    const reads = { files: Object.fromEntries(files.map(path => [path, true] as const)), dirs: {} }
+    assert.equal(await readsChanged(reads, from, to), Supersede.changedInput(reads, changes), files.join(" "))
+  }
+  // A listed folder: changed whenever its tree differs (a superset of its added and deleted paths).
+  assert.equal(await readsChanged({ files: {}, dirs: { c: true } }, from, to), "c/")
+  // A folder the plan looked up that appeared: changed (the full diff lists only its files).
+  assert.equal(await readsChanged({ files: { d: true }, dirs: {} }, from, to), "d")
+  assert.equal(await readsChanged({ files: { "b/input.txt": true }, dirs: {} }, from, from), undefined)
 })
 
 /** A feature branch whose checks main traced on c0: check-b reads only b/. */

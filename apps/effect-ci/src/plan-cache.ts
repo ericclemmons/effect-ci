@@ -1,4 +1,3 @@
-import * as Supersede from "@effect-ci/ci/supersede";
 import type { CheckReads } from "@effect-ci/cloudflare";
 import type { PlanEntry } from "./check-receipts-store.ts";
 import type { ReuseNamespaces } from "./check-receipts.ts";
@@ -27,24 +26,27 @@ export const planCacheOf = <Event>(options: {
   /** A merge-queue run's: the event its commit's run on the default branch will have. */
   readonly landingEvent?: Event;
   readonly namespaces: Promise<ReuseNamespaces & { readonly promote?: string }>;
-  readonly changes: (from: string, to: string) => Promise<Supersede.CommitChanges>;
+  /** The first read two commits disagree on (`artifactsReadsChanged`), or undefined. */
+  readonly changed: (reads: CheckReads, from: string, to: string) => Promise<string | undefined>;
   readonly readsOf: (cwd: string, trace: unknown) => CheckReads | undefined;
 }) => {
   const { store, repo, revision } = options;
+  let looked: Promise<ReadonlyArray<PlannedCheck> | undefined> | undefined;
   const keyed = (namespace: string, event: Event | undefined) => JSON.stringify([namespace, options.key(event)]);
   return {
     landingEvent: options.landingEvent,
-    lookup: async (): Promise<ReadonlyArray<PlannedCheck> | undefined> => {
+    /** Started once, at the run's start: entries are compared at once, the first in order wins. */
+    lookup: (): Promise<ReadonlyArray<PlannedCheck> | undefined> => looked ??= (async () => {
       const { reads, promote } = await options.namespaces;
       // The queue run that landed this exact commit planned it for this run's event too.
       if (promote)
         for (const entry of await store.plans(repo, keyed(promote, options.event)))
           if (entry.commit === revision) return entry.checks;
-      for (const namespace of reads)
-        for (const entry of await store.plans(repo, keyed(namespace, options.event)))
-          if (Supersede.changedInput(entry.reads, await options.changes(entry.commit, revision)) === undefined) return entry.checks;
-      return undefined;
-    },
+      const entries = (await Promise.all(reads.map(namespace => store.plans(repo, keyed(namespace, options.event))))).flat();
+      const unchanged = await Promise.all(entries.map(entry =>
+        options.changed(entry.reads, entry.commit, revision).then(path => path === undefined, () => false)));
+      return entries.find((_, index) => unchanged[index])?.checks;
+    })(),
     save: async (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string, landing?: ReadonlyArray<PlannedCheck>) => {
       const { own } = await options.namespaces;
       const reads = options.readsOf(cwd, JSON.parse(trace));

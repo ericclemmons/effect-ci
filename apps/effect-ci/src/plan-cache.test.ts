@@ -21,7 +21,7 @@ const store = () => {
 const changes = async (from: string, to: string) => Supersede.changesOf(from, to, from === to ? [] : [["M", "a/input.txt"] as const]);
 const reads = { files: { "a/input.txt": "f" }, dirs: {} } as never;
 const cacheFor = (plans: ReturnType<typeof store>, parameters: { ref: string; revision: string; queue?: { base: string } }, landed = false) =>
-  planCacheOf({ store: plans, repo: "demo", revision: parameters.revision, changes, readsOf: () => reads,
+  planCacheOf({ store: plans, repo: "demo", revision: parameters.revision, changed: async (reads, from, to) => Supersede.changedInput(reads, await changes(from, to)), readsOf: () => reads,
     // The event is the only part of the key that differs between a queue run and main's run.
     key: event => JSON.stringify(["checks-v2", event]), event: parameters.queue ? "merge_group" : "push",
     ...(parameters.queue ? { landingEvent: "push" } : {}),

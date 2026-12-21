@@ -228,6 +228,71 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
   }
 }
 
+/**
+ * Which traced read two commits of an Artifacts repository disagree on, without diffing the
+ * whole trees: each read path is resolved in both, pruned at the first equal subtree. A file
+ * counts as changed when its entry (hash, mode, kind) differs, as `artifactsChanges` +
+ * `changedInput` would say; a listed folder when its tree differs at all, a superset of the
+ * added or deleted paths below it (it may re-plan more often, never reuse wrongly).
+ * Trees are content-addressed, so reads are shared across every comparison.
+ */
+export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
+  type Entry = { readonly hash: string; readonly mode: string; readonly type: string }
+  const trees = new Map<string, Promise<ReadonlyMap<string, Entry>>>()
+  const roots = new Map<string, Promise<string>>()
+  // Held for the run's lifetime: one handle serves every comparison.
+  let opened: ReturnType<Artifacts["get"]> | undefined
+  const repository = () => opened ??= artifacts.get(repo)
+  const tree = (hash: string) => {
+    let found = trees.get(hash)
+    if (!found) {
+      found = repository().then(async handle => new Map(((await handle.readTree(hash)) ?? []).map(entry => [entry.name, entry as Entry] as const)))
+      found.catch(() => trees.delete(hash))
+      trees.set(hash, found)
+    }
+    return found
+  }
+  const root = (commit: string) => {
+    let found = roots.get(commit)
+    if (!found) {
+      found = repository().then(async handle => {
+        const read = await handle.readCommit(commit)
+        if (!read) throw Error(`Commit ${commit} is not in ${repo}`)
+        return read.treeHash
+      })
+      found.catch(() => roots.delete(commit))
+      roots.set(commit, found)
+    }
+    return found
+  }
+  /** The two commits' entries at `path`, or "same" once a shared ancestor tree proves it unchanged. */
+  const entries = async (from: string, to: string, path: string): Promise<"same" | readonly [Entry | undefined, Entry | undefined]> => {
+    let [left, right]: [Entry | undefined, Entry | undefined] = [
+      { hash: await root(from), mode: "040000", type: "tree" }, { hash: await root(to), mode: "040000", type: "tree" }]
+    for (const name of path === "" ? [] : path.split("/")) {
+      if (left && right && left.hash === right.hash) return "same"
+      const [l, r]: ReadonlyArray<ReadonlyMap<string, Entry> | undefined> = await Promise.all([left?.type === "tree" ? tree(left.hash) : undefined, right?.type === "tree" ? tree(right.hash) : undefined])
+      left = l?.get(name); right = r?.get(name)
+    }
+    return [left, right]
+  }
+  return async (reads: CheckReads, from: string, to: string): Promise<string | undefined> => {
+    if (from === to) return undefined
+    const files = await Promise.all(Object.keys(reads.files).map(async path => {
+      const found = await entries(from, to, path)
+      if (found === "same") return undefined
+      const [left, right] = found
+      if (left?.type === "tree" && right?.type === "tree") return undefined
+      return left?.hash === right?.hash && left?.mode === right?.mode && left?.type === right?.type ? undefined : path
+    }))
+    const dirs = await Promise.all(Object.keys(reads.dirs).map(async path => {
+      const found = await entries(from, to, path)
+      return found === "same" || found[0]?.hash === found[1]?.hash ? undefined : `${path}/`
+    }))
+    return [...files, ...dirs].find(path => path !== undefined)
+  }
+}
+
 /** How a run supersedes its checks. */
 export const untracedCheckMarker = CIInternal.untracedCheckMarker
 
