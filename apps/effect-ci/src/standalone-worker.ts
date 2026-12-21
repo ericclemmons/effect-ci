@@ -384,7 +384,9 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const { defaultBranch } = await artifacts.info();
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
   return Cloudflare.branchSupersede({
-    ...(queue ? { queue, landings: async () => await runIndex(exports)?.landings?.(repo, queue.base) ?? [] } : {}),
+    // No `landings`: a queued commit reruns every check. A check's reads can name a file its install
+    // built, which no commit holds, so a change to its source looks like no change; that must never land one.
+    ...(queue ? { queue } : {}),
     namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
