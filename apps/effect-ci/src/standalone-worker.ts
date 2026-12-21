@@ -22,7 +22,7 @@ import { planCacheOf } from "./plan-cache.ts";
 import { workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
-import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
+import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken } from "./secret-grants.ts";
@@ -253,7 +253,8 @@ async function route(request: Request, environment: Environment, context: Execut
     if (isEventsRoute(path)) {
       if (request.method !== "POST") return new Response("POST a signed event\n", { status: 405 });
       const index = runIndex(context.exports);
-      const result = await ingestEvent(request, environment, effectCIWorkflow(context), (repo, branch, revision) => index.landed!(repo, branch, revision));
+      const result = await ingestEvent(request, environment, effectCIWorkflow(context), (repo, branch, revision) => index.landed!(repo, branch, revision),
+        eventRoutes(environment, context.exports));
       console.info("[events]", result);
       const origin = new URL(request.url).origin;
       return Response.json(result.status === "started" ? { ...result, url: `${origin}/runs/${result.instanceId}` } : result,
@@ -390,6 +391,15 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}), ...(landingEvent ? { landingEvent } : {}),
     namespaces: reuseNamespaces(environment, exports, parameters), changed: Cloudflare.artifactsReadsChanged(artifacts, repo),
     readsOf: (cwd, trace) => Cloudflare.checkReadsOf(checkoutDirectory, cwd, trace as Parameters<typeof Cloudflare.checkReadsOf>[2]) });
+};
+
+/** The landed head's workflow manifest: which events its CI.on workflows handle (event-ingest.ts). */
+const eventRoutes = (environment: Environment, exports: unknown): EventRoutes => async (repo, revision) => {
+  const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
+  if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return undefined;
+  const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  return (await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
+    cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } }))?.on;
 };
 
 /** Plans with no Container (plan-manifest.ts): the commit's manifest, made at push or now. */

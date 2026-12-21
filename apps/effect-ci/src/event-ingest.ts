@@ -1,13 +1,12 @@
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 import type { ArtifactsEnvironment } from "./artifacts-push.ts";
-import { readWorkflowSource } from "./repository-schedule.ts";
 
 // Events that are not pushes: a flag going live, a Workers alert, a Slack reaction, any signed
 // webhook. `POST /events/<repo>` with a body `{ "type": "flag_changed", … }`, signed with the
 // host's EFFECT_CI_EVENTS_SECRET. The Worker routes it with no Container: it reads the landed
-// default-branch head's `.agents/ci.ts` as text (never importing it), and starts a run only when
-// its `CI.on({ … })` has a handler for the event's tag. An unhandled event starts nothing.
+// default-branch head's workflow manifest (plan-manifest.ts), and starts a run only when one of its
+// `CI.on({ … })` workflows has a handler for the event's tag. An unhandled event starts nothing.
 
 /** The event names the endpoint accepts, and the `CI.Event` tag each becomes (packages/ci event.ts). */
 export const eventTags = {
@@ -21,17 +20,16 @@ export type EventName = keyof typeof eventTags;
 const allTags = ["Push", "PullRequest", "MergeQueue", "Dispatch", "Schedule", ...Object.values(eventTags)] as const;
 
 /**
- * The tags `source`'s `CI.on({ … })` handles: its handler keys. Prototype: read from the
- * text, as `export const schedule` is. A handler record built elsewhere and imported is missed
- * (the event is then ignored, never run by mistake).
+ * Which event tags the repository's workflows handle at `revision`: each exported workflow's
+ * `CI.on({ … })` keys (plan-manifest.ts, from evaluating the landed ci.ts in a sandbox), or "all"
+ * for a `CI.workflow`. Undefined when there is no manifest.
  */
-export const eventRoutes = (source: string): ReadonlySet<string> => {
-  const start = source.search(/\bCI\.on\s*\(/);
-  if (start < 0) return new Set();
-  const routes = new Set<string>();
-  for (const match of source.slice(start).matchAll(new RegExp(`[{,]\\s*(${allTags.join("|")})\\s*:`, "g"))) routes.add(match[1]!);
-  return routes;
-};
+export type EventRoutes = (repo: string, revision: string) => Promise<Readonly<Record<string, ReadonlyArray<string> | "all">> | undefined>;
+
+/** Whether `on` routes `tag`. An event that is not a push never goes to a catch-all `CI.workflow` ("all"):
+ * only a handler written for it runs, so push work never runs for a flag or an alert. */
+export const handles = (on: Readonly<Record<string, ReadonlyArray<string> | "all">>, tag: string): boolean =>
+  Object.values(on).some(tags => tags !== "all" && tags.includes(tag));
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 
@@ -69,6 +67,7 @@ export const ingestEvent = async (
   environment: ArtifactsEnvironment & { readonly EFFECT_CI_EVENTS_SECRET?: string },
   workflow: Workflow<WorkflowParameters>,
   landed: (repo: string, branch: string, revision: string) => Promise<boolean>,
+  routes: EventRoutes,
 ): Promise<IngestResult> => {
   const repo = new URL(request.url).pathname.slice("/events/".length);
   const secret = environment.EFFECT_CI_EVENTS_SECRET;
@@ -92,8 +91,8 @@ export const ingestEvent = async (
   // Only landed code handles events, as with schedules: a raw push the gate hasn't checked never does.
   if (!await landed(repo, defaultBranch, head.hash))
     return { status: "ignored", reason: `${defaultBranch} is at ${head.hash.slice(0, 7)}, which the host did not land` };
-  const source = await readWorkflowSource(artifacts, head.hash, environment.EFFECT_CI_PROJECT_ROOT ?? ".");
-  if (!source || !eventRoutes(source).has(tag)) return { status: "ignored", reason: `no ${tag} handler in ${defaultBranch}'s .agents/ci.ts` };
+  const on = await routes(repo, head.hash);
+  if (!on || !handles(on, tag)) return { status: "ignored", reason: `no ${tag} handler in ${defaultBranch}'s .agents/ci.ts` };
   const delivery = request.headers.get("x-effect-ci-delivery") ?? (typeof payload.delivery === "string" ? payload.delivery : undefined)
     ?? hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
   const { type: _type, ...fields } = payload;
