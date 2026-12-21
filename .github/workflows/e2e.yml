@@ -31,6 +31,10 @@ env:
   # nothing and pass. A step can still name another event.
   EFFECT_CI_EVENT: push
 
+
+# GitHub runs 20 jobs at once for the whole account. This file uses at most 16, so an npm publish
+# always finds a free runner: 14 small jobs and the 2 slow ones first, then the big matrices
+# beside the slow ones. scripts/monorepo-ci.test.ts adds them up.
 jobs:
   tutorial:
     name: tutorial / standalone copy
@@ -84,9 +88,12 @@ jobs:
         run: node --test apps/effect-ci/verification/snapshot-site/image.test.ts
 
   github:
+    needs: [tutorial, agent-cli, dependency-aware-reruns, supersede-by-inputs, d1-migration-contract, immutable-attempts, automatic-data-tracking, signed-evidence, cloudflare-bundle, package-manager-cache, traced-cache, hitl-deploy, task-cache]
+    if: ${{ !cancelled() }}
     name: ${{ matrix.example }} / github
     runs-on: ubuntu-latest
     strategy:
+      max-parallel: 3
       fail-fast: false
       matrix:
         example:
@@ -193,10 +200,13 @@ jobs:
             --workflows .github/workflows/github.yml
 
   local:
+    needs: [tutorial, agent-cli, dependency-aware-reruns, supersede-by-inputs, d1-migration-contract, immutable-attempts, automatic-data-tracking, signed-evidence, cloudflare-bundle, package-manager-cache, traced-cache, hitl-deploy, task-cache]
+    if: ${{ !cancelled() }}
     name: ${{ matrix.example }} / local / ${{ matrix.mode }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
+      max-parallel: 5
       fail-fast: false
       matrix:
         example:
@@ -284,6 +294,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
+      max-parallel: 1
       fail-fast: false
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
@@ -424,9 +435,12 @@ jobs:
       - run: node --test examples/immutable-attempts/.agents/ci/tests/immutable-attempts.test.ts
 
   sdk-semantics:
+    needs: [tutorial, agent-cli, dependency-aware-reruns, supersede-by-inputs, d1-migration-contract, immutable-attempts, automatic-data-tracking, signed-evidence, cloudflare-bundle, package-manager-cache, traced-cache, hitl-deploy, task-cache]
+    if: ${{ !cancelled() }}
     name: ${{ matrix.example }} / tests
     runs-on: ubuntu-latest
     strategy:
+      max-parallel: 1
       fail-fast: false
       matrix:
         example:
@@ -522,8 +536,11 @@ jobs:
           '
 
   effect-on-github:
+    needs: [tutorial, agent-cli, dependency-aware-reruns, supersede-by-inputs, d1-migration-contract, immutable-attempts, automatic-data-tracking, signed-evidence, cloudflare-bundle, package-manager-cache, traced-cache, hitl-deploy, task-cache]
+    if: ${{ !cancelled() }}
     name: ${{ matrix.example }} / effect-on-github
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -703,6 +720,7 @@ jobs:
     name: hitl-deploy / local / ${{ matrix.mode }}
     runs-on: ubuntu-latest
     strategy:
+      max-parallel: 1
       fail-fast: false
       matrix:
         # `execute` runs the approved path, matching every recipe's local check name.
@@ -744,10 +762,13 @@ jobs:
           fi
 
   cloudflare-runner:
+    needs: [tutorial, agent-cli, dependency-aware-reruns, supersede-by-inputs, d1-migration-contract, immutable-attempts, automatic-data-tracking, signed-evidence, cloudflare-bundle, package-manager-cache, traced-cache, hitl-deploy, task-cache]
+    if: ${{ !cancelled() }}
     name: ${{ matrix.example }} / Cloudflare local runtime
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
+      max-parallel: 1
       fail-fast: false
       matrix:
         include:
@@ -931,6 +952,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
