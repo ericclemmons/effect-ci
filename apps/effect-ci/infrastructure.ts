@@ -267,6 +267,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       RepositorySchedule: Cloudflare.DurableObject("RepositorySchedule", { storage: "sqlite" }),
       // One per repository and branch: supersedes a run's checks by inputs (BranchCoordinator).
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
+      // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
+      GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
       // writes it, for default-branch runs; every object expires 30 days after upload.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository } from "./git-checkout-proxy.ts"
+import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill } from "./git-checkout-proxy.ts"
 
 const repository = "https://github.com/owner/private.git"
 const token = "host-only-secret-canary"
@@ -84,8 +84,9 @@ test("a depth-1 fetch of an exact commit is fetched from upstream once per repos
   const negotiated = fetchBody(`want ${sha}\n`, `have ${"d".repeat(40)}\n`, "done\n")
   const artifacts = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
   const other = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/other.git"
-  const stored = new Map<string, Response>()
-  const cache = { match: async (key: string) => stored.get(key)?.clone(), put: async (key: string, response: Response) => { stored.set(key, response) } }
+  const fills = new Map<string, PackFill>()
+  const fill = (key: string) => fills.get(key) ?? fills.set(key, new PackFill((() => { let pack: Uint8Array | undefined; return { read: () => pack, write: (bytes: Uint8Array) => { pack = bytes } } })())).get(key)!
+  const cache = { take: async (key: string) => fill(key).take(), put: async (key: string, pack: Uint8Array) => fill(key).put(pack), release: async (key: string) => fill(key).release() }
   const upstreamCalls: string[] = []
   const upstream = async (incoming: Request) => {
     upstreamCalls.push(incoming.url)
@@ -98,13 +99,31 @@ test("a depth-1 fetch of an exact commit is fetched from upstream once per repos
     }), repository, token, upstream, cache)
     return { status: response.status, text: await response.text() }
   }
-  const first = await fetchFrom(artifacts, exact)
-  const second = await fetchFrom(artifacts, exact)
-  assert.deepEqual(second, first, "the same pack")
-  assert.equal(upstreamCalls.length, 1, "the second fetch of the commit never reaches Artifacts")
+  // A run's checks start together: one of them asks Artifacts, the rest wait for its pack.
+  const [first, ...rest] = await Promise.all([1, 2, 3].map(() => fetchFrom(artifacts, exact)))
+  for (const other of rest) assert.deepEqual(other, first, "the same pack")
+  assert.equal(upstreamCalls.length, 1, "concurrent fetches of the commit reach Artifacts once")
+  assert.deepEqual(await fetchFrom(artifacts, exact), first)
+  assert.equal(upstreamCalls.length, 1, "a later fetch of the commit never reaches Artifacts")
   await fetchFrom(other, exact)
   assert.equal(upstreamCalls.length, 2, "another repository's fetch of the same commit is its own")
   await fetchFrom(artifacts, negotiated)
   await fetchFrom(artifacts, negotiated)
   assert.equal(upstreamCalls.length, 4, "a fetch that negotiates (have lines) always goes upstream")
+})
+
+test("a pack's fetch that fails hands the key back: the waiting checks fetch for themselves, the next one fills it", async () => {
+  let pack: Uint8Array | undefined
+  const fill = new PackFill({ read: () => pack, write: bytes => { pack = bytes } }, 50)
+  assert.equal(await fill.take(), undefined, "the first take fetches")
+  const waiting = fill.take()
+  fill.release()
+  assert.equal(await waiting, undefined, "released: the waiter fetches itself")
+  assert.equal(await fill.take(), undefined, "the next take fills it")
+  const late = fill.take()
+  fill.put(new Uint8Array([1]))
+  assert.deepEqual(await late, new Uint8Array([1]))
+  const stalled = new PackFill({ read: () => undefined, write: () => {} }, 20)
+  await stalled.take()
+  assert.equal(await stalled.take(), undefined, "a filler that never answers holds the others at most the wait")
 })
