@@ -3,11 +3,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, BranchState, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeOptions } from "./branch-supersede.ts"
+import { artifactsChanges, BranchState, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
-// Push-driven (branch-supersede-events.test.ts runs this file so): the state pushes new heads and
-// finished attempts, as BranchCoordinator does, and polling is an hour apart, so a poll would hang.
-const events = process.env.EFFECT_CI_SUPERSEDE_EVENTS === "1"
+// Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
+// listeners. Nothing polls, so a missed event would hang a test.
 class EventedState extends BranchState {
   readonly listeners = new Set<(event: BranchEvent) => void>()
   override async push(commit: string) {
@@ -21,6 +20,9 @@ class EventedState extends BranchState {
     if (attempt) this.emit({ attempt })
   }
   emit(event: BranchEvent) { for (const listener of [...this.listeners]) listener(event) }
+  // The Containers' side of BranchCoordinator's watchers: `subscribe` below listens directly.
+  async watch() {}
+  async unwatch() {}
 }
 
 const root = "/workspace/repository"
@@ -48,7 +50,7 @@ const storage = () => {
 }
 
 /** A check's Container: `node check.mjs <folder>` reads its folder, takes `seconds`, and can be stopped. */
-const check = (options: SupersedeOptions, run: string, commit: string, folder: "a" | "b", seconds: number) => {
+const check = (options: SupersedeRun, run: string, commit: string, folder: "a" | "b", seconds: number) => {
   const command = `node check.mjs ${folder}`
   let stop: (() => void) | undefined
   let executed = 0
@@ -70,14 +72,14 @@ const check = (options: SupersedeOptions, run: string, commit: string, folder: "
   return { result, executed: () => executed }
 }
 
-const newState = (): BranchState => events ? new EventedState(storage()) : new BranchState(storage())
+const newState = () => new EventedState(storage())
 
-const branch = (state: BranchState, name: string, fallback?: BranchState): SupersedeOptions => ({
-  coordinator: state, branch: name, protected: name === "main", changes, poll: 10, ...(fallback ? { fallback } : {}),
-  ...(events ? { poll: 3_600_000, heartbeat: 3_600_000, subscribe: async (listener: (event: BranchEvent) => void) => {
-    (state as EventedState).listeners.add(listener)
-    return async () => { (state as EventedState).listeners.delete(listener) }
-  } } : {}),
+const branch = (state: EventedState, name: string, fallback?: EventedState): SupersedeRun => ({
+  coordinator: state, branch: name, protected: name === "main", changes, ...(fallback ? { fallback } : {}),
+  subscribe: async (listener: (event: BranchEvent) => void) => {
+    state.listeners.add(listener)
+    return async () => { state.listeners.delete(listener) }
+  },
 })
 
 test("on a branch, a new commit cancels only the check whose traced inputs changed; the other one counts for it", async () => {
@@ -166,23 +168,19 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
 })
 
 /** A feature branch whose checks main traced on c0: check-b reads only b/. */
-const traced = async (heartbeat: number, runEnded: (run: string) => boolean) => {
+const traced = async () => {
   const main = newState()
   await main.push("c0")
   await check(branch(main, "main"), "run0", "c0", "b", 0).result
   const feature = newState()
   await feature.push("c1")
-  return { feature, options: { ...branch(feature, "feature", main), heartbeat, runEnded: async (run: string) => runEnded(run) } }
+  return { feature, options: branch(feature, "feature", main) }
 }
 
-for (const [name, reason, heartbeat, ended] of [
-  // Its Workflow says the run ended: the waiter runs the check at once.
-  ["its run ended", "run dead ended without its result", 60_000, true],
-  // Its Workflow can't tell: the heartbeat stopped.
-  ["its heartbeat stopped", "no heartbeat from run dead", 40, false],
-] as const) if (!events || name === "its run ended") test(`a run dies with a check in flight (${name}): the newer run waiting for it stops waiting and runs the check itself`, async () => {
-  const { feature, options } = await traced(heartbeat, run => run === "dead" && ended)
-  // The dying run starts check-b on c1, then dies: its Container, Workflow and heartbeat are gone.
+test("a run dies with a check in flight: once it ended, the newer run waiting for it stops waiting and runs the check itself", async () => {
+  const reason = "run dead ended without its result"
+  const { feature, options } = await traced()
+  // The dying run starts check-b on c1, then dies: its Container and Workflow are gone.
   // Nothing it does reaches the coordinator after that.
   let alive = true
   let kill = () => {}
@@ -202,11 +200,11 @@ for (const [name, reason, heartbeat, ended] of [
   const attempt = (await feature.latest(JSON.stringify(["check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
-  // c2 leaves b/ alone, so its run waits for c1's check-b, until it sees the run is dead.
+  // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
   await feature.push("c2")
   const waiting = check(options, "run2", "c2", "b", 0.01)
-  // Push-driven: the dead run's Workflow ends (supersede:end) while the newer run waits.
-  if (events) setTimeout(() => void feature.ended("dead"), 30)
+  // The dead run's Workflow ends (supersede:end) while the newer run waits.
+  setTimeout(() => void feature.ended("dead"), 30)
   assert.deepEqual(await waiting.result, { exitCode: 0, stdout: "checked b/input.txt: two\n", stderr: "" })
   assert.equal(waiting.executed(), 1, "it ran the check itself")
   const timeline = (await feature.timeline()).map(line => line.slice(25))
@@ -216,8 +214,8 @@ for (const [name, reason, heartbeat, ended] of [
   assert.equal((await feature.attempt(attempt.id))?.abandoned?.startsWith(reason), true)
 })
 
-test("a check in flight that keeps its heartbeat is waited for, however long it takes", async () => {
-  const { feature, options } = await traced(20, () => false)
+test("a check in flight is waited for, however long it takes", async () => {
+  const { feature, options } = await traced()
   const b1 = check(options, "run1", "c1", "b", 0.3)
   await new Promise(resolve => setTimeout(resolve, 30))
   await feature.push("c2")

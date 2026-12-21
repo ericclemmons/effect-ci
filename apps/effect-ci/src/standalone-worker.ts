@@ -317,8 +317,6 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
     repository: parameters.repository, ref: parameters.ref, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
-    // A run waiting for another run's check stops waiting once that run ended without it.
-    workflow: effectCIWorkflow({ exports }),
   });
 };
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).
