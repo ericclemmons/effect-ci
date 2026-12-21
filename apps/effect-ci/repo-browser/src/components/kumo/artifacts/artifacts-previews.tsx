@@ -825,7 +825,7 @@ const MAX_JSON_ENTRIES = 1000;
 
 /**
  * Drops `//` and `/* *\/` comments and trailing commas outside strings, so
- * `.jsonc` files (tsconfig, wrangler) parse too.
+ * `.jsonc` files (tsconfig) parse too.
  */
 function stripJsonComments(text: string): string {
   let out = "";

@@ -71,7 +71,7 @@ Worker bundle, and `cf deploy` accepts that prebuilt bundle and its settings.
 It does not show that the Worker was uploaded or that it serves traffic.
 
 To deploy for real, remove `--dry-run` and give the deploy step Cloudflare
-credentials. Use [short-lived Wrangler credentials](../oidc-wrangler) or a
+credentials. Use [short-lived cf credentials](../oidc-cf) or a
 `CLOUDFLARE_API_TOKEN` secret. To deploy only from `main`, wrap `deploy` in the
 condition from [Deploy only on matching branches or events](../conditional-deploy).
 

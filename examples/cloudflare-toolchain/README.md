@@ -30,9 +30,9 @@ Dockerfile for `effect-ci run`'s local container:
 [`.agents/ci.ts`](./.agents/ci.ts "source 'Dockerfile'")
 
 A Cloudflare Worker has no `import.meta.url`, so the Worker runner skips
-`CI.image` and names the same Dockerfile in `wrangler.jsonc`:
+`CI.image` and names the same Dockerfile in `cloudflare.config.ts`:
 
-[`wrangler.jsonc`](./wrangler.jsonc#L7-L17 "source {7}")
+[`cloudflare.config.ts`](./cloudflare.config.ts "source {6}")
 
 ## Run it
 

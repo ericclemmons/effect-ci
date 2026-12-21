@@ -116,16 +116,16 @@ included in that evidence.
 
 ## Run on Cloudflare
 
-This recipe owns its Worker and its [deployment configuration](./wrangler.jsonc):
+This recipe owns its Worker and its [deployment configuration](./cloudflare.config.ts):
 
 [Worker](./src/worker.ts "source")
 
-From this recipe's directory, with Docker running and Wrangler authenticated:
+From this recipe's directory, with Docker running and `cf` signed in:
 
 ```sh
-pnpm exec wrangler deploy
-pnpm exec wrangler workflows trigger effect-ci-test-splitting '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}' --id test-splitting-1
-pnpm exec wrangler workflows instances describe effect-ci-test-splitting test-splitting-1 --json
+pnpm exec cf deploy
+pnpm exec cf workflows instances create effect-ci-test-splitting --instance-id test-splitting-1 --params '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}'
+pnpm exec cf workflows instances get test-splitting-1 --workflow-name effect-ci-test-splitting
 ```
 
 Use a pushed, full commit SHA. The hosted runner checks out that immutable source;

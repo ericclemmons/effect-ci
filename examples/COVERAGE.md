@@ -113,7 +113,6 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Deploy the backend before the frontend](./ordered-deploy) | Dry-run the API deploy first so you can verify the release order without publishing either app. | ✅ | ✅ | ✅ | ✅ |
 | [Update your D1 database before deploying a Worker](./d1-migration) | Apply the schema change first so the Worker has the tables it needs. | ✅ | ✅ | ✅ | 🔜 |
 | [Deploy with cf without storing a Cloudflare token](./oidc-cf) | Give cf a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
-| [Deploy with Wrangler without storing a Cloudflare token](./oidc-wrangler) | Give Wrangler a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
 | [Merge your own PR when it meets team rules](./small-change) | Let the GitHub App approve qualifying edits so authors can merge once required checks pass. | — | ✅ | 🔜 | 🔜 |
 | [Approve a deploy in GitHub before it ships](./hitl-deploy) | Pause after the build for a GitHub reviewer. The example simulates the deploy. | ✅ | ✅ | ✅ | 🔜 |
 | [Approve or reject a release in Slack](./cloudflare-hitl-release) | Decide in Slack whether to proceed. Only approval prints the release command. | — | — | — | ✅ |

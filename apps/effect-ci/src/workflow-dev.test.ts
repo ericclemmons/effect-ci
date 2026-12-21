@@ -10,6 +10,6 @@ test("Cloudflare dev loads CI source without exposing state, output or credentia
   const denied = (config as unknown as { fsDenyGlob(path: string): boolean }).fsDenyGlob;
   assert.equal(denied(resolve(root, "../../.agents/ci.ts")), false);
   for (const path of [".cloudflare/state/token", ".cloudflare/output/index.js", ".cloudflare/secret.json",
-    ".cloudflare/ci/workflow.ts", ".cloudflare/ci/signing.key", ".env", ".dev.vars", ".git/config", ".wrangler/state/token"])
+    ".cloudflare/ci/workflow.ts", ".cloudflare/ci/signing.key", ".env", ".dev.vars", ".git/config"])
     assert.equal(denied(resolve(root, path)), true, path);
 });

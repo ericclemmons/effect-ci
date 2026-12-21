@@ -1,6 +1,5 @@
 node_modules/
 .pnpm-store/
-.wrangler/
 **/.effect-ci/cache/
 examples/conditional-deploy/.effect-ci/deployments/
 examples/deploy-changed-output/.effect-ci/deployments/

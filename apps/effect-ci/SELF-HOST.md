@@ -378,7 +378,7 @@ command starts. The token never enters the container: that command gets the
 placeholder `effect-ci-outbound-proxy` as `CLOUDFLARE_API_TOKEN` (and the real
 `CLOUDFLARE_ACCOUNT_ID`), and the host adds the real token to the command's HTTPS
 requests to api.cloudflare.com and registry.cloudflare.com, for that account only.
-wrangler, cf and Docker work unchanged; the container trusts the host's interception
+cf and Docker work unchanged; the container trusts the host's interception
 certificate. An image build's registry push login is held the same way. The host
 lists `CLOUDFLARE_API_TOKEN` in `EFFECT_CI_ENV`,
 so the CLI keeps the token from every command except those after

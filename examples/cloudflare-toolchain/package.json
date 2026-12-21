@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "dev": "wrangler dev",
-    "trigger": "wrangler workflows trigger effect-ci-cloudflare-toolchain"
+    "dev": "cf dev",
+    "trigger": "node ../../scripts/local-workflow.ts effect-ci-cloudflare-toolchain"
   },
   "dependencies": {
     "@effect-ci/ci": "workspace:*",
@@ -14,9 +14,11 @@
     "@effect-ci/local-container": "workspace:*"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-beta.sha-52b0dc0e9",
     "@cloudflare/workers-types": "5.20261001.1",
     "@types/node": "^26.6.3",
+    "cf": "1.0.0-beta.12",
     "typescript": "catalog:",
-    "wrangler": "4.145.0"
+    "vite": "^7.1.12"
   }
 }

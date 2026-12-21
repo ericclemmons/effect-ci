@@ -2,7 +2,7 @@
 
 These standalone apps own their configs, fixtures and tests. This is an **owned deterministic demo**, not an arbitrary production repair service. No model or GitHub writer is bound to either app. Hosting/storage/Workflow operations use your Cloudflare account and its metering; this slice calls no AI. The separate repair broker's existing $7 cumulative inference authorization is neither an account-wide billing cap nor a credit purchase.
 
-Prerequisites: the repository's declared Node/pnpm toolchain, a frozen workspace install respecting all denied build scripts and release-age policies, and the maintained `cf` CLI. Local operator authentication needs Workers/Workflows deployment, observability and Notifications permissions on your own account. Never copy OAuth, refresh tokens, personal GitHub tokens or the App key into these apps. Discover commands with anonymous action/resource descriptions via `cf cli search`, then read the chosen help. Do not use Wrangler or invent `--body @file` support.
+Prerequisites: the repository's declared Node/pnpm toolchain, a frozen workspace install respecting all denied build scripts and release-age policies, and the maintained `cf` CLI. Local operator authentication needs Workers/Workflows deployment, observability and Notifications permissions on your own account. Never copy OAuth, refresh tokens, personal GitHub tokens or the App key into these apps. Discover commands with anonymous action/resource descriptions via `cf cli search`, then read the chosen help. Do not invent `--body @file` support.
 
 ## 1. Build and configure the receiver before emitting
 

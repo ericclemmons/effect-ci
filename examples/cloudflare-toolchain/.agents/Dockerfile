@@ -1,6 +1,6 @@
 # The image this workflow runs in: the host's Node.js base, plus Python, pip and
-# pinned Python build tools. The Effect CI host builds it for CI.image, Wrangler
-# builds it for the Worker runner (wrangler.jsonc), and `effect-ci run` builds it
+# pinned Python build tools. The Effect CI host builds it for CI.image, cf
+# builds it for the Worker runner (cloudflare.config.ts), and `effect-ci run` builds it
 # for its local container.
 FROM node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600
 RUN apt-get update \

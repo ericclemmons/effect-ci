@@ -55,5 +55,4 @@ Hosted runs receive a short-lived internal identity for the same credential exch
 ## Related
 
 [Shared app setup](../../apps/effect-ci/README.md#unified-cli-and-workload-identity)
-and [CLI commands](../../packages/cli/README.md). The
-[Wrangler version](../oidc-wrangler) uses the same flow with `wrangler deploy`.
+and [CLI commands](../../packages/cli/README.md).

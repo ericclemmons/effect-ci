@@ -1,8 +1,8 @@
 # Start from a Vite+ React Worker
 
 The app [the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md) starts from:
-a Vite+ React starter, a Worker API under `/api/`, `cloudflare.config.ts` instead
-of a Wrangler configuration, TypeScript 7.1, and `effect-ci` as a dev dependency
+a Vite+ React starter, a Worker API under `/api/`, `cloudflare.config.ts`,
+TypeScript 7.1, and `effect-ci` as a dev dependency
 for the workflow you write later. It lints, type-checks and builds clean.
 
 ## Scaffold it

@@ -45,15 +45,15 @@ The host Workflow runs the Effect CI workflow in that container:
 
 ## Run in the local Cloudflare runtime
 
-This Worker serves the same host classes under `wrangler dev`:
+This Worker serves the same host classes under `cf dev`:
 
 [`src/worker.ts`](./src/worker.ts "source")
 
-[`wrangler.jsonc`](./wrangler.jsonc "source")
+[`cloudflare.config.ts`](./cloudflare.config.ts "source")
 
 ```sh
 pnpm --filter effect-ci-secret-outbound-fixture dev
-pnpm --filter effect-ci-secret-outbound-fixture exec wrangler workflows trigger effect-ci-secret-outbound '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"main"}' --local
+node scripts/local-workflow.ts effect-ci-secret-outbound local-1 '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"main"}'
 ```
 
 The local Container runtime intercepts `credential.ci` too, so the request is

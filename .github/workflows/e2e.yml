@@ -781,7 +781,7 @@ jobs:
           EFFECT_CI_EVENT: workflow_dispatch
         run: |
           pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
-          pnpm --filter ${{ matrix.package }} exec wrangler deploy \
+          pnpm --filter ${{ matrix.package }} exec cf deploy \
             --dry-run \
             --containers-rollout=none
       - name: Execute the workflow in Cloudflare locally
@@ -800,7 +800,7 @@ jobs:
           ready=
           for attempt in $(seq 1 60); do
             if ! kill -0 "$server_pid" 2>/dev/null; then
-              echo "wrangler dev exited before becoming ready" >&2
+              echo "cf dev exited before becoming ready" >&2
               exit 1
             fi
             # Any HTTP response means the server is up; some Workers return 404 at /.
@@ -812,41 +812,11 @@ jobs:
           done
 
           if [ -z "$ready" ]; then
-            echo "wrangler dev did not become ready before the timeout" >&2
+            echo "cf dev did not become ready before the timeout" >&2
             exit 1
           fi
 
-          timeout 30s pnpm --filter ${{ matrix.package }} exec wrangler workflows trigger \
-            ${{ matrix.workflow }} \
-            "$params" \
-            --id "$instance_id" \
-            --local
-
-          for attempt in $(seq 1 180); do
-            description=$(timeout 15s pnpm --filter ${{ matrix.package }} exec wrangler workflows instances describe \
-              ${{ matrix.workflow }} \
-              "$instance_id" \
-              --local \
-              --json 2>/dev/null || true)
-            status=$(DESCRIPTION="$description" node -e '
-              try {
-                const value = JSON.parse(process.env.DESCRIPTION)
-                process.stdout.write(value.status ?? value.instance?.status ?? "")
-              } catch {}
-            ')
-
-            if [ "$status" = "complete" ]; then
-              exit 0
-            fi
-            if [ "$status" = "errored" ] || [ "$status" = "terminated" ]; then
-              echo "$description"
-              exit 1
-            fi
-            sleep 2
-          done
-
-          echo "Cloudflare Workflow did not complete before the timeout" >&2
-          exit 1
+          node scripts/local-workflow.ts ${{ matrix.workflow }} "$instance_id" "$params"
 
   cloudflare-bundle:
     name: ${{ matrix.example }} / Cloudflare bundle
@@ -870,7 +840,7 @@ jobs:
           EFFECT_CI_EVENT: workflow_dispatch
         run: |
           pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
-          pnpm --filter ${{ matrix.package }} exec wrangler deploy \
+          pnpm --filter ${{ matrix.package }} exec cf deploy \
             --dry-run \
             --containers-rollout=none
 
@@ -989,47 +959,11 @@ jobs:
             sleep 2
           done
 
-          wait_for_workflow() {
-            local instance_id="$1"
-
-            for attempt in $(seq 1 90); do
-              description=$(pnpm --filter ${{ matrix.package }} exec wrangler workflows instances describe \
-                ${{ matrix.workflow }} \
-                "$instance_id" \
-                --local \
-                --json 2>/dev/null || true)
-              run_state=$(DESCRIPTION="$description" node -e '
-                try {
-                  const value = JSON.parse(process.env.DESCRIPTION)
-                  process.stdout.write(value.status ?? "")
-                } catch {}
-              ')
-
-              if [ "$run_state" = "complete" ]; then
-                echo "$description"
-                return 0
-              fi
-              if [ "$run_state" = "errored" ] || [ "$run_state" = "terminated" ]; then
-                echo "$description" >&2
-                return 1
-              fi
-              sleep 2
-            done
-
-            echo "Workflow $instance_id did not complete before the timeout" >&2
-            return 1
-          }
-
           first="task-cache-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-1"
           second="task-cache-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-2"
 
-          pnpm --filter ${{ matrix.package }} exec wrangler workflows trigger \
-            ${{ matrix.workflow }} "$params" --id "$first" --local
-          wait_for_workflow "$first" >/dev/null
-
-          pnpm --filter ${{ matrix.package }} exec wrangler workflows trigger \
-            ${{ matrix.workflow }} "$params" --id "$second" --local
-          description=$(wait_for_workflow "$second")
+          node scripts/local-workflow.ts ${{ matrix.workflow }} "$first" "$params" >/dev/null
+          description=$(node scripts/local-workflow.ts ${{ matrix.workflow }} "$second" "$params")
 
           DESCRIPTION="$description" node scripts/assert-task-cache-hit.ts
 
@@ -1062,6 +996,6 @@ jobs:
           npm run verify
       - name: Verify the Cloudflare adapter bundles
         run: |
-          pnpm --filter effect-ci-package-manager-cache-fixture exec wrangler deploy \
+          pnpm --filter effect-ci-package-manager-cache-fixture exec cf deploy \
             --dry-run \
             --containers-rollout=none

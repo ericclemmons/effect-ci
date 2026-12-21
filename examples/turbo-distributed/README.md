@@ -157,7 +157,7 @@ successfully committed Containers. Complete failure/read cleanup is not establis
 
 [Worker](./src/worker.ts "source")
 
-[Cloudflare configuration](./wrangler.jsonc "source")
+[Cloudflare configuration](./cloudflare.config.ts "source")
 
 An enrolled host can run this workflow through `effect-ci push`. The self-host runs
 a project's workflow with the CLI inside one Container, a runner with one

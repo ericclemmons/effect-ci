@@ -241,7 +241,7 @@ unrestricted token accepted everywhere.
 
 Hosted repository runs receive an internal five-minute identity through the
 host-owned process environment. It is not put into command text, snapshots, or
-durable Workflow checkpoint values. `effect-ci oidc -- pnpm exec cf deploy` (or Wrangler)
+durable Workflow checkpoint values. `effect-ci oidc -- pnpm exec cf deploy`
 exchanges it for a 15-minute Cloudflare credential and revokes that credential
 when the child exits, including on failure. This internal JWT is not a public
 third-party OIDC provider.

@@ -11,7 +11,7 @@ export default {
 }
 
 export const EffectCIWorkflow = Cloudflare.workflowEntrypoint(workflow, {
-  // The image wrangler.jsonc builds from .agents/Dockerfile.
+  // The image cloudflare.config.ts builds from .agents/Dockerfile.
   container: { image: "workspace" },
   root: "examples/cloudflare-toolchain",
 })

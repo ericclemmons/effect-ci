@@ -79,12 +79,12 @@ The run returns a revision-specific URL. Older URLs retain their original bytes.
 
 ```sh
 pnpm --filter @effect-ci/containerless-site dev
-pnpm --filter @effect-ci/containerless-site exec wrangler workflows trigger effect-ci-containerless-site-build '{"revision":"FULL_40_CHARACTER_COMMIT"}' --local
+node scripts/local-workflow.ts effect-ci-containerless-site-build local-1 '{"revision":"FULL_40_CHARACTER_COMMIT"}'
 ```
 
-`wrangler dev` runs the same Worker, Dynamic Worker build, Durable Object and
-Workflow without Docker. The [local configuration](./wrangler.jsonc) verifies the
-revision served at `http://localhost:8787`. It is not a deployment config.
+`cf dev` runs the same Worker, Dynamic Worker build, Durable Object and
+Workflow without Docker. In development, [the configuration](./cloudflare.config.ts)
+sets `SITE_ORIGIN` so the build verifies the revision served at `http://localhost:8787`.
 
 This is a bounded JavaScript template build, not npm installation or arbitrary
 Vite support.

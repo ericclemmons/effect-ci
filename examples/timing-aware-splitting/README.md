@@ -139,18 +139,18 @@ included in that evidence.
 
 ## Run on Cloudflare
 
-This recipe owns its Worker and its [deployment configuration](./wrangler.jsonc).
+This recipe owns its Worker and its [deployment configuration](./cloudflare.config.ts).
 The Worker checkpoints the join's workspace and restores only `app/timings.json`
 through its runner cache on the next instance:
 
 [Worker](./src/worker.ts "source {11-15}")
 
-From this recipe's directory, with Docker running and Wrangler authenticated:
+From this recipe's directory, with Docker running and `cf` signed in:
 
 ```sh
-pnpm exec wrangler deploy
-pnpm exec wrangler workflows trigger effect-ci-timing-aware-splitting '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}' --id timing-aware-splitting-1
-pnpm exec wrangler workflows instances describe effect-ci-timing-aware-splitting timing-aware-splitting-1 --json
+pnpm exec cf deploy
+pnpm exec cf workflows instances create effect-ci-timing-aware-splitting --instance-id timing-aware-splitting-1 --params '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}'
+pnpm exec cf workflows instances get timing-aware-splitting-1 --workflow-name effect-ci-timing-aware-splitting
 ```
 
 Use a pushed, full commit SHA. The hosted runner checks out that immutable source;

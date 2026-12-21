@@ -2,8 +2,7 @@
 
 New projects use the [shared CI app](../effect-ci/README.md#unified-cli-and-workload-identity)
 and `effect-ci oidc`. See the canonical
-[Wrangler](../../examples/oidc-wrangler/README.md) and
-[cf](../../examples/oidc-cf/README.md) examples. They support new Worker creation
+[cf](../../examples/oidc-cf/README.md) example. It supports new Worker creation
 and repository self-enrollment without a deployment action or a separate broker URL.
 
 The remainder records the older single-Worker runner implementation and its
@@ -26,8 +25,8 @@ this app's ignored `.env.production`, and sets the public GitHub repository vari
 Use `--host-env FILE` for another configuration, or `--account ID --subdomain NAME`
 without deploying the native host. `gh` and `cf` must already be authenticated.
 
-The default targets are `effect-ci-oidc-wrangler` and `effect-ci-oidc-cf`. Bootstrap
-them once with operator credentials in the selected account before setup; Editor can
+The default target is `effect-ci-oidc-cf`. Bootstrap
+it once with operator credentials in the selected account before setup; Editor can
 update an existing Worker but cannot create one. Use repeated `--worker NAME` flags
 for different targets. By default, setup authorizes `.github/workflows/e2e.yml`
 and `.github/workflows/oidc-live-proof.yml` on the selected branch. Use repeated
