@@ -203,3 +203,24 @@ test("real git: a shallow clone pushes a parentless commit to an internal ref, -
   assert.equal(result.status, 0, result.output);
   assert.equal(storageHead("refs/effect-ci/docs/main"), tree);
 });
+
+test("effect-ci push --force replaces a rewritten branch (a rebased PR the bridge mirrors)", async t => {
+  const context = await setup();
+  const { work, port, commit, run, storageHead, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "feature");
+  commit("feature");
+  const { bin, env } = cli(context);
+  assert.equal((await run(work, [bin, "push", "--format=text"], { command: process.execPath, env })).status, 0);
+  git(work, "commit", "--quiet", "--amend", "-m", "feature, rebased");
+  const rewritten = git(work, "rev-parse", "HEAD");
+  const refused = await run(work, [bin, "push", "--format=text"], { command: process.execPath, env });
+  assert.notEqual(refused.status, 0, refused.output);
+  assert.match(refused.output, /rejected|fetch first|non-fast-forward/);
+  const forced = await run(work, [bin, "push", "--force", "--format=text"], { command: process.execPath, env });
+  assert.equal(forced.status, 0, forced.output);
+  assert.equal(storageHead("refs/heads/feature"), rewritten);
+});

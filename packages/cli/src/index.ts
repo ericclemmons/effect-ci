@@ -269,15 +269,18 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   if (requested !== undefined && requested !== "text" && requested !== "json")
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push supports --format=text or --format=json")
   const format: OutputFormat = requested ?? detected
-  const args = input.filter(arg => !arg.startsWith("--format="))
-  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: ci [--env-file <path>] push [--to <git remote>] [--format=text|json]
+  const force = input.includes("--force") || input.includes("-f")
+  const args = input.filter(arg => !arg.startsWith("--format=") && arg !== "--force" && arg !== "-f")
+  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: ci [--env-file <path>] push [--to <git remote>] [--force] [--format=text|json]
 
 Push HEAD to your host and follow its CI run, which runs the commit in the host's
 container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
-origin when it points at the host, else cloudflare, added on first use). --env-file loads host settings from a file.`)
+origin when it points at the host, else cloudflare, added on first use). --force
+replaces the host's branch even when it isn't an ancestor of HEAD (a rebased or
+amended branch, or a mirror of one). --env-file loads host settings from a file.`)
   const to = args[0] === "--to" ? args[1] : undefined
-  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>]")
+  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>] [--force]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push runs inside a Git repository")
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -285,7 +288,7 @@ origin when it points at the host, else cloudflare, added on first use). --env-f
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`HEAD:refs/heads/${branch}`],
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`${force ? "+" : ""}HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
