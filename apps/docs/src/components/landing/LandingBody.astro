@@ -362,7 +362,8 @@ const matrix = [
 // CPU 1,334 vCPU-s from Cloudflare's containerMetrics (about 35% busy). The test check failed
 // one assertion unrelated to size; every Container did its full work. The $5 plan's included
 // usage covers ~16 such pushes (CPU binds first: 375 vCPU-min). A small app: the page's 13s
-// run, RESEARCH-1's estimate. GitHub: 1 billed Linux 2-core minute at $0.006 (docs.github.com).
+// run, RESEARCH-1's estimate on standard-4 (12 GiB); it overstates on the 4 GiB default
+// (COST-1). Labeled an estimate until a starter push is measured on the host. GitHub: 1 billed Linux 2-core minute at $0.006 (docs.github.com).
 const cfPricing = [
   { label: "Workers", href: "https://developers.cloudflare.com/workers/platform/pricing/" },
   { label: "Containers", href: "https://developers.cloudflare.com/containers/platform/pricing/" },
@@ -786,10 +787,10 @@ const stats = [
 
 <Section id="cost" wide kicker="Cost" title="$5/mo for small apps. Your Cloudflare bill, at cost."
   docs={{ label: "Containers pricing", href: "https://developers.cloudflare.com/containers/platform/pricing/" }}
-  stat={{ value: "$5/mo", label: "for small apps: ≈575 pushes of a 13s run on Workers Paid",
+  stat={{ value: "$5/mo", label: "for small apps: ≈575 pushes of a 13s run on Workers Paid (estimate)",
     href: "https://developers.cloudflare.com/containers/platform/pricing/", note: "Included Container usage", max: 0.04, rows: [
       { label: "reused push", value: 0, text: "$0.00", tone: "effect" },
-      { label: "small app · 13s", value: 0.0009, text: "$0.001", tone: "effect" },
+      { label: "small app · 13s · estimate", value: 0.0009, text: "$0.001", tone: "effect" },
       { label: "same app · GitHub Actions private", value: 0.006, text: "$0.006", tone: "muted" },
       { label: "effect-ci · 6 Containers · measured", value: 0.037, text: "$0.037", tone: "effect" },
     ] }}>
