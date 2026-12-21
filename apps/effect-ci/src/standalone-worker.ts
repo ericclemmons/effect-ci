@@ -415,6 +415,14 @@ const isolatePlanner = (environment: Environment, exports: unknown, parameters: 
   });
 };
 
+/** The host's name and account, for a project step that deploys the host (.agents/ci.ts `deploy host`).
+ * Plain variables, not secrets: a secret's value is scrubbed from all output, and a name like
+ * `effect-ci` would scrub the CLI's own markers. */
+export const hostIdentity = (environment: Pick<Environment, "EFFECT_CI_HOST_NAME" | "EFFECT_CI_DEPLOY_ACCOUNT_ID">) => ({
+  ...(environment.EFFECT_CI_HOST_NAME ? { EFFECT_CI_HOST_NAME: environment.EFFECT_CI_HOST_NAME } : {}),
+  ...(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: environment.EFFECT_CI_DEPLOY_ACCOUNT_ID } : {}),
+});
+
 /** The event the run's project sees (deploy-credentials.ts's runEnvironment), as a CI event. */
 const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readonly event?: CI.Event } => {
   if (parameters.trigger !== "remote") return {};
@@ -542,6 +550,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
         ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
+        // Where this host is (not secret): a deploy step in the project deploys the host itself.
+        ...hostIdentity(environment as unknown as Environment),
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
   },

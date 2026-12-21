@@ -456,8 +456,9 @@ a deploy without either deletes the issuer and the deploy token the step needs. 
   account permissions a host deploy needs;
 - stores what the step needs as the host's own secrets (Worker secrets
   `EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN`, `EFFECT_CI_SECRET_HOST_TOKEN_ISSUER`,
-  `EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS`, `EFFECT_CI_SECRET_HOST_NAME` and
-  `EFFECT_CI_SECRET_HOST_ACCOUNT_ID`), which the step reads as `HOST_*`.
+  and `EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS`), which the step reads as `HOST_*`.
+  Where to deploy isn't secret: every project command gets the host's name and
+  account as `EFFECT_CI_HOST_NAME` and `EFFECT_CI_DEPLOY_ACCOUNT_ID`.
 
 To deploy from GitHub Actions instead, add `EFFECT_CI_GITHUB_REPOSITORY=<owner/repo>`
 and `GITHUB_TOKEN=$(gh auth token)`: the deploy writes the job's secrets into the
