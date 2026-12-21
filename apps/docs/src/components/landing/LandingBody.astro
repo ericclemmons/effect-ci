@@ -400,19 +400,28 @@ const effectProofs = [
 ]
 // The case study leads with its numbers, each tagged predicted, measured or simulated.
 // Sources: the effect-replay example's report; the last two from the pilot week (effect-week.json).
-// effect-ci on its own host (DOG-1): its first fully green run, after #727. A full push with
-// nothing reused: checkout 15 s, plan 19 s, then 5 checks in a Container each (build, tutorial,
-// check, oracles, test); each fork (start + clone + install restore) about 18 s, all 5 running
-// 28 s after plan ended; test (393 s) is the critical path. Cost measured on 4 vCPU / 4 GiB:
-// 830 Container-s, 1,241 vCPU-s, $0.034 (COST-1's confirming runs: $0.0346, $0.0370).
-// Worker CPU 2 s for the run (over 500 s before #727). The run page needs a Cloudflare Access
-// sign-in; the commit lives in the host's Artifacts repo.
+// effect-ci on its own host (DOG-1): its first fully green run, host 0.1.133. A full push with
+// nothing reused, 460.9 s to green: checkout 14.8 s, plan done at 36.5 s, all 5 checks running
+// at 64–66 s (each fork: Container start + clone + install restore, about 18 s); then build
+// 1.7 s, tutorial 11.9 s, check 100.1 s, oracles 191.0 s, test 392.7 s (the critical path).
+// Cost $0.034: CPU $0.0248, memory $0.0083, disk $0.0006; 6 Containers at 4 GiB; ~17 fit in the
+// $5 plan (CPU binds first; COST-1 measured $0.0346 and $0.0370). Worker CPU for the whole run:
+// 1.96 s (before #727: 220 s in the Durable Object + 302 s in the Workflow). The run page needs a
+// Cloudflare Access sign-in; the commit lives in the host's Artifacts repo.
 const dogfoodRun = "https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-effect-ci-9d1147c067cdb6853652281f85a1eae0de4e44f1"
 const dogfoodStats = [
-  { big: "461s", share: 393 / 461, icon: "▸", text: "push to green, 5 checks at once", sub: "test is the critical path: 393s" },
-  { big: "~18s", share: 18 / 461, icon: "▸", text: "to fork each check: start, clone, restore install", sub: "all 5 running 28s after plan" },
-  { big: "$0.034", share: 1 / 18, icon: "$", text: "a full push, nothing reused: about 18 fit in the $5 plan", sub: "830 Container-s, 1,241 vCPU-s" },
-  { big: "2s", share: 2 / 500, icon: "✓", text: "of Worker CPU for the whole run", sub: "over 500s before #727" },
+  { big: "460.9s", share: 392.7 / 460.9, icon: "▸", text: "push to green, 5 checks at once", sub: "test is the critical path: 392.7s" },
+  { big: "~18s", share: 18 / 460.9, icon: "▸", text: "to fork each check: start, clone, restore install", sub: "all 5 running at 64–66s" },
+  { big: "$0.034", share: 1 / 17, icon: "$", text: "a full push, nothing reused: ~17 fit in the $5 plan", sub: "CPU $0.0248 · memory $0.0083 · disk $0.0006" },
+  { big: "1.96s", share: 1.96 / 522, icon: "✓", text: "of Worker CPU for the whole run: nothing polls", sub: "522s before #727 (220s DO + 302s Workflow)" },
+]
+const dogRun = 65
+const dogCheck = (name: string, took: number, start = dogRun) => ({ name, tone: "effect" as const, total: { at: start + took, text: `${took}s` },
+  steps: [{ label: "starting", start: 36.5, end: start, tone: "github" as const }, { label: `▸ ${name}`, start, end: start + took }] })
+const dogfoodLanes: Lane[] = [
+  { name: "checkout", tone: "effect", total: { at: 14.8, text: "14.8s" }, steps: [{ label: "▸ checkout", start: 0, end: 14.8 }] },
+  { name: "plan", tone: "effect", total: { at: 36.5, text: "at 36.5s" }, steps: [{ label: "▸ plan", start: 14.8, end: 36.5 }] },
+  dogCheck("build", 1.7), dogCheck("tutorial", 11.9), dogCheck("check", 100.1), dogCheck("oracles", 191.0), dogCheck("test", 392.7, 460.9 - 392.7),
 ]
 const stats = [
   { big: "25%", share: 26814 / 107757, icon: "↺", text: "of runner minutes re-ran inputs already checked", sub: "26,814 min", tag: "predicted", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces" },
@@ -809,7 +818,7 @@ const stats = [
     ] }}>
   <ul class="explain" slot="pitch">
     <li><b>✗</b>The free plan can't run checks: Containers are Paid-only.</li>
-    <li><b>$</b>A bigger repo costs more. A full push of effect-ci itself, measured: $0.037. The $5 plan covers about 16 of them; each one after costs at most $0.037.</li>
+    <li><b>$</b>A bigger repo costs more. A full push of effect-ci itself, measured: $0.037. The $5 plan covers about 17 of them; each one after costs at most $0.037.</li>
     <li><b>↺</b>A reused check runs no Container, so it costs nothing.</li>
     <li><b>○</b>Before: the same app on GitHub Actions is one job under a minute, billed as 1 Linux 2-core minute at <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">$0.006</a> in a private repo. <a href="https://docs.github.com/en/billing/concepts/product-billing/github-actions">Free in public repos</a>.</li>
   </ul>
@@ -847,7 +856,7 @@ const stats = [
 
 <section class="case" id="dogfood" aria-labelledby="dogfood-case">
   <h3 id="dogfood-case">effect-ci on its own host</h3>
-  <p>Its first fully green run on its own host: a full push, nothing reused. checkout, plan, then build, tutorial, check, oracles and test, each in a Container of its own.</p>
+  <p>Its first fully green run on its own host (0.1.133): a full push, nothing reused. Each check gets a Container of its own.</p>
   <p class="proofs"><a href={dogfoodRun}>Host run 9d1147c (sign-in) ↗</a><a href="https://github.com/ericclemmons/effect-ci/pull/727">Fix #727 ↗</a><a href="https://github.com/ericclemmons/effect-ci/pull/746">4 GiB Containers #746 ↗</a></p>
   <div class="stats">
     {dogfoodStats.map(stat => <a class="stat" href={dogfoodRun}>
@@ -857,6 +866,9 @@ const stats = [
       <small>{stat.sub} · <em class="measured">measured</em></small>
     </a>)}
   </div>
+  <Window title="effect-ci · one push to green" light class="timeline-window" source={{ kind: "recorded", note: "Host run 9d1147c, DOG-1", href: dogfoodRun }}>
+    <Timeline lanes={dogfoodLanes} max={470} ms={12} tick={{ every: 100, unit: "s" }} marker={{ at: 460.9, label: "green 460.9s" }} label="7rem" />
+  </Window>
   <p class="case-gap">Not measured yet: a typical push that reuses its unchanged checks.</p>
 </section>
 
