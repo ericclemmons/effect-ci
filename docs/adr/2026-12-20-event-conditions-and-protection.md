@@ -5,6 +5,7 @@ Status: accepted (API-1, 2026-12-20).
 - Event conditions (this PR, #663): `if (event.branch === "main") yield* deploy`.
 - Merge-queue fix (#666): queued commits run as a `MergeQueue` event, and deploy waits until the commit lands.
 - Protection: §3. CI-definition changes aren't gated: a known gap, by design.
+- The gate's guarantees, model-checked (GATE-1): §4.
 
 ## 1. `if (event…)`
 
@@ -106,3 +107,49 @@ Reading the gate from `main`'s tree instead would break this.
 - Effect CI is high-trust for agents. The host owns protection, the queue and deploy credentials. It doesn't judge what a commit's CI checks.
 - So a commit's own CI can weaken the checks that gate it, as in the scenario above. That is accepted.
 - Gating CI changes is process, not a goal of this project, and we won't reinvent it. #667 prototyped an approval gate and was closed.
+
+## 4. The gate's guarantees (GATE-1)
+
+A TLA-ts check (VERIFY-1) found four ways around §2. GATE-1 closes them. Models: `apps/effect-ci/models` (`zsh check.sh`).
+
+### The laws
+
+| Law | Model invariant |
+|---|---|
+| Main is only at a commit that passed, except while a raw push's own event is still in flight | `mainOnlyAtPassedCommits` |
+| Only a passing **MergeQueue run** of the commit lands it | `landsOnlyMergeQueueRuns` |
+| The deploy token and main's receipt namespace go only to a commit the host **landed** | `noCredentialBeforeLanding` |
+| A schedule runs only a head the host landed | `noScheduledCredentialBeforeLanding` |
+| A host approval runs the request the approver saw | `hostApprovesWhatWasShown` |
+
+`check.sh` also puts each hole back (a mutant) and expects its invariant to break.
+
+### One record: `landed`
+
+- The host records `landed(repo, branch, commit)` when its compare-and-swap moves the branch to a commit whose MergeQueue run passed.
+- `landed` alone decides trust:
+  - the deploy token (`runEnvironment`)
+  - main's receipt namespace (`reuseNamespacesOf`)
+  - the installed snapshot
+  - schedule runs
+  - `POST /runs` as `refs/heads/main` (403 otherwise)
+- Any other run as `refs/heads/main` still runs, with no token, and only reads.
+- Other `EFFECT_CI_DEPLOY_REFS` refs never deploy: the host lands only the default branch.
+
+### The fixes
+
+| Hole | Was | Now |
+|---|---|---|
+| **F1** raw push, take-back refused | ran as main, with the token | parked, a MergeQueue run, lands when it passes (on its base, or as a fast-forward of the branch) |
+| **F1** a take-back's target | `before`, even an unchecked raw push | the last commit before any raw push the host still holds (`trustedBase`) |
+| **F1** "the host's own move" | one slot per branch, by target commit | one record per move, `before → after`, taken by its own event; it starts nothing |
+| **F2** queue / pending merge / raw-push pass-through | any passing run of the commit | its own MergeQueue run (`queueRunId`). Per-check reuse from receipts still applies (#672) |
+| **F3** schedule | main's head, whatever it is | only a landed head |
+| **F4** host approval | `EFFECT_CI_APPROVAL_<STEP>=true` | also `EFFECT_CI_APPROVED_REQUEST_<STEP>=<key>`. A rerun with another request is reported and asked again |
+
+### Known limits
+
+- A repository whose main predates GATE-1 has no `landed` record for its head: no deploy or schedule until the next landing.
+- F4 needs the CLI that reads `EFFECT_CI_APPROVED_REQUEST_*`. An older CLI ignores it (old behaviour).
+- A raw push of a commit whose MergeQueue run passed stays, and the host lands it as its own (a rollback to a landed commit too).
+- Model bounds: 3 commits in a chain, the queue's front entry, ≤ 6 events in flight. No rebase conflicts, no liveness.

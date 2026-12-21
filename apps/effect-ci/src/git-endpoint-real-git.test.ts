@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { artifactsRunId } from "./artifacts-push.ts";
+import { artifactsRunId, queueRunId } from "./artifacts-push.ts";
 import { git, setup } from "./git-host.test-support.ts";
 
 test("real git: push to main through the host lands only green commits, with the reason on red", async t => {
@@ -78,7 +78,7 @@ test("real git: agents push to main at once; each waits its turn and lands, reba
   const landed = rebased.output.match(/landed as ([a-f0-9]{40})/)![1]!;
   assert.equal((await run(rebased.dir, ["fetch", "--quiet", "origin"])).status, 0);
   assert.equal(git(rebased.dir, "merge-base", "--is-ancestor", landed, "origin/main"), "");
-  assert.ok(started.includes(artifactsRunId("app", landed)), "the landed commit had its own run");
+  assert.ok(started.includes(queueRunId("app", landed)), "the landed commit had its own MergeQueue run");
 });
 
 test("real git: a run that waits for approval says where to answer it, and the push follows it to the end", async t => {

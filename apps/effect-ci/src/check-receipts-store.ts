@@ -37,19 +37,32 @@ export class CheckReceipts extends DurableObject {
   }
 
   // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.
-  async hostMoved(repo: string, branch: string): Promise<string | undefined> {
-    return this.ctx.storage.get<string>(`#host-moved/${repo}/${branch}`);
+  async recordHostMove(repo: string, branch: string, before: string, after: string): Promise<void> {
+    await this.ctx.storage.put(`#host-move/${repo}/${branch}/${before}/${after}`, Date.now());
   }
-  async setHostMoved(repo: string, branch: string, revision: string): Promise<void> {
-    await this.ctx.storage.put(`#host-moved/${repo}/${branch}`, revision);
+  async forgetHostMove(repo: string, branch: string, before: string, after: string): Promise<void> {
+    await this.ctx.storage.delete(`#host-move/${repo}/${branch}/${before}/${after}`);
+  }
+  async takeHostMove(repo: string, branch: string, before: string, after: string): Promise<boolean> {
+    return this.ctx.storage.delete(`#host-move/${repo}/${branch}/${before}/${after}`);
   }
   async setPendingMerge(repo: string, revision: string, merge: { branch: string; base: string }): Promise<void> {
     await this.ctx.storage.put(`#pending-merge/${repo}/${revision}`, merge);
+  }
+  async pendingMerge(repo: string, revision: string): Promise<{ branch: string; base: string } | undefined> {
+    return this.ctx.storage.get<{ branch: string; base: string }>(`#pending-merge/${repo}/${revision}`);
   }
   async takePendingMerge(repo: string, revision: string): Promise<{ branch: string; base: string } | undefined> {
     const merge = await this.ctx.storage.get<{ branch: string; base: string }>(`#pending-merge/${repo}/${revision}`);
     if (merge) await this.ctx.storage.delete(`#pending-merge/${repo}/${revision}`);
     return merge;
+  }
+  /** Commits the host landed on a gated branch: only their branch runs deploy. */
+  async landed(repo: string, branch: string, revision: string): Promise<boolean> {
+    return (await this.ctx.storage.get<number>(`#landed/${repo}/${branch}/${revision}`)) !== undefined;
+  }
+  async setLanded(repo: string, branch: string, revision: string): Promise<void> {
+    await this.ctx.storage.put(`#landed/${repo}/${branch}/${revision}`, Date.now());
   }
 
   // Plans (standalone-worker.ts planCache). `#plan/` keys never collide either.

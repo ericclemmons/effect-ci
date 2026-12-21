@@ -89,13 +89,15 @@ test("a branch's receipts count only on that branch; the default branch's count 
 
 test("each run writes its own namespace and reads its own and the default branch's", () => {
   const sha = "c".repeat(40);
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: "refs/heads/feature", revision: sha }, main),
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: "refs/heads/feature", revision: sha }, main, false),
     { own: "refs/heads/feature", reads: ["refs/heads/feature", main] });
-  // The default branch's run writes the default branch's, and takes over its commit's queue run.
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main), { own: main, reads: [main], promote: `queue:${sha}` });
+  // The default branch's run of a commit the host landed writes the default branch's, and takes over its commit's queue run.
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main, true), { own: main, reads: [main], promote: `queue:${sha}` });
+  // Any other run as the default branch (a raw push, POST /runs) only reads it.
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main, false), { reads: [main] });
   // A queue candidate's ref is the queue's, never the default branch's: it writes only its own commit's namespace.
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, queue: { base: "main" } }, main),
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, queue: { base: "main" } }, main, false),
     { own: `queue:${sha}`, reads: [`queue:${sha}`, main] });
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: "refs/tags/v1", revision: sha }, main), { reads: [main] });
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, undefined), { reads: [] });
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: "refs/tags/v1", revision: sha }, main, false), { reads: [main] });
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, undefined, true), { reads: [] });
 });

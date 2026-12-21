@@ -97,20 +97,23 @@ export const queueNamespace = (revision: string) => `queue:${revision}`;
  * Where a run's reuse (receipts, plans, Vite+'s task cache) is written and read. Its own
  * container can forge what it reports, so each branch writes only its own namespace and reads
  * its own and the default branch's (`main`, its ref): a branch fools only itself. The default
- * branch's run (only the host starts one, for a commit that is on it) writes the default
- * branch's, and promotes what its commit's queue run proved (`promote`). A queue candidate
+ * branch's run of a commit the host landed there (`landed`) writes the default branch's, and
+ * promotes what its commit's queue run proved (`promote`). Any other run as the default branch
+ * (a raw push, `POST /runs`) only reads. A queue candidate
  * writes only its own: one that never lands never reaches the default branch. A tag or
  * detached run writes nothing.
  */
 export const reuseNamespacesOf = (parameters: {
   readonly trigger?: string; readonly ref?: string; readonly revision?: string; readonly queue?: unknown;
-}, main: string | undefined): ReuseNamespaces & { readonly promote?: string } => {
+}, main: string | undefined, landed: boolean): ReuseNamespaces & { readonly promote?: string } => {
   if (!main) return { reads: [] };
   if (parameters.trigger === "remote" && parameters.queue && parameters.revision) {
     const own = queueNamespace(parameters.revision);
     return { own, reads: [own, main] };
   }
-  if (parameters.ref === main) return { own: main, reads: [main], ...(parameters.revision ? { promote: queueNamespace(parameters.revision) } : {}) };
+  if (parameters.ref === main) return landed
+    ? { own: main, reads: [main], ...(parameters.revision ? { promote: queueNamespace(parameters.revision) } : {}) }
+    : { reads: [main] };
   if (parameters.ref?.startsWith("refs/heads/")) return { own: parameters.ref, reads: [parameters.ref, main] };
   return { reads: [main] };
 };

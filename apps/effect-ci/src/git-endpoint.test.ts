@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { artifactsRunId, landedRunId, queueRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { eventLines, gitEndpoint, keepalive, pkt, readPkts } from "./git-endpoint.ts";
@@ -89,9 +89,13 @@ const host = () => {
   const index: RunIndex = {
     runFor: async (repo, revision) => store.get(`c/${repo}/${revision}`),
     setRunFor: async (repo, revision, id) => { store.set(`c/${repo}/${revision}`, id); },
-    hostMoved: async (repo, branch) => store.get(`h/${repo}/${branch}`),
-    setHostMoved: async (repo, branch, revision) => { store.set(`h/${repo}/${branch}`, revision); },
+    recordHostMove: async (repo, branch, before, after) => { store.set(`h/${repo}/${branch}/${before}/${after}`, "1"); },
+    forgetHostMove: async (repo, branch, before, after) => { store.delete(`h/${repo}/${branch}/${before}/${after}`); },
+    takeHostMove: async (repo, branch, before, after) => store.delete(`h/${repo}/${branch}/${before}/${after}`),
+    landed: async (repo, branch, revision) => store.has(`l/${repo}/${branch}/${revision}`),
+    setLanded: async (repo, branch, revision) => { store.set(`l/${repo}/${branch}/${revision}`, "1"); },
     setPendingMerge: async (repo, revision, merge) => { pending.set(`${repo}/${revision}`, merge); },
+    pendingMerge: async (repo, revision) => pending.get(`${repo}/${revision}`),
     takePendingMerge: async (repo, revision) => { const merge = pending.get(`${repo}/${revision}`); pending.delete(`${repo}/${revision}`); return merge; },
   };
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
@@ -196,10 +200,10 @@ test("git push to main: the commit runs as a MergeQueue event, lands, then main 
   t.after(restore);
   const { report } = await push("refs/heads/main", base, squash);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
-  assert.deepEqual(created, [artifactsRunId("walkthrough", squash), landedRunId("walkthrough", "main", squash)],
+  assert.deepEqual(created, [queueRunId("walkthrough", squash), landedRunId("walkthrough", "main", squash)],
     "not the branch's run: the queue's, then main's own after it lands");
   // Before it lands, nothing about the run says main: no `event.branch === "main"`, no deploy token.
-  assert.deepEqual(params.get(artifactsRunId("walkthrough", squash)), { ref: queueRef("main", squash), queue: { base: "main" } });
+  assert.deepEqual(params.get(queueRunId("walkthrough", squash)), { ref: queueRef("main", squash), queue: { base: "main" } });
   assert.deepEqual(params.get(landedRunId("walkthrough", "main", squash)), { ref: "refs/heads/main" });
   assert.equal(refs.get("refs/heads/main"), squash);
   assert.equal(refs.has(queueRef("main", squash)), false, "the candidate ref is cleaned up");
@@ -228,7 +232,7 @@ test("two pushes race for main: both land, in line; the second is rebased onto t
   assert.deepEqual(filesAt(head).sort(), ["README.md", "fresh.txt", "other.txt"]);
   assert.ok(b.progress.some(line => line.includes(`rebased ${other.slice(0, 7)} onto ${fresh.slice(0, 7)}`)), b.progress.join("\n"));
   assert.ok(b.progress.includes(`effect-ci: ${other.slice(0, 7)} landed as ${head}; git fetch to see it`), b.progress.join("\n"));
-  assert.ok(created.includes(artifactsRunId("walkthrough", head)), "the rebased commit got its own run");
+  assert.ok(created.includes(queueRunId("walkthrough", head)), "the rebased commit got its own run");
   assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
 });
 
@@ -268,12 +272,12 @@ test("a run waiting for approval at the front: pushes behind it hear why they wa
   for (const result of [a, b, c]) assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
   assert.deepEqual(history(), ["next", "fresh", "base"]);
   const landed = refs.get("refs/heads/main")!;
-  assert.deepEqual(created.filter(id => !id.endsWith("-main")), [artifactsRunId("walkthrough", fresh), artifactsRunId("walkthrough", landed)],
+  assert.deepEqual(created.filter(id => !id.endsWith("-main")), [queueRunId("walkthrough", fresh), queueRunId("walkthrough", landed)],
     "the re-push started no run of its own");
   assert.deepEqual(created.filter(id => id.endsWith("-main")).sort(),
     [landedRunId("walkthrough", "main", fresh), landedRunId("walkthrough", "main", landed)].sort(), "each landed commit gets main's own run");
   assert.deepEqual(b.progress.filter(line => line.includes("queued for main")), ["effect-ci: queued for main: first in line"], b.progress.join("\n"));
-  const waiting = `effect-ci: waiting: ${fresh.slice(0, 7)} ahead waits for approval at https://host.invalid/runs/${artifactsRunId("walkthrough", fresh)}`;
+  const waiting = `effect-ci: waiting: ${fresh.slice(0, 7)} ahead waits for approval at https://host.invalid/runs/${queueRunId("walkthrough", fresh)}`;
   assert.equal(c.progress.filter(line => line === waiting).length, 1, c.progress.join("\n"));
   assert.ok(!a.progress.includes(waiting), a.progress.join("\n"));
 });
@@ -344,14 +348,18 @@ test("git push of a branch moves the branch at once and streams its run", async 
 test("a push straight to Artifacts' main is taken back, then lands when its run passes", async t => {
   const { refs, states, params, workflow, dispatch, environment, index, restore } = host();
   t.after(restore);
-  states.set(artifactsRunId("walkthrough", fresh), "running");
+  states.set(queueRunId("walkthrough", fresh), "running");
   const dispatched = await dispatch(fresh);
   assert.equal(refs.get("refs/heads/main"), base, "main is back where it was");
   assert.equal(refs.get(queueRef("main", fresh)), fresh, "the commit waits on its candidate ref");
   assert.equal("gated" in dispatched && dispatched.gated, true);
-  assert.equal("gated" in await dispatch(base), false, "the host's own move passes through");
-  states.set(artifactsRunId("walkthrough", fresh), "complete");
-  assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh, workflow))?.moved, "ok");
+  // The take-back's own event (fresh → base) is the host's move: it starts nothing.
+  assert.deepEqual(await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: "walkthrough" },
+    payload: { ref: "refs/heads/main", before: fresh, after: base } }, environment, workflow, index), { skipped: "the host's own move" });
+  // Another run of the commit (its push to a branch) lands nothing: only its MergeQueue run does.
+  assert.equal(await landPendingMerge(environment, index, "walkthrough", fresh, workflow, {}), null);
+  states.set(queueRunId("walkthrough", fresh), "complete");
+  assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh, workflow, { queue: { base: "main" } }))?.moved, "ok");
   assert.equal(refs.get("refs/heads/main"), fresh);
   assert.deepEqual(params.get(landedRunId("walkthrough", "main", fresh)), { ref: "refs/heads/main" }, "landed: main's own run");
   assert.equal(refs.has(queueRef("main", fresh)), false);

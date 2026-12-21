@@ -15,14 +15,23 @@ export interface ArtifactsEnvironment {
  * because a workflow's steps can depend on anything (the ref, the event, the date).
  * Checks replay per step from signed receipts instead. */
 export interface RunIndex {
-  runFor(repo: string, revision: string): Promise<string | undefined>;
-  setRunFor(repo: string, revision: string, instanceId: string): Promise<void>;
-  /** Gated branches: the commit the host itself last set `branch` to, so its own pushed event is not gated again. */
-  hostMoved?(repo: string, branch: string): Promise<string | undefined>;
-  setHostMoved?(repo: string, branch: string, revision: string): Promise<void>;
-  /** A raw push the host took back off a gated branch: land it when its run passes. */
+  /** `key` is a commit (its push run) or `queueRunKey(commit)` (its MergeQueue run). */
+  runFor(repo: string, key: string): Promise<string | undefined>;
+  setRunFor(repo: string, key: string, instanceId: string): Promise<void>;
+  /** Gated branches: each move the host itself made (`before` → `after`), so that move's own pushed
+   * event is not gated again. A move, not a commit: the commit a take-back returns to may still have
+   * a raw push of its own waiting to be gated. */
+  recordHostMove?(repo: string, branch: string, before: string, after: string): Promise<void>;
+  forgetHostMove?(repo: string, branch: string, before: string, after: string): Promise<void>;
+  takeHostMove?(repo: string, branch: string, before: string, after: string): Promise<boolean>;
+  /** A raw push the host took back off a gated branch: land it when its MergeQueue run passes. */
   setPendingMerge?(repo: string, revision: string, merge: PendingMerge): Promise<void>;
+  pendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
   takePendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
+  /** Commits the host itself landed on `branch` after their MergeQueue run passed. Only these
+   * run as the branch with its deploy token and its receipt namespace. */
+  landed?(repo: string, branch: string, revision: string): Promise<boolean>;
+  setLanded?(repo: string, branch: string, revision: string): Promise<void>;
 }
 
 export interface PendingMerge { readonly branch: string; readonly base: string }
@@ -75,6 +84,13 @@ export const pushedBranch = (body: unknown, environment: ArtifactsEnvironment) =
 export const artifactsRunId = (repo: string, revision: string): string =>
   `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`;
 
+/** A commit's MergeQueue run: its own, never one of its push runs. Steps can depend on the
+ * event, so a feature branch's Push run says nothing about what the queue checks. */
+export const queueRunId = (repo: string, revision: string): string =>
+  `artifacts-queue-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32)}-${revision}`;
+/** The run index key of a commit's MergeQueue run (its retries). */
+export const queueRunKey = (revision: string) => `queue/${revision}`;
+
 /** The repository's remote and the commit at `ref`, read through the binding.
  * `log` is asked for the full ref, then the branch name. */
 const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
@@ -107,11 +123,13 @@ const passedOutput = (status: { readonly status: string; readonly output?: unkno
 
 /** What answers this commit now: its own first run, or the attempt or passing
  * run the index points it at. The two lookups run together. */
-const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string, revision: string, index?: RunIndex) => {
-  const own = artifactsRunId(repo, revision);
-  const [alias, ownStatus] = await Promise.all([index?.runFor(repo, revision).catch(() => undefined), runStatus(workflow, own)]);
+const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string, revision: string, index?: RunIndex,
+  kind: "push" | "queue" = "push") => {
+  const own = kind === "queue" ? queueRunId(repo, revision) : artifactsRunId(repo, revision);
+  const key = kind === "queue" ? queueRunKey(revision) : revision;
+  const [alias, ownStatus] = await Promise.all([index?.runFor(repo, key).catch(() => undefined), runStatus(workflow, own)]);
   const status = alias && alias !== own ? await runStatus(workflow, alias) : ownStatus;
-  return { own, current: alias ?? own, state: status?.status, finished: passedOutput(status) };
+  return { own, key, current: alias ?? own, state: status?.status, finished: passedOutput(status) };
 };
 type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
 
@@ -127,7 +145,7 @@ const startRun = async (
   if (state && !(failed && index)) return { instanceId: current, started: false, ...finished };
   const id = failed ? `${own}-${Date.now().toString(36)}` : current;
   // Point the commit at its new attempt first, so a concurrent start finds it.
-  if (id !== own) await index?.setRunFor(repo, revision, id);
+  if (id !== own) await index?.setRunFor(repo, existing.key, id);
   try {
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
@@ -156,9 +174,9 @@ export async function dispatchArtifactsPush(
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
   const { remote: repository, defaultBranch } = await repositoryAt(environment.ARTIFACTS, event.source.repoName, event.payload.ref);
   if (!artifactsCheckoutRepository(repository)) return { skipped: "unsupported remote" };
-  const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
-  const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch, existing);
+  const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch);
   if (gated) return gated;
+  const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   return { instanceId: result.instanceId, started: result.started };
@@ -267,7 +285,7 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
 export const startQueueRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
   index: RunIndex | undefined, repo: string, branch: string, revision: string) => {
   const binding = environment.ARTIFACTS!;
-  const [at, existing] = await Promise.all([repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index)]);
+  const [at, existing] = await Promise.all([repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
   return "retry" in result ? undefined : result;
 };
@@ -313,6 +331,8 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
+  // Recorded before anything else: the branch's own run of it asks.
+  if (moved === "ok") await index?.setLanded?.(repo, branch, revision);
   if (moved === "ok") await dropCandidate(environment, repo, branch, revision);
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
@@ -335,49 +355,107 @@ const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex 
   const { remote } = await artifacts.info();
   const write = await artifacts.createToken("write", 120);
   try {
-    await index?.setHostMoved?.(repo, branch, after);
-    return await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+    await index?.recordHostMove?.(repo, branch, before, after);
+    const moved = await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+    if (moved !== "ok") await index?.forgetHostMove?.(repo, branch, before, after).catch(() => undefined);
+    return moved;
   } finally {
     await artifacts.revokeToken(write.plaintext).catch(() => false);
   }
 };
 
+/** Where a take-back returns the branch: `before`, unless `before` is itself a raw push the host
+ * took back and still holds (its pending merge), then what that one returned to. */
+const trustedBase = async (index: RunIndex, repo: string, before: string) => {
+  let base = before;
+  for (let hops = 0; hops < 50; hops++) {
+    const pending = await index.pendingMerge?.(repo, base);
+    if (!pending) return base;
+    base = pending.base;
+  }
+  return base;
+};
+
+type GateResult = { readonly instanceId: string; readonly started: boolean; readonly gated?: true } | { readonly skipped: string };
+
 /** A plain `git push` to the default branch. Artifacts cannot refuse it, so the
- * host takes it back: the branch returns to `before`, the commit waits on its
- * candidate ref, and the commit's run lands it when it passes (landPendingMerge).
- * Commits that already passed, the host's own moves, new
- * branches and hosts without the bookkeeping pass through. */
+ * host takes it back: the branch returns to the last commit it trusts, the commit waits
+ * on its candidate ref, and its MergeQueue run lands it when it passes (landPendingMerge).
+ * The host's own moves start nothing. A commit whose MergeQueue run already passed (or
+ * that the host landed before) stays, as a landing. New branches and hosts without the
+ * bookkeeping pass through. */
 const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
-  event: PushedEvent, repository: string, defaultBranch: string | undefined, existing: ExistingRun,
-): Promise<{ readonly instanceId: string; readonly started: boolean; readonly gated: true } | undefined> => {
+  event: PushedEvent, repository: string, defaultBranch: string | undefined,
+): Promise<GateResult | undefined> => {
   const repo = event.source.repoName, { ref, after } = event.payload, before = event.payload.before;
-  if (!index?.setHostMoved || !index.setPendingMerge || !defaultBranch ||
+  if (!index?.recordHostMove || !index.takeHostMove || !index.setPendingMerge || !defaultBranch ||
       ref !== `refs/heads/${defaultBranch}` || !before || !sha.test(before) || before === zero) return undefined;
-  if (await index.hostMoved?.(repo, defaultBranch) === after) return undefined;
-  if (existing.state === "complete") return undefined;
+  // A landing or a take-back by the host: it already started what that move needs.
+  if (await index.takeHostMove(repo, defaultBranch, before, after)) return { skipped: "the host's own move" };
+  const queued = await existingRun(workflow, repo, after, index, "queue");
+  if (queued.state === "complete" || await index.landed?.(repo, defaultBranch, after)) {
+    // Checked as a MergeQueue run already: the push is a landing, when the branch is still there.
+    const { head } = await repositoryAt(environment.ARTIFACTS!, repo, ref);
+    if (head !== after) return { skipped: "the branch moved again" };
+    await index.setLanded?.(repo, defaultBranch, after);
+    const landed = await startLandedRun(environment, workflow, repo, defaultBranch, after);
+    if (!landed) throw Error(`Could not start ${defaultBranch}'s run of ${after}`);
+    console.info("[artifacts-gate] a raw push of a checked commit stays", { repo, branch: defaultBranch, after });
+    return landed;
+  }
   // Park the commit first, so it is never only on a branch the host is about to move.
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const write = await artifacts.createToken("write", 120);
   try { await updateRef(repository, write.plaintext, queueRef(defaultBranch, after), zero, after); }
   finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
-  const reverted = await hostUpdateRef(environment, index, repo, defaultBranch, after, before);
-  // Someone moved the branch again since: theirs is gated by its own event.
-  if (reverted !== "ok") { console.info("[artifacts-gate] not reverted", { repo, after, reverted }); return undefined; }
-  await index.setPendingMerge(repo, after, { branch: defaultBranch, base: before });
-  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, existing, repo, index, { queue: { base: defaultBranch } });
+  // Pending before the take-back, so a raw push on top of this one returns past it.
+  const base = await trustedBase(index, repo, before);
+  await index.setPendingMerge(repo, after, { branch: defaultBranch, base });
+  const reverted = await hostUpdateRef(environment, index, repo, defaultBranch, after, base);
+  // Refused: the branch moved again since. That push's own event takes it back; this commit
+  // stays parked and gated all the same, and never runs as the branch.
+  if (reverted !== "ok") console.info("[artifacts-gate] not reverted; gated anyway", { repo, after, reverted });
+  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, queued, repo, index, { queue: { base: defaultBranch } });
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
-  console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, after, instanceId: started.instanceId });
+  console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, base, after, instanceId: started.instanceId });
   return { instanceId: started.instanceId, started: started.started, gated: true };
 };
 
-/** After a passing run: land the raw push gateRawPush took back, if the branch is still where it was. */
+/** After a passing MergeQueue run: land the raw push gateRawPush took back. On its base, or as a
+ * fast-forward of wherever the branch is now (another commit landed first). Any other run of the
+ * commit lands nothing: only the queue checks a commit for the branch. */
 export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string,
-  workflow?: Workflow<WorkflowParameters>) => {
+  workflow: Workflow<WorkflowParameters> | undefined, run: { readonly queue?: unknown }) => {
+  if (!run.queue || !environment.ARTIFACTS) return null;
   const pending = await index.takePendingMerge?.(repo, revision);
-  if (!pending || !environment.ARTIFACTS) return null;
-  const moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
+  if (!pending) return null;
+  let moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
+  if (moved === "moved") {
+    const head = await branchHead(environment, repo, pending.branch);
+    using artifacts = await environment.ARTIFACTS.get(repo);
+    if (head !== zero && head !== revision && await descends(artifacts, revision, head))
+      moved = await landGated(environment, index, repo, pending.branch, head, revision);
+  }
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
   if (moved === "ok" && workflow) await startLandedRun(environment, workflow, repo, pending.branch, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };
+};
+
+/** Whether a run is its default branch's run of a commit the host landed there. Only that run
+ * gets the deploy token and writes the branch's receipts. */
+export const landedRun = async (index: RunIndex | undefined, repo: string | undefined, defaultBranch: string | undefined,
+  run: { readonly ref?: string; readonly revision?: string; readonly queue?: unknown }): Promise<boolean> =>
+  !!repo && !!defaultBranch && !run.queue && !!run.revision && run.ref === `refs/heads/${defaultBranch}` &&
+  await (index?.landed?.(repo, defaultBranch, run.revision) ?? Promise.resolve(false)).catch(() => false);
+
+/** `POST /runs`: a run as an Artifacts repository's default branch only for a commit the host
+ * landed there. Any other ref, or another host's repository, runs (without the deploy token). */
+export const remoteRunAllowed = async (environment: ArtifactsEnvironment, index: RunIndex | undefined,
+  input: { readonly repository: string; readonly ref?: string; readonly revision: string }): Promise<boolean> => {
+  const repo = artifactsRepoName(environment, input.repository);
+  if (!repo || !environment.ARTIFACTS || !input.ref?.startsWith("refs/heads/")) return true;
+  const { defaultBranch } = await repositoryAt(environment.ARTIFACTS, repo, input.ref);
+  if (!defaultBranch || input.ref !== `refs/heads/${defaultBranch}`) return true;
+  return landedRun(index, repo, defaultBranch, input);
 };

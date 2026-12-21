@@ -33,3 +33,4 @@ minimumReleaseAgeExclude:
   - workerd@1.20260930.2
   - "@cloudflare/artifacts@0.1.0"
   - "@cloudflare/kumo@2.22.0"
+  - tla@0.0.24
