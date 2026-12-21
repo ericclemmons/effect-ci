@@ -999,8 +999,9 @@ const vitePlusRun = (
   workspace: Workspace,
   name: string,
   cache: boolean,
-  // For a `workspace.exec` command: what the plan shows.
-  adHoc?: { readonly command: string },
+  // For a `workspace.exec` command: what the plan shows. `alias`: one task of a script that only
+  // starts Vite+ tasks, which runs that task directly (no nested-task check).
+  adHoc?: { readonly command: string; readonly alias?: boolean },
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
@@ -1065,7 +1066,7 @@ const vitePlusRun = (
     ).pipe(Effect.andThen(Effect.tryPromise(() => promisify(execFile)("sh", ["-c", `${vp} cache clean`],
       { cwd: workspace.cwd, env: inheritedEnvironment() })).pipe(Effect.ignore))),
   })
-  if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
+  if (!adHoc || adHoc.alias || noCache === " --no-cache") return yield* run(noCache, traced)
   // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
   // (Vite+ 1.9 and earlier): known from the script, it runs once without the cache, and says why.
   // Never retry a run that broke partway: it already did its work.
@@ -1166,10 +1167,16 @@ const supersedeByInputs = <A, E, R>(options: {
       watch.pipe(Effect.map(superseded => ({ superseded }))))
     if ("superseded" in raced) {
       const { head, input } = raced.superseded
+      // Cancelled late, it may have finished and cached its pass for the new commit's files (Vite+
+      // fingerprints after the run): the rerun must not replay it.
+      yield* options.stale(true)
       yield* Effect.logInfo(`${command}: superseded by ${Supersede.short(head)}: '${input}' changed, cancelled and rerunning on ${Supersede.short(head)}`)
       started = head
       continue
     }
+    // A commit that landed after the last look, before it finished, counts too.
+    const last = Supersede.headCommit(root)
+    if (last && last !== current) current = last
     if (current === startedOn) return raced.done.result
     // Commits landed while it ran: check its real reads against everything they changed.
     const reads = yield* raced.done.reads
@@ -1260,7 +1267,8 @@ const vitePlusExec = (workspace: Workspace, command: string, tracer: string | un
     // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
     const tasks = script ? aliasTasks(workspace.cwd, script) : undefined
     if (tasks) {
-      for (const task of tasks) yield* vitePlusRun(workspace, task, true)
+      // The plan shows the command the workflow wrote (`pnpm lint`), not the task it starts.
+      for (const task of tasks) yield* vitePlusRun(workspace, task, true, { command, alias: true })
       return workspace
     }
     if (script) return yield* vitePlusRun(workspace, script, true, { command })

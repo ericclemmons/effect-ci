@@ -81,6 +81,29 @@ test("on a branch, a commit that changes a Vite+ script's input cancels it and r
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test("on a branch, a commit that lands as a Vite+ script finishes never replays its pass for the new files", async () => {
+  // The script commits the change itself, right before it exits: Vite+ fingerprints after the run, so
+  // it would cache the "two" pass for "three", whether the commit is seen in time to cancel or not.
+  const { root, commit } = project({ check: "node check.mjs && node land.mjs" })
+  writeFileSync(join(root, "land.mjs"), `import { execFileSync } from "node:child_process"
+import { readFileSync, writeFileSync } from "node:fs"
+if (readFileSync("src/input.txt", "utf8").trim() === "two") {
+  writeFileSync("src/input.txt", "three\\n")
+  execFileSync("git", ["-c", "user.email=ci@example.com", "-c", "user.name=CI", "commit", "-qam", "three"])
+}`)
+  try {
+    execFileSync("git", ["-c", "user.email=ci@example.com", "-c", "user.name=CI", "add", "land.mjs"], { cwd: root })
+    commit("one")
+    await run(root)
+    commit("two")
+    const output = await run(root)
+    assert.match(output, /checked three/, output)
+    const again = await run(root)
+    assert.match(again, /checked three/, again)
+    assert.doesNotMatch(again, /checked two/, again)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test("on the protected branch, a Vite+ script runs on, and its pass never counts for the commit that changed its input", async () => {
   const { root, commit } = project({ check: "node check.mjs" }, {}, "main")
   try {
