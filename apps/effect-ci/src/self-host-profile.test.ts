@@ -3,7 +3,7 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { checkRunMarker, localIsolatePeers, stepUsersSpawner, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { checkRunMarker, localIsolatePeers, overcommitPath, startOvercommit, stepUsersSpawner, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -126,6 +126,22 @@ test("every start runs the step-users daemon as root; a check's CLI runs each st
   assert.match(options.startCommand, /nnp="setpriv --no-new-privs"/);
   assert.match(options.startCommand, new RegExp(`setsid \\$nnp node ${stepUsersDaemonPath} ${stepUsersSocket}`));
   assert.ok(options.startCommand.indexOf(stepUsersDaemonPath) < options.startCommand.indexOf("dockerd"), "before dockerd's early exit");
+});
+
+test("every start lets a step map more address space than the Container's memory, like ubuntu-latest (#847)", () => {
+  const start = selfHostContainerOptions(undefined, "0.1.2").startCommand;
+  assert.ok(start.startsWith(`${startOvercommit}\n`), "first: before dockerd's early exit");
+  const dir = mkdtempSync(join(tmpdir(), "effect-ci-overcommit-"));
+  try {
+    const knob = join(dir, "overcommit_memory");
+    const run = () => execFileSync("/bin/sh", ["-c", startOvercommit.replaceAll(overcommitPath, knob)]);
+    writeFileSync(knob, "0\n");
+    run();
+    assert.equal(readFileSync(knob, "utf8").trim(), "1");
+    // A kernel that refuses the write (a read-only /proc) still starts.
+    rmSync(dir, { recursive: true, force: true });
+    run();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("only images with Docker Engine start a daemon; node may use it", () => {
