@@ -994,6 +994,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (container.running) await container.destroy(reason)
   }
 
+  /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
+  async release(reason: string): Promise<void> {
+    this.ctx.waitUntil(this.interrupt(reason).catch(error => console.warn("[workspace] not stopped", String(error))))
+  }
+
   /** The host's snapshot ledger (instance `snapshots:v1`): when each snapshot was taken or last
    * restored. Snapshots are kept only while they're reused; the host deletes `dueSnapshots`. */
   private snapshotLedger() {
@@ -1645,23 +1650,23 @@ export const planWorkspaceFanout = async <A>(
     ...(event ? { event } : {}),
     source: { checkout: Effect.succeed(CI.Workspace.local("/plan")) },
   })).then(({ plan }) => plan)
-  runner.planned(await step.do("workspace-lineage:plan", async () => {
+  const lineage = async () => {
     try {
-      return [...workspaceFanoutOf(await plan())]
-    } catch { return null }
-  }))
+      const planned = await plan()
+      const consumed = new Set(planned.nodes.flatMap(node => node.dependencies))
+      return { fanout: [...workspaceFanoutOf(planned)], checks: planned.nodes.filter(node => !consumed.has(node.id)).map(node => node.id) }
+    } catch { return { fanout: null, checks: [] } }
+  }
   // Supersession: hand this commit to the branch (a check in flight there sees the head move),
-  // and supersede only checks, the actions nothing else consumes.
+  // and supersede only checks, the actions nothing else consumes. One step for both: the run's
+  // checks wait on it.
   const supersede = runner.supersede
   const reference = runner.source.reference
-  if (supersede && reference?.kind === "git") runner.plannedChecks(await step.do("supersede:start", async () => {
-    await supersede.coordinator.push(reference.revision)
-    try {
-      const nodes = (await plan()).nodes
-      const consumed = new Set(nodes.flatMap(node => node.dependencies))
-      return nodes.filter(node => !consumed.has(node.id)).map(node => node.id)
-    } catch { return [] }
-  }))
+  const { fanout, checks } = supersede && reference?.kind === "git"
+    ? await step.do("supersede:start", async () => (await Promise.all([lineage(), supersede.coordinator.push(reference.revision)]))[0])
+    : await step.do("workspace-lineage:plan", lineage)
+  runner.planned(fanout)
+  if (supersede && reference?.kind === "git") runner.plannedChecks(checks)
 }
 
 export interface WorkflowParameters {

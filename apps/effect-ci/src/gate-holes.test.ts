@@ -295,3 +295,24 @@ test("a queue entry whose run is gone fails, and the queue empties", async () =>
   assert.equal((await queue.poll(id, 0)).done && "error" in (await queue.poll(id, 0)).done!, true);
   assert.equal(await queue.pending(), false);
 });
+
+// OVERHEAD: main's run was queued 3.6 s after its queue run ended. A run that passed says so itself,
+// before its instance reads complete. Its word lands only the commit it checked.
+test("a queue run's own word that it passed lands its commit, and no other's", async () => {
+  const h = host();
+  let saved: any;
+  const queue = new BranchQueue({ environment: h.environment as never, workflow: h.workflow, index: h.index, repo: "demo", branch: "main" },
+    { load: async () => saved, save: async (state: any) => { saved = state; } });
+  const { id } = await queue.enqueue({ before: A, after: B });
+  await queue.tick(true);
+  const [run] = h.runsOf(B).find(([, run]) => run.params.queue)!;
+  queue.passed("another-run");
+  await queue.tick(true);
+  assert.equal(h.refs.get(main), A, "the run of B still runs, and said nothing");
+  queue.passed(run);
+  await queue.tick(true);
+  assert.deepEqual((await queue.poll(id, 0)).done, { landed: B });
+  assert.equal(h.refs.get(main), B);
+  assert.ok(h.runsOf(B).some(([, landed]) => landed.params.ref === main && !landed.params.queue), "main's own run started");
+  assert.deepEqual([...h.refs.keys()].filter(ref => ref.includes("queue")), [], "and the candidate ref is gone");
+});
