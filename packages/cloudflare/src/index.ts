@@ -232,7 +232,7 @@ export class GitCheckoutOutbound extends WorkerEntrypoint<unknown, { workspaceId
 /** A launch this Object took (check-launch:<id>): its outcome until it is sent to its run. */
 interface LaunchRecord {
   readonly started?: number
-  readonly instance?: string
+  readonly instance: string
   readonly finished?: number
   readonly outcome?: CheckOutcome
   readonly notified?: true
@@ -338,7 +338,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const lost = await this.ctx.blockConcurrencyWhile(async () => {
       const lost: Array<{ key: string; instance: string; outcome: CheckOutcome }> = []
       for (const [key, record] of await this.ctx.storage.list<LaunchRecord>({ prefix: "check-launch:" })) {
-        if (!record.instance || record.notified) continue
+        if (record.notified) continue
         const outcome: CheckOutcome = record.outcome ?? { error: "Container command result unavailable" }
         if (!record.outcome) await this.ctx.storage.put(key, { ...record, finished: Date.now(), outcome })
         lost.push({ key, instance: record.instance, outcome })
@@ -355,7 +355,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       try {
         await this.notifyRun(instance, checkEventType(id), outcome)
         const record = await this.ctx.storage.get<LaunchRecord>(key)
-        const { outcome: _sent, ...kept } = record ?? {}
+        const { outcome: _sent, ...kept } = record ?? { instance }
         await this.ctx.storage.put(key, { ...kept, notified: true, ...("error" in outcome ? { error: outcome.error } : { exitCode: outcome.exitCode }) })
         return
       } catch (error) {

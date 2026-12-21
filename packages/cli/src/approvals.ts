@@ -34,7 +34,7 @@ export const approvalRequestMarker = CIInternal.approvalRequestMarker
 /** A decision bound to another request (the host showed the approver a different one) answers
  * nothing: the request is asked again. */
 const boundDecision = (environment: NodeJS.ProcessEnv,
-  request: { readonly stepId: string; readonly title: string; readonly key?: string }): CI.ApprovalDecision | undefined => {
+  request: { readonly stepId: string; readonly title: string; readonly key: string }): CI.ApprovalDecision | undefined => {
   const bound = environment[CIInternal.approvedRequestEnvironmentName(request.stepId)]
   return bound !== undefined && bound !== request.key ? undefined : environmentDecision(environment, request)
 }
@@ -44,7 +44,7 @@ export interface HostedApprovalRequest {
   readonly title: string
   readonly summary: string
   /** The request's hash: the host binds its decision to it. */
-  readonly key?: string
+  readonly key: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
 }

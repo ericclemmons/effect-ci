@@ -1,14 +1,13 @@
 import { DurableObject } from "cloudflare:workers"
 import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAttempt } from "./branch-supersede.ts"
 
-/** A watcher answers whether it still listens; one that predates the answer returns nothing. */
-interface Watcher { branchEvent(event: BranchEvent): Promise<boolean | void> }
+/** A watcher answers whether it still listens. */
+interface Watcher { branchEvent(event: BranchEvent): Promise<boolean> }
 
 /** Each watcher with the generation of its last `watch`, so a "no longer listening" answer from
  * before a watcher subscribed again never drops it. */
 type Watchers = Record<string, number>
-const watchersOf = (stored: ReadonlyArray<string> | Watchers | undefined): Watchers =>
-  Array.isArray(stored) ? Object.fromEntries(stored.map(id => [id, 0])) : { ...stored as Watchers | undefined }
+const watchersOf = (stored: Watchers | undefined): Watchers => ({ ...stored })
 const sleep = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds))
 
 /** One per repository and branch (`branchCoordinator`): its `BranchState`, shared by the branch's runs.
@@ -60,7 +59,7 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
         for (let attempt = 0; ; attempt++) {
           try {
             // A watcher that no longer listens (its check ended, or its Object restarted) is dropped.
-            if (await stub.branchEvent(event) === false) await this.unwatch(watcher, generation)
+            if (await stub.branchEvent(event) !== true) await this.unwatch(watcher, generation)
             return
           } catch (error) {
             // A Durable Object can always be reached: a failure is transient. Retried, and the

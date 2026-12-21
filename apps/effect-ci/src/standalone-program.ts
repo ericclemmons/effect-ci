@@ -12,7 +12,6 @@ const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
 /** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval). */
 const approvalExitCode = 4;
 const maxApprovals = 16;
-const approvalUnavailable = /CI_APPROVAL_UNAVAILABLE\]?:? No approval handler is available for ([^\s]+)/;
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() !== "" ? value.slice(0, limit) : undefined;
 
@@ -22,19 +21,17 @@ interface WorkspaceApprovalRequest {
   readonly summary: string;
   readonly approveLabel?: string;
   readonly rejectLabel?: string;
-  /** The request's hash (every field): the decision is bound to it. A CLI that predates it reports none. */
-  readonly key?: string;
-  /** From a CLI without the request line: only a run-wide decision reaches it. */
-  readonly legacy: boolean;
+  /** The request's hash (every field): the decision is bound to it. */
+  readonly key: string;
 }
 
 /** A step the approver approved, and the request they were shown. */
-export interface HostApproval { readonly stepId: string; readonly key?: string }
+export interface HostApproval { readonly stepId: string; readonly key: string }
 
 /** The rerun's variables: each approved step, bound to the request its approver saw. */
 export const approvalVariables = (approved: ReadonlyArray<HostApproval>): ReadonlyArray<string> =>
   approved.flatMap(({ stepId, key }) => [`${CIInternal.approvalEnvironmentName(stepId)}=true`,
-    ...(key ? [`${CIInternal.approvedRequestEnvironmentName(stepId)}=${key}`] : [])]);
+    `${CIInternal.approvedRequestEnvironmentName(stepId)}=${key}`]);
 
 /** A request the rerun reported after `approved`: a new one to ask, or the end of the run. A step
  * asked again with another request (its upstream ran again and changed what it asks) is asked
@@ -44,30 +41,24 @@ export const nextApproval = (approved: ReadonlyArray<HostApproval>, request: Pic
   limit = maxApprovals): ReadonlyArray<HostApproval> | undefined => {
   if (approved.length >= limit) return undefined;
   const earlier = approved.find(entry => entry.stepId === request.stepId);
-  if (earlier && (!request.key || !earlier.key || earlier.key === request.key)) return undefined;
-  return [...approved.filter(entry => entry !== earlier), { stepId: request.stepId, ...(request.key ? { key: request.key } : {}) }];
+  if (earlier?.key === request.key) return undefined;
+  return [...approved.filter(entry => entry !== earlier), { stepId: request.stepId, key: request.key }];
 };
 
-/** The request the workspace CLI reported on stderr, or (an older CLI) its error. */
-const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
+/** The request the workspace CLI reported on stderr, with its key; anything else is no request. */
+export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
   const output = `${error.output?.stderr ?? ""}\n${error.details ?? ""}`;
   const line = output.split("\n").reverse().find(line => line.startsWith(CIInternal.approvalRequestMarker));
-  if (line) {
-    try {
-      const value = JSON.parse(line.slice(CIInternal.approvalRequestMarker.length)) as Record<string, unknown>;
-      const stepId = text(value.stepId, 128), title = text(value.title, 200), summary = text(value.summary, 2000) ?? "";
-      if (stepId && title && CIInternal.approvalEnvironmentName(stepId) !== "EFFECT_CI_APPROVAL_") {
-        const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
-        // From the workspace: only a short hex hash reaches the rerun's command line.
-        const key = typeof value.key === "string" && /^[a-f0-9]{8,64}$/.test(value.key) ? value.key : undefined;
-        return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}),
-          ...(key ? { key } : {}), legacy: false };
-      }
-    } catch { /* Not a request line; fall back to the error text. */ }
-  }
-  const stepId = approvalUnavailable.exec(`${output}\n${error.output?.stdout ?? ""}`)?.[1];
-  return stepId ? { stepId, title: `Approve ${stepId}?`,
-    summary: `The project workflow's ${stepId} action requested approval.`, legacy: true } : undefined;
+  if (!line) return undefined;
+  try {
+    const value = JSON.parse(line.slice(CIInternal.approvalRequestMarker.length)) as Record<string, unknown>;
+    const stepId = text(value.stepId, 128), title = text(value.title, 200), summary = text(value.summary, 2000) ?? "";
+    // From the workspace: only a short hex hash reaches the rerun's command line.
+    const key = typeof value.key === "string" && /^[a-f0-9]{8,64}$/.test(value.key) ? value.key : undefined;
+    if (!stepId || !title || !key || CIInternal.approvalEnvironmentName(stepId) === "EFFECT_CI_APPROVAL_") return undefined;
+    const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
+    return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), key };
+  } catch { return undefined; }
 };
 
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
@@ -407,10 +398,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const reporting = report !== undefined && !targets.length && !force;
   const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
 
-  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
-  // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
+  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
   // A check's first line names it: the branch coordinator labels its decisions with it.
-  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>, legacy: boolean,
+  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
     untraced = false) =>
     [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
@@ -419,7 +409,6 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(untraced ? [CIInternal.untracedCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approvalVariables(approved),
-      ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
       "$r run", ...goals, ...flags,
       "--format=text"].join(" ");
 
@@ -447,21 +436,21 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
       : Effect.succeed(target);
     yield* writeEvidence(workspace);
-    const command = (approved: ReadonlyArray<HostApproval>, legacy: boolean) => goalsCommand(goals, check, named, approved, legacy, untraced);
+    const command = (approved: ReadonlyArray<HostApproval>) => goalsCommand(goals, check, named, approved, untraced);
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
     // environment gate. The workspace is checkpointed so no container is held
     // while it waits, and restored to run again with that one step approved.
     // Rejection fails the run.
-    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, legacy: boolean): Effect.Effect<CI.Workspace, unknown, any> =>
-      target.exec(command(approved, legacy)).pipe(Effect.catchIf(
+    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, any> =>
+      target.exec(command(approved)).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
           const request = approvalRequestOf(error)!;
           const next = nextApproval(approved, request);
-          if (!next || (legacy && request.legacy)) return yield* Effect.fail(error);
+          if (!next) return yield* Effect.fail(error);
           // The container may stop while the run waits; keep the installed checkout.
           const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
           held.push(saved.handle);
@@ -476,10 +465,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           });
           const restored = yield* saved.restore();
           yield* writeEvidence(restored);
-          return yield* attempt(restored, next, legacy || request.legacy);
+          return yield* attempt(restored, next);
         }),
       ));
-    const passed = yield* attempt(workspace, [], false);
+    const passed = yield* attempt(workspace, []);
     if (reporting) {
       // A workspace reads only below itself: read from the repository root.
       const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
@@ -545,7 +534,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], false, check.untraced);
+        const command = goalsCommand([check.target], true, trusted !== undefined, [], check.untraced);
         const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
         if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);

@@ -110,6 +110,8 @@ Reading the gate from `main`'s tree instead would break this.
 
 ## 4. The gate's guarantees (GATE-1)
 
+Protected main and the queue are always on, never opt-in: [the opt-in options, rejected](2026-12-21-gate-opt-in-rejected.md). No compatibility paths: an approval request without its key is never asked.
+
 A TLA-ts check (VERIFY-1) found four ways around §2. GATE-1 closes them. Models: `apps/effect-ci/models` (`zsh check.sh`).
 
 ### The laws
@@ -149,7 +151,5 @@ A TLA-ts check (VERIFY-1) found four ways around §2. GATE-1 closes them. Models
 
 ### Known limits
 
-- A repository whose main predates GATE-1 has no `landed` record for its head: no deploy or schedule until the next landing.
-- F4 needs the CLI that reads `EFFECT_CI_APPROVED_REQUEST_*`. An older CLI ignores it (old behaviour).
 - A raw push of a commit whose MergeQueue run passed stays, and the host lands it as its own (a rollback to a landed commit too).
 - Model bounds: 3 commits in a chain, the queue's front entry, ≤ 6 events in flight. No rebase conflicts, no liveness.
