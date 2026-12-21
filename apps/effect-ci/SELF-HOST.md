@@ -238,7 +238,7 @@ git clone https://effect-ci.<subdomain>.workers.dev/git/my-app.git
 git push origin main
 ```
 
-Access skips `/git/*` (setup adds a bypass Access app, `<worker>-git`, as for the
+Access skips `/git/*` (setup adds one bypass Access app, `<worker>-bypass`, for `/git` and `/events`, as for the
 OIDC and webhook paths). The Worker checks the sign-in itself: a Cloudflare Access
 JWT signed by your team with the host app's audience, or the host API token.
 Setup pins the team: it reads `https://<team>.cloudflareaccess.com` from Access's
@@ -623,7 +623,7 @@ pnpx effect-ci@latest teardown --name effect-ci-team --yes
 
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push
-event subscription, the three Access applications and the agents service token,
+event subscription, the two Access applications and the agents service token,
 the issuer and deploy API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
