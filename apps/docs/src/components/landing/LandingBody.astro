@@ -33,8 +33,8 @@ const events = [
 ].map(event => ({ ...event, scene: replay.scenes.find(scene => scene.id === event.id)! }))
 
 // Never throw away work: the page's example app on a branch, recorded with `ci run -v`
-// (lint + test + build, local, Vitest and oxlint run directly: Vite+ scripts don't supersede
-// yet). Two more commits land while test runs; each changes only test/. Effect CI restarts
+// (lint + test + build, local, Vitest and oxlint run directly: recorded before #735 made
+// Vite+ scripts supersede too). Two more commits land while test runs; each changes only test/. Effect CI restarts
 // test each time and never reruns lint, which doesn't read test/. The GitHub side is
 // modeled: `concurrency: cancel-in-progress` with the same step times and no job setup, which
 // flatters GitHub. Units: seconds.
@@ -127,7 +127,7 @@ export default CI.workflow("ci", function* ({ event }) {
   }
 })`
 // `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed (effect-ci
-// with CLI-2's step headers and footers, #719; `cf deploy` ran with --dry-run, output cut).
+// with CLI-2's step headers and footers, #719, approval lines from #735; `cf deploy` ran with --dry-run, output cut).
 const approvedRun = [
   { text: "$ ci run", at: 0 },
   { text: "▸ install  $ pnpm install --frozen-lockfile", at: 313 },
@@ -147,6 +147,7 @@ const approvedRun = [
   { text: "⏸ Approval requested: Ship it?", at: 1059 },
   { text: "  Deploys dist/ to production.", at: 1059 },
   { text: "Approve? [y/N] y", at: 1668 },
+  { text: "✓ Ship it?  approved", at: 1669 },
   { text: "▸ cf deploy", at: 1778 },
   { text: "✓ cf deploy  0.5s", at: 2243 },
 ]
@@ -522,8 +523,8 @@ const stats = [
       { text: "⏸ Approval requested: Ship it?", at: 785 },
       { text: "  Deploys dist/ to production.", at: 785 },
       { text: "Approve? [y/N] n", at: 1394 },
-      { text: "× ci approval  0.0s  failed", at: 1395 },
-      { text: "Error [CI_APPROVAL_REJECTED]: ci approval was rejected", at: 1397 },
+      { text: "× Ship it?  rejected", at: 1394 },
+      { text: "Error [CI_APPROVAL_REJECTED]: ci approval was rejected", at: 1395 },
     ] },
     { label: "Your agent", tone: "github", lines: [
       "$ ci run",
