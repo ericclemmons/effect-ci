@@ -55,10 +55,60 @@ export type IngestResult =
   | { readonly status: "ignored"; readonly reason: string }
   | { readonly status: "rejected"; readonly code: 400 | 401 | 404; readonly reason: string };
 
-export const isEventsRoute = (path: string) => /^\/events\/[A-Za-z0-9_.-]{1,100}$/.test(path);
+export const isEventsRoute = (path: string) => /^\/events\/[A-Za-z0-9_.-]{1,100}(?:\/cloudflare)?$/.test(path);
+
+/** An authenticated event, before routing: its endpoint name, fields and delivery ID. */
+type Received = { readonly name: EventName; readonly fields: Record<string, unknown>; readonly delivery?: string };
+type Rejected = Extract<IngestResult, { readonly status: "rejected" }>;
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
+
+/** Equal in constant time: compares the two values' HMACs under a random key. */
+const sameSecret = async (given: string | null, secret: string): Promise<boolean> => {
+  if (!given) return false;
+  const key = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]) as CryptoKey;
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(secret));
+  return crypto.subtle.verify("HMAC", key, mac, new TextEncoder().encode(given));
+};
+
+/** `POST /events/<repo>`: `{ "type": "flag_changed", … }`, signed with `x-effect-ci-signature`. */
+const signedEvent = async (request: Request, secret: string, body: string): Promise<Received | Rejected> => {
+  if (!await verifySignature(secret, request.headers.get("x-effect-ci-signature"), body))
+    return { status: "rejected", code: 401, reason: "bad or expired x-effect-ci-signature" };
+  let payload: Record<string, unknown>;
+  try { payload = record(JSON.parse(body)); } catch { return { status: "rejected", code: 400, reason: "body is not JSON" }; }
+  const name = text(payload.type) ?? "";
+  if (!(name in eventTags)) return { status: "rejected", code: 400, reason: `type must be one of ${Object.keys(eventTags).join(", ")}` };
+  const { type: _type, delivery, ...fields } = payload;
+  const id = request.headers.get("x-effect-ci-delivery") ?? text(delivery);
+  return { name: name as EventName, fields, ...(id ? { delivery: id } : {}) };
+};
 
 /**
- * `POST /events/<repo>`. A signed event becomes a run of the repository's landed default-branch
+ * `POST /events/<repo>/cloudflare`: a Cloudflare Notifications generic webhook, such as a Workers
+ * alert. Cloudflare sends the destination's secret (EFFECT_CI_EVENTS_SECRET) in `cf-webhook-auth`.
+ * It becomes a `WorkersAlert`: `worker` is the script it names, `alert` its alert type.
+ * One alert (`alert_correlation_id`) is one delivery, so a resent alert is the same run.
+ */
+const cloudflareAlert = async (request: Request, secret: string, body: string): Promise<Received | Rejected> => {
+  if (!await sameSecret(request.headers.get("cf-webhook-auth"), secret))
+    return { status: "rejected", code: 401, reason: "bad cf-webhook-auth" };
+  let payload: Record<string, unknown>;
+  try { payload = record(JSON.parse(body)); } catch { return { status: "rejected", code: 400, reason: "body is not JSON" }; }
+  const data = record(payload.data);
+  const worker = text(data.script_name) ?? text(data.scriptName) ?? text(data.worker) ?? text(data.service) ?? text(payload.policy_name);
+  const alert = text(payload.alert_type) ?? text(payload.name);
+  // Cloudflare's "Test" button sends only { text }: accepted, routed nowhere.
+  if (!worker || !alert) return { status: "rejected", code: 400, reason: "not a Cloudflare alert (no alert_type and worker)" };
+  const url = text(data.dashboard_link) ?? text(data.url);
+  const id = text(payload.alert_correlation_id);
+  return { name: "workers_alert", fields: { worker, alert, ...(url ? { url } : {}), ...(text(payload.text) ? { text: payload.text } : {}) },
+    ...(id ? { delivery: id } : {}) };
+};
+
+/**
+ * `POST /events/<repo>` (or `/events/<repo>/cloudflare`). An authenticated event becomes a run of the repository's landed default-branch
  * head, with the event and no `ref`: no deploy token, no default-branch receipts or snapshot
  * (deploy-credentials.ts, check-receipts.ts). One delivery is one run: a retry is the same instance.
  */
@@ -69,17 +119,15 @@ export const ingestEvent = async (
   landed: (repo: string, branch: string, revision: string) => Promise<boolean>,
   routes: EventRoutes,
 ): Promise<IngestResult> => {
-  const repo = new URL(request.url).pathname.slice("/events/".length);
+  const [repo = "", source] = new URL(request.url).pathname.slice("/events/".length).split("/");
   const secret = environment.EFFECT_CI_EVENTS_SECRET;
   if (!secret) return { status: "rejected", code: 404, reason: "this host has no EFFECT_CI_EVENTS_SECRET" };
   const body = await request.text();
-  if (body.length > 64 * 1024 || !await verifySignature(secret, request.headers.get("x-effect-ci-signature"), body))
-    return { status: "rejected", code: 401, reason: "bad or expired x-effect-ci-signature" };
-  let payload: Record<string, unknown>;
-  try { payload = JSON.parse(body); } catch { return { status: "rejected", code: 400, reason: "body is not JSON" }; }
-  const name = typeof payload?.type === "string" ? payload.type : "";
-  if (!(name in eventTags)) return { status: "rejected", code: 400, reason: `type must be one of ${Object.keys(eventTags).join(", ")}` };
-  const tag = eventTags[name as EventName];
+  if (body.length > 64 * 1024) return { status: "rejected", code: 400, reason: "body over 64 KiB" };
+  const received = await (source === "cloudflare" ? cloudflareAlert : signedEvent)(request, secret, body);
+  if ("status" in received) return received;
+  const { name } = received;
+  const tag = eventTags[name];
   if (!environment.ARTIFACTS) return { status: "rejected", code: 404, reason: "no Artifacts binding" };
   let artifacts: ArtifactsRepo;
   try { artifacts = await environment.ARTIFACTS.get(repo); } catch { return { status: "rejected", code: 404, reason: `no repository ${repo}` }; }
@@ -93,11 +141,9 @@ export const ingestEvent = async (
     return { status: "ignored", reason: `${defaultBranch} is at ${head.hash.slice(0, 7)}, which the host did not land` };
   const on = await routes(repo, head.hash);
   if (!on || !handles(on, tag)) return { status: "ignored", reason: `no ${tag} handler in ${defaultBranch}'s .agents/ci.ts` };
-  const delivery = request.headers.get("x-effect-ci-delivery") ?? (typeof payload.delivery === "string" ? payload.delivery : undefined)
-    ?? hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
-  const { type: _type, ...fields } = payload;
+  const delivery = received.delivery ?? hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
   const params: RemoteWorkflowParameters = {
-    trigger: "remote", repository: remote, revision: head.hash, event: { type: name, payload: { ...fields, delivery } },
+    trigger: "remote", repository: remote, revision: head.hash, event: { type: name, payload: { ...received.fields, delivery } },
   };
   const key = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${repo}\n${name}\n${delivery}`))).slice(0, 24);
   const instanceId = `event-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32)}-${key}`;
