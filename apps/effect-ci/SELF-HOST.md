@@ -426,6 +426,10 @@ A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then.
 
+A run started by hand (`POST /runs`) is always forced: every check runs, whatever
+passed before, and its result replaces the saved one. Rerunning an older commit
+ships that commit again.
+
 Only the host's own runs produce receipts. `effect-ci run` on a developer's or
 agent's machine runs every check there, with its Vite+ cache, and never submits
 evidence, so nothing it does can make the host skip a check. Receipts an older

@@ -381,6 +381,8 @@ export interface SupersedeOptions {
   /** Everything a check runs in besides its checkout: its image and the installed CLI. A check may read
    * any file of it, so a pass counts only in the same one. */
   readonly environment: string
+  /** `--force`: every check runs, whatever passed before, and its result replaces the saved one. */
+  readonly forced?: boolean
   /** `effect-ci-trace` in the workspace image. Default `/usr/local/bin/effect-ci-trace`; without it a
    * check has no trace, so it counts as changed. */
   readonly tracer?: string
@@ -426,6 +428,7 @@ export const branchSupersede = (options: {
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
+  readonly forced?: boolean
   readonly tracer?: string
   readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
@@ -446,6 +449,7 @@ export const branchSupersede = (options: {
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
       .map(commit => queueCoordinator(options.namespace, options.repository, queue.base, commit)) } : {}),
+    ...(options.forced ? { forced: true } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {}),
     ...(options.check ? { check: options.check } : {}),
   }
@@ -538,9 +542,10 @@ export const supersededExitCode = 130
  * Runs one check command with per-check supersession (see the module comment). Returns its result,
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
-const checkKey = (options: Pick<SupersedeOptions, "environment">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
+const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
   // "reads-2": reads with Git data, every listed folder and the files a check wrote. An older pass never matches.
-  JSON.stringify(["reads-2", options.environment, check.stepId, check.command, check.cwd])
+  // A forced run's command differs only in its flag: it answers for the same check.
+  JSON.stringify(["reads-2", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
   (line: string) => options.coordinator.log(`${short(check.commit)} ${checkLabel(check)}: ${line}`).catch(() => undefined)
@@ -605,7 +610,7 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
  * first, so a host can ask before it prepares a Container for the check at all.
  */
 export const reusedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
-  if (runsAlways(check)) return undefined
+  if (runsAlways(check) || options.forced) return undefined
   const landed = await landedResult(options, check)
   if (landed) return landed
   const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
@@ -626,7 +631,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
 
   // The merge queue passed this exact commit and landed it: that pass is this run's.
   // (Only awaited when there is one: an extra await here reorders BranchState's log writes.)
-  const fresh = runsAlways(check) || justApproved(check)
+  const fresh = runsAlways(check) || justApproved(check) || options.forced
   const landed = options.landedFrom && !fresh ? await landedResult(options, check) : undefined
   if (landed) return landed
 

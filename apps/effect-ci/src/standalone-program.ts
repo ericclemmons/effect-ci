@@ -501,7 +501,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []), ...(force ? ["--force"] : [])];
   // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
   // A monorepo project's run reports into the repository's own `.git`, above its directory.
-  const reporting = report !== undefined && !targets.length && !force;
+  const reporting = report !== undefined && !targets.length;
   const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
 
   // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
@@ -537,7 +537,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
     // every commit (its supersede key), so it always names the file.
-    const evidence = trusted && !force ? yield* Effect.promise(trusted) : undefined;
+    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted));
     const body = JSON.stringify(evidence ?? []);
     if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
     const named = evidence !== undefined && (check || evidence.length > 0);
