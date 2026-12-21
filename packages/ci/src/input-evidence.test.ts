@@ -8,7 +8,7 @@ import test from "node:test"
 import {
   inputEvidenceMismatchAt,
   matchesInputEvidence, readInputEvidenceRecords, writeInputEvidenceRecords,
-  type InputEvidence, type SignedInputEvidence,
+  type InputEvidence, type SignedInputEvidence, setVariables,
 } from "./input-evidence.ts"
 
 const repository = (t: test.TestContext) => {
@@ -21,7 +21,7 @@ const repository = (t: test.TestContext) => {
 test("a traced directory listing matches though Vite+ leaves out .git", t => {
   const cwd = repository(t)
   writeFileSync(join(cwd, "a.ts"), "export {}\n")
-  const evidence: InputEvidence = { root: ".", inputs: { ".": { type: "dir", entries: ["a.ts"] } }, env: {} }
+  const evidence: InputEvidence = { root: ".", inputs: { ".": { type: "dir", entries: ["a.ts"] } }, env: {}, set: setVariables(process.env) }
   assert.equal(matchesInputEvidence(cwd, evidence), true)
   // A worktree's .git is a file; it is left out too.
   rmSync(join(cwd, ".git"), { recursive: true })
@@ -40,7 +40,7 @@ test("records larger than ARG_MAX and the 1 MB read buffer round-trip", t => {
   // About 6 MB: past macOS ARG_MAX (1 MB), Linux's 128 KB per argument and execFileSync's 1 MB default buffer.
   const inputs = Object.fromEntries(Array.from({ length: 60_000 }, (_, index) =>
     [`node_modules/.pnpm/package-${index}/index.js`, { type: "file" as const, sha256: "a".repeat(64) }]))
-  const records: SignedInputEvidence[] = [{ evidence: { root: ".", inputs, env: {} }, signature: "signature" }]
+  const records: SignedInputEvidence[] = [{ evidence: { root: ".", inputs, env: {}, set: setVariables(process.env) }, signature: "signature" }]
   writeInputEvidenceRecords({ cwd }, "lint", records)
   const read = readInputEvidenceRecords({ cwd }, "lint")
   assert.equal(read.length, 1)
@@ -55,7 +55,7 @@ test("an installed file counts by content, with the lockfile and package manager
   const evidence: InputEvidence = {
     root: ".",
     inputs: {},
-    env: {},
+    env: {}, set: setVariables(process.env),
     lockfile: { path: "pnpm-lock.yaml", sha256: createHash("sha256").update("lockfileVersion: '9.0'\n").digest("hex"), packageManager: "pnpm@10.18.0", filesCompared: true },
   }
   assert.equal(inputEvidenceMismatchAt(cwd, evidence), undefined)

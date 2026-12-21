@@ -673,12 +673,25 @@ export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "fil
   }
 })
 
+/** Files a command given a secret wrote in this run, and what later commands made from them. */
+const secretFiles = new Set<string>()
+/** A command given a secret ran without a record of its writes: any file Git doesn't track may hold it. */
+let unseenWrites = false
+export const secretWritesUnseen = (): void => { unseenWrites = true }
+
+/** Whether a record would keep a secret: it names a file that may hold one. Its files aren't stored, so it must not be either. */
+export const holdsSecret = (root: string, record: Pick<TraceRecord, "files" | "outputs">): boolean =>
+  [...Object.keys(record.files), ...Object.keys(record.outputs)].some(path => secretFiles.has(join(root, path)))
+
 /**
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
-export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before): TraceRecord | undefined => {
-  if (uncacheable(root, trace, before)) return undefined
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, bound = false): TraceRecord | undefined => {
+  if (uncacheable(root, trace, before)) {
+    if (bound) secretWritesUnseen()
+    return undefined
+  }
   const inputs = tracedInputs(root, cwd, trace, before)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
@@ -691,6 +704,10 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const read = Object.keys(files).length > 0 || Object.keys(dirs).length > 0
   for (const path of inputs.outside) files[path] = fileDigest(root, path)
   for (const path of inputs.outsideDirs) dirs[path] = listing(root, path)
+  // What a command given a secret wrote may hold it, and so may what a later command makes of that.
+  if (unseenWrites) for (const path of Object.keys(files))
+    if (files[path] !== null && !isAbsolute(path) && !path.startsWith(".git/") && !before.tracked.has(path)) secretFiles.add(join(root, path))
+  const secret = bound || Object.keys(files).some(path => secretFiles.has(join(root, path)))
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
@@ -708,8 +725,11 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     if (lstatSync(absolute).isDirectory()) folders.push(path)
     if (!lstatSync(absolute).isFile()) continue
     const digest = contentDigest(absolute, lstatSync(absolute).mode)
-    mkdirSync(blobs, { recursive: true })
-    if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
+    if (secret) secretFiles.add(absolute)
+    else {
+      mkdirSync(blobs, { recursive: true })
+      if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
+    }
     outputs[path] = digest
   }
   // A path through a linked folder is listed under the real one.
