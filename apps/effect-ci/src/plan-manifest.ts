@@ -1,5 +1,6 @@
 import { planInIsolate, type IsolatePlan } from "./plan-isolate.ts";
 import { planSdkVersion } from "./plan-sdk.generated.ts";
+import type { EventSpec } from "./plan-runtime.ts";
 
 /**
  * A commit's workflow manifest: what its `.agents/ci.ts` plans and handles, made once per commit
@@ -60,8 +61,10 @@ export const workflowManifest = (options: {
   readonly workflowPath: string;
   readonly goals: ReadonlyArray<string>;
   readonly cwd: string;
+  /** The run's event: a CI.on workflow's plan is its handler's for this event. */
+  readonly event?: EventSpec;
 }): Promise<WorkflowManifest | undefined> => {
-  const key = JSON.stringify(["manifest-v1", planSdkVersion, options.revision, options.workflowPath, options.goals, options.cwd]);
+  const key = JSON.stringify(["manifest-v2", planSdkVersion, options.revision, options.workflowPath, options.goals, options.cwd, options.event ?? null]);
   const memo = `${options.repo}\n${key}`;
   let made = making.get(memo);
   if (made) return made;
@@ -75,7 +78,8 @@ export const workflowManifest = (options: {
     using repository = await options.artifacts.get(options.repo);
     const readFile = await artifactsFiles(repository, options.revision);
     if (!readFile) return undefined;
-    const plan = await planInIsolate({ loader: options.loader, readFile, workflowPath: options.workflowPath, goals: options.goals, cwd: options.cwd });
+    const plan = await planInIsolate({ loader: options.loader, readFile, workflowPath: options.workflowPath, goals: options.goals, cwd: options.cwd,
+      ...(options.event ? { event: options.event } : {}) });
     const manifest = plan && { ...plan, on: (plan.planned as { on?: WorkflowManifest["on"] }).on ?? {} };
     if (manifest) await options.store.setManifest(options.repo, key, manifest).catch(error => console.warn("[phase] manifest not stored", String(error)));
     console.info("[phase] manifest", { revision: options.revision, stored: false, ms: Date.now() - started, made: !!manifest,

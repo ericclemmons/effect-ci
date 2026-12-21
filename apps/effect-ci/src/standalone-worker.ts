@@ -377,8 +377,16 @@ const isolatePlanner = (environment: Environment, exports: unknown, parameters: 
   const artifacts = environment.ARTIFACTS;
   if (!loader || !repo || !artifacts || GitHubCloudflare.runBuild(parameters) || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
   const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
-  return (goals: ReadonlyArray<string>, workflowPath: string) => workflowManifest({
+  const remote = parameters.trigger === "remote" ? parameters : undefined;
+  const named = remote && runEventName({ ...(remote.ref ? { ref: remote.ref } : {}), ...(remote.queue ? { queue: remote.queue } : {}),
+    ...(remote.schedule ? { schedule: remote.schedule } : {}), ...(remote.event ? { event: remote.event } : {}) });
+  const event = named && { ...named, ...(remote?.event ? { payload: remote.event.payload } : {}) };
+  // A queue run's commit lands as a push to its base branch.
+  const base = (remote?.queue as { readonly base?: unknown } | undefined)?.base;
+  const landing = typeof base === "string" ? { name: "push", ref: `refs/heads/${base}` } : undefined;
+  return (goals: ReadonlyArray<string>, workflowPath: string, landed?: boolean) => workflowManifest({
     loader, artifacts, repo, revision: parameters.revision, workflowPath, goals, cwd: checkoutDirectory,
+    ...((landed ? landing : event) ? { event: (landed ? landing : event)! } : {}),
     store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) },
   });
 };
