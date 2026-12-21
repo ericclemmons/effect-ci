@@ -523,6 +523,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return []
   }
 
+  /** The restored repository's commit, when it is `revision` or one of its first parents: pinned
+   * as refs/effect-ci/baseline, so an undeepened fetch offers it as `have` (a delta, not 16 MB). */
+  private async restoredBaseline(directory: string, revision: string, ancestors: ReadonlyArray<string>): Promise<string | undefined> {
+    const head = (await this.run(["git", "-C", directory, "rev-parse", "--verify", "-q", "HEAD"])).stdout.trim()
+    if (!/^[0-9a-f]{40}$/.test(head) || (head !== revision && !ancestors.includes(head))) return undefined
+    const pinned = await this.run(["git", "-C", directory, "update-ref", "refs/effect-ci/baseline", head])
+    return pinned.exitCode === 0 ? head : undefined
+  }
+
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
     if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
@@ -1043,7 +1052,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const packs = token ? this.gitPackCache() : undefined
     // A stored ancestor's pack: only the commits after it come from upstream (or the store: the
     // push prefetched them).
-    const baselineChoice = packs ? this.checkoutAncestors(repository, revision)
+    const ancestors = this.checkoutAncestors(repository, revision).catch((): ReadonlyArray<string> => [])
+    const baselineChoice = packs ? ancestors
       .then(ancestors => checkoutBaseline(repository, revision, ancestors, packs)).catch(() => undefined) : Promise.resolve(undefined)
     const prefetch = packs && baselineChoice.then(baseline => prefetchCheckout(repository, revision, token!, packs, fetch, baseline))
       .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
@@ -1103,6 +1113,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (origin.exitCode !== 0) throw new Error("Git source identity update failed")
       // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
       const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
+      // A restored workspace (the installed snapshot of landed main) already holds an ancestor:
+      // pinned as the baseline ref, the fetch below brings only the commits after it.
+      const restored = existing.exitCode === 0 ? await this.restoredBaseline(targetDirectory, revision, await ancestors) : undefined
       const baseline = existing.exitCode !== 0 ? await baselineChoice : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
@@ -1110,7 +1123,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // got the full pack again).
       const delta = baseline && (await fetchCommit(["--depth=1"], `${baseline}:refs/effect-ci/baseline`)).exitCode === 0 ? await fetchCommit([], revision) : undefined
       if (baseline) ms.baseline = delta?.exitCode === 0 ? 1 : 0
-      const fetch = delta?.exitCode === 0 ? delta : await fetchCommit(["--depth=1"], revision)
+      const onRestored = restored && !delta ? await fetchCommit([], revision) : undefined
+      if (restored) ms.restored = onRestored?.exitCode === 0 ? 1 : 0
+      const fetch = delta?.exitCode === 0 ? delta : onRestored?.exitCode === 0 ? onRestored : await fetchCommit(["--depth=1"], revision)
 
       if (fetch.exitCode !== 0) {
         throw token ? new Error(this.gitCheckout?.failure ? `Authenticated git fetch failed (${this.gitCheckout.failure})` : authenticatedGitFailure("fetch", fetch.stderr).message) : new Error(fetch.stderr || fetch.stdout || "git fetch failed")
