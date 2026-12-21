@@ -11,10 +11,10 @@ export class MergeQueueObject extends DurableObject<ArtifactsEnvironment & { rea
 
   #open(repo: string, branch: string, origin?: string) {
     this.#origin = origin ?? this.#origin;
-    const exports = this.ctx.exports as unknown as { EffectCIWorkflow: Workflow<WorkflowParameters>; CheckReceipts: DurableObjectNamespace };
+    const exports = this.ctx.exports as unknown as { EffectCIWorkflow: Workflow<WorkflowParameters>; Host: DurableObjectNamespace };
     return this.#queue ??= new BranchQueue({
       environment: this.env, workflow: exports.EffectCIWorkflow, repo, branch,
-      index: exports.CheckReceipts.getByName("receipts-v1") as unknown as RunIndex,
+      index: exports.Host.getByName("host") as unknown as RunIndex,
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.
       pollTickMs: 15_000,

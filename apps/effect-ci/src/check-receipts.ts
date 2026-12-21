@@ -69,7 +69,7 @@ type ReceiptStore = { getByName(name: string): {
   forRepository(repo: string): Promise<ReadonlyArray<CheckReceipt>>
   add(repo: string, key: string, receipt: CheckReceipt): Promise<void>
 } };
-const store = (exports: unknown) => (exports as { CheckReceipts: ReceiptStore }).CheckReceipts.getByName("receipts-v1");
+const store = (exports: unknown) => (exports as { Host: ReceiptStore }).Host.getByName("host");
 
 const isSubject = (value: unknown): value is Omit<ReceiptSubject, "repo"> => {
   const subject = value as Record<string, unknown> | undefined;

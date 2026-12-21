@@ -38,7 +38,7 @@ test("a run's Artifacts repository name comes from its remote in this namespace"
 
 test("only a host run's own passing checks become receipts the next run of the same files trusts", async () => {
   const added: unknown[] = [];
-  const exports = { CheckReceipts: { getByName: () => ({
+  const exports = { Host: { getByName: () => ({
     add: async (_repo: string, _key: string, receipt: unknown) => { added.push(receipt); },
     forRepository: async () => added,
   }) } };
@@ -61,7 +61,7 @@ test("only a host run's own passing checks become receipts the next run of the s
 
 test("a branch's receipts count only on that branch; the default branch's count everywhere; a queue run's only once it lands", async () => {
   const added: Array<{ claim: { subject: ReceiptSubject } }> = [];
-  const exports = { CheckReceipts: { getByName: () => ({
+  const exports = { Host: { getByName: () => ({
     add: async (_repo: string, _key: string, receipt: never) => { added.push(receipt); },
     forRepository: async () => added,
   }) } };

@@ -73,7 +73,7 @@ export default CI.on({ Push: () => smoke, MergeQueue: () => smoke })
   const host = { EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })),
     EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" };
   const receipts: CheckReceipt[] = [];
-  const exports = { CheckReceipts: { getByName: () => ({
+  const exports = { Host: { getByName: () => ({
     forRepository: async () => receipts, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); },
   }) } };
   // One host run of `ci run <script>` in its container: trusted evidence in, its own passes' evidence out.
@@ -178,7 +178,7 @@ console.log("lint ok")`);
   const host = { EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })),
     EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" };
   const receipts: CheckReceipt[] = [];
-  const exports = { CheckReceipts: { getByName: () => ({
+  const exports = { Host: { getByName: () => ({
     forRepository: async () => receipts, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); },
   }) } };
   const hostRun = async (run: string, namespaces: ReuseNamespaces, script: string) => {

@@ -259,7 +259,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_ACCESS_AUD: access.aud,
       CLOUDFLARE_TOKEN_ISSUER: issuer.value,
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
-      CheckReceipts: Cloudflare.DurableObject("CheckReceipts", { storage: "sqlite" }),
+      // One per host ("host"): check receipts, the run index, plans, manifests, built images and
+      // the Container budget (host-object.ts).
+      Host: Cloudflare.DurableObject("Host", { storage: "sqlite" }),
       // One merge queue per repository and protected branch (merge-queue.ts).
       MergeQueueObject: Cloudflare.DurableObject("MergeQueueObject", { storage: "sqlite" }),
       // One per repository: the alarm for its `export const schedule` (repository-schedule.ts).
@@ -268,8 +270,6 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
       GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
-      // One per host: caps the check Containers all its runs use at once (container-budget.ts).
-      ContainerBudget: Cloudflare.DurableObject("ContainerBudget", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
       // writes it, for default-branch runs; every object expires a day after upload.

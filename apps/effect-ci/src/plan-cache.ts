@@ -1,5 +1,5 @@
 import type { CheckReads } from "@effect-ci/cloudflare";
-import type { PlanEntry } from "./check-receipts-store.ts";
+import type { PlanEntry } from "./host-object.ts";
 import type { ReuseNamespaces } from "./check-receipts.ts";
 import type { PlannedCheck } from "./standalone-program.ts";
 
