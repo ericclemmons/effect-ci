@@ -1,0 +1,96 @@
+---
+// The same approval, asked in three places: a tab per channel, each with the workflow's
+// layer line on top and what that channel shows below. Terminal: the real `ci run` prompt.
+// Slack: the one message the Slack layer posts and updates (packages/ci/src/slack.ts:
+// runSummary lines, "Approve: <title>" and "Reject" buttons). Phone: the ntfy layer's push
+// (packages/ci/src/ntfy.ts: "⏸ <workflow>: <title>", the summary, Approve and Reject).
+import { Code } from "../ui/code"
+import Window from "./Window.astro"
+import Lines from "./Lines.astro"
+interface Props { code: { terminal: string; slack: string; phone: string } }
+const { code } = Astro.props
+const tabs = [
+  { id: "terminal", label: "Terminal", lang: "ts" },
+  { id: "slack", label: "Slack", lang: "diff" },
+  { id: "phone", label: "Phone (ntfy)", lang: "diff" },
+] as const
+const summary = ["ci: running", "✓ install", "✓ build", "✓ lint"]
+---
+<div class="approvals" data-tabs>
+  <div class="tabs" role="tablist" aria-label="Where approvals ask">
+    {tabs.map(tab => <button type="button" role="tab" data-tab-for={tab.id} aria-selected={String(tab.id === "slack")}>{tab.label}</button>)}
+  </div>
+  {tabs.map(tab => <div class="panel" data-tab-panel={tab.id} hidden={tab.id !== "slack"}>
+    <Window title=".agents/ci.ts" light>
+      <div class="editor"><Code code={code[tab.id]} lang={tab.lang} /></div>
+      {tab.id === "terminal" && <div class="term"><Lines lines={[
+        "$ ci run",
+        "⏸ Approval requested: Ship it?",
+        "  Lint and build passed.",
+        "Ship it? [y/N] y",
+        "✓ deploy if approved",
+      ]} /></div>}
+      {tab.id === "slack" && <div class="stage slack">
+        <div class="channel"># deploys</div>
+        <div class="msg">
+          <span class="avatar" aria-hidden="true">CI</span>
+          <div class="body">
+            <p class="who"><b>Effect CI</b><span class="app">APP</span><time>9:41 AM</time></p>
+            <p class="text">{summary.map((line, i) => <span data-at={200 + i * 260}>{line}</span>)}<span class="ask" data-at={1400}>⏸ Ship it?</span></p>
+            <p class="buttons" data-at={1700}><span class="primary">Approve: Ship it?</span><span>Reject</span></p>
+          </div>
+        </div>
+      </div>}
+      {tab.id === "phone" && <div class="stage phone">
+        <div class="note" data-at={500}>
+          <p class="app-row"><span class="icon" aria-hidden="true">n</span><b>ntfy</b><time>now</time></p>
+          <p class="title">⏸ ci: Ship it?</p>
+          <p class="sum">Lint and build passed.</p>
+          <p class="actions"><span>Approve</span><span>Reject</span></p>
+        </div>
+      </div>}
+    </Window>
+  </div>)}
+</div>
+
+<style>
+  .approvals { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .tabs button { all: unset; cursor: pointer; padding: .45rem .8rem; border: 1px solid var(--nb-border); border-radius: 8px; font-size: .86rem; font-weight: 600; color: var(--nb-muted-foreground); }
+  .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
+  .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
+  .panel[hidden] { display: none; }
+  .editor { border-bottom: 1px solid var(--nb-border); }
+  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+  .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; font-size: .76rem !important; }
+  .term { background: #0d1015; }
+  .stage { padding: 1.25rem; background: color-mix(in oklab, var(--nb-foreground) 4%, var(--nb-background)); min-height: 12rem; }
+  p { margin: 0; }
+  [data-pending] { opacity: 0; transform: translateY(3px); }
+  .stage [data-at] { transition: opacity .2s ease, transform .2s ease; }
+  /* Slack: one message in #deploys. */
+  .slack { font: .9rem/1.45 system-ui, sans-serif; color: #1d1c1d; }
+  .channel { margin-bottom: .75rem; font-weight: 700; color: var(--nb-foreground); }
+  .msg { display: flex; gap: .65rem; max-width: 34rem; padding: .75rem .9rem; border-radius: 8px; background: #fff; border: 1px solid #e2e2e2; }
+  .avatar { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 6px; background: #f38020; color: #fff; font: 700 .8rem/1 var(--nb-font-mono, ui-monospace, monospace); }
+  .who { display: flex; align-items: baseline; gap: .4rem; }
+  .app { padding: 0 .25rem; border-radius: 3px; background: #e8e8e8; color: #616061; font-size: .62rem; font-weight: 700; }
+  time { color: #616061; font-size: .74rem; }
+  .text { display: grid; margin-top: .15rem; white-space: pre-wrap; }
+  .text .ask { font-weight: 600; }
+  .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+  .buttons span { padding: .3rem .8rem; border-radius: 6px; border: 1px solid #c8c8c8; background: #fff; font-weight: 700; font-size: .82rem; }
+  .buttons .primary { background: #f38020; border-color: #f38020; color: #fff; }
+  /* Phone: an ntfy push on the lock screen. */
+  .phone { display: grid; place-items: center; }
+  .note { width: min(100%, 22rem); padding: .8rem .9rem; border-radius: 18px; background: color-mix(in oklab, var(--nb-background) 80%, transparent); border: 1px solid var(--nb-border); box-shadow: 0 10px 30px -16px rgb(0 0 0 / .35); font: .86rem/1.4 system-ui, sans-serif; color: var(--nb-foreground); }
+  .app-row { display: flex; align-items: center; gap: .45rem; font-size: .74rem; color: var(--nb-muted-foreground); }
+  .app-row b { flex: 1; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .app-row time { color: inherit; }
+  .icon { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: #5d6776; color: #fff; font-weight: 700; font-size: .72rem; }
+  .title { margin-top: .4rem; font-weight: 650; }
+  .sum { color: var(--nb-muted-foreground); }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-top: .7rem; }
+  .actions span { padding: .4rem; border-radius: 10px; background: color-mix(in oklab, var(--nb-foreground) 8%, transparent); text-align: center; font-weight: 600; font-size: .82rem; }
+  @media (prefers-reduced-motion: reduce) { .stage [data-at] { transition: none; } }
+</style>

@@ -2,15 +2,15 @@
 // One dark window: a title bar with three dots, then its content. It owns replay
 // (play.client.ts). `split`: two panes side by side, Effect CI left, GitHub right,
 // stacked on narrow screens. `light`: the frame follows the site theme (white in light
-// mode), for editors and timelines; terminals inside stay dark. A `header` slot (a time
-// axis) replaces the title, on the same columns as the lanes below (--lane-label/--lane-tail).
+// mode), for editors; terminals inside stay dark. --lane-label/--lane-tail size a trace's
+// lane columns (Trace.astro).
 interface Props { title: string; split?: boolean; play?: boolean; light?: boolean; class?: string }
 const { title, split = false, play = true, light = false } = Astro.props
 ---
 <figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined}>
-  <figcaption class:list={{ axis: Astro.slots.has("header") }}>
+  <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-    {Astro.slots.has("header") ? <slot name="header" /> : <span class="title">{title}</span>}
+    <span class="title">{title}</span>
     {play && <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>}
   </figcaption>
   <div class="content"><slot /></div>
@@ -19,8 +19,6 @@ const { title, split = false, play = true, light = false } = Astro.props
 <style>
   .window { margin: 0; min-width: 0; border-radius: 10px; overflow: hidden; background: #0d1015; color: #d7dce4; border: 1px solid #1f2630; box-shadow: 0 20px 40px -24px rgb(0 0 0 / .45); }
   .window { --lane-label: 14rem; --lane-tail: 4.6rem; }
-  figcaption.axis { display: grid; grid-template-columns: var(--lane-label) minmax(0, 1fr) var(--lane-tail); column-gap: .8rem; }
-  figcaption.axis .replay { justify-self: end; }
   figcaption { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; border-bottom: 1px solid #1f2630; font: 500 .75rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
   .dots { display: inline-flex; gap: 5px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: #2b3340; }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -33,7 +31,7 @@ const { title, split = false, play = true, light = false } = Astro.props
   .split .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .split .content > :global(*) { min-width: 0; }
   .split .content > :global(:nth-child(2n)) { border-left: 1px solid #1f2630; }
-  @media (max-width: 760px) { .window { --lane-label: 7.5rem; --lane-tail: 1.6rem; } figcaption.axis .replay { font-size: 0; } figcaption.axis .replay::before { content: "↻"; font-size: .8rem; } }
+  @media (max-width: 760px) { .window { --lane-label: 7.5rem; --lane-tail: 1.6rem; } }
   @media (max-width: 760px) {
     .split .content { grid-template-columns: minmax(0, 1fr); }
     .split .content > :global(:nth-child(2n)) { border-left: 0; border-top: 1px solid #1f2630; }

@@ -22,14 +22,18 @@ them, so HTML, search, and Markdown exports share the same content. The committe
 The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
 docs behind it. It shows rather than tells. Every Effect CI vs GitHub Actions comparison is
 one window (`Window.astro`): editors light on top, dark terminals split 50/50 on the same
-line, Effect CI left, stacked on narrow screens. Recorded paired runs (`Race.astro`, the hero
-and the reuse tabs) and supersede use a time axis as the title bar (`Axis.astro`), the dark
-terminal, then one compact light lane per CI (`Timeline.astro`): every step a ghost segment
-that fills in as it runs, the label showing the running step and ending with the total, and a
-dashed line through both lanes when Effect CI is done. Code
-examples are an IDE window, two editor tabs over the terminal (`Ide.astro`); the rest are
-two terminals (`SplitTerm.astro`). Effect CI alone where GitHub has no equivalent. Icons
-are the same everywhere: ▸ ran, ⚡ cached by Vite+, 🔏 verified by a host-signed receipt.
+line, Effect CI left, stacked on narrow screens; the taller editor scrolls at the shorter
+one's height. Recorded paired runs (`Race.astro`, the hero and the reuse tabs) and supersede
+are a trace (`Trace.astro`): the dark terminal with the dots and replay in its title bar,
+each side's last line tinted when its run finishes, then the light timeline: its time axis
+(`Axis.astro`) over one compact lane per CI (`Timeline.astro`), every step a ghost segment
+that fills in as it runs, the label showing the running step, the total at the end, and a
+dashed line through both lanes when Effect CI is done. Code examples are an IDE window, two
+editor tabs over the terminal (`Ide.astro`); the rest are two terminals (`SplitTerm.astro`).
+Approvals are tabs, one per channel (`Approvals.astro`): Terminal, Slack, Phone. Effect CI
+alone where GitHub has no equivalent. Effect CI output is the CLI's real output, trimmed.
+Each headline ends with a muted "Docs →". Icons are the same everywhere: ▸ ran, ⚡ cached
+by Vite+, ↺ reused from a host-signed receipt.
 "Real world" closes with the paired-run replay and the Effect-TS/effect case study. Brand
 accent is Cloudflare orange; no red/green pairs.
 

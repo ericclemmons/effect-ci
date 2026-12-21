@@ -42,15 +42,15 @@ export const signalLines = (lines: ReadonlyArray<ReadonlyArray<unknown>>) =>
 // whole run by tree and printed one "These files already passed" line. Since #664, each
 // step is reused on its own: a pass that wrote nothing is skipped on its host-signed
 // receipt (`<check>: verified by the receipt for host-run:<run>`, captured 2026-12-20
-// from #664's end-to-end run), shown as `🔏 <check>`; a pass that wrote files (build's
+// from #664's end-to-end run), shown as `↺ <check>`; a pass that wrote files (build's
 // dist/) runs through Vite+, whose task cache restores its outputs, shown as `⚡ build`.
 // Shown at the time the recorded run reused them. Since #672, main's run of a landed
 // commit reuses the merge queue's run of that exact commit.
 export const checks = ["lint", "typecheck", "test", "build"] as const
 const reusedLine: Record<(typeof checks)[number], string> = {
-  lint: "🔏 lint",
-  typecheck: "🔏 typecheck",
-  test: "🔏 test",
+  lint: "↺ lint",
+  typecheck: "↺ typecheck",
+  test: "↺ test",
   build: "⚡ build",
 }
 export const withReceipts = (lines: ReadonlyArray<{ text: string; at: number }>) =>

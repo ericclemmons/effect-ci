@@ -2,10 +2,10 @@
 // Compact lanes under the terminal, one per CI, pinned: Effect CI orange, GitHub gray.
 // Every step is a segment on the shared axis, drawn as a ghost from the start, that fills
 // in while it runs (play.client.ts); overlapping steps take a second track. The label
-// shows the step running now and ends with the total. A dashed marker (Effect CI done, or
+// shows the step running now; the total prints at the end (the terminal has the verdict). A dashed marker (Effect CI done, or
 // a second push) runs through both lanes. Times are in units; `ms` is replay ms per unit.
 export type Step = { label: string; start: number; end: number; state?: "ok" | "cancelled"; track?: 0 | 1 }
-export type Lane = { name: string; tone: "effect" | "github"; steps: Step[]; total: { at: number; text: string }; done?: string }
+export type Lane = { name: string; tone: "effect" | "github"; steps: Step[]; total: { at: number; text: string } }
 interface Props { lanes: Lane[]; max: number; ms?: number; marker?: { at: number } }
 const { lanes, max, ms = 1000, marker } = Astro.props
 const pct = (n: number) => `${Math.min(100, (n / max) * 100)}%`
@@ -19,7 +19,7 @@ const at = (n: number) => Math.round(n * ms)
         <b>{lane.name}</b>
         <span class="now">
           {lane.steps.map(step => <span data-at={at(step.start)}>{step.label}</span>)}
-          <span class="done" data-at={at(lane.total.at)}>{lane.done ?? "✓ done"}{lane.total.text && <em> · {lane.total.text}</em>}</span>
+          <span class="done" data-at={at(lane.total.at)}><em>{lane.total.text}</em></span>
         </span>
       </span>
       <span class="track" role="img" aria-label={`${lane.name}: ${lane.steps.map(step => step.label).join(", ")}, ${lane.total.text}`}>
@@ -63,7 +63,8 @@ const at = (n: number) => Math.round(n * ms)
     .label b::before { content: ""; display: block; width: .55rem; height: .55rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 40%, transparent); }
     .effect .label b::before { background: #f38020; }
     .total { visibility: hidden; }
-    .done em { display: inline; }
+    .done em { display: inline; font-weight: 700; }
+    .effect .done em { color: #e0700f; }
   }
   @media (prefers-reduced-motion: reduce) { .seg i { transition: none; } }
 </style>
