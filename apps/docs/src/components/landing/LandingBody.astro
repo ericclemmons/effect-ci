@@ -744,16 +744,16 @@ const stats = [
       { label: "reused push", value: 0, text: "$0.00", tone: "effect" },
       { label: "small app · 13s", value: 0.0009, text: "$0.001", tone: "effect" },
       { label: "same app · GitHub Actions private", value: 0.006, text: "$0.006", tone: "muted" },
-      { label: "effect-ci · 5 checks", value: 0.077, text: "$0.08", tone: "effect" },
+      { label: "effect-ci · 5 checks · pending re-measure", value: 0.077, text: "≈$0.08", tone: "muted" },
     ] }}>
   <ul class="explain" slot="pitch">
     <li><b>✗</b>The free plan can't run checks: Containers are Paid-only.</li>
-    <li><b>$</b>A bigger repo costs more. effect-ci itself, at 30 pushes a day: $39–74/mo, depending on reuse.</li>
+    <li><b>$</b>A bigger repo costs more. effect-ci itself: an early estimate of $39–74/mo at 30 pushes a day, pending a re-measure of its own runs.</li>
     <li><b>↺</b>A reused check runs no Container, so it costs nothing.</li>
     <li><b>○</b>Before: the same app on GitHub Actions is one job under a minute, billed as 1 Linux 2-core minute at <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">$0.006</a> in a private repo. <a href="https://docs.github.com/en/billing/concepts/product-billing/github-actions">Free in public repos</a>.</li>
   </ul>
   <div class="events">
-    <Terminal title="one full push of effect-ci, billed" source={{ kind: "illustration", note: "Cloudflare list prices × DOG-1 timings; check, build and tutorial estimated at 60s" }} lines={bill} />
+    <Terminal title="one full push of effect-ci, billed (estimate, pending re-measure)" source={{ kind: "illustration", note: "Cloudflare list prices × early DOG-1 timings, pending re-measure; check, build and tutorial estimated at 60s" }} lines={bill} />
     <p class="proofs">{cfPricing.map(item => <a href={item.href}>{item.label} pricing ↗</a>)}</p>
   </div>
 </Section>
