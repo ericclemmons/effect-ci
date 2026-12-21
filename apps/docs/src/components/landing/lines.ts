@@ -5,7 +5,7 @@ export type Kind = "cmd" | "err" | "skip" | "ok" | "ask" | "dim" | "meta" | ""
 export type Line = string | { text: string; at?: number; kind?: Kind; mark?: boolean }
 export const kind = (text: string): Kind =>
   /^\$ /.test(text) ? "cmd"
-  : /✗|Error|rejected|cancelled|Canceling|superseded/.test(text) ? "err"
+  : /✗|^× |Error|rejected|cancelled|Canceling|superseded/.test(text) ? "err"
   : /⚡|↺|keeps running|counts for/.test(text) ? "skip"
   : /✓|passed|→ /.test(text) ? "ok"
   : /^⏸|\[y\/N\]|\[y\/n/.test(text) ? "ask"
