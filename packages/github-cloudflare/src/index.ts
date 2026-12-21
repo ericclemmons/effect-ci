@@ -696,7 +696,7 @@ export const workflowEntrypoint = <A>(
     } finally {
       // Push-driven supersession: runs waiting for this run's unfinished checks stop waiting.
       const coordinator = supersede?.coordinator
-      if (coordinator?.ended) try { await step.do("supersede:end", async () => { await coordinator.ended!(workspaceId) }) } catch { /* never replace the run's outcome */ }
+      if (coordinator) try { await step.do("supersede:end", async () => { await coordinator.ended(workspaceId) }) } catch { /* never replace the run's outcome */ }
     }
   }
 }
