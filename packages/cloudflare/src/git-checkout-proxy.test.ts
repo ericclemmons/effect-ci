@@ -1,6 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill, prefetchCheckout, checkoutBaseline, checkoutPackKey } from "./git-checkout-proxy.ts"
+import { execFile, execFileSync, spawn } from "node:child_process"
+import { promisify } from "node:util"
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill, prefetchCheckout, checkoutBaseline, checkoutPackKey, pinMainBase, type GitPackCache } from "./git-checkout-proxy.ts"
 
 const repository = "https://github.com/owner/private.git"
 const token = "host-only-secret-canary"
@@ -76,7 +82,7 @@ test("authenticated source URL cannot contain credentials, query, fragments or a
 // Lever (c): a run's checks each fetch the same commit at depth 1, at once (6-9 s each from
 // Artifacts; 3.4-4.5 s for the plan's lone fetch). That pack is fixed by the commits wanted, so
 // the plan's fetch serves the rest, whichever Git version each Container runs.
-test("a depth-1 fetch of exact commits reaches upstream once per repository, in one canonical form; any negotiation goes upstream as sent", async () => {
+test("a fetch fixed by its arguments reaches upstream once per repository, in one canonical form; a filter goes upstream as sent", async () => {
   const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`
   const sha = "c".repeat(40)
   const fetchBody = (agent: string | undefined, ...lines: string[]) => `${pkt("command=fetch\n")}${agent ? pkt(`agent=${agent}\n`) : ""}${pkt("object-format=sha1\n")}0001${lines.map(line => pkt(`${line}\n`)).join("")}0000`
@@ -115,12 +121,18 @@ test("a depth-1 fetch of exact commits reaches upstream once per repository, in 
   assert.equal(upstreamBodies.length, 2, "sideband-all is its own pack, fetched once, concurrent fetches included")
   await fetchFrom(other, git239)
   assert.equal(upstreamBodies.length, 3, "another repository's fetch of the same commit is its own")
-  for (const body of [negotiated, shallow, filtered]) {
+  // Haves and shallows are arguments too: commits never change, so neither does the response.
+  for (const body of [negotiated, shallow]) {
     await fetchFrom(artifacts, body)
     await fetchFrom(artifacts, body)
-    assert.equal(upstreamBodies.at(-1), body, "a fetch that negotiates, deepens a shallow repository or filters goes upstream as sent")
   }
-  assert.equal(upstreamBodies.length, 9, "and every time")
+  assert.equal(upstreamBodies.length, 5, "a fetch that negotiates or deepens a shallow repository is fetched once too")
+  assert.equal(upstreamBodies.at(-2), fetchBody(undefined, "thin-pack", "no-progress", "ofs-delta", `want ${sha}`, `have ${"d".repeat(40)}`, "done"), "in the canonical form")
+  await fetchFrom(artifacts, filtered)
+  await fetchFrom(artifacts, filtered)
+  assert.equal(upstreamBodies.at(-1), filtered, "a filtered fetch goes upstream as sent")
+  assert.equal(upstreamBodies.length, 7, "and every time")
+  const before = upstreamBodies.length
   // The v2 advertisement is Artifacts' capabilities (0.4-0.6 s a round-trip): asked once.
   const advertise = (protocol?: string) => gitCheckoutRequest(new Request(`http://github-checkout.ci${new URL(artifacts).pathname}/info/refs?service=git-upload-pack`, {
     headers: protocol ? { "git-protocol": protocol } : {},
@@ -130,10 +142,10 @@ test("a depth-1 fetch of exact commits reaches upstream once per repository, in 
   }, cache).then(async response => [response.headers.get("content-type"), await response.text()])
   assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", "version 2"])
   assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", "version 2"])
-  assert.equal(upstreamBodies.length, 10, "the v2 capabilities are fetched once")
+  assert.equal(upstreamBodies.length, before + 1, "the v2 capabilities are fetched once")
   await advertise()
   await advertise()
-  assert.equal(upstreamBodies.length, 12, "a v0 advertisement lists refs: always upstream")
+  assert.equal(upstreamBodies.length, before + 3, "a v0 advertisement lists refs: always upstream")
 })
 
 test("a pack's fetch that fails hands the key back: the waiting checks fetch for themselves, the next one fills it", async () => {
@@ -210,4 +222,92 @@ test("a prefetch of a stored pack reads nothing: each check pulls the pack once,
   const cache = { take: async (key: string) => { taken.push(key); return new Uint8Array([1]) }, put: async () => {}, release: async () => {}, has: async (key: string) => key === stored }
   await prefetchCheckout(repository, sha, token, cache, async () => { throw new Error("no upstream") })
   assert.deepEqual(taken, [], "nothing taken: the pack isn't pulled through the store for nothing")
+})
+
+// Main's pack is the pinned base; a push's prefetch stores only the commits after it, in the exact
+// request a checkout's Git then sends (`shallow B`, `want R`, `have B`): its checks' fetches never
+// reach upstream, and pull 32-636 KiB at push instead of the 16 MB pack. Real Git both sides.
+test("a push's prefetch from main's pinned base is what a real checkout's Git fetches: no upstream request", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "base-delta-"))
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim()
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", join(dir, "src")])
+    const src = join(dir, "src")
+    const commit = (file: string, size: number) => { execFileSync("sh", ["-c", `head -c ${size} /dev/urandom > ${file}`], { cwd: src }); git(src, "add", "."); git(src, "commit", "-qm", file); return git(src, "rev-parse", "HEAD") }
+    const main = commit("big", 512 * 1024)
+    const pushed = commit("small", 1024)
+    git(dir, "clone", "-q", "--bare", src, "repo.git")
+    git(join(dir, "repo.git"), "config", "uploadpack.allowAnySHA1InWant", "true")
+    const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/repo.git"
+    // Upstream: real `git http-backend` (advertising sideband-all, as Artifacts does).
+    const upstreamAsks: string[] = []
+    const upstream = async (request: Request) => {
+      const url = new URL(request.url)
+      const body = new Uint8Array(await request.arrayBuffer())
+      upstreamAsks.push(`${request.method} ${url.pathname}`)
+      const cgi = spawn("git", ["http-backend"], { env: { ...process.env, GIT_PROJECT_ROOT: dir, GIT_HTTP_EXPORT_ALL: "1", GIT_TEST_SIDEBAND_ALL: "1",
+        PATH_INFO: url.pathname.replace("/git/acme-ci", ""), QUERY_STRING: url.search.slice(1), REQUEST_METHOD: request.method,
+        CONTENT_TYPE: request.headers.get("content-type") ?? "", GIT_PROTOCOL: request.headers.get("git-protocol") ?? "", CONTENT_LENGTH: String(body.byteLength) } })
+      cgi.stdin.end(body)
+      const out: Buffer[] = []
+      for await (const chunk of cgi.stdout) out.push(chunk as Buffer)
+      const all = Buffer.concat(out)
+      const split = all.indexOf("\r\n\r\n")
+      const headers = Object.fromEntries(all.subarray(0, split).toString().split("\r\n").map((line: string) => line.split(": ") as [string, string]))
+      return new Response(all.subarray(split + 4), { status: Number(headers.Status?.slice(0, 3) ?? 200), headers: { "content-type": headers["Content-Type"] ?? "" } })
+    }
+    const fills = new Map<string, PackFill>()
+    const stored = new Map<string, Uint8Array>()
+    const fill = (key: string) => fills.get(key) ?? fills.set(key, new PackFill({ read: () => stored.get(key), write: bytes => { stored.set(key, bytes) } })).get(key)!
+    const cache: GitPackCache = { take: async key => fill(key).take(), put: async (key, pack) => fill(key).put(pack), release: async key => fill(key).release(), has: async key => stored.has(key) }
+    const pins: string[] = []
+    let base: string | undefined
+    const basePins = { pin: async (key: string) => { pins.push(`pin ${key}`) }, unpin: async (key: string) => { pins.push(`unpin ${key}`) },
+      swap: async (_repository: string, next: string) => { const previous = base; base = next; return previous } }
+    // Main lands: its pack is pinned.
+    await pinMainBase(repository, main, token, cache, basePins, upstream)
+    assert.deepEqual(pins, [`pin ${await checkoutPackKey(repository, main)}`])
+    // A push: from the pinned base, only the delta.
+    const baseline = await checkoutBaseline(repository, pushed, [main], cache)
+    assert.equal(baseline, main)
+    const fullPack = stored.get(await checkoutPackKey(repository, main))!.byteLength
+    const sizes = new Map(stored)
+    await prefetchCheckout(repository, pushed, token, cache, upstream, baseline)
+    const deltas = [...stored].filter(([key]) => !sizes.has(key)).map(([, bytes]) => bytes.byteLength)
+    assert.equal(deltas.length, 2, "both framings of the delta")
+    assert.ok(deltas.every(size => size < fullPack / 10), `the delta (${deltas}) is a fraction of the base (${fullPack})`)
+    // A check's checkout, through the proxy, as WorkspaceContainer.checkout runs it.
+    const server = createServer(async (incoming, outgoing) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of incoming) chunks.push(chunk as Buffer)
+      const response = await gitCheckoutRequest(new Request(`http://github-checkout.ci${incoming.url}`, {
+        method: incoming.method ?? "GET", headers: Object.entries(incoming.headers).flatMap(([name, value]) => typeof value === "string" ? [[name, value] as [string, string]] : []),
+        ...(incoming.method === "POST" ? { body: Buffer.concat(chunks) } : {}),
+      }), repository, token, upstream, cache)
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers))
+      outgoing.end(Buffer.from(await response.arrayBuffer()))
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    try {
+      const remote = `http://127.0.0.1:${(server.address() as { port: number }).port}/git/acme-ci/repo.git`
+      const asked = upstreamAsks.length
+      const work = join(dir, "work")
+      execFileSync("git", ["init", "-q", work])
+      // Async: the proxy answers in this process.
+      const fetchVia = (...args: string[]) => promisify(execFile)("git", ["-C", work, "fetch", "-q", "--no-tags", ...args])
+      await fetchVia("--depth=1", remote, `${baseline}:refs/effect-ci/baseline`)
+      await fetchVia(remote, pushed)
+      git(work, "checkout", "-q", pushed)
+      assert.equal(git(work, "rev-parse", "HEAD"), pushed)
+      git(work, "fsck", "--no-progress")
+      assert.deepEqual(upstreamAsks.slice(asked), [], "the checkout's fetches never reach upstream")
+    } finally { server.close() }
+    // Main moves to the pushed commit: it is pinned, the old base unpinned.
+    await pinMainBase(repository, pushed, token, cache, basePins, upstream)
+    assert.deepEqual(pins.slice(1), [`pin ${await checkoutPackKey(repository, pushed)}`, `unpin ${await checkoutPackKey(repository, main)}`])
+    // A failed fetch pins nothing.
+    const failing = async () => new Response("no", { status: 500 })
+    await pinMainBase(repository, "9".repeat(40), token, cache, basePins, failing)
+    assert.equal(pins.length, 3, "nothing pinned without its pack")
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

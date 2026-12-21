@@ -1026,12 +1026,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const started = Date.now()
     // The commit's pack, fetched while the Container starts: the fetch below reads it.
     const packs = token ? this.gitPackCache() : undefined
-    const prefetch = packs && prefetchCheckout(repository, revision, token!, packs)
-      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
-    void prefetch
-    // A stored ancestor's pack: only the commits after it come from upstream.
+    // A stored ancestor's pack: only the commits after it come from upstream (or the store: the
+    // push prefetched them).
     const baselineChoice = packs ? this.checkoutAncestors(repository, revision)
       .then(ancestors => checkoutBaseline(repository, revision, ancestors, packs)).catch(() => undefined) : Promise.resolve(undefined)
+    const prefetch = packs && baselineChoice.then(baseline => prefetchCheckout(repository, revision, token!, packs, fetch, baseline))
+      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
+    void prefetch
     await this.ensureRunning(options, { repository, revision })
     const running = Date.now()
     await this.markMutation()

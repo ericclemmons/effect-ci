@@ -41,8 +41,25 @@ export class GitPackStore extends DurableObject {
   }
   async put(pack: Uint8Array) {
     this.#fill.put(pack)
-    await this.ctx.storage.setAlarm(Date.now() + keep)
+    if (!await this.ctx.storage.get("pinned")) await this.ctx.storage.setAlarm(Date.now() + keep)
   }
   release() { this.#fill.release() }
+  /** Main's base pack: kept past the hour, until main moves (`unpin`). */
+  async pin() {
+    await this.ctx.storage.put("pinned", true)
+    await this.ctx.storage.deleteAlarm()
+  }
+  /** Main moved: gone in `after` ms (checks reading it as their baseline finish first). */
+  async unpin(after: number) {
+    await this.ctx.storage.delete("pinned")
+    await this.ctx.storage.setAlarm(Date.now() + after)
+  }
+  /** As a repository's main-base pointer (`${repository}:main-base`): which commit's pack is
+   * pinned. Sets it to `commit`, and gives the one it replaces. */
+  async swapBase(commit: string): Promise<string | undefined> {
+    const previous = await this.ctx.storage.get<string>("base")
+    await this.ctx.storage.put("base", commit)
+    return previous
+  }
   async alarm() { this.#memory = undefined; await this.ctx.storage.deleteAll() }
 }
