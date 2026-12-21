@@ -41,6 +41,7 @@ import { containerSlotEventType } from "./container-budget.ts";
 export { Branch } from "./branch-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
 import { mergeQueue, nudgeQueue, scheduleAlarm, type Branch } from "./branch-object.ts";
+import { settleRun } from "./merge-queue.ts";
 import type { Host } from "./host-object.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
@@ -737,15 +738,22 @@ export class EffectCIWorkflow extends RunWorkflow {
     finally {
       const environment = this.env as unknown as Environment;
       // A merge-queue run ended, passed or not: its queue moves on now rather than on its next alarm.
-      // One that passed says so, and lands at once; its instance reads complete only after it returns.
+      // One that passed says so once its credentials are revoked; its instance reads complete only after it returns.
       const queue = event.payload.trigger === "remote" ? (event.payload.queue as { readonly base?: unknown } | undefined)?.base : undefined;
       const repo = artifactsRepoName(environment, event.payload.repository);
-      if (repo && typeof queue === "string")
-        await nudgeQueue((this.ctx.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, queue, passed ? event.instanceId : undefined)
-          .catch(error => console.warn("[merge-queue] nudge failed", { repo, queue, error: String(error) }));
-      if (deployCredentialsEnabled(environment))
-        await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
-          () => revokeRunCredentials(environment, event.instanceId));
+      await settleRun({
+        passed,
+        revoke: async () => {
+          if (deployCredentialsEnabled(environment))
+            await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
+              () => revokeRunCredentials(environment, event.instanceId));
+        },
+        nudge: async passed => {
+          if (repo && typeof queue === "string")
+            await nudgeQueue((this.ctx.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, queue, passed ? event.instanceId : undefined)
+              .catch(error => console.warn("[merge-queue] nudge failed", { repo, queue, error: String(error) }));
+        },
+      });
     }
   }
 }
