@@ -57,7 +57,7 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
-    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
     log(`ci setup [--name <worker>] [--email <address>] [--deploy-from-main] [--plan] [--adopt]
@@ -79,6 +79,7 @@ a setting you don't pass stays as it is.
 --deploy-from-main       Deploy credentials for runs on main, in-run image builds and snapshot cleanup (adds two
                          user API tokens)
 --no-deploy-from-main    Turn that off and delete the two tokens
+--allow-older            Roll back: put this CLI's version on a host that runs a newer one
 --plan                   Show the changes without deploying
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
@@ -92,7 +93,8 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
-    EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined }
+    EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined,
+    EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false }) as SetupResult
