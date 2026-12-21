@@ -217,7 +217,10 @@ export class BranchQueue implements MergeQueue {
   /** The commit to check for `entry` on top of `onto`: the pushed commit itself when
    * it already is on top, or the host's rebase of it, parked on a candidate ref. */
   async #build(onto: string, entry: QueueEntry): Promise<Built> {
-    if (onto === entry.before) return { built: entry.after };
+    // No branch to rebase onto (none yet, or the host took back a raw push that created it): the
+    // pushed commit lands as it is, with its history, once its own run passes. A rebase onto
+    // nothing wrote a commit on `parent 0000…`, refused by Artifacts as a missing object.
+    if (onto === entry.before || onto === zero) return { built: entry.after };
     const { environment, repo } = this.#dependencies;
     using artifacts = await environment.ARTIFACTS.get(repo);
     const rebased = await rebase(artifacts, onto, entry.before, entry.after);

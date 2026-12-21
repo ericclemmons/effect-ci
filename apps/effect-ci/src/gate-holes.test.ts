@@ -256,3 +256,26 @@ test("the first landing, which creates main, starts main's run once: its own mov
   await h.dispatch(h.event(main, zero, A));
   assert.deepEqual([...h.runs.keys()], before, "main's landed run is its only run of A");
 });
+
+// Live on effect-ci-checks (gate-live-mxxdl43s): a seed pushed straight to Artifacts created main at
+// A, the host took it back (F1), and the next push through the host (A → B) was rebased onto
+// nothing: a commit with `parent 0000…`, refused as "could not store its rebase: missing object".
+test("a push onto a main the host took back lands its own commit, with its history, once its run passes", async () => {
+  const h = host();
+  h.refs.delete(main);
+  let saved: any;
+  const queue = new BranchQueue({ environment: h.environment as never, workflow: h.workflow, index: h.index, repo: "demo", branch: "main" },
+    { load: async () => saved, save: async (state: any) => { saved = state; } });
+  const bodies: string[] = [];
+  const receive = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => { bodies.push(new TextDecoder("latin1").decode(init.body as Uint8Array)); return receive(url, init); }) as typeof fetch;
+  const { id } = await queue.enqueue({ before: A, after: B });
+  await queue.tick(true);
+  assert.equal(bodies.some(body => body.includes(`parent ${zero}`)), false, "no commit on a zero parent");
+  const checked = h.runsOf(B).find(([, run]) => run.params.queue);
+  assert.ok(checked, "B itself is checked as a MergeQueue run");
+  h.finish(checked[0]);
+  await queue.tick(true);
+  assert.deepEqual((await queue.poll(id, 0)).done, { landed: B });
+  assert.equal(h.refs.get(main), B);
+});
