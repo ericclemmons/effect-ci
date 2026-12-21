@@ -81,9 +81,6 @@ test("every ci command and flag in --help is in the CLI README", () => {
 
 /** Variables the code reads that users never set. Each needs a reason. */
 const internalEnvironment = {
-  EFFECT_CI_STEP_OWNER: "host-internal: the image user the per-step-user daemon serves (packages/ci/src/step-users.ts, #812)",
-  EFFECT_CI_STEP_SPAWNER: "host-internal: the per-step-user daemon's socket, set by the host on a check's CLI; commands never see it (step-users.ts, #812)",
-  EFFECT_CI_STEP_USERS: "not a variable: the heredoc delimiter that writes the per-step-user daemon (standalone-program.ts, #812)",
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
   EFFECT_CI_APPROVED_REQUEST_DEPLOY: "example of EFFECT_CI_APPROVED_REQUEST_<STEP>, set by the host on an approved rerun: binds the step's approval to the request key the approver saw (standalone-program.ts)",
