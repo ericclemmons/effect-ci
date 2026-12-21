@@ -35,7 +35,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    instance: "standard-4", maxRuns: 20, runContainers: 20, deployRefs: "refs/heads/main",
+    maxRuns: 20, runContainers: 20, deployRefs: "refs/heads/main",
   });
   assert.deepEqual(
     hostProfile({
@@ -71,7 +71,8 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
   assert.equal(config.name, "acme-ci");
   assert.ok(config.main.endsWith("src/standalone-worker.ts"));
   assert.equal(config.root, "apps/web");
-  assert.equal(config.instance, "standard-4");
+  // Unset, so the Worker gives each Container its default 4 vCPU / 4 GiB / 10 GB.
+  assert.equal(config.instance, undefined);
   assert.equal(config.image, "cloudflare/debian-trixie");
   assert.equal(config.dockerfile, undefined);
   assert.deepEqual(config.concurrency, { limit: 20 });
@@ -348,7 +349,8 @@ test("standalone treats a committed empty .agents/ci.ts marker as the usual CI s
 const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1c" };
 
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
-  exitCode: (stepId: string) => number | undefined = () => undefined) => {
+  exitCode: (stepId: string) => number | undefined = () => undefined,
+  prepareStep?: (stepId: string, options: CI.StepOptions) => void) => {
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
@@ -374,6 +376,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
         exists: (workspace, path, stepId) => Effect.sync(() => existsSync(join(checkout(stepId, workspace.cwd), path))),
       },
       executor: {
+        ...(prepareStep ? { prepareStep } : {}),
         execute: ({ command, stepId, workspace, ...request }) => Effect.promise(() => new Promise(resolve => {
           const started = Date.now();
           // As the host does (standalone-worker.ts): a command gets only the secrets it is granted.
@@ -477,6 +480,23 @@ test("the host frees each check's Container as soon as the check ends, passed or
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+// COST-1: the host's Containers default to 4 GiB; a check whose step sets `memory` gets its own size.
+test("a check's Container gets the memory its step asks for; the others keep the host default", async () => {
+  const project = twoChecks();
+  try {
+    const ci = join(project, ".agents/ci.ts");
+    writeFileSync(ci, readFileSync(ci, "utf8").replace(`return yield* workspace.exec("node check.mjs b")
+})`, `return yield* workspace.exec("node check.mjs b")
+}, { memory: "6 GiB" })`));
+    const prepared = new Map<string, CI.StepOptions["memory"]>();
+    const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
+      undefined, (stepId, options) => { prepared.set(stepId, options.memory); });
+    assert.equal(failure, undefined, String(failure));
+    assert.equal(prepared.get("check-b"), "6 GiB");
+    assert.equal(prepared.get("check-a"), undefined);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("a zero-config project's scripts run as checks of their own on the host", async () => {
   const project = mkdtempSync(join(tmpdir(), "effect-ci-host-zero-config-"));
   try {
@@ -546,6 +566,17 @@ test("a check whose run has a trace: false command runs untraced on the host", (
     { target: "build", stepId: "build", after: [], optional: false, secrets: [] },
     { target: "test", stepId: "test", after: [], optional: false, untraced: true, secrets: [] },
   ]);
+});
+
+test("a check asks for the most memory any step it runs asks for, prerequisites included", () => {
+  const node = (id: string, dependencies: ReadonlyArray<string> = [], memory?: string) =>
+    ({ id, dependencies, after: [], ...(memory ? { options: { memory } } : {}) });
+  const nodes = [node("checkout"), node("install", ["checkout"], "2 GiB"), node("lint", ["install"]),
+    node("test", ["install"], "6 GiB"), node("docs", ["install"], "64 GiB"), node("odd", ["install"], "lots")];
+  const memory = Object.fromEntries((plannedChecks({ plan: { plan: { nodes } },
+    targets: { lint: "lint", test: "test", docs: "docs", odd: "odd" } }, []) ?? []).map(check => [check.target, check.memory]));
+  // lint inherits install's 2 GiB; docs is clamped to 12 GiB; a malformed value asks for nothing more.
+  assert.deepEqual(memory, { lint: "2 GiB", test: "6 GiB", docs: "12 GiB", odd: "2 GiB" });
 });
 
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {

@@ -195,13 +195,37 @@ interface WorkspaceContainerStub {
   readonly interrupt: (reason: string) => Promise<void>
 }
 
+/** A Container's size: a named instance type, or vCPU, memory and disk of its own (durable_object
+ * scheduling only). https://developers.cloudflare.com/durable-objects/api/container/ */
+export type ContainerInstance =
+  | "lite" | "standard-1" | "standard-2" | "standard-3" | "standard-4"
+  | { readonly vcpu: number; readonly memoryMib: number; readonly diskMb: number }
+
+const namedInstances = {
+  lite: { vcpu: 0.0625, memoryMib: 256, diskMb: 2000 },
+  "standard-1": { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 },
+  "standard-2": { vcpu: 1, memoryMib: 6144, diskMb: 12000 },
+  "standard-3": { vcpu: 2, memoryMib: 8192, diskMb: 16000 },
+  "standard-4": { vcpu: 4, memoryMib: 12288, diskMb: 20000 },
+} as const
+
+/** `instance` with the memory a step asked for (`CI.step(…, { memory })`), its vCPU and disk kept. */
+export const withMemory = (instance: ContainerInstance, memoryMib: number): ContainerInstance => {
+  const size = typeof instance === "string" ? namedInstances[instance] : instance
+  return { vcpu: size.vcpu, memoryMib, diskMb: size.diskMb }
+}
+
+/** Memory a Container of this size has, in MiB. */
+export const instanceMemoryMib = (instance: ContainerInstance): number =>
+  typeof instance === "string" ? namedInstances[instance].memoryMib : instance.memoryMib
+
 // Match public GitHub Linux runner CPU capacity for fresh and restored workspaces.
-const defaultInstance = "standard-4"
+const defaultInstance: ContainerInstance = "standard-4"
 
 export interface WorkspaceContainerOptions {
   readonly entrypoint?: ReadonlyArray<string>
   readonly image?: string
-  readonly instance?: "lite" | "standard-1" | "standard-2" | "standard-3" | "standard-4"
+  readonly instance?: ContainerInstance
   /** Command that must succeed before a newly started or restored container is usable. */
   readonly readyCommand?: string
   /** Trusted hosts may avoid project-writable login startup files. Default
@@ -1494,6 +1518,22 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return options.step.do(`file:${JSON.stringify([stepId, sequence, kind])}`, operation as () => Promise<any>) as Promise<A>
   }
   const executeCommand = makeCommandStepExecutor(options.step)
+  // Each step's own Container size: the run's, with the memory the step asked for (CI.step's
+  // `memory`). Known before the step reads a file or runs a command (`prepareStep`).
+  const stepMemory = new Map<string, number>()
+  /** Exit 137 (SIGKILL, the kernel's OOM killer) or no result at all: the likeliest cause is memory. */
+  const memoryHint = (stepId: string) => {
+    const mib = instanceMemoryMib(stepContainer(stepId)?.instance ?? defaultInstance)
+    return `The step's Container (${mib / 1024} GiB) may have run out of memory. If it needs more, set \`memory\` on the step: CI.step(${JSON.stringify(stepId)}, …, { memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })`
+  }
+  /** A killed command's result names the step's memory as the likely cause. No retry: it would be killed again. */
+  const killed = <R extends CI.CommandExecutionResult>(stepId: string, result: R): R =>
+    result.exitCode === 137 ? { ...result, stderr: `${result.stderr}\n${memoryHint(stepId)}\n` } : result
+  const stepContainer = (stepId: string): WorkspaceContainerOptions | undefined => {
+    const memory = stepMemory.get(stepId)
+    return memory === undefined ? options.container
+      : { ...options.container, instance: withMemory(options.container?.instance ?? defaultInstance, memory) }
+  }
   const primaryName = options.workspaceId
   const primary = options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
   let fanout: ReadonlyArray<string> | null | undefined
@@ -1543,7 +1583,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
    * in the run's image. Called inside the journaled operation that needs it. */
   const forkFrom = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
     if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id)) return
-    await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, options.container, token))
+    await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
@@ -1703,6 +1743,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     executor: {
       handlesStepOptions: true,
       supportsEnv: true,
+      prepareStep: (stepId, stepOptions) => {
+        const memory = CIInternal.memoryMib(stepOptions.memory)
+        if (memory === undefined) stepMemory.delete(stepId)
+        else stepMemory.set(stepId, memory)
+      },
       execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
@@ -1725,7 +1770,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             commandSequences.set(stepId, sequence)
             const id = JSON.stringify(bound ? [stepId, sequence, Object.keys(bound).sort()] : [stepId, sequence])
             const args: RecordedCommandArgs = [command, workspace.cwd, stepId,
-              input, cachePolicy?.paths, targetDirectory, options.container]
+              input, cachePolicy?.paths, targetDirectory, stepContainer(stepId)]
             const recorded = await executeRecordedCommandStep(options.step,
               { command, stepId, workspace, options: stepOptions, sensitive: !!bound }, `command:${id}`, {
                 launch: async () => {
@@ -1754,7 +1799,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               await forkFrom(stepId, container, input)
               await container.launchCheck({ id, instance: events.instanceId, command, cwd: workspace.cwd, stepId, root: targetDirectory,
                 ...(supersede ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
-                input, cachePolicy?.paths, options.container, environment)
+                input, cachePolicy?.paths, stepContainer(stepId), environment)
             })
             let outcome: CheckOutcome
             try {
@@ -1764,8 +1809,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               await options.step.do(`${name}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
               throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
             }
-            if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
-            const result = { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr }
+            if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd, memoryHint(stepId))
+            const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
             if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)
@@ -1776,18 +1821,18 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const run = (text: string) => container.execute(
             text, workspace.cwd, stepId,
             input,
-            cachePolicy?.paths, targetDirectory, options.container, environment,
+            cachePolicy?.paths, targetDirectory, stepContainer(stepId), environment,
             bound,
           )
           const execute = async () => {
             try {
               await forkFrom(stepId, container, input)
-              return supersede ? await runSuperseded(supersede, {
+              return killed(stepId, supersede ? await runSuperseded(supersede, {
                 stepId, command, root: targetDirectory, cwd: workspace.cwd,
                 run: options.workspaceId, commit: options.revision, execute: run,
-                readFile: path => container.readFile(path, workspace.cwd, stepId, input, options.container),
+                readFile: path => container.readFile(path, workspace.cwd, stepId, input, stepContainer(stepId)),
                 interrupt: reason => container.interrupt(reason),
-              }) : await run(command)
+              }) : await run(command))
             } catch {
               // Redact the host cause before crossing any native checkpoint.
               throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
@@ -1828,7 +1873,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           return fileOperation(stepId, "exists", async () => {
             await forkFrom(stepId, container, input)
-            return container.exists(path, workspace.cwd, stepId, input, options.container)
+            return container.exists(path, workspace.cwd, stepId, input, stepContainer(stepId))
           })
         },
         catch: RunnerOperationError.from,
@@ -1849,7 +1894,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           return fileOperation(stepId, "read", async () => {
             await forkFrom(stepId, container, input)
-            return container.readFile(path, workspace.cwd, stepId, input, options.container)
+            return container.readFile(path, workspace.cwd, stepId, input, stepContainer(stepId))
           })
         },
         catch: RunnerOperationError.from,
@@ -1870,7 +1915,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const record: WorkspaceCommit = {
             stepId, cwd: workspace.cwd,
             ...(input ? { revision: input } : {}),
-            ...(options.container ? { options: options.container } : {}),
+            ...(stepContainer(stepId) ? { options: stepContainer(stepId)! } : {}),
           }
           // The run's checkout, unchanged, when the image is the environment (no
           // workspace cache): its forks check the commit out themselves, so it is
@@ -1939,7 +1984,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // Materialize its dependency revision before capturing this snapshot.
             await forkFrom(stepId, container, input)
             const exists = await container.exists(".", workspace.cwd, stepId,
-              input, options.container)
+              input, stepContainer(stepId))
             if (!exists) throw new Error("Cannot checkpoint a missing workspace")
             return container.checkpoint(name)
           })
@@ -1964,7 +2009,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           await bodyOperation(stepId, `${stepId}:restore`, () =>
             container.restore(
               checkpoint.handle.value as ContainerSnapshotValue,
-              options.container,
+              stepContainer(stepId),
             ))
 
           // Subsequent reads/commands must keep this restored snapshot, not

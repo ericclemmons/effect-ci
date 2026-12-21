@@ -28,6 +28,7 @@ import {
   stepDefinitions, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
+  memoryMib,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -73,6 +74,12 @@ export interface WorkflowStepConfig {
    * "command" also gives each command the step's retries and timeout.
    */
   readonly checkpoint?: "step" | "command"
+  /**
+   * Memory this step needs where a host runs it in a Container of its own. The host's default
+   * (4 GiB on Cloudflare) fits most checks; a heavy one asks for more, a light one for less.
+   * A host bills provisioned memory, so ask for what the step uses. Locally it does nothing.
+   */
+  readonly memory?: `${number} GiB`
 }
 
 export type StepOptions = WorkflowStepConfig
@@ -1495,6 +1502,9 @@ export interface CommandExecutor {
    * omitted, Effect applies the policy around the complete action body.
    */
   readonly handlesStepOptions?: boolean
+  /** Told each step's options as its body starts, before it reads a file or runs a command:
+   * a host sizes the step's Container from them (`memory`). Called again on every replay. */
+  readonly prepareStep?: (stepId: string, options: StepOptions) => void
   readonly execute: (
     request: CommandExecutionRequest,
   ) => Effect.Effect<CommandExecutionResult, CommandFailure>
@@ -1753,6 +1763,7 @@ const validateStepOptions = (id: string, options: StepOptions): void => {
   if (typeof options.timeout === "number" && options.timeout <= 0) {
     throw new Error(`CI step ${id} timeout must be greater than zero`)
   }
+  try { memoryMib(options.memory) } catch (error) { throw new Error(`CI step ${id} ${(error as Error).message}`) }
 }
 
 const runStep = <A>(
@@ -2388,6 +2399,7 @@ const makeRuntime = (
           ? workspacePersistence.commit({ stepId: id, workflowId, workspace: value })
           : Effect.succeed(value)
         const body = Effect.suspend(() => {
+          if (mode === "execute") commandExecutor.prepareStep?.(id, definition.options)
           const effect = definition.body
           const leaf = Effect.gen(function* () {
             const attempt = yield* attemptReplay
