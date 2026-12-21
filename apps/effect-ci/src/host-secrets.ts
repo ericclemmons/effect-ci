@@ -50,9 +50,8 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 }
 
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
- * prefix per repository and reuse namespace (task-cache.ts taskCacheGrant, standalone-worker.ts reuseNamespaces). `write` and `reads` are the
- * host's per-command grant (WorkspaceContainer.configureOutbound): a run stores into its own
- * branch's namespace and reads its own, then the default branch's. */
+ * prefix per run (task-cache.ts taskCacheNamespace). `write` and `reads` are the
+ * host's per-command grant (WorkspaceContainer.configureOutbound): the run's own. */
 export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string> }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
