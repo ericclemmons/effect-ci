@@ -88,8 +88,8 @@ answers.
 
 ## Slack
 
-`Slack.layer` adds the same two buttons under the run's message while the
-approval waits. They open the confirm page:
+`Slack.layer` adds the same two buttons under the question in the run's thread
+while the approval waits. They open the confirm page:
 
 ```json
 {

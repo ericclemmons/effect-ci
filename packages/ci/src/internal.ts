@@ -16,6 +16,9 @@ export { uncached } from "./uncached.ts"
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
 export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
+import * as SlackCard from "./slack-card.ts"
+/** The Slack run card the hosted GitHub app and effect-ci/slack share. */
+export { SlackCard }
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
@@ -118,9 +121,26 @@ export class CommandExecutionError extends Error {
   }
 }
 
+const approvalSuffix = (text: string): string =>
+  text.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+
 /** `EFFECT_CI_APPROVAL_DEPLOY=true` answers only the `deploy` action's request. */
-export const approvalEnvironmentName = (stepId: string): string =>
-  `EFFECT_CI_APPROVAL_${stepId.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
+export const approvalEnvironmentName = (stepId: string): string => `EFFECT_CI_APPROVAL_${approvalSuffix(stepId)}`
+
+/**
+ * An approval's own id: its title, so `CI.approval({ title: "Ship it?" })` is `SHIP_IT`
+ * wherever it is asked. A title without letters or digits falls back to the step.
+ */
+export const approvalId = (request: { readonly stepId: string; readonly title: string }): string =>
+  approvalSuffix(request.title) || approvalSuffix(request.stepId)
+
+/**
+ * The variables that answer one request, first match wins: its own
+ * (`EFFECT_CI_APPROVAL_SHIP_IT`), then its step's (`EFFECT_CI_APPROVAL_DEPLOY`, what
+ * a host that remembers decisions by step sets).
+ */
+export const approvalEnvironmentNames = (request: { readonly stepId: string; readonly title: string }): ReadonlyArray<string> =>
+  [...new Set([`EFFECT_CI_APPROVAL_${approvalId(request)}`, approvalEnvironmentName(request.stepId)])]
 
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"

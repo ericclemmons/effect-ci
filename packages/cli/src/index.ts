@@ -19,7 +19,7 @@ import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
-import { answerPushApproval, environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
+import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -779,8 +779,13 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
     ? source.reference
     : undefined
 
+  // A GitHub Actions job's own page; notifiers link it as the run's dashboard.
+  const detailsUrl = process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_SERVER_URL && repository && process.env.GITHUB_RUN_ID
+    ? `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}` : undefined
+
   return {
     approval,
+    ...(detailsUrl ? { detailsUrl } : {}),
     ...(checkCache ? { checkCache } : {}),
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
     // A plain local run has no provider event name: it is a Dispatch with raw: { provider: "local" }.
@@ -797,6 +802,19 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
     }),
     source,
   }
+}
+
+/** One line per step of a failed run: what passed before it stopped, and what didn't. */
+const stepOutcomes = (plan: CI.WorkflowPlan) => {
+  const ids = (statuses: ReadonlyArray<CI.PlanNode["status"]>) => plan.nodes.filter(node => statuses.includes(node.status)).map(node => node.id)
+  return { passed: ids(["complete", "reused", "verified", "warning"]), failed: ids(["failed"]),
+    skipped: ids(["skipped"]), notRun: ids(["planned", "queued", "running"]) }
+}
+
+/** The question a run stopped on, and the variable that answers it. */
+const approvalDetails = (error: CI.ApprovalError, request: CI.ApprovalRequest) => {
+  const [environment] = approvalEnvironmentNames({ stepId: error.stepId, title: request.title })
+  return { id: approvalId({ stepId: error.stepId, title: request.title }), title: request.title, environment }
 }
 
 const classifyFailure = (error: unknown): CliFailure => {
@@ -920,6 +938,9 @@ export const main = async (
 ): Promise<ExitCode> => {
   let format: OutputFormat = detectedFormat()
   const logs: StepLog[] = []
+  // What a failed run reports beside its error: the plan as far as it got, and the question it stopped on.
+  let failedPlan: CI.WorkflowPlan | undefined
+  const asked = new Map<string, CI.ApprovalRequest>()
 
   try {
     const invocation = parseInvocation(args, value => { format = value })
@@ -987,6 +1008,11 @@ export const main = async (
       try {
         return await CI.runPromise(localWorkflow, {
           ...configured,
+          onEvent: (event) => {
+            if (event.type === "workflow.plan") failedPlan = event.plan
+            if (event.type === "approval.requested") asked.set(event.stepId, event.approval)
+            return configured.onEvent?.(event)
+          },
           mode: invocation.command === "plan" ? "plan" : "execute",
           ...(invocation.force ? { force: true } : {}),
           ...(format === "json" || format === "mermaid" || format === "dot"
@@ -1021,6 +1047,10 @@ export const main = async (
     return ExitCode.success
   } catch (error) {
     const failure = classifyFailure(error)
+    const question = error instanceof CI.ApprovalError ? asked.get(error.stepId) : undefined
+    const details = question && failure.details && typeof failure.details === "object"
+      ? { ...failure.details, approval: approvalDetails(error as CI.ApprovalError, question) }
+      : failure.details
 
     if (format === "json") {
       printJson({
@@ -1029,8 +1059,9 @@ export const main = async (
         error: {
           code: failure.code,
           message: failure.message,
-          ...(failure.details === undefined ? {} : { details: failure.details }),
+          ...(details === undefined ? {} : { details }),
         },
+        ...(failedPlan ? { workflow: failedPlan.workflowId, steps: stepOutcomes(failedPlan), plan: failedPlan } : {}),
         ...(logs.length ? { logs } : {}),
       })
     } else {

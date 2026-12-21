@@ -89,3 +89,34 @@ test("agent JSON does not invent an exit code for a missing container result", a
     assert.equal("output" in value.error.details, false)
   } finally { process.stdout.write = original }
 })
+
+test("agent JSON reports the steps that passed beside the failure, with secrets still redacted", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-failure-"))
+  const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
+  const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
+      const checkout=CI.step('checkout',function*(){const source=yield*CI.Source;return yield* source.checkout()});
+      const lint=CI.step('lint',function*(){const w=yield*checkout;return yield*w.exec('node -e "console.log(1)"')});
+      const test=CI.step('test',function*(){const w=yield*lint;yield*CI.env('FIXTURE_TOKEN');return yield*w.exec('node -e "console.error(process.env.FIXTURE_TOKEN);process.exit(3)"')});
+      export default CI.workflow('passed-then-failed',function*(){yield*test});`)
+    const result = spawnSync(process.execPath, [bin, "run", "--force", "--workflow", join(root, "workflow.ts")], {
+      cwd: root, encoding: "utf8", timeout: 30000,
+      env: { ...process.env, AI_AGENT: "test", EFFECT_CI_ENV: "FIXTURE_TOKEN", FIXTURE_TOKEN: "fixture-secret-value" },
+    })
+    assert.equal(result.status, 1, result.stderr)
+    const output = JSON.parse(result.stdout)
+    // Existing fields stay where agents read them.
+    assert.equal(output.ok, false)
+    assert.equal(output.error.code, "CI_COMMAND_FAILED")
+    assert.equal(output.error.details.stepId, "test")
+    assert.equal(output.error.details.exitCode, 3)
+    assert.equal(output.error.details.output.stderr, "[redacted]\n")
+    // One response: what passed, and what failed.
+    assert.equal(output.workflow, "passed-then-failed")
+    assert.deepEqual(output.steps, { passed: ["checkout", "lint"], failed: ["test"], skipped: [], notRun: [] })
+    assert.deepEqual(output.plan.nodes.map((node: { id: string; status: string }) => `${node.id}:${node.status}`),
+      ["checkout:complete", "lint:complete", "test:failed"])
+    assert.doesNotMatch(result.stdout, /fixture-secret-value/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

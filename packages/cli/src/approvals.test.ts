@@ -6,7 +6,7 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
-import { approvalEnvironmentName, approvalRequestMarker, environmentApprovalHandler, environmentDecision } from "./approvals.ts"
+import { approvalEnvironmentName, approvalEnvironmentNames, approvalId, approvalRequestMarker, environmentApprovalHandler, environmentDecision } from "./approvals.ts"
 
 const request = { stepId: "approve PR", title: "Approve?", summary: "Build passed", requestId: "w:approve PR", workflowId: "w", key: "0123456789abcdef" }
 
@@ -20,6 +20,21 @@ test("a step's own variable answers only that step; EFFECT_CI_APPROVAL answers a
   assert.equal(environmentDecision({ EFFECT_CI_APPROVAL_DEPLOY: "yes please" }, "deploy"), undefined)
 })
 
+test("an approval's id is its title, so the agent hint names it; the step's variable still answers", () => {
+  const ship = { stepId: "deploy", title: "Ship it?" }
+  assert.equal(approvalId(ship), "SHIP_IT")
+  assert.deepEqual(approvalEnvironmentNames(ship), ["EFFECT_CI_APPROVAL_SHIP_IT", "EFFECT_CI_APPROVAL_DEPLOY"])
+  // A title without letters or digits falls back to the step.
+  assert.equal(approvalId({ stepId: "release notes", title: "???" }), "RELEASE_NOTES")
+  assert.deepEqual(approvalEnvironmentNames({ stepId: "ship it", title: "Ship it!" }), ["EFFECT_CI_APPROVAL_SHIP_IT"])
+  // Its own variable wins over its step's, which a host that remembers decisions by step still sets.
+  assert.equal(environmentDecision({ EFFECT_CI_APPROVAL_SHIP_IT: "true" }, ship), "approved")
+  assert.equal(environmentDecision({ EFFECT_CI_APPROVAL_DEPLOY: "true" }, ship), "approved")
+  assert.equal(environmentDecision({ EFFECT_CI_APPROVAL_SHIP_IT: "false", EFFECT_CI_APPROVAL_DEPLOY: "true" }, ship), "rejected")
+  assert.equal(environmentDecision({ EFFECT_CI_APPROVAL_SHIP_IT: "true" }, { stepId: "deploy", title: "Migrate?" }), undefined)
+  assert.equal(environmentDecision({ EFFECT_CI_APPROVAL: "approved" }, ship), "approved")
+})
+
 test("without a decision the request fails unavailable, and a hosted run reports it", async () => {
   const writes: string[] = []
   const write = process.stderr.write
@@ -30,7 +45,7 @@ test("without a decision the request fails unavailable, and a hosted run reports
     const plain = await Effect.runPromiseExit(environmentApprovalHandler({}, undefined, "ci run deploy").request(request))
     assert.ok(Exit.isFailure(plain))
     assert.match(String(Exit.isFailure(plain) ? Cause.squash(plain.cause) : undefined),
-      /approve PR waits for approval: Approve\?\n  Build passed\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_APPROVE_PR=approved ci run deploy, or EFFECT_CI_APPROVAL=approved for every step/)
+      /approve PR waits for approval: Approve\?\n  Build passed\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_APPROVE=approved ci run deploy, or EFFECT_CI_APPROVAL=approved for every step/)
   } finally { process.stderr.write = write }
   assert.equal(writes.length, 1)
   assert.ok(writes[0]!.startsWith(approvalRequestMarker))

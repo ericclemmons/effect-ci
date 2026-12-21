@@ -14,7 +14,15 @@ import type { RuntimeEvent } from "./index.ts"
 
 /** What a notifier sees during a run. Read it with `RunEvent.$match` or `RunEvent.$is`. */
 export type RunEvent = Data.TaggedEnum<{
-  Started: { readonly workflow: string }
+  Started: {
+    readonly workflow: string
+    /** The repository the run checks out, when it has one, such as `https://github.com/owner/repo.git`. */
+    readonly repository?: string
+    /** The commit. */
+    readonly revision?: string
+    /** The run's page. */
+    readonly url?: string
+  }
   StepFinished: {
     readonly workflow: string
     readonly step: string
@@ -69,10 +77,17 @@ export const notifier = (
   notify: (event) => Effect.tryPromise(async () => notify(event)),
 })
 
-export const fromRuntimeEvent = (event: RuntimeEvent): RunEvent | undefined => {
+/** Where a run came from and where to watch it. */
+export interface RunSource {
+  readonly repository?: string
+  readonly revision?: string
+  readonly url?: string
+}
+
+export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): RunEvent | undefined => {
   switch (event.type) {
     case "workflow.started":
-      return RunEvent.Started({ workflow: event.workflowId })
+      return RunEvent.Started({ workflow: event.workflowId, ...source })
     case "step.status": {
       const status = event.status === "complete" ? "passed"
         : event.status === "reused" || event.status === "verified" ? "replayed"
@@ -117,6 +132,7 @@ export const makeNotifiers = (
   layers: ReadonlyArray<NotifierLayer>,
   secrets: NotifierSecrets["Service"],
   scope: Scope.Scope,
+  source: RunSource = {},
 ): Effect.Effect<Notifiers> => Effect.gen(function* () {
   const built = yield* Effect.forEach(layers, (layer) => Layer.buildWithScope(layer, scope).pipe(
     Effect.provideService(NotifierSecrets, secrets),
@@ -133,7 +149,7 @@ export const makeNotifiers = (
   }
   return {
     publish: (runtimeEvent) => {
-      const event = fromRuntimeEvent(runtimeEvent)
+      const event = fromRuntimeEvent(runtimeEvent, source)
       if (!event || notifiers.length === 0) return Effect.void
       return Effect.forEach(notifiers, (entry) => entry.lock.withPermits(1)(Effect.suspend(() => {
         if (entry.blocked) return Effect.void

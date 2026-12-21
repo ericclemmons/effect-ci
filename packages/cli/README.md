@@ -351,15 +351,41 @@ Enter leaves the run waiting: answer later on its run page, from another
 terminal, or in Slack.
 
 A local `ci run` asks `Approve? [y/N]`. It can't wait, so Enter rejects.
-Without a terminal it fails unless `EFFECT_CI_APPROVAL_<STEP>` or
-`EFFECT_CI_APPROVAL` answers:
+Without a terminal it fails unless a variable answers. Each approval's id is
+its title: `CI.approval({ title: "Ship it?" })` is `SHIP_IT`, answered by
+`EFFECT_CI_APPROVAL_SHIP_IT`. The step's variable (`EFFECT_CI_APPROVAL_DEPLOY`)
+still answers it, and `EFFECT_CI_APPROVAL` answers every approval:
 
 ```console
 $ ci run < /dev/null
 Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
   Lint and build passed.
-🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
+🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step
 ```
+
+Agents get the same in JSON, with the steps that passed before it stopped:
+
+```json
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "error": {
+    "code": "CI_APPROVAL_UNAVAILABLE",
+    "message": "deploy waits for approval: Ship it?\n  Lint and build passed.\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step",
+    "details": {
+      "decision": "unavailable",
+      "stepId": "deploy",
+      "approval": { "id": "SHIP_IT", "title": "Ship it?", "environment": "EFFECT_CI_APPROVAL_SHIP_IT" }
+    }
+  },
+  "workflow": "notifications",
+  "steps": { "passed": ["lint", "build"], "failed": ["deploy"], "skipped": [], "notRun": [] },
+  "plan": { "workflowId": "notifications", "nodes": [ … ] }
+}
+```
+
+Every failed run's JSON has `steps` and `plan`, so a failed command reports what
+passed before it too.
 
 A workflow with notifiers also gets signed one-tap links while it waits: the
 terminal or the first link to answer wins. Set `EFFECT_CI_APPROVAL_URL` to a
@@ -464,4 +490,4 @@ exported actions and workflows run by name, such as `ci run nightly`.
 | `EFFECT_CI_REVISION` | Commit a local run reports. Default `GITHUB_SHA`. |
 | `EFFECT_CI_BASE_REVISION` | Commit `source.changes()` compares against, for example `HEAD~1`. |
 | `EFFECT_CI_ENV` | Comma-separated names the local run allows for [CI.env](../ci/SECRET.md#cienv). |
-| `EFFECT_CI_APPROVAL`, `EFFECT_CI_APPROVAL_<STEP>` | Answer approvals without a prompt: `approved` (or `true`) or `rejected` (or `false`). |
+| `EFFECT_CI_APPROVAL`, `EFFECT_CI_APPROVAL_<TITLE>`, `EFFECT_CI_APPROVAL_<STEP>` | Answer approvals without a prompt: `approved` (or `true`) or `rejected` (or `false`). The approval's own (`EFFECT_CI_APPROVAL_SHIP_IT` for "Ship it?") wins, then its step's, then `EFFECT_CI_APPROVAL` for all. |

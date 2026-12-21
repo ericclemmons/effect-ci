@@ -103,17 +103,18 @@ type Deployed = Extract<SetupResult, { readonly url: string }>
 export const githubActionsSettings = (result: Deployed) => ({
   variables: { EFFECT_CI_REMOTE_URL: result.url },
   secrets: { CF_ACCESS_CLIENT_ID: result.credentialsFile, CF_ACCESS_CLIENT_SECRET: result.credentialsFile },
-  commands: githubActionsCommands(result.credentialsFile),
+  commands: githubActionsCommands(result.url, result.credentialsFile),
 })
 
 const shellQuote = (value: string) => /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
 
-/** Copies the host's values into the current GitHub repository; secrets travel through stdin, never argv or output. */
-export const githubActionsCommands = (credentialsFile: string): ReadonlyArray<string> => [
-  `set -a; . ${shellQuote(credentialsFile)}; set +a`,
-  `gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"`,
-  `printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID`,
-  `printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET`,
+/** Copies the host's values into the current GitHub repository. Each secret is read
+ * from the credentials file in a subshell and travels through stdin: never argv,
+ * output, or the person's shell. */
+export const githubActionsCommands = (url: string, credentialsFile: string): ReadonlyArray<string> => [
+  `gh variable set EFFECT_CI_REMOTE_URL --body ${shellQuote(url)}`,
+  ...["CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"].map(name =>
+    `(. ${shellQuote(credentialsFile)} && printf %s "$${name}") | gh secret set ${name}`),
 ]
 
 const deployedText = (result: Deployed) => [`Effect CI host ${result.host} is deployed at ${result.url}`,
@@ -128,7 +129,7 @@ const nextText = (result: Deployed, signedIn: boolean) => [
   `  EFFECT_CI_REMOTE_URL     variable  ${result.url}`,
   `  CF_ACCESS_CLIENT_ID      secret    from ${result.credentialsFile}`,
   `  CF_ACCESS_CLIENT_SECRET  secret    from ${result.credentialsFile}`,
-  ...githubActionsCommands(result.credentialsFile).map(command => `  ${command}`),
+  ...githubActionsCommands(result.url, result.credentialsFile).map(command => `  ${command}`),
 ]
 
 /** What a person sees after `setup`: the plan's changes, or where the host is and what to run next. */

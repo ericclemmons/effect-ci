@@ -517,12 +517,16 @@ $ ci run
   "ok": false,
   "error": {
     "code": "CI_APPROVAL_UNAVAILABLE",
-    "message": "deploy waits for approval: Ship it?\n  Lint and build passed.\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step",
+    "message": "deploy waits for approval: Ship it?\n  Lint and build passed.\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step",
     "details": {
       "decision": "unavailable",
-      "stepId": "deploy"
+      "stepId": "deploy",
+      "approval": { "id": "SHIP_IT", "title": "Ship it?", "environment": "EFFECT_CI_APPROVAL_SHIP_IT" }
     }
-  }
+  },
+  "workflow": "walkthrough",
+  "steps": { "passed": ["install", "build", "lint"], "failed": ["deploy"], "skipped": [], "notRun": [] },
+  "plan": { … }
 }
 ```
 
