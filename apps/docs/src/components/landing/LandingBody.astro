@@ -408,6 +408,10 @@ const stats = [
 
 <Section id="reused-checks" wide kicker="Reused, not rerun" title="The queue checks the exact commit that lands. `main` reuses it."
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
+  <ul class="explain" slot="pitch">
+    <li><b>▸</b> When a check runs, it runs at about GitHub's speed. On Effect's repository a full run took <a href="/examples/effect-replay/#on-warm-hosts">343s vs 352s</a> on warm hosts.</li>
+    <li><b>↺</b> The win is not running: a commit whose inputs already passed reuses the result.</li>
+  </ul>
   <div class="events" data-tabs>
     <div class="tabs" role="tablist" aria-label="Event">
       {events.map(({ id, label, scene }) => <button type="button" role="tab" data-tab-for={id} aria-selected={String(id === "merge")}>
@@ -582,14 +586,14 @@ const stats = [
   ]} />
 </Section>
 
-<Section id="trusted-checks" kicker="Trusted checks" title="Signed, trusted, reusable checks."
+<Section id="trusted-checks" kicker="Trusted checks" title="A pass on your branch counts on `main`. The host signs it."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <ul class="explain" slot="pitch">
-    <li><b>▸</b> Your laptop runs lint. Fast feedback, nothing trusted yet.</li>
+    <li><b>▸</b> Your laptop runs lint for fast feedback. Laptop runs are never signed.</li>
     <li><b>✓</b> The host runs it on your branch and signs a receipt for exactly the files lint read.</li>
     <li><b>↺</b> <code>main</code> has the same files, so it reuses the receipt instead of running lint again.</li>
   </ul>
-  <Terminal title="laptop, then host" source={{ kind: "illustration" }} lines={[
+  <Terminal title="laptop, branch, then main" source={{ kind: "illustration", note: "Receipts are host-only (check-receipts.ts)" }} lines={[
     "$ ci run lint",
     "$ vp lint src",
     "",
