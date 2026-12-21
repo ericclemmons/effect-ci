@@ -27,10 +27,10 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 8: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * and nothing else changed a file while it ran. Older records may
    * hide an input, so they never replay. */
-  readonly version: 7
+  readonly version: 8
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -142,7 +142,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 7 ? record : undefined
+    return record.version === 8 ? record : undefined
   } catch {
     return undefined
   }

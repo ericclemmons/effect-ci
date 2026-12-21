@@ -16,7 +16,7 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
-import { isInstalledDependency, notInstalledFile } from "@effect-ci/ci/input-evidence-match"
+import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
@@ -451,11 +451,11 @@ const short = Supersede.short
 
 /** What a host's install did, for the files in the checkout that no commit has. */
 export interface InstallTrace {
-  /** Why an install script's reads aren't known. */
+  /** Why an install script's reads aren't known. No check counts for another commit then. */
   readonly untraced?: string
   /** Each install script that ran, the project's own or a dependency's. */
   readonly scripts: ReadonlyArray<Pick<RawTrace, "reads" | "readDirs" | "writes"> & { readonly cwd: string }>
-  /** The commit's own files the install copied dependencies from (`file:`). */
+  /** The commit's own files the install itself read: manifests, lockfile, settings, patches and `file:` dependencies. */
   readonly local: ReadonlyArray<string>
   /** Workspace packages linked into node_modules: the link, and the folder it leads to. */
   readonly links: Readonly<Record<string, string>>
@@ -500,51 +500,19 @@ const writtenPaths = (paths: ReadonlyArray<string>): { readonly files: ReadonlyA
   return { files: paths.filter(path => !path.includes("/")), below: folders }
 }
 
-/**
- * What generated the untracked files `trace` read before the check could have made them: the install scripts
- * that wrote them, and those whose files they read in turn. A commit is compared by its own files, so a file
- * in no commit counts by what it was made from. A string says why that isn't known.
- */
-const generatedBy = (root: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">, { untracked, install }: CheckoutBefore): ReadonlyArray<InstallTrace["scripts"][number]> | string => {
+/** The first untracked file `trace` read, when nothing says what made it: no traced install ran before the check. */
+const unexplained = (root: string, trace: Pick<RawTrace, "reads" | "readDirs">, untracked: ReadonlyArray<string>): string | undefined => {
   const files = new Set(untracked.filter(path => !path.endsWith("/"))), folders = new Set(untracked.filter(path => path.endsWith("/")).map(path => path.slice(0, -1)))
-  const relative = (path: string) => path.startsWith(`${root}/`) ? path.slice(root.length + 1) : undefined
-  const holds = (set: ReadonlySet<string>, path: string) => {
-    for (let at = path; ; at = at.slice(0, at.lastIndexOf("/"))) {
-      if (set.has(at)) return true
-      if (!at.includes("/")) return false
-    }
-  }
-  const scripts = (install?.scripts ?? []).map(script => ({ script, writes: new Set(script.writes.map(relative).filter(path => path !== undefined)) }))
-  const found = new Set<InstallTrace["scripts"][number]>()
   // A listed folder shows the untracked entries in it.
-  const entries = new Map<string, Array<string>>()
-  for (const path of [...files, ...folders]) {
-    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")))
-    entries.set(folder, [...entries.get(folder) ?? [], path])
+  const listed = new Set([...files, ...folders].map(path => path.slice(0, Math.max(0, path.lastIndexOf("/")))))
+  const relative = (path: string) => path === root ? "" : path.startsWith(`${root}/`) ? path.slice(root.length + 1).replace(/\/$/, "") : undefined
+  const unknown = (path: string | undefined, folder: boolean) => {
+    if (path === undefined || path === ".effect-ci" || path.startsWith(".effect-ci/cache")) return false
+    if (files.has(path) || (folder && listed.has(path))) return true
+    for (let at = path; at; at = at.slice(0, Math.max(0, at.lastIndexOf("/")))) if (folders.has(at)) return true
+    return false
   }
-  const listed = (path: string) => (entries.get(path === root ? "" : relative(path) ?? "/") ?? []).filter(entry => !isInstalledDependency(entry)).map(entry => `${root}/${entry}`)
-  const visit = (from: Pick<RawTrace, "reads" | "readDirs" | "writes">): string | undefined => {
-    const own = new Set(from.writes.map(relative).filter(path => path !== undefined))
-    for (const absolute of [...from.reads, ...from.readDirs, ...from.readDirs.flatMap(listed)]) {
-      const path = relative(absolute)
-      if (path === undefined || path === ".effect-ci" || path.startsWith(".effect-ci/cache")) continue
-      if (!files.has(path) && !holds(folders, path)) continue
-      const installed = isInstalledDependency(path)
-      // Its cache, or only the package manager's own notes: the lockfile stands for them.
-      if (installed && notInstalledFile(path)) continue
-      if (install?.untraced) return `it read '${path}', which no commit has: ${install.untraced}`
-      const makers = scripts.filter(({ script, writes }) => script !== from && holds(writes, path))
-      // A package manager put it there, from the lockfile. Anything else came from a script, or is unknown.
-      if (!makers.length && !(installed && install) && !(from !== trace && holds(own, path))) return `it read '${path}', which no commit has and no traced install made`
-      for (const { script } of makers) if (!found.has(script)) {
-        found.add(script)
-        const unknown = visit(script)
-        if (unknown) return unknown
-      }
-    }
-    return undefined
-  }
-  return visit(trace) ?? [...found]
+  return trace.reads.map(relative).find(path => unknown(path, false)) ?? trace.readDirs.map(relative).find(path => unknown(path, true))
 }
 
 /** Paths under a workspace package's link in node_modules, as the package's own. */
@@ -565,18 +533,19 @@ const followLinks = (root: string, links: InstallTrace["links"]) => {
 const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefore): CheckReads | string => {
   if (raw.exitCode !== 0 || raw.incomplete) return raw.incomplete ?? "it failed"
   const follow = followLinks(root, before.install?.links ?? {})
-  const install = before.install && { ...before.install, scripts: before.install.scripts.map(follow) }
-  const trace = follow(raw)
-  const scripts = generatedBy(root, trace, { untracked: before.untracked, ...(install ? { install } : {}) })
-  if (typeof scripts === "string") return scripts
-  const all = [tracedInputs(root, cwd, trace), ...scripts.map(script => tracedInputs(root, script.cwd, script))]
+  const trace = follow(raw), { install } = before
+  if (install?.untraced) return install.untraced
+  const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
+  if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
+  // An install script may write anything, anywhere: every check depends on all that each of them read.
+  const all = [tracedInputs(root, cwd, trace), ...(install?.scripts ?? []).map(follow).map(script => tracedInputs(root, script.cwd, script))]
   const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
     writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
   // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
   // change below one the check read or wrote in is an input. What was installed there is in no commit:
-  // its lockfile stands for it, with the commit's own files it was copied from and the scripts above.
+  // what the install itself read stands for it, with the scripts above.
   const packages = new Set(inputs.packages)
-  const copied = packages.size ? [...install?.local ?? [], ".npmrc", "pnpm-workspace.yaml"] : []
+  const copied = install?.local ?? []
   const written = inputs.writes.filter(path => {
     if (!isInstalledDependency(path)) return true
     packages.add(packagesFolder(path))
@@ -622,8 +591,8 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-3": reads with Git data, every listed folder, the files a check wrote and what generated the untracked files it read. An older pass never matches.
-  JSON.stringify(["reads-3", options.environment, check.stepId, check.command, check.cwd])
+  // "reads-4": reads with Git data, every listed folder, the files a check wrote and what every install script read. An older pass never matches.
+  JSON.stringify(["reads-4", options.environment, check.stepId, check.command, check.cwd])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
   (line: string) => options.coordinator.log(`${short(check.commit)} ${checkLabel(check)}: ${line}`).catch(() => undefined)

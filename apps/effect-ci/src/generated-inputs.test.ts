@@ -29,7 +29,12 @@ const generate = (from: string, to: string) =>
   `import fs from "node:fs"; fs.mkdirSync("${dirname(to)}", { recursive: true }); fs.writeFileSync("${to}", fs.readFileSync("${from}", "utf8"))`;
 const expecting = (specifier: string) => `import { value } from "${specifier}"; if (value !== 1) { console.error("broken"); process.exit(1) }`;
 const good = "export const value = 1\n", broken = "export const value = 2\n";
-const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true }> = {
+const manifest = (more: object) => JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", ...more });
+const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true;
+  /** What breaks it, when that isn't `input` changing to `broken`. */
+  readonly breaks?: Files;
+  /** A package it depends on, as `dep.tgz`. */
+  readonly dep?: Files }> = {
   "prepare builds an ignored dist": { manager: "npm", input: "src/lib.js", files: {
     "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "node build.mjs" } }),
     "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
@@ -44,12 +49,36 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
   "an install copies a file: dependency": { manager: "pnpm", input: "vendor/dep/index.js", files: {
     "package.json": JSON.stringify({ name: "x", private: true, type: "module", dependencies: { dep: "file:vendor/dep" } }), "pnpm-workspace.yaml": "packages: []\n",
     "vendor/dep/package.json": JSON.stringify({ name: "dep", version: "1.0.0", type: "module", exports: "./index.js" }), "vendor/dep/index.js": good, "check.mjs": expecting("dep") } },
+  "postinstall patches packages, and a new patch appears": { manager: "npm", input: "patches/dep.js", dep: { "package.json": manifest({ name: "dep", exports: "./index.js" }), "index.js": good }, files: {
+    "package.json": manifest({ scripts: { postinstall: "node patch.mjs" }, dependencies: { dep: "file:dep.tgz" } }), "patches/other.js": good, "check.mjs": expecting("dep"),
+    "patch.mjs": `import fs from "node:fs"; for (const name of fs.readdirSync("patches")) if (name === "dep.js") fs.copyFileSync("patches/dep.js", "node_modules/dep/index.js")` } },
+  "prepare rewrites a file Git tracks": { manager: "npm", input: "src/lib.js", files: {
+    "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": generate("src/lib.js", "gen/lib.js"), "src/lib.js": good, "gen/lib.js": good, "check.mjs": expecting("./gen/lib.js") } },
+  "only the text of a workspace package's prepare script changes": { manager: "npm", input: "", breaks: { "lib/package.json": manifest({ name: "lib", scripts: { prepare: "node build.mjs b.js" } }) }, files: {
+    "package.json": manifest({ workspaces: ["lib"] }), "lib/package.json": manifest({ name: "lib", scripts: { prepare: "node build.mjs a.js" } }), "lib/a.js": good, "lib/b.js": broken,
+    "lib/build.mjs": `import fs from "node:fs"; fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync(process.argv[2], "dist/lib.js")`, "check.mjs": expecting("./lib/dist/lib.js") } },
+  "postinstall generates into node_modules/.cache": { manager: "npm", input: "schema.js", files: {
+    "package.json": manifest({ scripts: { postinstall: "node build.mjs" } }), "build.mjs": generate("schema.js", "node_modules/.cache/gen/index.js"), "schema.js": good, "check.mjs": expecting("./node_modules/.cache/gen/index.js") } },
+  "two scripts pass a file on outside the checkout": { manager: "npm", input: "schema.js", files: {
+    "package.json": manifest({ scripts: { postinstall: "node one.mjs", prepare: "node two.mjs" } }), "one.mjs": generate("schema.js", "../relay.js"), "two.mjs": generate("../relay.js", "dist/lib.js"), "schema.js": good, "check.mjs": expecting("./dist/lib.js") } },
+  "a process a script left running writes later": { manager: "npm", input: "schema.js", unknown: true, files: {
+    "package.json": manifest({ scripts: { postinstall: "node start.mjs" } }), "schema.js": good,
+    "start.mjs": `import { spawn } from "node:child_process"; spawn(process.execPath, ["late.mjs"], { detached: true, stdio: "ignore" }).unref()`,
+    "late.mjs": `await new Promise(resolve => setTimeout(resolve, 3000)); ${generate("schema.js", "node_modules/.client/index.js").replace("import fs from", "const { default: fs } = await import(").replace('"node:fs";', '"node:fs");')}`,
+    "check.mjs": `import fs from "node:fs"; while (!fs.existsSync("node_modules/.client/index.js")) await new Promise(resolve => setTimeout(resolve, 100)); await new Promise(resolve => setTimeout(resolve, 100)); if (!fs.readFileSync("node_modules/.client/index.js", "utf8").includes("1")) process.exit(1)` } },
+  "a dependency's script reads the project, and the check opens its file through pnpm's link": { manager: "pnpm", input: "schema.js", files: {
+    "package.json": manifest({ dependencies: { dep: "file:dep.tgz" } }), "pnpm-workspace.yaml": "packages: []\nallowBuilds:\n  dep: true\n  dep@file:dep.tgz: true\n", "schema.js": good,
+    "check.mjs": `import fs from "node:fs"; if (!fs.readFileSync("node_modules/dep/index.js", "utf8").includes("1")) process.exit(1)` },
+    dep: { "package.json": manifest({ name: "dep", scripts: { postinstall: "node gen.mjs" } }), "gen.mjs": `import fs from "node:fs"; fs.writeFileSync("index.js", fs.readFileSync(process.env.INIT_CWD + "/schema.js"))` } },
+  "a check finds a file missing, and a later install generates it": { manager: "npm", input: "schema.js", files: {
+    "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": `import fs from "node:fs"; if (fs.existsSync("schema.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/lib.js") }`,
+    "check.mjs": `import fs from "node:fs"; if (fs.existsSync("dist/lib.js")) process.exit(1)` } },
   "the project runs its scripts in a shell of its own": { manager: "npm", input: "src/lib.js", unknown: true, files: {
     ".npmrc": "script-shell=/bin/sh\n", "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "node build.mjs" } }),
     "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
 };
 
-for (const [name, { files, input, manager, unknown }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {
   const temporary = (label: string) => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), `effect-ci-generated-${label}-`)));
     t.after(() => rmSync(path, { recursive: true, force: true }));
@@ -57,7 +86,9 @@ for (const [name, { files, input, manager, unknown }] of Object.entries(cases)) 
   };
   const origin = temporary("origin");
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim();
-  const environment: NodeJS.ProcessEnv = { ...process.env, CI: "true", PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0" };
+  const environment: NodeJS.ProcessEnv = { ...process.env, CI: "true", PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0",
+    // A Container starts without pnpm's store, so every script runs.
+    PNPM_CONFIG_SIDE_EFFECTS_CACHE: "false" };
   delete environment.EFFECT_CI_TRACED;
   const commit = (changed: Files) => {
     for (const [path, text] of Object.entries(changed)) { mkdirSync(dirname(join(origin, path)), { recursive: true }); writeFileSync(join(origin, path), text); }
@@ -66,6 +97,12 @@ for (const [name, { files, input, manager, unknown }] of Object.entries(cases)) 
   };
   git("init", "-q", "-b", "main");
   for (const [path, text] of Object.entries(files)) { mkdirSync(dirname(join(origin, path)), { recursive: true }); writeFileSync(join(origin, path), text); }
+  if (dep) {
+    const folder = temporary("dep");
+    for (const [path, text] of Object.entries(dep)) writeFileSync(join(folder, path), text);
+    execFileSync("npm", ["pack", "--ignore-scripts"], { cwd: folder, stdio: "ignore" });
+    writeFileSync(join(origin, "dep.tgz"), readFileSync(join(folder, "dep-1.0.0.tgz")));
+  }
   execFileSync(manager, manager === "npm" ? ["install", "--package-lock-only", "--ignore-scripts"] : ["install", "--lockfile-only"], { cwd: origin, stdio: "ignore", env: environment });
   rmSync(join(origin, "node_modules"), { recursive: true, force: true });
   const state = new BranchState(storage());
@@ -93,7 +130,7 @@ for (const [name, { files, input, manager, unknown }] of Object.entries(cases)) 
   };
   const why = async () => (await state.timeline()).join("\n");
   assert.deepEqual(await run(commit({ ".gitignore": "dist\ngenerated\nnode_modules\n.effect-ci\n" }), "one"), [true, 0], await why());
-  // Nothing it depends on: the same pass, unless what it read isn't known.
+  // Nothing it depends on: the same pass, unless what the install read isn't known.
   assert.deepEqual(await run(commit({ "README.md": "changed" }), "two"), [!!unknown, 0], await why());
-  assert.deepEqual(await run(commit({ [input]: broken }), "three"), [true, 1], await why());
+  assert.deepEqual(await run(commit(breaks), "three"), [true, 1], await why());
 });

@@ -268,10 +268,10 @@ test("a file a step removes stays removed: a tracked one ends its reuse, its own
   assert.equal(own.run().reused, false)
 })
 
-test("a file an install script generated into node_modules is an input; the package manager's notes are not", { skip }, () => {
-  using at = project(["node check.mjs"], { "check.mjs": "import { fields } from './node_modules/.client/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)" })
-  mkdirSync(join(at.root, "node_modules/.client"), { recursive: true })
-  at.write("node_modules/.client/index.js", "export const fields = 'id email'\n")
+for (const folder of [".client", ".cache/client"]) test(`a file an install script generated into node_modules/${folder} is an input; the package manager's notes are not`, { skip }, () => {
+  using at = project(["node check.mjs"], { "check.mjs": `import { fields } from './node_modules/${folder}/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)` })
+  mkdirSync(join(at.root, `node_modules/${folder}`), { recursive: true })
+  at.write(`node_modules/${folder}/index.js`, "export const fields = 'id email'\n")
   at.write("node_modules/.modules.yaml", "prunedAt: monday\n")
   at.run()
   // A new install of the same files, and a tool's cache.
@@ -279,7 +279,7 @@ test("a file an install script generated into node_modules is an input; the pack
   mkdirSync(join(at.root, "node_modules/.vite"))
   assert.equal(at.run().reused, true)
   // The schema changed, and the install generated the client again.
-  at.write("node_modules/.client/index.js", "export const fields = 'id name'\n")
+  at.write(`node_modules/${folder}/index.js`, "export const fields = 'id name'\n")
   const { reused, output } = at.run()
   assert.equal(reused, false)
   assert.match(output, /id name/)

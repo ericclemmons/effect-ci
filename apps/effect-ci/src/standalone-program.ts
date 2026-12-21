@@ -254,9 +254,9 @@ export const dependencyMarker = "/workspace/.effect-ci-dependencies";
 export const needsInstall = 75;
 export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
 
-/** Runs each install script, the project's own or a dependency's, traced: what a script generates is in no
- * commit, so a check that reads it depends on what the script read (@effect-ci/cloudflare's `InstallTrace`).
- * npm and pnpm start every script with the shell this names. */
+/** Runs each install script, the project's own or a dependency's, traced: a script may write anything, so every
+ * check depends on what each of them read (@effect-ci/cloudflare's `InstallTrace`). npm and pnpm start every
+ * script with the shell this names; Yarn's whole install is one trace. */
 const traceInstallScripts = (install: string) => [
   "t=/workspace/.effect-ci-install; rm -rf $t $t.json; mkdir -p $t",
   "cat > $t/sh <<'SCRIPT_SHELL_END'",
@@ -266,18 +266,23 @@ const traceInstallScripts = (install: string) => [
   "o=$(mktemp -d /workspace/.effect-ci-install/run-XXXXXX) || exit 1",
   "pwd > $o/cwd",
   "if [ -x /usr/local/bin/effect-ci-trace ]; then",
-  "  EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh \"$@\" && exit 0",
+  "  if EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL_SCRIPT=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh \"$@\"; then",
+  // What it left running may still write, and its trace is over.
+  "    if [ -d /proc/self ]; then ! grep -qs \"EFFECT_CI_INSTALL_SCRIPT=$o\" /proc/[0-9]*/environ",
+  "    else ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL_SCRIPT=$o\" | grep -qv 'grep -F'; fi || touch $o/running",
+  "    exit 0",
+  "  fi",
   "fi",
   // It failed, or can't run under a tracer (it starts its own): as the package manager runs it.
   "rm -f $o/trace.json",
   "exec /bin/sh \"$@\"",
   "SCRIPT_SHELL_END",
   "chmod +x $t/sh",
-  ...(/^(npm|pnpm) /.test(install) ? [
+  ...(install.startsWith("yarn ") ? [] : /^(npm|pnpm) /.test(install) ? [
     // The project's own choice of shell stays.
     "if grep -Eiqs 'script-?shell|shell-?emulator' .npmrc pnpm-workspace.yaml package.json; then echo 'the project sets the shell its install scripts run in' > $t/untraced",
     "else export npm_config_script_shell=$t/sh pnpm_config_script_shell=$t/sh; fi",
-  ] : [`echo 'only npm and pnpm install scripts are traced' > $t/untraced`]),
+  ] : [`echo "what the project's install scripts read isn't known: only npm's, pnpm's and Yarn's are traced" > $t/untraced`]),
 ].join("\n");
 
 const describeInstall = ["cat > $t/describe.mjs <<'DESCRIBE_END'",
@@ -289,13 +294,19 @@ let untraced = read(folder + "/untraced")?.trim()
 const scripts = [], local = new Set(), links = {}
 for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   const text = read(folder + "/" + name + "/trace.json"), trace = text && JSON.parse(text)
+  if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
   if (!trace || trace.incomplete) { untraced ??= "an install script couldn't be traced"; continue }
   scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside(trace.reads), readDirs: inside(trace.readDirs), writes: inside(trace.writes) })
 }
+for (const file of [".npmrc", "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", "patches"]) local.add(path.relative(root, path.resolve(file)))
 const clean = file => path.relative(root, path.resolve(file.trim().replace(/^(['"])(.*)\\1$/, "$2").replace(/^file:/, "")))
 for (const file of ["package-lock.json", "npm-shrinkwrap.json"]) for (const { resolved, link } of Object.values(JSON.parse(read(file) ?? "{}").packages ?? {}))
   if (typeof resolved === "string" && resolved.startsWith("file:") && !link) local.add(clean(resolved))
-for (const [, resolution] of (read("pnpm-lock.yaml") ?? "").matchAll(/^\\s+resolution: \\{(.*)\\}\\s*$/gm))
+const projects = Object.keys(JSON.parse(read("package-lock.json") ?? read("npm-shrinkwrap.json") ?? "{}").packages ?? {}).filter(at => !at.split("/").includes("node_modules"))
+const lock = (read("pnpm-lock.yaml") ?? "").replace(/\\r\\n/g, "\\n")
+for (const [, importers] of lock.matchAll(/^importers:\\n((?:[ \\t].*\\n|\\n)*)/gm)) for (const [, at] of importers.matchAll(/^ {2}(?! )(.+?):(?: \\{\\})?$/gm)) projects.push(at.replace(/^(['"])(.*)\\1$/, "$2"))
+for (const at of projects) for (const file of ["package.json", ".npmrc"]) local.add(path.relative(root, path.resolve(at, file)))
+for (const [, resolution] of lock.matchAll(/^\\s+resolution: \\{(.*)\\}\\s*$/gm))
   for (const pattern of [/(?:^|, )directory: ([^,]+)/, /(?:^|, )tarball: (['"]?file:[^,]+)/]) { const found = pattern.exec(resolution); if (found) local.add(clean(found[1])) }
 const link = file => { try {
   if (!fs.lstatSync(file).isSymbolicLink()) return
@@ -333,7 +344,7 @@ export const projectInstall = (install: string) => ["# effect-ci install", "(",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   "s=$(date +%s%3N)",
-  `${install} || exit $?`,
+  `${install.startsWith("yarn ") ? `$t/sh -c "${install}"` : install} || exit $?`,
   "describe",
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
   ")"].join("\n");

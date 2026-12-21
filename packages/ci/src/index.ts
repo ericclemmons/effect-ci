@@ -2461,7 +2461,7 @@ const makeRuntime = (
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 7, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 8, ...combined, value: stored })
           } catch {
             // The next run only loses the replay.
           }
