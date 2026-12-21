@@ -39,8 +39,8 @@ export default CI.workflow("nested", () => build)
       assert.equal(readFileSync(join(root, "out.txt"), "utf8"), "built")
       return result.stdout + result.stderr
     }
-    const cached = () => existsSync(join(root, ".effect-ci/cache/trace")) &&
-      readdirSync(join(root, ".effect-ci/cache/trace")).some(name => /^[0-9a-f]{64}\.json$/.test(name))
+    const cached = () => existsSync(join(root, ".effect-ci/cache/node_modules/trace")) &&
+      readdirSync(join(root, ".effect-ci/cache/node_modules/trace")).some(name => /^[0-9a-f]{64}\.json$/.test(name))
 
     // The environment says a trace is active.
     const marked = traced(`${effectCi} -v`)

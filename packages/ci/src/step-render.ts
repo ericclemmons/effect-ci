@@ -104,7 +104,8 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       step.shown = true
       width = Math.max(width, stepId.length)
       flush(stepId)
-      emit(stepId, `${paint.orange("▸")} ${paint.bold(stepId)}  ${paint.gray(`$ ${command}`)}`)
+      // A workflow-body command is its own step, named by the command: say it once.
+      emit(stepId, `${paint.orange("▸")} ${paint.bold(stepId)}${command === stepId ? "" : `  ${paint.gray(`$ ${command}`)}`}`)
     },
     output: (stepId, stream, text) => {
       const step = state(stepId)
