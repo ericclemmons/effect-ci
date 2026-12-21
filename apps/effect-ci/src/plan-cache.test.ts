@@ -6,7 +6,7 @@ import test from "node:test";
 import * as Supersede from "@effect-ci/ci/supersede";
 import { reuseNamespacesOf } from "./check-receipts.ts";
 import { planCacheOf } from "./plan-cache.ts";
-import type { PlanEntry } from "./check-receipts-store.ts";
+import type { PlanEntry } from "./host-object.ts";
 import type { PlannedCheck } from "./standalone-program.ts";
 
 const [A, B] = ["a", "b"].map(x => x.repeat(40)) as [string, string];

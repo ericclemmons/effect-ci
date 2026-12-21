@@ -364,7 +364,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
 })
 
 // RETENTION: snapshots go after ~1 day idle (the snapshot ledger's alarm). Reuse never reads
-// one: a branch's pass lives in its BranchCoordinator (and receipts in CheckReceipts), both
+// one: a branch's pass lives in its BranchCoordinator (and receipts in the Host Object), both
 // Durable Object storage with no expiry. Only the first push after the sweep starts colder.
 test("a branch idle past the snapshot sweep still reuses its pass, before any Container", async () => {
   const feature = newState()

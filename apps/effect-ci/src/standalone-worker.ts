@@ -35,16 +35,14 @@ export { BranchCoordinator, GitPackStore } from "@effect-ci/cloudflare";
 export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound, DeployOutbound, SecretOutbound } from "./host-secrets.ts";
 import { WorkspaceContainer as HostContainer } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
-export { CheckReceipts } from "./check-receipts-store.ts";
-export { ContainerBudget } from "./container-budget-object.ts";
-import type { ContainerBudget } from "./container-budget-object.ts";
+export { Host } from "./host-object.ts";
 import { containerSlotEventType } from "./container-budget.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
 export { RepositorySchedule } from "./repository-schedule-object.ts";
 import { scheduleAlarm, type RepositorySchedule } from "./repository-schedule-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
 import { mergeQueue, nudgeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
-import type { CheckReceipts } from "./check-receipts-store.ts";
+import type { Host } from "./host-object.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
 // Worker. Cloudflare Access on the whole Worker is the operator boundary.
@@ -80,7 +78,7 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
 
 /** The host's Container budget: one Object for all its runs. */
 const containerBudget = (exports: unknown) =>
-  (exports as { readonly ContainerBudget: DurableObjectNamespace<ContainerBudget> }).ContainerBudget.getByName("budget");
+  (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
 
 /** How many of a run's checks run at once, each in its own Container. */
 const runContainers = (environment: Environment) => {
@@ -153,11 +151,11 @@ const taskCacheEnvironment = async (environment: Environment, exports: unknown, 
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
 const imageStore = (exports: unknown) =>
-  (exports as { CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  (exports as { Host: DurableObjectNamespace<Host> }).Host.getByName("host");
 
 /** The run index lives beside the receipts, in the same Durable Object. */
 const runIndex = (exports: unknown): RunIndex =>
-  (exports as { CheckReceipts: DurableObjectNamespace }).CheckReceipts.getByName("receipts-v1") as unknown as RunIndex;
+  (exports as { Host: DurableObjectNamespace }).Host.getByName("host") as unknown as RunIndex;
 
 const effectCIWorkflow = (context: { readonly exports: unknown }) =>
   (context.exports as { EffectCIWorkflow: Workflow<GitHubCloudflare.WorkflowParameters> }).EffectCIWorkflow;
@@ -361,7 +359,7 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   const artifacts = environment.ARTIFACTS;
   // An event's payload shapes its plan (`enabled ? announce : CI.ignore`), and the key has no payload.
   if (!repo || !artifacts || GitHubCloudflare.runBuild(parameters) || (parameters.trigger === "remote" && parameters.event)) return undefined;
-  const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
   // The event too: which checks a plan forks depends on its CI.when conditions (a main push
   // forks deploy; a queue candidate reading main's plans must not).
   const event = projectEvent(parameters).event;
@@ -380,7 +378,7 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
 const eventRoutes = (environment: Environment, exports: unknown): EventRoutes => async (repo, revision) => {
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
   if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return undefined;
-  const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
   return (await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
     cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } }))?.on;
 };
@@ -391,7 +389,7 @@ const isolatePlanner = (environment: Environment, exports: unknown, parameters: 
   const repo = artifactsRepoName(environment, parameters.repository);
   const artifacts = environment.ARTIFACTS;
   if (!loader || !repo || !artifacts || GitHubCloudflare.runBuild(parameters) || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
-  const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
   const remote = parameters.trigger === "remote" ? parameters : undefined;
   const named = remote && runEventName({ ...(remote.ref ? { ref: remote.ref } : {}), ...(remote.queue ? { queue: remote.queue } : {}),
     ...(remote.schedule ? { schedule: remote.schedule } : {}), ...(remote.event ? { event: remote.event } : {}) });

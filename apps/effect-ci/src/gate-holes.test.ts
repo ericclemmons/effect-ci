@@ -26,7 +26,7 @@ const host = () => {
     get: async (id: string) => { const r = runs.get(id); if (!r) throw Error("not found"); return { status: async () => ({ status: r.status }) }; },
   } as unknown as Workflow<never>;
   const kv = new Map<string, unknown>();
-  // Every RunIndex method the Durable Object store (check-receipts-store.ts) has.
+  // Every RunIndex method the Durable Object store (host-object.ts) has.
   const index: Required<push.RunIndex> = {
     runFor: async (_r: string, key: string) => kv.get(`run:${key}`) as string | undefined,
     setRunFor: async (_r: string, key: string, id: string) => { kv.set(`run:${key}`, id); },

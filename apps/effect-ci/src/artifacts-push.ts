@@ -250,9 +250,9 @@ const makeManifest = (repo: string, revision: string, event: { readonly name: st
   const work = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
     const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
-    const receipts = (workers?.exports as unknown as { readonly CheckReceipts?: DurableObjectNamespace<import("./check-receipts-store.ts").CheckReceipts> } | undefined)?.CheckReceipts;
+    const receipts = (workers?.exports as unknown as { readonly Host?: DurableObjectNamespace<import("./host-object.ts").Host> } | undefined)?.Host;
     if (!environment?.LOADER || !environment.ARTIFACTS || !receipts || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return;
-    const store = receipts.getByName("receipts-v1");
+    const store = receipts.getByName("host");
     const { workflowManifest } = await import("./plan-manifest.ts");
     const { checkoutDirectory } = await import("./standalone-program.ts");
     await workflowManifest({ loader: environment.LOADER, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
