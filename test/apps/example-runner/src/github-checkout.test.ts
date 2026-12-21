@@ -41,7 +41,8 @@ test("actual authenticated checkout never passes a credential to VM commands and
         assert.equal((await workspace.gitCheckoutFetch(request(), props.at(-1)!.capability)).status, 200)
         if (fail) exitCode = 1
       }
-      if (command.includes("set-url")) origin = command.at(-1)!
+      // The repository is prepared in one `sh -c` script: `sh -c <script> sh <target> <origin> <git policy…>`.
+      if (command[0] === "sh" && command[2]?.includes("remote set-url origin")) origin = command[5]!
       if (command.includes("checkout")) assert.equal((await workspace.gitCheckoutFetch(request(), props.at(-1)!.capability)).status, 403)
       return { async output() { return { exitCode, stdout: new Uint8Array(), stderr: new TextEncoder().encode(exitCode ? token : "") } } }
     },
