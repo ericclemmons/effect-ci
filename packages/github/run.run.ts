@@ -67,4 +67,8 @@ if (!reporter.isComplete) await reporter.abort()
 if (reportingError) throw reportingError
 if (exitCode !== 0) throw new Error(`Effect CI exited with code ${exitCode}`)
 
+// A plan reports no checks, so only a run can show that nothing ran.
+if (process.env.EFFECT_CI_REQUIRE_STEPS && !process.env.DRY_RUN && reporter.size === 0) {
+  throw new Error(`No step ran for the event ${process.env.EFFECT_CI_EVENT}: the workflow doesn't handle it`)
+}
 console.log(`Effect CI completed with ${reporter.size} checks`)

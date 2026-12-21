@@ -52,6 +52,11 @@ on:
         required: false
         type: boolean
         default: false
+      require-steps:
+        description: Fail when the workflow has no steps for the event, instead of passing without running anything
+        required: false
+        type: boolean
+        default: false
     secrets:
       EFFECT_CI_APP_PRIVATE_KEY:
         description: Private key for the Effect CI GitHub App
@@ -127,6 +132,7 @@ jobs:
           EFFECT_CI_WORKFLOW: ${{ inputs.workflow }}
           EFFECT_CI_ACTIONS: ${{ inputs.actions }}
           DRY_RUN: ${{ matrix.mode == 'plan' && '1' || '' }}
+          EFFECT_CI_REQUIRE_STEPS: ${{ inputs.require-steps && '1' || '' }}
           # This step starts only after GitHub's environment protection rules approve the job.
           EFFECT_CI_APPROVAL: ${{ matrix.mode == 'execute' && inputs.environment != '' && 'approved' || '' }}
           EFFECT_CI_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -265,10 +265,12 @@ jobs:
         env:
           # workers-deploy's push deploys only on main; a pull request runs the same steps from any branch.
           EFFECT_CI_EVENT: ${{ matrix.example == 'deploy-hook' && 'deploy_hook' || matrix.example == 'workers-deploy' && 'pull_request' || 'push' }}
+          # small-change has a step only when a diff is small enough to approve; conditional-deploy
+          # deploys only on main, so on a pull request it skips.
+          RECIPE_MAY_SKIP: ${{ (matrix.example == 'small-change' || (matrix.example == 'conditional-deploy' && github.event_name == 'pull_request')) && '1' || '' }}
           # Only the secrets recipe resolves a host secret; other recipes get none.
           GITHUB_TOKEN: ${{ matrix.example == 'secure-secrets' && github.token || '' }}
         run: |
-          set -o pipefail
           workflow="examples/${{ matrix.example }}/.agents/ci.ts"
           actions=()
           if [ "${{ matrix.example }}" = "zero-config" ]; then
@@ -277,12 +279,7 @@ jobs:
             workflow="test/fixtures/demo"
             actions=(lint check typecheck test build)
           fi
-          pnpm effect-ci --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}" --format=text | tee "$RUNNER_TEMP/recipe.log"
-          # A recipe that plans no step would pass without running. small-change plans one only for a small diff.
-          if [ "${{ matrix.mode }}" = plan ] && [ "${{ matrix.example }}" != small-change ] && ! grep -qE '^[○⏸] ' "$RUNNER_TEMP/recipe.log"; then
-            echo "::error::${{ matrix.example }} plans no steps for $EFFECT_CI_EVENT"
-            exit 1
-          fi
+          scripts/recipe.sh --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}"
 
   traced-cache:
     name: traced-cache / ${{ matrix.runner }}
@@ -696,6 +693,7 @@ jobs:
       runs-on: ${{ matrix.runs-on }}
       # A called workflow doesn't get this file's `env`.
       event: ${{ matrix.event || 'push' }}
+      require-steps: true
       cache-key: ${{ matrix.cache-key || '' }}
       cache-key-files: ${{ matrix.cache-key-files || '' }}
       cache-path: ${{ matrix.cache-path || '' }}
@@ -794,7 +792,7 @@ jobs:
       - run: pnpm install
       - name: Verify portable plan and Worker bundle
         run: |
-          pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
+          scripts/recipe.sh --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
           pnpm --filter ${{ matrix.package }} exec cf deploy \
             --dry-run \
             --containers-rollout=none
@@ -851,7 +849,7 @@ jobs:
       - run: pnpm install
       - name: Verify portable plan and Worker bundle
         run: |
-          pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
+          scripts/recipe.sh --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
           pnpm --filter ${{ matrix.package }} exec cf deploy \
             --dry-run \
             --containers-rollout=none
