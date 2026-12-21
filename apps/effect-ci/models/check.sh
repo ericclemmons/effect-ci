@@ -53,6 +53,8 @@ mutant supersede.tla.ts supersede-gap 's#// export const cancelOnlyWhenInputsCha
 mutant events.tla.ts launch-dedup 's/if \(lost !== "before" && record === "none"\)/if (lost !== "before")/'
 # A restarted Object never reports the launch it lost: the run waits for its step's timeout.
 mutant events.tla.ts lost-launch 's/^const recover = true;/const recover = false;/m'
+# A restarted Object reports a command its Container still runs as lost (7f23b8e: a host deploy failed main).
+mutant events.tla.ts deploy-loses-check 's/^const reattach = true;/const reattach = false;/m'
 # Push-driven supersession (#704): a failed delivery drops the event and the watcher, for good.
 mutant supersede-events.tla.ts deaf-waiter 's/^const retryDelivery = true;/const retryDelivery = false;/m'
 # A waiter that reads the attempt before it subscribes misses a finish in between.
