@@ -332,8 +332,13 @@ the run ends. Runs on other branches get no token. You never copy a token.
 
 How it works: on a run for a deploy ref, the Workflow uses the issuer to create
 a user token named `effect-ci run <run id>`, just before the project's workflow
-command starts. It passes the token to that command only, as `CLOUDFLARE_API_TOKEN`
-and `CLOUDFLARE_ACCOUNT_ID`, and lists `CLOUDFLARE_API_TOKEN` in `EFFECT_CI_ENV`,
+command starts. The token never enters the container: that command gets the
+placeholder `effect-ci-outbound-proxy` as `CLOUDFLARE_API_TOKEN` (and the real
+`CLOUDFLARE_ACCOUNT_ID`), and the host adds the real token to the command's HTTPS
+requests to api.cloudflare.com and registry.cloudflare.com, for that account only.
+wrangler, cf and Docker work unchanged; the container trusts the host's interception
+certificate. An image build's registry push login is held the same way. The host
+lists `CLOUDFLARE_API_TOKEN` in `EFFECT_CI_ENV`,
 so the CLI keeps the token from every command except those after
 `CI.env("CLOUDFLARE_API_TOKEN")` in the same step. Checkout and install never see it. After the run,
 whether it passed or failed, the Workflow step `revoke deploy credentials`

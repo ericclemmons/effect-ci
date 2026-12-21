@@ -16,10 +16,13 @@ import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 
 const prefix = "EFFECT_CI_SECRET_";
 
-export interface HostSecretsEnvironment { readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket }
+export interface HostSecretsEnvironment {
+  readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket; readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
+}
 
 /** `{ NAME: value }` for every `EFFECT_CI_SECRET_NAME` Worker secret. */
 export const hostSecrets = (environment: object): Record<string, string> =>
@@ -62,7 +65,39 @@ export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, 
   }
 }
 
+/** HTTPS to Cloudflare from a command the host gave a deploy credential: back to its
+ * Container's DeploymentProxy, which alone holds that credential. */
+export class DeployOutbound extends WorkerEntrypoint<unknown, { readonly workspaceId: string; readonly capability: string }> {
+  override fetch(request: Request): Promise<Response> {
+    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
+    return namespace.get(namespace.idFromString(this.ctx.props.workspaceId)).deploymentFetch(request, this.ctx.props.capability);
+  }
+}
+
+/** The interception CA, trusted by Node (NODE_EXTRA_CA_CERTS), the system store (curl, git)
+ * and dockerd's registry client. The runtime mints it per start, so it is trusted again
+ * before every credentialed command. */
+const interceptionCa = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+const trustInterceptionCa = "test -s " + interceptionCa + " && " +
+  "cp " + interceptionCa + " /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && " +
+  "mkdir -p /etc/docker/certs.d/registry.cloudflare.com && " +
+  "cp " + interceptionCa + " /etc/docker/certs.d/registry.cloudflare.com/ca.crt && " +
+  "update-ca-certificates >/dev/null";
+
+/** The Cloudflare credentials a host hands a command: a deploy ref's API token
+ * (deploy-credentials.ts) and an image build's registry push login. */
+const deployCredentialNames = ["CLOUDFLARE_API_TOKEN", "EFFECT_CI_REGISTRY_USER", "EFFECT_CI_REGISTRY_PASSWORD"] as const;
+
 export class WorkspaceContainer extends Base {
+  /** The running command's Cloudflare credentials, held here: its process gets placeholders. */
+  private deployment: { readonly capability: string; readonly proxy: DeploymentProxy } | undefined;
+
+  async deploymentFetch(request: Request, capability: string): Promise<Response> {
+    const active = this.deployment;
+    return active && capability === active.capability ? active.proxy.fetch(request)
+      : new Response("Deployment proxy inactive", { status: 403 });
+  }
+
   /** A commit's installed workspace: its root lockfile and install inputs, read from Artifacts
    * before its container starts. The install command checks every manifest itself. */
   protected override async installedSnapshotKey(repository: string, revision: string): Promise<string | undefined> {
@@ -83,12 +118,36 @@ export class WorkspaceContainer extends Base {
     return [...Object.values(hostSecrets(environment)),
       ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
   }
-  protected override async configureOutbound(environment?: Record<string, string>): Promise<void> {
+  protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
     await super.configureOutbound(environment);
-    const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound", (options?: object) => Fetcher>;
+    const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound" | "DeployOutbound", (options?: object) => Fetcher>;
     await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
       exports.TaskCacheOutbound({ props: { write: environment?.VP_REMOTE_CACHE === "read-write" } }));
+    return this.withheldDeployCredentials(environment, exports.DeployOutbound!);
+  }
+
+  /** A command the host gives Cloudflare credentials runs with placeholders: its HTTPS to
+   * api.cloudflare.com and registry.cloudflare.com comes back here, where the real ones are
+   * added. No process, file or snapshot in the Container ever holds them. */
+  private async withheldDeployCredentials(environment: Record<string, string> | undefined,
+    outbound: (options?: object) => Fetcher): Promise<Record<string, string> | void> {
+    this.deployment = undefined;
+    const token = environment?.CLOUDFLARE_API_TOKEN;
+    const registry = environment?.EFFECT_CI_REGISTRY_USER && environment.EFFECT_CI_REGISTRY_PASSWORD
+      ? { username: environment.EFFECT_CI_REGISTRY_USER, password: environment.EFFECT_CI_REGISTRY_PASSWORD } : undefined;
+    const account = environment?.CLOUDFLARE_ACCOUNT_ID ?? (this.env as HostSecretsEnvironment).EFFECT_CI_DEPLOY_ACCOUNT_ID;
+    if ((!token && !registry) || token === deploymentToken) return;
+    if (!account) throw new Error("A Cloudflare credential needs the host's EFFECT_CI_DEPLOY_ACCOUNT_ID");
+    const capability = crypto.randomUUID();
+    for (const host of ["api.cloudflare.com", "registry.cloudflare.com"])
+      await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
+    // As root, after registering (the CA exists once HTTPS is intercepted), before the command.
+    const trust = await this.ctx.container!.exec(["sh", "-ec", trustInterceptionCa]);
+    if ((await trust.output()).exitCode !== 0) throw new Error("Could not trust the host's outbound HTTPS certificate");
+    this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry) };
+    const placeholders = Object.fromEntries(deployCredentialNames.filter(name => environment![name]).map(name => [name, deploymentToken]));
+    return { ...environment, ...placeholders, NODE_EXTRA_CA_CERTS: interceptionCa };
   }
 }

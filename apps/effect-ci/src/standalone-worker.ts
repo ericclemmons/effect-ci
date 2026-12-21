@@ -28,7 +28,7 @@ import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage,
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
 export { BranchCoordinator } from "@effect-ci/cloudflare";
-export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound } from "./host-secrets.ts";
+export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound, DeployOutbound } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";

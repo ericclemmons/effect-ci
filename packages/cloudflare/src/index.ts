@@ -606,8 +606,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** Host-owned network policy, reapplied before every command after starts/restores.
    * `environment` is the host's own environment for this command (commandEnvironment),
-   * never a project's: a host may grant a capability per command from it. */
-  protected async configureOutbound(_environment?: Record<string, string>): Promise<void> {}
+   * never a project's: a host may grant a capability per command from it. A host that
+   * returns an environment hands the process that one instead, e.g. a credential
+   * swapped for a placeholder its outbound proxy authenticates. */
+  protected async configureOutbound(_environment?: Record<string, string>): Promise<Record<string, string> | void> {}
 
   /** Host-owned per-process environment. Never part of workspace options,
    * snapshots, command text or Workflow checkpoint values. */
@@ -638,10 +640,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     providedEnvironment?: Record<string, string>,
     bindings?: Record<string, string>,
   ): Promise<ContainerExecutionResult> {
-    await this.configureOutbound(providedEnvironment)
+    const processVisible = (await this.configureOutbound(providedEnvironment)) ?? providedEnvironment
     const hostEnvironment = await this.processEnvironment(command, cwd)
-    const environment = bindings || (providedEnvironment && Object.keys(providedEnvironment).length)
-      ? { ...hostEnvironment, ...providedEnvironment, ...bindings } : hostEnvironment
+    const environment = bindings || (processVisible && Object.keys(processVisible).length)
+      ? { ...hostEnvironment, ...processVisible, ...bindings } : hostEnvironment
     const secrets = [...this.secretValues(), ...Object.entries(providedEnvironment ?? {})
       .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value ? [value] : [])]
       .filter(value => value.length >= 4).concat(Object.values(bindings ?? {}).filter(Boolean)).sort((a, b) => b.length - a.length)

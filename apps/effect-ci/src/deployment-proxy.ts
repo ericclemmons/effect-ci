@@ -13,8 +13,11 @@ export class DeploymentProxy {
     // Workers' global fetch requires its global receiver. Storing fetch itself
     // and invoking this.upstream(request) binds it to this proxy (Node permits
     // that, Workerd throws). Keep the default call in the global scope.
-    upstream: (request: Request) => Promise<Response> = request => fetch(request)) {
+    upstream: (request: Request) => Promise<Response> = request => fetch(request),
+    /** A registry login the host already holds (an image build's push), used for the dummy one Docker sends. */
+    registry?: { readonly username: string; readonly password: string }) {
     this.account = account; this.token = token; this.upstream = upstream;
+    if (registry) this.registry = { ...registry };
   }
 
   async fetch(request: Request): Promise<Response> {
