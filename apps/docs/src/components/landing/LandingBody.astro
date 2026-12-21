@@ -658,16 +658,16 @@ const stats = [
   </div>
 </Section>
 
-<Section id="scoped-secrets" kicker="Secrets" title="Scoped secrets never enter the container."
+<Section id="scoped-secrets" kicker="Secrets" title="Deploy credentials never enter the container."
   docs={{ label: "Secrets through the outbound proxy", href: "/examples/secret-outbound/" }}>
   <ul class="explain" slot="pitch">
-    <li><b>▸</b> A step sees a placeholder. The host's proxy swaps in the real value only on HTTPS to that secret's hosts.</li>
+    <li><b>▸</b> A secret with listed hosts is a placeholder in the step. The host's proxy swaps in the real value only on HTTPS to those hosts.</li>
     <li><b>✓</b> Cloudflare deploy credentials never reach a step. Only a commit the host landed deploys.</li>
-    <li><b>✗</b> A compromised step that dumps secrets, as in <a href="https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066">CVE-2025-30066</a> and <a href="https://nx.dev/blog/s1ngularity-postmortem">s1ngularity</a>, gets placeholders for scoped secrets.</li>
+    <li><b>✗</b> A compromised step that dumps secrets, as in <a href="https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066">CVE-2025-30066</a> and <a href="https://nx.dev/blog/s1ngularity-postmortem">s1ngularity</a>, gets placeholders for these two kinds: deploy credentials and secrets with listed hosts.</li>
     <li><b>○</b> No <code>pull_request_target</code>: there's no anonymous trigger. Every push needs a Cloudflare Access token.</li>
   </ul>
-  <Terminal title="a step dumps every process's environment" source={{ kind: "illustration", note: "Values from host-deploy-credentials.test.ts (#671, #673)", href: "https://github.com/ericclemmons/effect-ci/pull/673" }} lines={[
-    "$ cat /proc/*/environ | tr '\\0' '\\n' | grep TOKEN",
+  <Terminal title="inside a step: deploy and listed-host secrets" source={{ kind: "illustration", note: "Values from host-deploy-credentials.test.ts (#671, #673). Covers only these two kinds; a check's own CI.env secret is its real value in that check's commands", href: "https://github.com/ericclemmons/effect-ci/pull/673" }} lines={[
+    "$ cat /proc/*/environ | tr '\\0' '\\n' | grep -E '^(CLOUDFLARE_API_TOKEN|GITHUB_TOKEN)='",
     "GITHUB_TOKEN=effect-ci-secret-GITHUB_TOKEN",
     "CLOUDFLARE_API_TOKEN=effect-ci-outbound-proxy",
   ]} />
