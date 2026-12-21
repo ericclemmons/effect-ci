@@ -31,6 +31,8 @@ check ok queue.tla.ts
 check ok receipts.tla.ts
 check ok supersede.tla.ts
 check ok approval.tla.ts
+check ok events.tla.ts
+check ok supersede-events.tla.ts
 # F1: a refused take-back falls through to a main run (and main runs deploy whether landed or not).
 mutant gate.tla.ts F1-fallthrough 's/hostMove\(c, base\);[^\n]*\n  startQueueRun\(c\);/if (!hostMove(c, base)) { pending[c] = null; cred[c] = true; return; }\n  startQueueRun(c);/'
 # F1: the take-back returns to `before` even when `before` is itself a raw push the host holds.
@@ -47,4 +49,16 @@ mutant gate.tla.ts post-runs 's/const mainRun = \(c: C\) => \{ if \(landed\[c\]\
 mutant approval.tla.ts F4-by-step 's/const bound = request === shown;/const bound = true;/'
 # A documented gap, not a fix: supersede may cancel with no trace yet or a stale prediction.
 mutant supersede.tla.ts supersede-gap 's#// export const cancelOnlyWhenInputsChanged#export const cancelOnlyWhenInputsChanged#'
+# Event-driven checks (#702): a retried launch runs its command again (no dedup by launch id).
+mutant events.tla.ts launch-dedup 's/if \(lost !== "before" && record === "none"\)/if (lost !== "before")/'
+# A restarted Object never reports the launch it lost: the run waits for its step's timeout.
+mutant events.tla.ts lost-launch 's/^const recover = true;/const recover = false;/m'
+# Push-driven supersession (#704): a failed delivery drops the event and the watcher, for good.
+mutant supersede-events.tla.ts deaf-waiter 's/^const retryDelivery = true;/const retryDelivery = false;/m'
+# A waiter that reads the attempt before it subscribes misses a finish in between.
+mutant supersede-events.tla.ts read-then-subscribe 's/^const subscribeFirst = true;/const subscribeFirst = false;/m'
+# A lost command leaves its attempt running until its run's timeout.
+mutant supersede-events.tla.ts orphaned-attempt 's/^const recover = true;/const recover = false;/m'
+# A documented gap, not a fix: an operator who terminates a run skips "supersede:end".
+mutant supersede-events.tla.ts terminate-gap 's/^const terminate = false;/const terminate = true;/m'
 exit $failed
