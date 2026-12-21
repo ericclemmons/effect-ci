@@ -122,12 +122,8 @@ export const startStepUsers = [
   `mkdir -p ${stepUsersDaemonPath.slice(0, stepUsersDaemonPath.lastIndexOf("/"))}`,
   `cat > ${stepUsersDaemonPath} <<'EFFECT_CI_STEP_USERS'\n${stepUsersDaemon}\nEFFECT_CI_STEP_USERS`,
   `chown root:root ${stepUsersDaemonPath}; chmod 0644 ${stepUsersDaemonPath}`,
-  // startCommand runs outside the container's no_new_privs, so the daemon sets it for itself and every
-  // step it starts: a setuid binary in a workflow's image (sudo, su) can't make a step root. Root still
-  // drops to each step's uid. An image without setpriv (util-linux) starts it without.
   `if ! { [ -f /run/effect-ci-steps.pid ] && kill -0 "$(cat /run/effect-ci-steps.pid)" 2>/dev/null; }; then ` +
-    `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; nnp=; command -v setpriv >/dev/null && nnp="setpriv --no-new-privs"; ` +
-    `PATH=$PATH setsid $nnp node ${stepUsersDaemonPath} ${stepUsersSocket} ` +
+    `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin setsid node ${stepUsersDaemonPath} ${stepUsersSocket} ` +
     `</dev/null >/var/log/effect-ci-steps.log 2>&1 & echo $! > /run/effect-ci-steps.pid; ` +
     `for i in $(seq 1 100); do [ -S ${stepUsersSocket} ] && break; sleep 0.1; done; fi`,
 ].join("\n");
