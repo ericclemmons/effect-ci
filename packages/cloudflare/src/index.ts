@@ -1050,6 +1050,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         "-C",
         targetDirectory,
         "fetch",
+        // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
+        "--no-tags",
         "--depth=1",
         remote,
         revision,
