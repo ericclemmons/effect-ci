@@ -163,7 +163,7 @@ const owed = (h: UntraceableHistory): Owed => {
   for (const r of h.runs) {
     if (r.tool !== version) (version = r.tool, written++)
     const runs0 = runs.length
-    const step = `${r.kind} account=${r.account}`
+    const step = `${r.kind} account=${r.account} platform=${r.platform}`
     const input = r.kind === "local" ? `${r.input} tool=${r.tool}` : r.kind === "path" ? `${r.input} vp=${r.vp}` : `${r.input}`
     // A deep script starts npm, the same program whatever the tool; it breaks with Vite+ 1.8.
     const identity = r.kind === "deep4" ? `deep4 ${r.tracer}` : `${r.kind} ${r.tool} ${r.tracer}`
@@ -216,6 +216,7 @@ const states = (h: UntraceableHistory, e: Owed): Array<string> => {
     if (mode === "found" && last && e.modes.slice(0, i).includes("found") && r.tracer !== last.tracer && r.tool === last.tool) s.add("tracer upgrade rechecks")
     if (mode === "traced" && e.modes.slice(0, i).some(m => m === "found" || m === "known")) s.add("upgrade to a traceable tool caches")
     if (mode === "replayed") s.add("replay from a traced pass")
+    if (mode !== "replayed" && last && last.kind === r.kind && last.platform !== r.platform && last.input === r.input && last.account === r.account && e.modes[i - 1] === "traced") s.add("another platform's pass is not replayed")
     if (mode === "detected" && !e.modes.slice(0, i).includes("detected")) s.add("known before execution runs once untraced")
     if (mode === "detected" && r.force) s.add("forced run honors detection")
     if (mode === "detected" && r.platform === "linux") s.add("known untraceable on Linux")
@@ -415,7 +416,7 @@ oracleProperty({
     runs: 10, fixedSeeds: [20261205],
     states: ["trace breaks and is remembered", "known untraceable runs once untraced", "forced run honors untraceable",
       "tool upgrade rechecks", "tracer upgrade rechecks", "upgrade to a traceable tool caches", "replay from a traced pass",
-      "known before execution runs once untraced", "forced run honors detection", "Vite+ upgrade traces again", "Vite+ downgrade is known again",
+      "known before execution runs once untraced", "forced run honors detection", "Vite+ upgrade traces again", "Vite+ downgrade is known again", "another platform's pass is not replayed",
       "vpr is known untraceable", "a package script's cached vp run is known untraceable", "vp run --no-cache is traced",
       "a vp by path is judged by its own version", "a vp by path at 1.10 is traced", "known untraceable on Linux",
       "declared untraceable runs once untraced", "an upgrade of a program started after variables rechecks",
@@ -455,6 +456,9 @@ oracleProperty({
       { name: "a vp by path downgraded after a traced pass runs once untraced", enters: ["a vp by path at 1.10 is traced", "a vp by path is judged by its own version"],
         build: (): UntraceableHistory => H({ kind: "path", vp: 1 }, { kind: "path", vp: 0 }) },
       // Seed -992987345: the platform keys the step, not the program's untraceability.
+      // Seed 2122952478 (effect-ci host, 2026-12-21): a pass on another platform is not replayed.
+      { name: "another platform's pass is not replayed", enters: ["another platform's pass is not replayed"],
+        build: (): UntraceableHistory => H({ kind: "script", vp: 1, platform: "linux" }, { kind: "script", vp: 1 }) },
       { name: "another reported platform keeps a command known untraceable", enters: ["trace breaks and is remembered", "known untraceable runs once untraced", "another reported platform keeps a command known untraceable"],
         build: (): UntraceableHistory => H({}, { platform: "linux" }) },
       { name: "package scripts are read 3 deep", enters: ["a cached vp run 3 scripts deep is known untraceable", "a cached vp run 4 scripts deep is found when it breaks"],
