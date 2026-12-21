@@ -332,7 +332,7 @@ const matrix = [
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
   { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
-  { name: "Protected main", href: "#green-main", typical: "Branch protection, required checks, a merge queue to set up", effect: "Built-in merge queue: main moves only when checks pass" },
+  { name: "Protected main", href: "#green-main", typical: "Branch protection, required checks, a merge queue to set up", effect: "On by default: main moves only when checks pass; branches can fail" },
   { name: "Trusted results", href: "#trusted-checks", typical: "Rerun on main to be sure", effect: "Signed receipts: a pass on a branch counts on main" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
@@ -576,28 +576,30 @@ const stats = [
 
 <h2 class="chapter" id="green-main"><span>04</span> Protected <code>main</code> <em>Only verified commits land.</em></h2>
 
-<Section id="protected-main" kicker="Built-in merge queue" title="Only commits that pass land on `main`."
+<Section id="protected-main" wide kicker="On by default" title="Branches can fail. `main` is protected and queued by default."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <ul class="explain" slot="pitch">
-    <li><b>⇢</b> <code>git push</code> waits in line. Each push is stacked on the ones ahead and checked right away.</li>
-    <li><b>✓</b> It lands only if its checks pass.</li>
-    <li><b>✗</b> Otherwise the push is rejected with the failure. Branches can fail; <code>main</code> can't.</li>
+    <li><b>▸</b> A branch push always lands, red or green. Fail as often as you like.</li>
+    <li><b>⇢</b> Every push to <code>main</code> waits in the queue, stacked on the ones ahead. No setting turns it on.</li>
+    <li><b>✗</b> A red check never lands: the push is rejected with the failure.</li>
   </ul>
-  <Terminal title="two pushes to main at once" source={{ kind: "illustration", note: "The host's real queue messages (merge-queue.ts), not one recorded run" }} lines={[
-    "$ git push",
-    "remote: effect-ci: queued for main: first in line",
-    "remote: effect-ci: checking 4a40242 on main (9c1d2e4)",
-    "remote: effect-ci: ✓ main 4a40242: checks passed",
-    "remote: effect-ci: ✓ main → 4a40242",
-    "",
-    "$ git push",
-    "remote: effect-ci: queued for main: 1 ahead of 4f4e1e6",
-    "remote: effect-ci: rebased 4f4e1e6 onto 4a40242 (the queue ahead) as 7b3e0a1; checking it",
-    "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
-    { text: "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality", mark: true },
-    "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm test",
-    "remote: effect-ci: ✗ main was not updated: 7b3e0a1 did not pass",
-    " ! [remote rejected] main -> main (checks failed)",
+  <Terminal title="the same failing test, two branches" labels="always" source={{ kind: "illustration", note: "The host's real push messages (git-endpoint.ts, merge-queue.ts), not one recorded run" }} panes={[
+    { label: "my-branch", tone: "github", lines: [
+      "$ git push origin my-branch",
+      "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
+      "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality",
+      "remote: effect-ci: ✗ my-branch 4f4e1e6: checks failed",
+      { text: " * [new branch]      my-branch -> my-branch", mark: true },
+    ] },
+    { label: "main", tone: "effect", lines: [
+      "$ git push origin main",
+      "remote: effect-ci: queued for main: 1 ahead of 4f4e1e6",
+      "remote: effect-ci: rebased 4f4e1e6 onto 4a40242 (the queue ahead) as 7b3e0a1; checking it",
+      "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
+      "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality",
+      "remote: effect-ci: ✗ main was not updated: 7b3e0a1 did not pass",
+      { text: " ! [remote rejected] main -> main (checks failed)", mark: true },
+    ] },
   ]} />
 </Section>
 
