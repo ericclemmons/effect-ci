@@ -507,7 +507,7 @@ const writtenPaths = (paths: ReadonlyArray<string>): { readonly files: ReadonlyA
  */
 const generatedBy = (root: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">, { untracked, install }: CheckoutBefore): ReadonlyArray<InstallTrace["scripts"][number]> | string => {
   const files = new Set(untracked.filter(path => !path.endsWith("/"))), folders = new Set(untracked.filter(path => path.endsWith("/")).map(path => path.slice(0, -1)))
-  const relative = (path: string) => path.startsWith(`${root}/`) ? path.slice(root.length + 1) : undefined
+  const relative = (path: string) => path.startsWith(`${root}/`) ? path.slice(root.length + 1).replace(/\/$/, "") : undefined
   const holds = (set: ReadonlySet<string>, path: string) => {
     for (let at = path; ; at = at.slice(0, at.lastIndexOf("/"))) {
       if (set.has(at)) return true
