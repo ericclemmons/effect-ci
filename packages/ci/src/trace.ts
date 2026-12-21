@@ -393,6 +393,18 @@ const listing = (root: string, path: string): ReadonlyArray<string> | null => {
 const machine = /^\/(dev|proc|sys)(\/|$)/
 
 /**
+ * What a runtime or tool unpacks for itself outside the checkout, by exact name. Each file is named by
+ * its content or source, and what it was made from is a read (or an installed dependency) of its own.
+ */
+const unpacked = [
+  // Node's compile cache: `node-compile-cache/v24.20.0-x64-<hash>-<uid>/<source hash>`; NODE_COMPILE_CACHE renames the outer folder.
+  /\/node-compile-cache$/,
+  /\/v\d+\.\d+\.\d+[^/]*-[a-z0-9]+-[0-9a-f]{8}(-\d+)?(\/[0-9a-f]{1,8}(\.[^/]+)?)?$/,
+  // What Vite+ copies out of its installed package on first use: its native module, shell and tracer (the hash has no leading zeros).
+  /\/vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,32}(\.[a-z]+)?)?$/,
+]
+
+/**
  * What a traced run read (files) and listed (folders), relative to `root`. Installed dependencies
  * stand in as their lockfiles, from `cwd` up to `root`: the same lockfile installs the same files.
  *
@@ -448,7 +460,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
     if (below === "" || !(below.startsWith("..") || isAbsolute(below))) {
       const found = input(absolute)
       if (found !== undefined) inner.add(found)
-    } else if (!machine.test(absolute)) outer.add(absolute)
+    } else if (!machine.test(absolute) && !unpacked.some(name => name.test(absolute))) outer.add(absolute)
   }
   trace.reads.forEach(sort(files, outside, false))
   trace.readDirs.forEach(sort(dirs, outsideDirs, true))

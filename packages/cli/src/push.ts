@@ -88,7 +88,7 @@ export interface PushResult {
 
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
 export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
-  /** It waited behind another request, so other output came after the lines that introduced it. */
+  /** Other output came after the lines that introduced it: another request's prompt, or another run's lines. */
   waited: boolean) => Promise<unknown>
 
 /** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
@@ -101,6 +101,7 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
   const stop = new AbortController()
   let answering: Promise<unknown> = Promise.resolve()
   let unanswered = 0
+  let shown = 0
   let buffer = ""
   // One line with its ending, so Git's progress (`\r`) shows as Git wrote it.
   let notFound = false
@@ -110,6 +111,7 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
       if (show) process.stderr.write(segment)
+      shown++
       if (line !== undefined) lines.push(line)
       return
     }
@@ -119,7 +121,8 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
     approvals.push(approval)
     if (!onApproval) return
     const waited = unanswered++ > 0
-    answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited))
+    const introduced = shown
+    answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited || shown > introduced))
       .catch(() => undefined).finally(() => { unanswered-- })
   }
   child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })

@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -167,6 +167,20 @@ test("a file outside the checkout is an input", { skip }, () => {
     assert.equal(second.reused, false)
     assert.match(second.output, /config' changed/)
   } finally { rmSync(outside, { recursive: true, force: true }) }
+})
+
+test("Node's compile cache is no input; the source it holds is", { skip }, () => {
+  const cache = mkdtempSync(join(tmpdir(), "effect-ci-compile-cache-"))
+  try {
+    using at = project([`NODE_COMPILE_CACHE=${cache} node main.mjs`], { "main.mjs": "import './part.mjs'\n", "part.mjs": "console.log('one')\n" })
+    assert.doesNotMatch(at.run().output, /not cached/)
+    assert.ok(readdirSync(cache).length, "Node wrote its cache")
+    assert.equal(at.run().reused, true)
+    at.write("part.mjs", "console.log('two')\n")
+    const second = at.run()
+    assert.equal(second.reused, false)
+    assert.match(second.output, /two/)
+  } finally { rmSync(cache, { recursive: true, force: true }) }
 })
 
 test("a folder the step lists is an input, even the root or one it writes into", { skip }, () => {
