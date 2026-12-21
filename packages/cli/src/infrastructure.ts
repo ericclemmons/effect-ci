@@ -57,7 +57,7 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
-    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
     log(`ci setup [--name <worker>] [--email <address>] [--deploy-from-main] [--plan] [--adopt]
@@ -68,15 +68,17 @@ Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
 session for it is still valid. Run it in a project that has landed a commit:
-the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun pnpx effect-ci@latest setup to update the host.
+the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun pnpx effect-ci@latest setup to update the host:
+a setting you don't pass stays as it is.
 
 --name <worker>          Host name (default effect-ci)
 --email <address>        Who may sign in (repeatable; default: your cf login email)
---instance-type <type>   Container size
+--instance-type <type>   Container size (default: back to the default size)
 --max-runs <n>           Concurrent runs
 --image <reference>      Workspace image
 --deploy-from-main       Deploy credentials for runs on main, in-run image builds and snapshot cleanup (adds two
-                         user API tokens; pass it on every setup, or they're deleted)
+                         user API tokens)
+--no-deploy-from-main    Turn that off and delete the two tokens
 --plan                   Show the changes without deploying
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
@@ -86,10 +88,11 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   }
   if (values.remove) throw Error("setup --remove is no longer supported: run ci teardown")
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
+  if (values["deploy-from-main"] && values["no-deploy-from-main"]) throw Error("Pass --deploy-from-main or --no-deploy-from-main, not both")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
-    EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : undefined }
+    EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false }) as SetupResult
