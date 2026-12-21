@@ -167,36 +167,79 @@ interface PackStub {
   take(): Promise<Uint8Array | undefined>;
   put(pack: Uint8Array): Promise<void>;
   release(): Promise<void>;
+  has(): Promise<boolean>;
+  pin(): Promise<void>;
+  unpin(after: number): Promise<void>;
+  swapBase(commit: string): Promise<string | undefined>;
 }
 
-/** A started run's commit pack, filled into the GitPackStore now, before its Workflow even
- * starts its plan's Container: the plan's and checks' checkouts read it (~0.5 s) instead of
- * Artifacts (3.2-4.5 s cold). Best effort: a checkout that misses fetches for itself. */
 /** `cloudflare:workers`, as an untyped module: its full types make `.then` infinitely circular (TS5115). */
 const workersModule = (): Promise<unknown> => import("cloudflare:workers");
 
-const prefetchRunCheckout = (repository: string, repo: string, revision: string) => {
+/** A replaced main base stays this long: checks already reading it as their baseline finish. */
+const unpinnedBase = 10 * 60_000;
+
+/** With a read token on `repo` and the GitPackStore: `work`, best effort, past the response. */
+const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>) => {
   const started = Date.now();
-  const work = (async () => {
+  const running = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
     // A plain stub type: DurableObjectNamespace<GitPackStore>'s RPC types are infinitely circular (TS5115).
     const packs = (workers?.exports as unknown as { readonly GitPackStore?: { getByName(name: string): PackStub } } | undefined)?.GitPackStore;
     const binding = (workers?.env as ArtifactsEnvironment | undefined)?.ARTIFACTS;
     if (!packs || !binding) return;
-    const { prefetchCheckout } = await import("@effect-ci/cloudflare/git-checkout-proxy");
     using artifacts = await binding.get(repo);
     const token = await artifacts.createToken("read", 120);
-    const cache: GitPackCache = {
-      take: key => packs.getByName(key).take(),
-      put: async (key, pack) => { await packs.getByName(key).put(pack); },
-      release: async key => { await packs.getByName(key).release(); },
-    };
-    try { await prefetchCheckout(repository, revision, token.plaintext, cache); }
+    try { await work(name => packs.getByName(name), artifacts, token.plaintext); }
     finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
-    console.info("[push-prefetch]", { revision: revision.slice(0, 12), ms: Date.now() - started });
-  })().catch(error => console.warn("[push-prefetch] failed", String(error)));
-  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
+    console.info(label, { ms: Date.now() - started });
+  })().catch(error => console.warn(label, "failed", String(error)));
+  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(running), () => undefined);
 };
+
+type ArtifactsRepo = Awaited<ReturnType<Artifacts["get"]>>;
+
+const packCache = (packs: (name: string) => PackStub): GitPackCache => ({
+  take: key => packs(key).take(),
+  put: async (key, pack) => { await packs(key).put(pack); },
+  release: async key => { await packs(key).release(); },
+  has: key => packs(key).has(),
+});
+
+/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline). */
+const firstParents = async (artifacts: ArtifactsRepo, revision: string): Promise<string[]> => {
+  const ancestors: string[] = [];
+  for (let hash = revision; ancestors.length < 20;) {
+    const parent = (await artifacts.readCommit(hash).catch(() => null))?.parents[0];
+    if (!parent) break;
+    ancestors.push(hash = parent);
+  }
+  return ancestors;
+};
+
+/** A started run's commit, filled into the GitPackStore now, before its Workflow even starts its
+ * plan's Container: the checks' checkouts read it (~0.5 s) instead of Artifacts (3.2-4.5 s cold).
+ * From main's pinned base (or another stored ancestor): only the commits after it, so a push
+ * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself. */
+const prefetchRunCheckout = (repository: string, repo: string, revision: string) =>
+  withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
+    const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
+    const cache = packCache(packs);
+    const baseline = await checkoutBaseline(repository, revision, await firstParents(artifacts, revision), cache);
+    console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
+    await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
+  });
+
+/** Main moved to `revision`: its pack becomes the repository's pinned base, the old one goes. */
+const pinBase = (repository: string, repo: string, revision: string) =>
+  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, _artifacts, token) => {
+    const { pinMainBase } = await import("@effect-ci/cloudflare/git-checkout-proxy");
+    await pinMainBase(repository, revision, token, packCache(packs), {
+      pin: key => packs(key).pin(),
+      unpin: key => packs(key).unpin(unpinnedBase),
+      swap: (base, commit) => packs(`${base}:main-base`).swapBase(commit),
+    });
+  });
 
 /** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while
  * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
@@ -362,6 +405,7 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
   try {
     await workflow.create({ id, params });
     console.info("[artifacts-run] landed", { id, branch, revision });
+    pinBase(remote, repo, revision);
     return { instanceId: id, started: true };
   } catch (error) {
     if (await runState(workflow, id)) return { instanceId: id, started: false };

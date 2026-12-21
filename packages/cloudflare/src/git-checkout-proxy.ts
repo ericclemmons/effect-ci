@@ -100,40 +100,55 @@ const pktLines = (bytes: Uint8Array): ReadonlyArray<string> | undefined => {
   return lines
 }
 
-/** Request arguments that leave a depth-1 pack of the wanted commits unchanged.
- * `sideband-all` changes the response's framing: it is part of the pack's key. */
-const neutral = /^(thin-pack|no-progress|ofs-delta|include-tag|sideband-all|deepen 1|done)$/
+/** Request arguments that leave the pack unchanged. `sideband-all` changes the response's
+ * framing: it is part of the pack's key. */
+const neutral = /^(thin-pack|no-progress|ofs-delta|include-tag|sideband-all)$/
 
-/** An exact fetch: the commits wanted, and whether every response line is sidebanded. */
+/** An exact fetch: everything that decides its response. The commits wanted; those the asking
+ * repository has, and has shallow; depth 1 or not; whether it is done negotiating; and whether
+ * every response line is sidebanded. Commits never change, so neither does the response. */
 export interface ExactFetch {
   readonly wants: ReadonlyArray<string>
+  readonly haves?: ReadonlyArray<string>
+  readonly shallows?: ReadonlyArray<string>
+  /** Depth 1 (a checkout's first fetch); else no deepening (the commits after a baseline). */
+  readonly deepen?: boolean
+  /** `done`: no more negotiation. Default: done. */
+  readonly done?: boolean
   readonly sidebandAll: boolean
 }
 
-/** A protocol-v2 fetch whose pack is fixed by the commits it wants alone: depth 1,
- * nothing it has or already has shallow, no filter, done. A run's checks fetch this way. */
+const commits = (lines: ReadonlyArray<string>, kind: string) =>
+  [...new Set(lines.flatMap(line => new RegExp(`^${kind} ([0-9a-f]{40})$`).exec(line)?.[1] ?? []))].sort()
+
+/** A protocol-v2 fetch whose response is fixed by its arguments alone: wants, haves, shallows,
+ * depth 1 or none, done or not, no filter. A run's checks fetch this way: depth 1, or (from a
+ * stored baseline) `shallow B`, `want R`, `have B` (git 2.47 and 2.54, one round). */
 export const exactFetch = (body: ArrayBuffer): ExactFetch | undefined => {
   const lines = pktLines(new Uint8Array(body))
   const delimiter = lines?.indexOf("0001") ?? -1
   if (!lines || lines[0] !== "command=fetch" || delimiter < 0 || lines.at(-1) !== "0000") return undefined
   if (lines.slice(1, delimiter).some(line => !/^(agent|object-format=sha1|session-id)/.test(line))) return undefined
   const args = lines.slice(delimiter + 1, -1)
-  const wants = args.flatMap(line => /^want ([0-9a-f]{40})$/.exec(line)?.[1] ?? [])
-  const rest = args.filter(line => !line.startsWith("want "))
-  if (!wants.length || wants.length + rest.length !== args.length || !rest.includes("deepen 1") || !rest.includes("done") || rest.some(line => !neutral.test(line))) return undefined
-  return { wants: [...new Set(wants)].sort(), sidebandAll: rest.includes("sideband-all") }
+  const [wants, haves, shallows] = ["want", "have", "shallow"].map(kind => commits(args, kind)) as [string[], string[], string[]]
+  const rest = args.filter(line => !/^(want|have|shallow) [0-9a-f]{40}$/.test(line))
+  if (!wants.length || rest.some(line => !neutral.test(line) && line !== "deepen 1" && line !== "done")) return undefined
+  return { wants, haves, shallows, deepen: rest.includes("deepen 1"), done: rest.includes("done"), sidebandAll: rest.includes("sideband-all") }
 }
 
 const pkt = (line: string) => `${(new TextEncoder().encode(line).length + 4).toString(16).padStart(4, "0")}${line}`
 
-/** The one upstream request for those commits, whatever the asking Git sent: every Git that
- * asked for them reads the same pack (the one in the store). */
-export const canonicalFetch = ({ wants, sidebandAll }: ExactFetch): string =>
-  `${pkt("command=fetch\n")}${pkt("object-format=sha1\n")}0001${["thin-pack", "no-progress", "ofs-delta", ...(sidebandAll ? ["sideband-all"] : []), "deepen 1", ...wants.map(want => `want ${want}`), "done"].map(line => pkt(`${line}\n`)).join("")}0000`
+/** The one upstream request for that fetch, whatever the asking Git sent: every Git that
+ * asked for it reads the same response (the one in the store). */
+export const canonicalFetch = ({ wants, haves = [], shallows = [], deepen = true, done = true, sidebandAll }: ExactFetch): string =>
+  `${pkt("command=fetch\n")}${pkt("object-format=sha1\n")}0001${["thin-pack", "no-progress", "ofs-delta", ...(sidebandAll ? ["sideband-all"] : []), ...(deepen ? ["deepen 1"] : []),
+    ...shallows.map(shallow => `shallow ${shallow}`), ...wants.map(want => `want ${want}`), ...haves.map(have => `have ${have}`), ...(done ? ["done"] : [])].map(line => pkt(`${line}\n`)).join("")}0000`
 
-/** One key per repository and pack, whichever Git asked for it. */
-export const gitPackKey = async (repository: string, { wants, sidebandAll }: ExactFetch): Promise<string> => {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${wants.join(" ")}\ndeepen 1${sidebandAll ? "\nsideband-all" : ""}`)))
+/** One key per repository and response, whichever Git asked for it. */
+export const gitPackKey = async (repository: string, { wants, haves = [], shallows = [], deepen = true, done = true, sidebandAll }: ExactFetch): Promise<string> => {
+  const request = [wants.join(" "), ...(deepen ? ["deepen 1"] : []), ...(sidebandAll ? ["sideband-all"] : []),
+    ...(shallows.length ? [`shallow ${shallows.join(" ")}`] : []), ...(haves.length ? [`have ${haves.join(" ")}`] : []), ...(done ? [] : ["negotiating"])].join("\n")
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request)))
   return `${repository}:${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
@@ -195,28 +210,33 @@ export async function gitCheckoutRequest(
 }
 
 /** Fill the store with what a checkout of `revision` will ask for (the v2 capabilities and the
- * commit's depth-1 pack), as Git would ask through this proxy. The host starts it with the
- * Container, so Artifacts' 1-2 s to first byte and ~5 MB/s overlap the Container's start; the
- * checkout's own fetch then waits on this fill (GitPackStore) instead of asking again. */
+ * commit's depth-1 pack, or with a `baseline` only the commits after it), as Git would ask through
+ * this proxy. The host starts it at push and with the Container, so Artifacts' 1-2 s to first byte
+ * and ~5 MB/s overlap the run's start; the checkout's own fetch then waits on this fill
+ * (GitPackStore) instead of asking again. */
 export async function prefetchCheckout(
   repository: string,
   revision: string,
   token: string,
   cache: GitPackCache,
   upstream: (request: Request) => Promise<Response> = fetch,
+  baseline?: string,
 ): Promise<void> {
-  if (!/^[0-9a-f]{40}$/.test(revision)) return
+  if (!/^[0-9a-f]{40}$/.test(revision) || (baseline && !/^[0-9a-f]{40}$/.test(baseline))) return
   // Stored already (the push-time prefetch): reading it here would pull the 16 MB pack through
   // the one GitPackStore a second time per check (live: 5 checks, fetch 0.6-1.0 s → ~3 s).
   if (cache.has && await cache.has(await checkoutPackKey(repository, revision))) return
+  const fetches = baseline ? [true, false].map(sidebandAll => checkoutDelta(revision, baseline, sidebandAll)) : [checkoutFetch(revision)]
+  const missing = cache.has ? (await Promise.all(fetches.map(async fetch => await cache.has!(await gitPackKey(repository, fetch)) ? [] : [fetch]))).flat() : fetches
+  if (!missing.length) return
   const root = `http://${gitCheckoutHost}/${checkoutRepositoryPath(repository)}`
   const drain = (request: Request) => gitCheckoutRequest(request, repository, token, upstream, cache).then(response => response.arrayBuffer())
   await Promise.all([
     drain(new Request(`${root}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } })),
-    drain(new Request(`${root}/git-upload-pack`, {
+    ...missing.map(fetch => drain(new Request(`${root}/git-upload-pack`, {
       method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
-      body: canonicalFetch(checkoutFetch(revision)),
-    })),
+      body: canonicalFetch(fetch),
+    }))),
   ])
 }
 
@@ -224,14 +244,41 @@ export async function prefetchCheckout(
  * Artifacts (live: the prefetched plain pack missed, the sidebanded one was asked for). */
 const checkoutFetch = (revision: string): ExactFetch => ({ wants: [revision], sidebandAll: true })
 
+/** What a checkout's Git asks for after fetching `baseline` at depth 1 into a ref: the commits
+ * after it, in one round (git 2.47, 2.54). Both framings: a delta is small (32-636 KiB). */
+const checkoutDelta = (revision: string, baseline: string, sidebandAll: boolean): ExactFetch =>
+  ({ wants: [revision], haves: [baseline], shallows: [baseline], deepen: false, done: false, sidebandAll })
+
 /** The depth-1 pack key a checkout of `revision` reads (the form `prefetchCheckout` fills). */
 export const checkoutPackKey = (repository: string, revision: string) => gitPackKey(repository, checkoutFetch(revision))
 
 /** The nearest of `ancestors` (nearest first) whose depth-1 pack is stored, when `revision`'s own
- * isn't: a checkout fetches it from the store and only the commits after it from upstream
- * (1.0-1.4 s for 32-636 KiB, against 3.3-4.5 s for the 16 MB pack). */
+ * isn't: a checkout fetches it from the store and only the commits after it (1.0-1.4 s for
+ * 32-636 KiB from Artifacts, against 3.3-4.5 s for the 16 MB pack; a prefetched delta, the store). */
 export async function checkoutBaseline(repository: string, revision: string, ancestors: ReadonlyArray<string>, cache: GitPackCache): Promise<string | undefined> {
   if (!cache.has || await cache.has(await checkoutPackKey(repository, revision))) return undefined
   const stored = await Promise.all(ancestors.map(async ancestor => cache.has!(await checkoutPackKey(repository, ancestor))))
   return ancestors[stored.indexOf(true)]
+}
+
+/** Keeping main's base pack (GitPackStore): pin a pack's key past the hour, unpin one, and swap a
+ * repository's pinned commit. */
+export interface BasePins {
+  readonly pin: (key: string) => Promise<void>
+  readonly unpin: (key: string) => Promise<void>
+  readonly swap: (repository: string, commit: string) => Promise<string | undefined>
+}
+
+/** Main moved to `revision`: its depth-1 pack becomes the repository's one pinned base (every
+ * later push descends from it, so its checks fetch only a delta), and the base it replaces goes.
+ * The base is keyed by its commit and read only as Git objects by Git: never a receipt input. */
+export async function pinMainBase(repository: string, revision: string, token: string, cache: GitPackCache, pins: BasePins,
+  upstream: (request: Request) => Promise<Response> = fetch): Promise<void> {
+  if (!/^[0-9a-f]{40}$/.test(revision) || !cache.has) return
+  const key = await checkoutPackKey(repository, revision)
+  await prefetchCheckout(repository, revision, token, cache, upstream)
+  if (!await cache.has(key)) return
+  await pins.pin(key)
+  const previous = await pins.swap(repository, revision)
+  if (previous && previous !== revision) await pins.unpin(await checkoutPackKey(repository, previous))
 }
