@@ -352,13 +352,15 @@ const caseLanes: Lane[] = [
     ]} />
     <div class="bridge">
       <Code code={githubBridge} lang="yaml" meta='title="Already on GitHub? .github/workflows/ci.yml"' />
-      <Terminal title="setup prints these; secrets go through stdin" lines={[
-        "$ set -a; . /Users/you/.config/effect-ci/effect-ci.env; set +a",
-        "$ gh variable set EFFECT_CI_REMOTE_URL --body \"$EFFECT_CI_REMOTE_URL\"",
+      <!-- The commands setup prints on main (#695, release pending) and the bridge README
+           shows: a subshell reads the token file, so secrets go through stdin and never
+           stay exported in your shell. -->
+      <Terminal title="setup prints these · effect-ci main, release pending" lines={[
+        "$ gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci.<subdomain>.workers.dev",
         "✓ Created variable EFFECT_CI_REMOTE_URL for you/my-app",
-        "$ printf %s \"$CF_ACCESS_CLIENT_ID\" | gh secret set CF_ACCESS_CLIENT_ID",
+        "$ (. /Users/you/.config/effect-ci/effect-ci.env && printf %s \"$CF_ACCESS_CLIENT_ID\") | gh secret set CF_ACCESS_CLIENT_ID",
         "✓ Set Actions secret CF_ACCESS_CLIENT_ID for you/my-app",
-        "$ printf %s \"$CF_ACCESS_CLIENT_SECRET\" | gh secret set CF_ACCESS_CLIENT_SECRET",
+        "$ (. /Users/you/.config/effect-ci/effect-ci.env && printf %s \"$CF_ACCESS_CLIENT_SECRET\") | gh secret set CF_ACCESS_CLIENT_SECRET",
         "✓ Set Actions secret CF_ACCESS_CLIENT_SECRET for you/my-app",
       ]} />
     </div>
@@ -622,7 +624,29 @@ const caseLanes: Lane[] = [
       "Error [CI_APPROVAL_REJECTED]: ci approval was rejected",
     ] },
     { label: "Your agent", tone: "github", lines: [
-      "$ ci run",
+      "$ git switch main && ci run",
+      "{",
+      "  \"schemaVersion\": 1,",
+      "  \"ok\": false,",
+      "  \"error\": {",
+      "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
+      "    \"message\": \"ci approval waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
+      "    \"details\": {",
+      "      \"decision\": \"unavailable\",",
+      "      \"stepId\": \"ci approval\",",
+      "      \"approval\": { \"id\": \"SHIP_IT\", \"title\": \"Ship it?\", \"environment\": \"EFFECT_CI_APPROVAL_SHIP_IT\" }",
+      "    }",
+      "  },",
+      "  \"workflow\": \"ci\",",
+      "  \"steps\": {",
+      "    \"passed\": [\"install\", \"build\", \"lint\"],",
+      "    \"failed\": [\"ci approval\"],",
+      "    \"skipped\": [],",
+      "    \"notRun\": []",
+      "  }",
+      "}",
+      "",
+      "$ EFFECT_CI_APPROVAL_SHIP_IT=approved ci run",
       "{",
       "  \"schemaVersion\": 1,",
       "  \"ok\": true,",
@@ -630,20 +654,11 @@ const caseLanes: Lane[] = [
       "  \"workflow\": \"ci\",",
       "  \"plan\": { \"nodes\": [",
       "    { \"id\": \"install\", \"status\": \"complete\" },",
-      "    { \"id\": \"build\", \"status\": \"complete\" },",
-      "    { \"id\": \"lint\", \"status\": \"complete\" }",
+      "    { \"id\": \"build\", \"status\": \"reused\" },",
+      "    { \"id\": \"lint\", \"status\": \"reused\" },",
+      "    { \"id\": \"ci approval\", \"status\": \"complete\" },",
+      "    { \"id\": \"pnpm deploy:prod\", \"status\": \"complete\" }",
       "  ] }",
-      "}",
-      "",
-      "$ git switch main && ci run",
-      "{",
-      "  \"schemaVersion\": 1,",
-      "  \"ok\": false,",
-      "  \"error\": {",
-      "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
-      "    \"message\": \"ci approval waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_CI_APPROVAL=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
-      "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"ci approval\" }",
-      "  }",
       "}",
     ] },
   ]} />

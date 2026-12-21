@@ -1,9 +1,11 @@
 ---
 // The same approval, asked in three places: a tab per channel, each with its full
 // .agents/ci.ts (the layer line included) on the left and what that channel shows on the
-// right. Terminal: the real `ci run` prompt (shared Term pane). Slack: faked but modeled on
-// the Effect CI app's real messages (a run card with its progress and a thread of steps,
-// then the approval with Approve and Reject). Phone: the ntfy layer's push
+// right. Terminal: the real `ci run` prompt (shared Term pane). Slack: the run card
+// effect-ci/slack posts (packages/ci/src/slack-card.ts, shared with the hosted GitHub app),
+// drawn from its blocks: the summary with progress, repo@sha • Dashboard, then one thread
+// reply with the step list and the approval's buttons. Validated against mocked Slack calls,
+// so it is labeled a reconstruction. Phone: the ntfy layer's push
 // (packages/ci/src/ntfy.ts: "⏸ <workflow>: <title>", the summary, Approve and Reject).
 import { Code } from "../ui/code"
 import Window from "./Window.astro"
@@ -16,7 +18,8 @@ const tabs = [
   { id: "slack", label: "Slack" },
   { id: "phone", label: "Phone" },
 ] as const
-const thread = [["✓ install", "4s"], ["✓ build", "12s"], ["✓ lint", "6s"]]
+// SlackCard.checklistLine while the approval waits.
+const thread = ["1. ✅ install", "2. ✅ build", "3. ✅ lint", "4. ⏳ Ship it? — waiting"]
 ---
 <div class="approvals" data-tabs>
   <div class="tabs" role="tablist" aria-label="Where approvals ask">
@@ -44,23 +47,24 @@ const thread = [["✓ install", "4s"], ["✓ build", "12s"], ["✓ lint", "6s"]]
             <img class="avatar" src={logo} alt="" width="36" height="36" />
             <div>
               <p class="who"><b>Effect CI</b><span class="app">APP</span><time>9:41 AM</time></p>
-              <p class="card">⏸ my-app · ci · <span class="bar">▰▰▰▱</span> 3/4</p>
-              <p class="links"><span class="link">you/my-app@4a40242</span> • <span class="link">Dashboard</span></p>
-              <p class="replies"><img src={logo} alt="" width="18" height="18" /><span class="link">3 replies</span></p>
-              <div class="thread">
-                {thread.map(([step, time], i) => <p data-at={500 + i * 300}>{step} · {time}</p>)}
+              <p class="card">∗ ci · Ship it? · Awaiting review · 3 steps done</p>
+              <p class="links"><span class="link">you/my-app</span>@<span class="link">4a40242</span> • <span class="link">Dashboard</span></p>
+              <p class="replies"><img src={logo} alt="" width="18" height="18" /><span class="link">1 reply</span></p>
+              <div class="msg reply" data-at="500">
+                <img class="avatar" src={logo} alt="" width="28" height="28" />
+                <div>
+                  <p class="who"><b>Effect CI</b><span class="app">APP</span><time>9:41 AM</time></p>
+                  {thread.map((line, i) => <p data-at={600 + i * 250}>{line}</p>)}
+                  <div data-at="1700">
+                    <p class="ask">Ship it?</p>
+                    <p>Lint and build passed.</p>
+                    <p class="buttons"><span class="primary">Approve: Ship it?</span><span class="danger">Reject</span></p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-          <div class="msg" data-at="1600">
-            <img class="avatar" src={logo} alt="" width="36" height="36" />
-            <div>
-              <p class="who"><b>Effect CI</b><span class="app">APP</span><time>9:41 AM</time></p>
-              <p class="card">⏸ Ship it?</p>
-              <p>Lint and build passed.</p>
-              <p class="buttons"><span class="primary">Approve: Ship it?</span><span>Reject</span></p>
-            </div>
-          </div>
+          <p class="recon">Reconstructed from effect-ci/slack's message blocks.</p>
         </div>}
         {tab.id === "phone" && <div class="stage phone">
           <div class="note" data-at="500">
@@ -111,7 +115,11 @@ const thread = [["✓ install", "4s"], ["✓ build", "12s"], ["✓ lint", "6s"]]
   .slack .link { color: #1264a3; }
   .replies { display: flex; align-items: center; gap: .4rem; margin-top: .35rem; font-size: .8rem; font-weight: 700; }
   .replies img { border-radius: 4px; }
-  .thread { display: grid; gap: .1rem; margin-top: .45rem; padding: .35rem .7rem; border-left: 3px solid #e2e2e2; font-size: .82rem; }
+  .reply { margin-top: .45rem; padding: .1rem 0 .1rem .7rem; border-left: 3px solid #e2e2e2; font-size: .84rem; }
+  .reply .avatar { width: 28px; height: 28px; }
+  .ask { margin-top: .5rem; }
+  .buttons .danger { color: #5d6776; }
+  .recon { margin-top: .6rem; font-size: .72rem; color: #616061; }
   .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
   .buttons span { padding: .28rem .8rem; border-radius: 6px; border: 1px solid #c8c8c8; background: #fff; font-weight: 700; font-size: .8rem; }
   .buttons .primary { background: #f38020; border-color: #f38020; color: #fff; }
