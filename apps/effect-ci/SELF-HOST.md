@@ -426,6 +426,12 @@ A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then.
 
+On the default branch, a check that is granted a secret can deploy something, so
+two commits that land together take turns: the newer one waits for the older one.
+If the newer one passed first, the older one doesn't run, and its run says why. A
+check with no secret never waits. If two runs of it overlapped, the next commit
+runs it again.
+
 A check that is granted a secret also runs again when the secret's value changed, or
 the account it deploys to. The host compares hashes made with a key that never
 leaves its own storage; no container, log or run page gets one.

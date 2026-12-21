@@ -22,8 +22,8 @@ test("BranchCoordinator pushes its events to watching Containers", { timeout: 60
       const watcher=ctx.exports.WorkspaceContainer.getByName('check');
       await coordinator.watch(ctx.exports.WorkspaceContainer.idFromName('check').toString());
       await coordinator.push('c1');
-      await coordinator.start({id:'a',key:'k',label:'l',run:'r1',commit:'c1',state:'running',countsFor:[]});
-      await coordinator.start({id:'b',key:'k2',label:'l',run:'r2',commit:'c1',state:'running',countsFor:[]});
+      await coordinator.start({id:'a',key:'k',step:'s',label:'l',run:'r1',commit:'c1',state:'running',countsFor:[]});
+      await coordinator.start({id:'b',key:'k2',step:'s2',label:'l',run:'r2',commit:'c1',state:'running',countsFor:[]});
       await coordinator.update('a',{beat:1});
       await coordinator.update('a',{state:'passed',result:{exitCode:0,stdout:'ok',stderr:''}});
       await coordinator.ended('r2');

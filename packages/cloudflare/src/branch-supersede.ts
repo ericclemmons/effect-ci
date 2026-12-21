@@ -45,6 +45,8 @@ export interface CheckAttempt {
   readonly id: string
   /** The check: action, command and folder. */
   readonly key: string
+  /** Its action and folder, the same for every image and command it ever ran with. */
+  readonly step: string
   readonly label: string
   /** The Workflow instance that runs it. */
   readonly run: string
@@ -61,6 +63,10 @@ export interface CheckAttempt {
   readonly cancelled?: { readonly by: string; readonly input: string }
   /** The last of the branch's runs (`since`) it is known to count for: its own, or a later one that reused it. */
   readonly through?: number
+  /** It waits for the step's attempts before it (`ahead`), so none of them runs alongside it. */
+  readonly inTurn?: true
+  /** Another run of its step was still going while it ran: which of them shipped last is unknown. */
+  readonly overlapped?: true
   /** Why a waiting run stopped waiting for it: its run ended without its result. */
   readonly abandoned?: string
 }
@@ -72,8 +78,13 @@ export interface BranchCoordinatorApi {
   last(key: string): Promise<CheckReads | undefined>
   latest(key: string, run: string): Promise<CheckAttempt | undefined>
   attempt(id: string): Promise<CheckAttempt | undefined>
-  /** The commits the branch ran after `through`, and the newest run's number. Undefined when too many to know. */
-  since(through: number | undefined): Promise<{ readonly commits: ReadonlyArray<string>; readonly through: number } | undefined>
+  /** Whether an attempt of the same step that started before attempt `id` still runs. */
+  ahead(id: string): Promise<boolean>
+  /** The first of `commits` that passed `step`, or that a pass of it counts for. */
+  passedFor(step: string, commits: ReadonlyArray<string>): Promise<string | undefined>
+  /** The commits the branch ran since attempt `id`, and the newest run's number. Undefined when its pass
+   * can't count: another run of its step went alongside it or after it, or too many commits ran since. */
+  since(id: string): Promise<{ readonly commits: ReadonlyArray<string>; readonly through: number } | undefined>
   start(attempt: CheckAttempt): Promise<void>
   update(id: string, patch: AttemptPatch): Promise<void>
   log(line: string): Promise<void>
@@ -136,10 +147,27 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     return await this.storage.get("runs") ?? { count: 0, commits: [] }
   }
 
-  async since(through: number | undefined) {
+  async since(id: string) {
+    const attempt = await this.attempt(id), through = attempt?.through
+    if (!attempt || attempt.overlapped || (await this.#step(attempt.step)).last !== id) return undefined
     const { count, commits } = await this.#runs()
     if (through === undefined || count - through > commits.length) return undefined
     return { commits: commits.slice(commits.length - (count - through)), through: count }
+  }
+
+  /** A step's attempts still running, oldest first, the last one that started or ended, and the last commits that passed it. */
+  async #step(step: string): Promise<{ readonly running: ReadonlyArray<string>; readonly last?: string; readonly passed: ReadonlyArray<string> }> {
+    return await this.storage.get(`step:${step}`) ?? { running: [], passed: [] }
+  }
+
+  async ahead(id: string): Promise<boolean> {
+    const attempt = await this.attempt(id)
+    return !!attempt && (await this.#step(attempt.step)).running.indexOf(id) > 0
+  }
+
+  async passedFor(step: string, commits: ReadonlyArray<string>): Promise<string | undefined> {
+    const { passed } = await this.#step(step)
+    return commits.find(commit => passed.includes(commit))
   }
 
   async head(): Promise<string | undefined> {
@@ -171,7 +199,16 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     // From its own run on: a newer commit's run may have shipped before this one started.
     const { count, commits } = await this.#runs()
     const through = count - commits.length + commits.lastIndexOf(attempt.commit) + 1
-    await this.storage.put({ [`attempt:${attempt.id}`]: { ...attempt, through }, [`attempts:${attempt.key}`]: kept.slice(-keptAttempts) })
+    const step = await this.#step(attempt.step), running = step.running.filter(id => id !== attempt.id)
+    let overlapped = false
+    for (const id of running) {
+      const other = await this.attempt(id)
+      if (!other || other.inTurn && attempt.inTurn) continue
+      overlapped = true
+      await this.storage.put(`attempt:${id}`, { ...other, overlapped })
+    }
+    await this.storage.put({ [`step:${attempt.step}`]: { ...step, running: [...running, attempt.id], last: attempt.id },
+      [`attempt:${attempt.id}`]: { ...attempt, through, ...(overlapped ? { overlapped } : {}) }, [`attempts:${attempt.key}`]: kept.slice(-keptAttempts) })
     if (dropped.length) await this.storage.delete(dropped.map(id => `attempt:${id}`))
   }
 
@@ -187,6 +224,13 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
       ...(countFor && !attempt.countsFor.includes(countFor) ? { countsFor: [...attempt.countsFor, countFor] } : {}),
     }
     await this.storage.put(`attempt:${id}`, next)
+    const ended = rest.state !== undefined && rest.state !== "running"
+    if (ended || countFor) {
+      const step = await this.#step(attempt.step)
+      const passed = next.state === "passed" ? [ended ? attempt.commit : countFor!] : []
+      await this.storage.put(`step:${attempt.step}`, { passed: [...step.passed, ...passed].slice(-keptRuns),
+        ...(ended ? { running: step.running.filter(other => other !== id), last: id } : { running: step.running, last: step.last }) })
+    }
     // A passing, completely traced run predicts the check's next reads.
     if (next.state === "passed" && rest.reads) await this.storage.put(`last:${attempt.key}`, rest.reads)
   }
@@ -402,6 +446,9 @@ export interface SupersedeOptions {
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<BranchCoordinatorApi>>
+  /** The default branch: the commits that landed on it, newest first. A check that is granted a secret can
+   * ship something, so there they take turns, and an older commit's never runs once a newer one's passed. */
+  readonly landed?: () => Promise<ReadonlyArray<string>>
   /** Everything a check runs in besides its checkout: its image and the installed CLI. A check may read
    * any file of it, so a pass counts only in the same one. */
   readonly environment: string
@@ -455,6 +502,8 @@ export const branchSupersede = (options: {
   readonly revision?: string
   /** The commits the host landed on `queue.base`, newest first. Never one that only asked to land. */
   readonly landings?: () => Promise<ReadonlyArray<string>>
+  /** The commits the host landed on the default branch, newest first (`SupersedeOptions.landed`). */
+  readonly landed?: SupersedeOptions["landed"]
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
@@ -477,6 +526,7 @@ export const branchSupersede = (options: {
     // A queue candidate is one commit: nothing supersedes it.
     branch, protected: isDefault || !!queue, changes: options.changes, environment: options.environment,
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
+    ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
       .map(commit => queueCoordinator(options.namespace, options.repository, queue.base, commit)) } : {}),
@@ -569,6 +619,16 @@ const waitFor = async (options: SupersedeRun, attempt: CheckAttempt): Promise<Ch
   } finally { await events.close() }
 }
 
+/** Waits until every attempt of the step that started before attempt `id` ended. */
+const turn = async (options: SupersedeRun, id: string, waiting: () => Promise<unknown>): Promise<void> => {
+  if (!await options.coordinator.ahead(id)) return
+  await waiting()
+  const events = await subscription(options.subscribe)
+  try {
+    while (await options.coordinator.ahead(id)) if (!await events.next()) throw Error("Stopped listening for the check's turn")
+  } finally { await events.close() }
+}
+
 /** The exit code a cancelled check reports: 128 + SIGINT, as a shell reports an interrupted command. */
 export const supersededExitCode = 130
 
@@ -580,6 +640,7 @@ const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, che
   // "reads-2": reads with Git data, every listed folder and the files a check wrote. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
   JSON.stringify(["reads-2", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
   (line: string) => options.coordinator.log(`${short(check.commit)} ${checkLabel(check)}: ${line}`).catch(() => undefined)
@@ -610,12 +671,12 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
  * have shipped something else.
  */
 const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck): Promise<{ readonly input: string; readonly by: string } | { readonly through: number }> => {
-  const since = await options.coordinator.since(attempt.through)
+  const since = await options.coordinator.since(attempt.id)
   for (const by of new Set([check.commit, ...since?.commits ?? []])) {
     const input = Supersede.changedInput(attempt.reads, await options.changes(attempt.commit, by))
     if (input !== undefined) return { input, by }
   }
-  if (!since) return { input: "too many commits to compare", by: check.commit }
+  if (!since) return { input: "what ran since", by: check.commit }
   const variable = await changedVariable(options, attempt, check)
   return variable === undefined ? { through: since.through } : { input: variable, by: check.commit }
 }
@@ -722,7 +783,19 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const variables = await variablesOf(options, check)
-  await coordinator.start({ id, key, label, run: check.run, commit: check.commit, ...(variables ? { variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  const step = checkStep(check), inTurn = !!options.landed && !!check.secrets?.length
+  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(inTurn ? { inTurn } : {}), ...(variables ? { variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  if (inTurn) {
+    await turn(options, id, () => say("waiting for an older commit's run of it to end"))
+    const landed = options.forced ? [] : await options.landed!()
+    const newer = await coordinator.passedFor(step, landed.slice(0, Math.max(0, landed.indexOf(check.commit))))
+    if (newer) {
+      const reason = `${short(newer)} landed after ${short(check.commit)} and already passed this step: not run, so it never replaces what ${short(newer)} shipped`
+      await coordinator.update(id, { state: "cancelled", cancelled: { by: newer, input: "it landed later" } })
+      await say(reason)
+      return { exitCode: supersededExitCode, stdout: "", stderr: `effect-ci: ${reason}\n` }
+    }
+  }
   await say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(prediction.files).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`)
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
   const tracePath = `.effect-ci/cache/supersede-${crypto.randomUUID()}.json`
