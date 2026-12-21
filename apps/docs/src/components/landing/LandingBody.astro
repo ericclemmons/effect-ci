@@ -38,62 +38,64 @@ const events = [
 // test each time and never reruns lint, which doesn't read test/. The GitHub side is
 // modeled: `concurrency: cancel-in-progress` with the same step times and no job setup, which
 // flatters GitHub. Units: seconds.
-const commits = [{ at: 2.07, sha: "ba041d3" }, { at: 4.17, sha: "bcbfa75" }]
-const supersede = { max: 8.4 }
+const commits = [{ at: 2.05, sha: "f64f34d" }, { at: 4.14, sha: "6219377" }]
+const supersede = { max: 8.6 }
 const supersedeLanes: Lane[] = [
-  { name: "Effect CI", tone: "effect", total: { at: 7.91, text: "lint ×1" }, steps: [
-    { label: "▸ lint", start: 0.36, end: 0.63, track: 0 },
-    { label: "▸ test", start: 0.44, end: 2.12, state: "cancelled", track: 1 },
-    { label: "▸ test · ba041d3", start: 2.16, end: 4.27, state: "cancelled", track: 1 },
-    { label: "▸ test · bcbfa75", start: 4.32, end: 7.6, track: 1 },
-    { label: "▸ build", start: 7.63, end: 7.91, track: 0 },
+  { name: "Effect CI", tone: "effect", total: { at: 7.95, text: "lint ×1" }, steps: [
+    { label: "▸ lint", start: 0.54, end: 0.67, track: 0 },
+    { label: "▸ test", start: 0.54, end: 2.16, state: "cancelled", track: 1 },
+    { label: "▸ test · f64f34d", start: 2.16, end: 4.32, state: "cancelled", track: 1 },
+    { label: "▸ test · 6219377", start: 4.32, end: 7.68, track: 1 },
+    { label: "▸ build", start: 7.75, end: 7.95, track: 0 },
   ] },
-  { name: "GitHub Actions", tone: "github", total: { at: 8.02, text: "lint ×3" }, steps: [
-    { label: "▸ lint", start: 0.36, end: 0.63, track: 0 },
-    { label: "▸ test", start: 0.44, end: 2.07, state: "cancelled", track: 1 },
-    { label: "▸ lint · ba041d3", start: 2.43, end: 2.7, track: 0 },
-    { label: "▸ test · ba041d3", start: 2.51, end: 4.17, state: "cancelled", track: 1 },
-    { label: "▸ lint · bcbfa75", start: 4.53, end: 4.8, track: 0 },
-    { label: "▸ test · bcbfa75", start: 4.61, end: 7.71, track: 1 },
-    { label: "▸ build", start: 7.74, end: 8.02, track: 0 },
+  { name: "GitHub Actions", tone: "github", total: { at: 8.31, text: "lint ×3" }, steps: [
+    { label: "▸ lint", start: 0.54, end: 0.67, track: 0 },
+    { label: "▸ test", start: 0.54, end: 2.05, state: "cancelled", track: 1 },
+    { label: "▸ lint · f64f34d", start: 2.59, end: 2.72, track: 0 },
+    { label: "▸ test · f64f34d", start: 2.59, end: 4.14, state: "cancelled", track: 1 },
+    { label: "▸ lint · 6219377", start: 4.68, end: 4.81, track: 0 },
+    { label: "▸ test · 6219377", start: 4.68, end: 8.04, track: 1 },
+    { label: "▸ build", start: 8.11, end: 8.31, track: 0 },
   ] },
 ]
 const supersedeEffect = [
   { text: "$ ci run -v", at: 0 },
-  { text: "[lint] cache miss, 'src/port.test.ts' changed", at: 358 },
-  { text: "[test] cache miss, 'src/port.test.ts' changed", at: 444 },
-  { text: "$ oxlint src", at: 554 },
-  { text: "Found 0 warnings and 0 errors.", at: 627 },
-  { text: " ✓ src/port.test.ts (2 tests) 2ms", at: 846 },
-  { text: "[test] pnpm test: superseded by ba041d3: 'test/server.test.ts' changed, cancelled and rerunning on ba041d3", at: 2118, mark: true },
-  { text: "$ vitest run", at: 2161 },
-  { text: "[test] pnpm test: superseded by bcbfa75: 'test/server.test.ts' changed, cancelled and rerunning on bcbfa75", at: 4272, mark: true },
-  { text: "$ vitest run", at: 4316 },
-  { text: " ✓ test/server.test.ts (1 test) 3004ms", at: 7596 },
-  { text: "[build] cache miss, 'src/port.ts' changed", at: 7627 },
-  { text: "✓ built in 19ms", at: 7897 },
-  { text: "✓ lint depends on install", at: 7913 },
-  { text: "✓ test depends on install", at: 7913 },
-  { text: "✓ build depends on install, lint, test", at: 7913 },
+  { text: "▸ install  $ pnpm install --frozen-lockfile", at: 325 },
+  { text: "✓ install  0.1s", at: 377 },
+  { text: "[lint] cache miss, 'src/port.test.ts' changed", at: 378 },
+  { text: "[test] cache miss, 'src/port.test.ts' changed", at: 469 },
+  { text: "▸ lint  $ pnpm lint", at: 538 },
+  { text: "▸ test  $ pnpm test", at: 538 },
+  { text: "  lint    │ Found 0 warnings and 0 errors.", at: 660 },
+  { text: "✓ lint  0.2s", at: 670 },
+  { text: "[test] pnpm test: superseded by f64f34d: 'test/server.test.ts' changed, cancelled and rerunning on f64f34d", at: 2159, mark: true },
+  { text: "▸ test  $ pnpm test", at: 2160 },
+  { text: "[test] pnpm test: superseded by 6219377: 'test/server.test.ts' changed, cancelled and rerunning on 6219377", at: 4318, mark: true },
+  { text: "▸ test  $ pnpm test", at: 4319 },
+  { text: "  test    │  ✓ test/server.test.ts (1 test) 3002ms", at: 7635 },
+  { text: "✓ test  7.1s", at: 7677 },
+  { text: "[build] cache miss, 'src/port.ts' changed", at: 7678 },
+  { text: "▸ build  $ pnpm build", at: 7754 },
+  { text: "✓ build  0.2s", at: 7949 },
 ]
 const cancel = "Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists"
 const supersedeGithub = [
   { text: "$ git push", at: 0 },
-  { text: "▸ lint", at: 360 },
-  { text: "▸ test", at: 440 },
-  { text: "✓ lint", at: 630 },
-  { text: "$ git push", at: 2070 },
-  { text: `✗ test: ${cancel}`, at: 2080, mark: true },
-  { text: "▸ lint", at: 2430 },
-  { text: "▸ test", at: 2510 },
-  { text: "✓ lint", at: 2700 },
-  { text: "$ git push", at: 4170 },
-  { text: `✗ test: ${cancel}`, at: 4180, mark: true },
-  { text: "▸ lint", at: 4530 },
-  { text: "▸ test", at: 4610 },
-  { text: "✓ lint", at: 4800 },
-  { text: "✓ test", at: 7710 },
-  { text: "✓ build", at: 8020 },
+  { text: "▸ lint", at: 540 },
+  { text: "▸ test", at: 540 },
+  { text: "✓ lint", at: 670 },
+  { text: "$ git push", at: 2050 },
+  { text: `✗ test: ${cancel}`, at: 2060, mark: true },
+  { text: "▸ lint", at: 2590 },
+  { text: "▸ test", at: 2590 },
+  { text: "✓ lint", at: 2720 },
+  { text: "$ git push", at: 4140 },
+  { text: `✗ test: ${cancel}`, at: 4150, mark: true },
+  { text: "▸ lint", at: 4680 },
+  { text: "▸ test", at: 4680 },
+  { text: "✓ lint", at: 4810 },
+  { text: "✓ test", at: 8040 },
+  { text: "✓ build", at: 8310 },
 ]
 // The one example on this page: install → lint + test (at once) → build → cf deploy, which
 // asks a human first on main. Every Effect CI terminal below is real output of this file
@@ -124,25 +126,29 @@ export default CI.workflow("ci", function* ({ event }) {
     yield* workspace.exec("cf deploy")
   }
 })`
-// `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed.
+// `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed (effect-ci
+// with CLI-2's step headers and footers, #719; `cf deploy` ran with --dry-run, output cut).
 const approvedRun = [
   { text: "$ ci run", at: 0 },
-  { text: "$ vp test run ○ cache miss: 'src/port.test.ts' modified, executing", at: 1096 },
-  { text: "$ vp lint src ○ cache miss: 'src/port.test.ts' modified, executing", at: 1098 },
-  { text: "Found 0 warnings and 0 errors.", at: 1229 },
-  { text: " ✓ src/port.test.ts (2 tests) 1ms", at: 1365 },
-  { text: "      Tests  2 passed (2)", at: 1368 },
-  { text: "$ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 1628 },
-  { text: "✓ built in 17ms", at: 1764 },
-  { text: "⏸ Approval requested: Ship it?", at: 1793 },
-  { text: "  Deploys dist/ to production.", at: 1793 },
-  { text: "Approve? [y/N] y", at: 2399 },
-  { text: "✓ install", at: 2893 },
-  { text: "✓ lint depends on install", at: 2893 },
-  { text: "✓ test depends on install", at: 2893 },
-  { text: "✓ build depends on install, lint, test", at: 2893 },
-  { text: "✓ Ship it? after build", at: 2893 },
-  { text: "✓ cf deploy if approved", at: 2893 },
+  { text: "▸ install  $ pnpm install --frozen-lockfile", at: 313 },
+  { text: "✓ install  0.0s", at: 360 },
+  { text: "▸ lint  $ pnpm lint", at: 481 },
+  { text: "▸ test  $ pnpm test", at: 483 },
+  { text: "  lint    │ $ vp lint src ○ cache miss: 'src/main.ts' modified, executing", at: 576 },
+  { text: "  test    │ $ vp test run ⚡ cached", at: 577 },
+  { text: "  test    │       Tests  2 passed (2)", at: 577 },
+  { text: "✓ test  0.1s", at: 581 },
+  { text: "  lint    │ Found 0 warnings and 0 errors.", at: 696 },
+  { text: "✓ lint  0.2s", at: 721 },
+  { text: "▸ build  $ pnpm build", at: 815 },
+  { text: "  build   │ $ vp build ○ cache miss: 'src/main.ts' modified, executing", at: 900 },
+  { text: "  build   │ ✓ built in 16ms", at: 1027 },
+  { text: "✓ build  0.2s", at: 1051 },
+  { text: "⏸ Approval requested: Ship it?", at: 1059 },
+  { text: "  Deploys dist/ to production.", at: 1059 },
+  { text: "Approve? [y/N] y", at: 1668 },
+  { text: "▸ cf deploy", at: 1778 },
+  { text: "✓ cf deploy  0.5s", at: 2243 },
 ]
 const setup = `      - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -263,44 +269,43 @@ const vpLines = [
   ...list("my-monorepo", ["build", "lint", "test"]),
   { text: "$ ci run lint test build", at: 100 },
   ...([
-    [875, "~/packages/core$ vp test run"], [876, "~/packages/core$ vp lint src"], [877, "~/packages/core$ vp build"],
-    [1027, "✓ built in 10ms"], [1047, "~/packages/web$ vp build"], [1052, "~/packages/admin$ vp build"],
-    [1168, " ✓ src/index.test.ts (1 test) 1ms"], [1171, "vp run: 3/3 successful."],
-    [1219, "~/packages/web$ vp test run"], [1225, "~/packages/admin$ vp test run"],
-    [1351, "Found 0 warnings and 0 errors."], [1356, "~/packages/web$ vp lint src"], [1365, "~/packages/admin$ vp lint src"],
-    [1491, "      Tests  1 passed (1)"], [1503, "vp run: 3/3 successful."], [1536, "vp run: 3/3 successful."],
-    [1540, "✓ build depends on install"], [1540, "✓ lint depends on install"], [1540, "✓ test depends on install"],
+    [514, "▸ install  $ pnpm install --frozen-lockfile"], [562, "✓ install  0.0s"],
+    [695, "▸ test  $ pnpm run test"], [696, "▸ build  $ pnpm run build"], [696, "▸ lint  $ pnpm run lint"],
+    [777, "  lint    │ ~/packages/core$ vp lint src"], [777, "  test    │ ~/packages/core$ vp test run"], [778, "  build   │ ~/packages/core$ vp build"],
+    [926, "  build   │ ✓ built in 12ms"], [931, "  build   │ ~/packages/web$ vp build"], [938, "  build   │ ~/packages/admin$ vp build"],
+    [943, "  lint    │ Found 0 warnings and 0 errors."], [948, "  lint    │ ~/packages/web$ vp lint src"], [953, "  lint    │ ~/packages/admin$ vp lint src"],
+    [1060, "  test    │  ✓ src/index.test.ts (1 test) 2ms"], [1068, "✓ build  0.4s"],
+    [1070, "  test    │ ~/packages/web$ vp test run"], [1075, "  test    │ ~/packages/admin$ vp test run"], [1086, "✓ lint  0.4s"],
+    [1310, "  test    │       Tests  1 passed (1)"], [1321, "✓ test  0.6s"],
   ] as const).map(([at, text]) => ({ text, at: at + off })),
 ]
 const seg = (label: string, start: number, end: number, track: 0 | 1 = 0) => ({ label, start: (start + off) / 1000, end: (end + off) / 1000, track })
-const ms = (n: number) => `${n}ms`
 const vpLanes: Lane[] = [
-  { name: "install", tone: "effect", total: { at: (602 + off) / 1000, text: ms(51) }, steps: [seg("pnpm install", 551, 602)] },
-  { name: "build", tone: "effect", total: { at: (1171 + off) / 1000, text: ms(294) }, steps: [seg("▸ core", 877, 1027), seg("▸ web, admin", 1047, 1166, 1)] },
-  { name: "test", tone: "effect", total: { at: (1503 + off) / 1000, text: ms(628) }, steps: [seg("▸ core", 875, 1171), seg("▸ web, admin", 1219, 1491, 1)] },
-  { name: "lint", tone: "effect", total: { at: (1536 + off) / 1000, text: ms(660) }, steps: [seg("▸ core", 876, 1351), seg("▸ web, admin", 1356, 1497, 1)] },
+  { name: "install", tone: "effect", total: { at: (562 + off) / 1000, text: "0.0s" }, steps: [seg("pnpm install", 514, 562)] },
+  { name: "build", tone: "effect", total: { at: (1068 + off) / 1000, text: "0.4s" }, steps: [seg("▸ core", 778, 926), seg("▸ web, admin", 931, 1056, 1)] },
+  { name: "lint", tone: "effect", total: { at: (1086 + off) / 1000, text: "0.4s" }, steps: [seg("▸ core", 777, 943), seg("▸ web, admin", 948, 1078, 1)] },
+  { name: "test", tone: "effect", total: { at: (1321 + off) / 1000, text: "0.6s" }, steps: [seg("▸ core", 777, 1063), seg("▸ web, admin", 1070, 1310, 1)] },
 ]
 const turboLines = [
   ...list("my-monorepo", ["build", "check"]),
   { text: "$ ci run build check --force", at: 100 },
   ...([
-    [1408, "added 9 packages, and audited 13 packages in 957ms"],
-    [2116, "   • Running check in 3 packages"], [2116, "   • Running build in 3 packages"],
-    [2118, "@turbo-ci/core:build: cache miss, executing 77863f0827535e51"],
-    [2118, "@turbo-ci/core:check: cache miss, executing a389e618098ee3c7"],
-    [2668, "@turbo-ci/web:check: cache miss, executing 0edc2abd6572101b"],
-    [2668, "@turbo-ci/admin:check: cache miss, executing 1519dccec52a6161"],
-    [2668, "@turbo-ci/web:build: cache miss, executing 1130a8e9789af35f"],
-    [2668, "@turbo-ci/admin:build: cache miss, executing ddc8805138086805"],
-    [2840, " Tasks:    3 successful, 3 total"], [2840, "  Time:    728ms"],
-    [2896, " Tasks:    4 successful, 4 total"], [2896, "  Time:    785ms"],
-    [2912, "✓ build depends on install"], [2912, "✓ check depends on install"],
+    [364, "▸ install  $ npm ci"], [1432, "  install │ added 9 packages, and audited 13 packages in 962ms"], [1441, "✓ install  1.1s"],
+    [1613, "▸ build  $ npm run build"], [1613, "▸ check  $ npm run check"],
+    [2238, "  build   │ @turbo-ci/core:build: cache miss, executing 77863f0827535e51"],
+    [2238, "  check   │ @turbo-ci/core:check: cache miss, executing a389e618098ee3c7"],
+    [2827, "  build   │ @turbo-ci/web:build: cache miss, executing 1130a8e9789af35f"],
+    [2827, "  build   │ @turbo-ci/admin:build: cache miss, executing ddc8805138086805"],
+    [2828, "  check   │ @turbo-ci/web:check: cache miss, executing 0edc2abd6572101b"],
+    [2828, "  check   │ @turbo-ci/admin:check: cache miss, executing 1519dccec52a6161"],
+    [2982, "  build   │  Tasks:    3 successful, 3 total"], [3001, "✓ build  1.5s"],
+    [3033, "  check   │  Tasks:    4 successful, 4 total"], [3049, "✓ check  1.4s"],
   ] as const).map(([at, text]) => ({ text, at: at + off })),
 ]
 const turboLanes: Lane[] = [
-  { name: "install", tone: "effect", total: { at: (1408 + off) / 1000, text: "npm ci" }, steps: [seg("npm install", 360, 1408)] },
-  { name: "build", tone: "effect", total: { at: (2840 + off) / 1000, text: ms(728) }, steps: [seg("▸ core", 2118, 2668), seg("▸ web, admin", 2668, 2830, 1)] },
-  { name: "check", tone: "effect", total: { at: (2896 + off) / 1000, text: ms(785) }, steps: [seg("▸ core", 2118, 2668), seg("▸ web, admin", 2668, 2896, 1)] },
+  { name: "install", tone: "effect", total: { at: (1441 + off) / 1000, text: "1.1s" }, steps: [seg("npm ci", 364, 1441)] },
+  { name: "build", tone: "effect", total: { at: (3001 + off) / 1000, text: "1.5s" }, steps: [seg("▸ core", 2238, 2827), seg("▸ web, admin", 2827, 2974, 1)] },
+  { name: "check", tone: "effect", total: { at: (3049 + off) / 1000, text: "1.4s" }, steps: [seg("▸ core", 2238, 2827), seg("▸ web, admin", 2828, 3033, 1)] },
 ]
 // examples/turbo-split-bench/README.md, 80 packages × 24 modules: one Container running
 // `turbo run` vs one Container per Turbo task (best split variant), medians of 5, from an
@@ -432,8 +437,8 @@ const stats = [
     <li><b>%</b>In <a href="/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces">Effect's week</a>, 31% of cancelled runner minutes were checks the next push didn't touch (predicted from traces).</li>
   </ul>
   <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Effect CI: recorded ci run -v. GitHub Actions: modeled from cancel-in-progress with the same step times." }} panes={[
-    { lines: supersedeEffect, label: "Effect CI", done: 7913 },
-    { lines: supersedeGithub, label: "GitHub Actions (modeled)", done: 8020 },
+    { lines: supersedeEffect, label: "Effect CI", done: 7949 },
+    { lines: supersedeGithub, label: "GitHub Actions (modeled)", done: 8310 },
   ]}>
     <Timeline lanes={supersedeLanes} max={supersede.max} tick={{ every: 2, unit: "s" }}
       marker={commits.map(commit => ({ at: commit.at, label: commit.sha }))} />
@@ -509,13 +514,23 @@ const stats = [
   docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
   <Terminal title="ci run on main, two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent" }} panes={[
     { label: "You", lines: [
-      "$ ci run",
-      "$ vp build ⚡ cached",
-      "✓ built in 17ms",
-      "⏸ Approval requested: Ship it?",
-      "  Deploys dist/ to production.",
-      "Approve? [y/N] n",
-      "Error [CI_APPROVAL_REJECTED]: ci approval was rejected",
+      { text: "$ ci run", at: 0 },
+      { text: "▸ install  $ pnpm install --frozen-lockfile", at: 319 },
+      { text: "✓ install  0.0s", at: 366 },
+      { text: "▸ test  $ pnpm test", at: 490 },
+      { text: "▸ lint  $ pnpm lint", at: 492 },
+      { text: "  lint    │ $ vp lint src ⚡ cached", at: 594 },
+      { text: "  test    │ $ vp test run ⚡ cached", at: 594 },
+      { text: "✓ lint  0.1s", at: 597 },
+      { text: "✓ test  0.1s", at: 597 },
+      { text: "▸ build  $ pnpm build", at: 688 },
+      { text: "  build   │ $ vp build ⚡ cached", at: 774 },
+      { text: "✓ build  0.1s", at: 777 },
+      { text: "⏸ Approval requested: Ship it?", at: 785 },
+      { text: "  Deploys dist/ to production.", at: 785 },
+      { text: "Approve? [y/N] n", at: 1394 },
+      { text: "× ci approval  0.0s  failed", at: 1395 },
+      { text: "Error [CI_APPROVAL_REJECTED]: ci approval was rejected", at: 1397 },
     ] },
     { label: "Your agent", tone: "github", lines: [
       "$ ci run",
@@ -657,30 +672,30 @@ const stats = [
       <div class="events">
         <Graph title="vp run -r · core first" rows={2}
           nodes={[
-            { id: "core", label: "core", col: 0, row: 0, at: 1175 },
-            { id: "web", label: "web", col: 1, row: 0, at: 1347 },
-            { id: "admin", label: "admin", col: 1, row: 1, at: 1352 },
+            { id: "core", label: "core", col: 0, row: 0, at: 1226 },
+            { id: "web", label: "web", col: 1, row: 0, at: 1356 },
+            { id: "admin", label: "admin", col: 1, row: 1, at: 1356 },
           ]}
           edges={[["core", "web"], ["core", "admin"]]} />
         <Code code={vpRoot} lang="json" meta='title="package.json"' />
       </div>
-      <Terminal title="a Vite+ workspace, no ci.ts" source={{ kind: "recorded", note: "Local ci run -v, vite-plus 1.8.0; lines trimmed" }} lines={vpLines}>
-        <Timeline lanes={vpLanes} max={1.9} tick={{ every: 0.5, unit: "s" }} label="11rem" />
+      <Terminal title="a Vite+ workspace, no ci.ts" source={{ kind: "recorded", note: "Local ci run --force, vite-plus 1.8.0; lines trimmed" }} lines={vpLines}>
+        <Timeline lanes={vpLanes} max={1.7} tick={{ every: 0.5, unit: "s" }} label="11rem" />
       </Terminal>
     </div>
     <div class="split-proof" data-tab-panel="turbo" hidden>
       <div class="events">
         <Graph title="turbo · dependsOn ^build" rows={2}
           nodes={[
-            { id: "core", label: "core#build", col: 0, row: 0, at: 2968 },
-            { id: "web", label: "web#build, #check", col: 1, row: 0, at: 2968 },
-            { id: "admin", label: "admin#build, #check", col: 1, row: 1, at: 2968 },
+            { id: "core", label: "core#build", col: 0, row: 0, at: 3127 },
+            { id: "web", label: "web#build, #check", col: 1, row: 0, at: 3274 },
+            { id: "admin", label: "admin#build, #check", col: 1, row: 1, at: 3274 },
           ]}
           edges={[["core", "web"], ["core", "admin"]]} />
         <Code code={turboJson} lang="json" meta='title="turbo.json"' />
       </div>
       <Terminal title="a Turborepo, no ci.ts" source={{ kind: "recorded", note: "Local ci run -v --force, turbo 2.11.10; lines trimmed" }} lines={turboLines}>
-        <Timeline lanes={turboLanes} max={3.3} tick={{ every: 1, unit: "s" }} label="11rem" />
+        <Timeline lanes={turboLanes} max={3.5} tick={{ every: 1, unit: "s" }} label="11rem" />
       </Terminal>
     </div>
   </div>
@@ -692,12 +707,17 @@ const stats = [
     effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
       "$ touch src/port.ts",
       "$ ci run build",
-      "$ vp build ⚡ cached",
-      "vp run: cache hit, 166ms saved.",
-      "",
-      "$ echo \"// change\" >> src/port.ts",
-      "$ ci run build",
-      "$ vp build ○ cache miss: 'src/port.ts' modified, executing",
+      { text: "▸ build  $ pnpm run build", at: 1430 },
+      { text: "  build   │ $ vp build ⚡ cached", at: 1517 },
+      { text: "  build   │ vp run: cache hit, 118ms saved.", at: 1518 },
+      { text: "✓ build  0.1s", at: 1521 },
+      { text: "", at: 1700 },
+      { text: "$ echo \"// change\" >> src/port.ts", at: 1900 },
+      { text: "$ ci run build", at: 2300 },
+      { text: "▸ build  $ pnpm run build", at: 2891 },
+      { text: "  build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 2966 },
+      { text: "  build   │ ✓ built in 15ms", at: 3078 },
+      { text: "✓ build  0.2s", at: 3099 },
     ] }}
     github={{ file: ".github/workflows/ci.yml", code: typicalCache, lang: "yaml", lines: [
       "$ git push",
