@@ -61,7 +61,13 @@ export class Host extends DurableObject<HostEnvironment> {
     return (await this.ctx.storage.get<number>(`#landed/${repo}/${branch}/${revision}`)) !== undefined;
   }
   async setLanded(repo: string, branch: string, revision: string): Promise<void> {
-    await this.ctx.storage.put(`#landed/${repo}/${branch}/${revision}`, Date.now());
+    const landings = `#landings/${repo}/${branch}`;
+    await this.ctx.storage.put({ [`#landed/${repo}/${branch}/${revision}`]: Date.now(),
+      [landings]: [revision, ...(await this.landings(repo, branch)).filter(other => other !== revision)].slice(0, 10) });
+  }
+  /** The last of them, newest first: a queued commit's checks reuse what these passed. */
+  async landings(repo: string, branch: string): Promise<ReadonlyArray<string>> {
+    return await this.ctx.storage.get<ReadonlyArray<string>>(`#landings/${repo}/${branch}`) ?? [];
   }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.

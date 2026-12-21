@@ -384,7 +384,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const { defaultBranch } = await artifacts.info();
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
   return Cloudflare.branchSupersede({
-    ...(queue ? { queue } : {}),
+    ...(queue ? { queue, landings: async () => await runIndex(exports)?.landings?.(repo, queue.base) ?? [] } : {}),
     namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,

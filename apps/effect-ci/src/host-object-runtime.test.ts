@@ -20,6 +20,8 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         await host.add("repo", "check", receipt("e1"));
         await host.setRunFor("repo", "a".repeat(40), "run-1");
         await host.setLanded("repo", "main", "a".repeat(40));
+        for (const commit of ["b", "c", "b"]) await host.setLanded("repo", "main", commit.repeat(40));
+        const landings = (await host.landings("repo", "main")).map(commit => commit[0]);
         const first = await host.acquire("run-1", "check");
         const second = await host.acquire("run-2", "check");
         const held = await host.inspect();
@@ -35,7 +37,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         await host.forgetDependencyImage("ref-1");
         dependencies.left = await host.replacedDependencyImages(9000);
         return Response.json({ first, second, held: Object.keys(held.leases), cap: held.cap, receipts: receipts.map(r => r.claim.evidence),
-          run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)),
+          run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)), landings,
           after: Object.keys(after.leases), dependencies });
       } };
     ` },
@@ -50,7 +52,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
   try {
     const result = await (await runtime.dispatchFetch("https://fixture.invalid")).json();
     assert.deepEqual(result, {
-      first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true,
+      first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true, landings: ["b", "c", "a"],
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],
       dependencies: { now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["ref-1"], left: [] },
