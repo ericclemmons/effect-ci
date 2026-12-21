@@ -385,7 +385,17 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
     const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
       ...plan.actions.map(action => ({ action: "forget", resource: action.fqn }))]
     if (options.confirm && resources.length) {
-      yield* Alchemist.apply(plan)
+      // Access can still see a just-deleted application's policy using the agents
+      // service token (service_token_in_use): plan what is left and delete it again.
+      yield* Alchemist.apply(plan).pipe(Effect.catch(error => Effect.gen(function* () {
+        for (let attempt = 1; ; attempt++) {
+          yield* Effect.sleep(`${5 * attempt} seconds`)
+          const rest = yield* Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" })
+          const done = yield* Alchemist.apply(rest).pipe(Effect.as(true),
+            Effect.catch(next => attempt < 4 ? Effect.succeed(false) : Effect.fail(next ?? error)))
+          if (done) return
+        }
+      })))
       // The agent token the AgentCredentials action wrote: its service token is gone.
       rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
     }

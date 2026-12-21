@@ -29,6 +29,21 @@ export interface SetupDependencies {
   /** \`ci login <url>\`; the second argument signs in without a browser when the session is still valid. */
   readonly login?: (url: string, existingSession: boolean) => Promise<void>
   readonly log?: (line: string) => void
+  /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
+  readonly ready?: (url: string) => Promise<void>
+}
+
+/** A just-deployed Worker's workers.dev route answers 404 for a few seconds; Git reads that as
+ * "repository not found". The host itself answers an anonymous Git request with 401. */
+export const waitForGit = async (url: string, fetcher: typeof fetch = fetch, timeoutMs = 90_000, delayMs = 2000) => {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const status = await fetcher(new URL("/git/setup-probe.git/info/refs?service=git-upload-pack", url), { redirect: "manual", signal: AbortSignal.timeout(10_000) })
+      .then(response => response.status, () => 0)
+    if (status !== 0 && status !== 404) return
+    await new Promise(resolve => setTimeout(resolve, delayMs))
+  }
+  throw Error(`${url} is deployed but its Git route is not answering yet. Wait a minute, then push.`)
 }
 
 const defaultLogin = (url: string, existingSession: boolean) =>
@@ -72,6 +87,7 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false }) as SetupResult
+  if (!("plan" in result)) await (deps.ready ?? waitForGit)(result.url)
   if ((values.format ?? options.format) === "json") {
     log(JSON.stringify({ ok: true, command: "setup", ...result, ...("plan" in result ? {} : { githubActions: githubActionsSettings(result) }) }))
     return
