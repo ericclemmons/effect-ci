@@ -39,7 +39,7 @@ test("a run whose Dockerfile changed builds its image in the run, then runs in i
   const log: Array<string> = [];
   const images = new Map<string, string>();
   const host: ImageHost = { current: parameters => (parameters as { image?: string }).image,
-    resolve: async name => images.get(name), builder: builder(log, images) };
+    resolve: async ({ path }) => { const name = `built from ${path}`, ref = images.get(name); return { name, ...(ref ? { ref } : {}) }; }, builder: builder(log, images) };
   assert.equal(await inRequiredImage(host, { payload: {} }, steps(log), "examples/customize-container", project(log), none), "passed");
   assert.deepEqual(log, ["run default", `${image}: available`,
     `build ${image} from examples/customize-container/.agents/ci/Dockerfile`, `push ${image}`,
@@ -53,18 +53,18 @@ test("a run whose Dockerfile changed builds its image in the run, then runs in i
 
 test("a run in its CI.image starts from its dependencies on top of that image, and keeps the image itself to fall back to", async () => {
   const baked = built.replace(/a{64}$/, "b".repeat(64));
-  const host: ImageHost = { current: () => undefined, resolve: async () => built, builder: undefined };
+  const host: ImageHost = { current: () => undefined, resolve: async () => ({ name: "own", ref: built }), builder: undefined };
   const payloads: unknown[] = [], asked: unknown[] = [];
   await inRequiredImage(host, { payload: {} as Record<string, unknown> }, steps([]), ".", async event => {
     payloads.push(event.payload);
     if (!event.payload.image) throw required;
   }, async needed => { asked.push(needed); return { key: "k", imageRef: baked }; });
-  assert.deepEqual(asked, [{ image, path: ".agents/ci/Dockerfile" }]);
+  assert.deepEqual(asked, [{ image, path: ".agents/ci/Dockerfile", name: "own" }]);
   assert.deepEqual(payloads[1], { image, imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });
 });
 
 test("a failed build fails the run and prints the command that retries it", async () => {
-  const host: ImageHost = { current: () => undefined, resolve: async () => undefined,
+  const host: ImageHost = { current: () => undefined, resolve: async () => ({ name: "own" }),
     builder: builder([], new Map(), "Command failed: docker build … (exit 1)") };
   await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([]), none), (error: Error) => {
     assert.match(error.message, new RegExp(`^Building ${image} from \\.agents/ci/Dockerfile failed: Command failed: docker build`));
@@ -74,7 +74,7 @@ test("a failed build fails the run and prints the command that retries it", asyn
 });
 
 test("a host that cannot build says what the run needs and what to do", async () => {
-  const host: ImageHost = { current: () => undefined, resolve: async () => undefined, builder: undefined };
+  const host: ImageHost = { current: () => undefined, resolve: async () => ({ name: "own" }), builder: undefined };
   await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([]), none),
     new RegExp(`^Error: This run needs image ${image} built from \\.agents/ci/Dockerfile, which the host doesn't have\\. ` +
       "To build it in the run, rerun `pnpx effect-ci@latest setup --deploy-from-main` to give the host its token issuer, then retry: `effect-ci push`"));
@@ -95,7 +95,7 @@ test("the build gets no credentials; only the push step logs in, with its own co
   assert.equal(buildCommand({ image, path: "app/.agents/ci/Dockerfile" }).split("\n")[0],
     `docker build --platform linux/amd64 --file 'app/.agents/ci/Dockerfile' --tag effect-ci/${image} 'app/.agents/ci' || exit $?`);
   assert.doesNotMatch(buildCommand({ image, path: "Dockerfile" }), /REGISTRY|TOKEN|PASSWORD/);
-  assert.match(pushCommand(image), /DOCKER_CONFIG="\$\(mktemp -d\)"[\s\S]*--password-stdin[\s\S]*docker push "\$EFFECT_CI_REGISTRY_REPOSITORY:image-/);
+  assert.match(pushCommand(image, "image-tag"), /DOCKER_CONFIG="\$\(mktemp -d\)"[\s\S]*--password-stdin[\s\S]*docker push "\$EFFECT_CI_REGISTRY_REPOSITORY:image-tag"/);
 });
 
 test("only digests in this account's registry can be started from run parameters", () => {

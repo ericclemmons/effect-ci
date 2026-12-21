@@ -8,7 +8,7 @@
  * - The build is a run of its own (`dependencies-<name>`): no push or landing waits for it.
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
-import type { RequiredImage } from "./host-images.ts";
+import type { IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -23,7 +23,7 @@ export interface Dependencies {
   /** The project's own install scripts, in order: what a check runs instead of an install. */
   readonly scripts: ReadonlyArray<{ readonly directory: string; readonly script: string }>;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
-  readonly base?: RequiredImage;
+  readonly base?: IdentifiedImage;
 }
 export type DependencyKey = Dependencies | { readonly reason: string };
 
@@ -137,13 +137,13 @@ export const dependencyKey = async (source: DependencySource, revision: string):
 };
 
 /** The image's name and registry tag, one per repository and key: repositories never share an image.
- * Never `image-…`: those are CI.image names, which any branch's build may push. */
-export const dependencyImageName = async (repo: string, key: string, base?: RequiredImage) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, ...(base ? [base.image, base.path] : [])]))).slice(0, 12)}`;
+ * Never `image-…`: those are CI.image names. */
+export const dependencyImageName = async (repo: string, key: string, base?: IdentifiedImage) =>
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
-export const dependencySlot = (repo: string, base?: RequiredImage) => base ? `${repo}#${base.path}` : repo;
+export const dependencySlot = (repo: string, base?: IdentifiedImage) => base ? `${repo}#${base.path}` : repo;
 
 /** @effect-ci/cloudflare's bakedNodeModulesMarker: its checkout keeps this lockfile's node_modules. */
 const nodeModulesMarker = "/workspace/.effect-ci-node-modules";
@@ -228,7 +228,7 @@ export interface DependencyChoice {
 export const chooseDependencies = async (options: {
   readonly repo: string;
   /** The run's own CI.image. */
-  readonly base?: RequiredImage;
+  readonly base?: IdentifiedImage;
   readonly landed: () => Promise<boolean>;
   readonly key: () => Promise<DependencyKey>;
   readonly current: () => Promise<DependencyImage | undefined>;

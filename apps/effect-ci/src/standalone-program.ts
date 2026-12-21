@@ -3,7 +3,7 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
+import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -158,10 +158,10 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
 /** The steps a run adds to build the CI.image it needs (host-images.ts):
  * check out the run's commit, `docker build` from it with no credentials, then
  * push with the short-lived registry credential only that step receives. */
-export const imageBuildProgram = (required: RequiredImage) => buildAndPush(required.image, buildCommand(required));
+export const imageBuildProgram = (required: IdentifiedImage) => buildAndPush(required.image, buildCommand(required), required.name);
 
-/** `command` builds `effect-ci/<image>` from the run's checkout; then the push. */
-export function buildAndPush(image: string, command: string) {
+/** `command` builds `effect-ci/<image>` from the run's checkout; then the push, as `tag`. */
+export function buildAndPush(image: string, command: string, tag = image) {
   const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
@@ -172,7 +172,7 @@ export function buildAndPush(image: string, command: string) {
   });
   const push = CI.step(`push ${image}`, function* () {
     const repository = yield* build;
-    return yield* repository.exec(pushCommand(image), { [CIInternal.uncached]: true });
+    return yield* repository.exec(pushCommand(image, tag), { [CIInternal.uncached]: true });
   });
   return CI.workflow(`build ${image}`, () => push);
 }

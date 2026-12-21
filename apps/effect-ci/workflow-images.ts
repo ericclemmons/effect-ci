@@ -1,6 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { dockerfileImageName } from "@effect-ci/ci/internal"
+import { contentKey } from "./src/image-source.ts"
 
 export interface WorkflowImage {
   /** `image-<hash>` of the Dockerfile and the context files it copies: the name CI.image computes in the run. */
@@ -47,6 +49,28 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
   }
   if (existsSync(directory)) visit(directory)
   return [...images.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** What `image` is built from, as a run reads it from its commit (src/image-source.ts): runs start a
+ * deployed image only for this content. Undefined when the build would read anything that isn't
+ * committed (a changed, new or ignored file): the host then can't tell, so runs build their own. */
+export const deployedContent = async (image: WorkflowImage): Promise<string | undefined> => {
+  const directory = realpathSync(dirname(image.dockerfile))
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+  try {
+    const root = realpathSync(git("rev-parse", "--show-toplevel"))
+    if (git("status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".")) return undefined
+    const parents = relative(root, directory).split(sep).filter(Boolean)
+    const attributes = parents.map((_, index) => {
+      const file = [...parents.slice(0, index), ".gitattributes"].join("/")
+      if (git("status", "--porcelain", "--ignored", "--", `:/${file}`)) throw Error(`${file} isn't committed`)
+      return git("ls-tree", "--full-tree", "--format=%(objectname)", "HEAD", "--", file) || null
+    })
+    const file = [...parents, basename(image.dockerfile)].join("/")
+    if (!/^(blob)$/.test(git("cat-file", "-t", `HEAD:${file}`)) || git("ls-tree", "--full-tree", "--format=%(objectmode)", "HEAD", "--", file) === "120000") return undefined
+    return await contentKey({ path: file, context: git("rev-parse", `HEAD:${parents.join("/")}`), attributes,
+      ...(parents.length ? {} : { revision: git("rev-parse", "HEAD") }) })
+  } catch { return undefined }
 }
 
 /** An image's build inputs for its Container resource, relative to where setup runs (`from`):

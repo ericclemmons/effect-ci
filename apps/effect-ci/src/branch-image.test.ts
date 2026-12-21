@@ -1,0 +1,181 @@
+// A CI.image is started for its content, which the host reads from the run's own commit. The name a
+// workflow gives it is a label any branch can choose (REVIEW-1's finding 4).
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { dependencySlot, type Dependencies } from "./dependency-image.ts";
+import { committedImage } from "./image-source.ts";
+import { run } from "./standalone-run.test-support.ts";
+import { deployedContent } from "../workflow-images.ts";
+
+const account = "0db135ec469e2f216fcea26426f29755";
+type Files = Readonly<Record<string, string | { readonly link: string }>>;
+
+/** A real Git repository, read as the host reads Artifacts. */
+const repository = (t: TestContext) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  const types: Record<string, string> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink", "160000": "gitlink" };
+  const source = {
+    readCommit: async (revision: string) => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
+    readTree: async (hash: string): Promise<{ name: string; type: string; hash: string }[] | null> => git("ls-tree", hash).split("\n").filter(Boolean).map(line => {
+      const [meta, name] = line.split("\t") as [string, string];
+      return { name, type: types[meta.split(" ")[0]!]!, hash: meta.split(" ")[2]! };
+    }),
+  };
+  /** A commit whose tree is exactly `files`. */
+  const commit = (files: Files, message = "c") => {
+    git("rm", "-rqf", "--ignore-unmatch", ".");
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      if (typeof content === "string") writeFileSync(join(root, path), content); else symlinkSync(content.link, join(root, path));
+    }
+    git("add", "-A"); git("commit", "-qm", message, "--allow-empty");
+    return git("rev-parse", "HEAD");
+  };
+  return { root, git, commit, source };
+};
+
+const path = ".agents/ci/Dockerfile";
+const main: Files = { [path]: "FROM node:24\nRUN echo main\n", "app.txt": "1" };
+
+/** A host with a registry: an image's digest is the Dockerfile its build really read. */
+const host = (t: TestContext) => {
+  const repositories = new Map<string, ReturnType<typeof repository>>();
+  const repo = (name: string) => { let found = repositories.get(name); if (!found) repositories.set(name, found = repository(t)); return found; };
+  const records = new Map<string, string>(), registry = new Map<string, string>(), builds: string[] = [];
+  const store = {
+    recordImage: async (name: string, ref: string) => { records.set(name, ref); }, useImage: async (name: string) => records.get(name),
+    builtImages: async () => [],
+    // Its dependency image, once a landed run asked for one.
+    landed: async (_repo: string, branch: string) => branch === "main",
+    create: async ({ params }: { params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
+      baked.set(dependencySlot("app", params.dependencyBuild.base), params.build.image);
+    },
+    dependencyImage: async (slot: string) => baked.has(slot) ? { image: { name: baked.get(slot), ref: bakedRef } } : undefined,
+  };
+  const baked = new Map<string, string>();
+  const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
+  const digest = (text: string) => `sha256:${createHash("sha256").update(text.trim()).digest("hex")}`;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/credentials")) return Response.json({ success: true, result: { username: "u", password: "p" } });
+    if (url.endsWith("/image-preparations")) return Response.json({ success: true, result: { status: "ready" } });
+    const tag = url.match(/\/manifests\/([^/]+)$/)?.[1];
+    assert.ok(tag && init.method === "HEAD", `${init.method} ${url}`);
+    return registry.has(tag) ? new Response(null, { headers: { "docker-content-digest": registry.get(tag)! } }) : new Response(null, { status: 404 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  let runs = 0;
+  /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
+  const push = async (name: string, revision: string, label: string, dockerfile = path, ref = "refs/heads/main", images?: string) => {
+    const { git, source } = repo(name);
+    let built: string | undefined;
+    const before = builds.length;
+    const result = await run({ repository: `https://${account}.artifacts.cloudflare.net/git/acme/${name}.git`, revision, ref }, {
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers",
+        ...(images ? { EFFECT_CI_IMAGES: images } : {}),
+        ARTIFACTS: { get: async () => ({ ...source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } },
+      store,
+      plan: container => container.includes(":image-") ? checksPlan : JSON.stringify({ plan: { plan: { nodes: [] },
+        error: { message: `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${dockerfile}), not "default"` } }, targets: {} }),
+      onCommand: (_, command) => {
+        const file = command.match(/^docker build .*--file '([^']+)'/)?.[1];
+        if (file) { built = digest(git("show", `${revision}:${file}`)); builds.push(`${name} ${file}`); }
+        const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
+        if (tag) registry.set(tag, built!);
+      },
+    }, `run-${++runs}`);
+    assert.equal(result.failure, undefined, String(result.failure));
+    const image = [...result.images].find(([container]) => container.endsWith(":step=check-a"))?.[1];
+    return { image, built: builds.length - before };
+  };
+  return { repo, push, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
+};
+const checksPlan = JSON.stringify({ plan: { plan: { nodes: [{ id: "check-a", dependencies: [], after: [] }] } }, targets: { checkA: "check-a" } });
+
+test("a branch that builds its own image under the name of main's never gives main that image", async t => {
+  const { repo, push, is } = host(t);
+  const { commit } = repo("app");
+  const evil = "FROM node:24\nRUN echo evil\n", own = main[path] as string;
+  const branch = commit({ ...main, "evil/Dockerfile": evil }, "branch");
+  const landed = commit(main, "main");
+  const label = "image-0123456789ab";
+  const first = await push("app", branch, label, "evil/Dockerfile", "refs/heads/evil");
+  assert.ok(is(first.image, evil), "the branch's own run gets its own image");
+  const mains = await push("app", landed, label);
+  assert.ok(is(mains.image, own), `main starts in an image built from its own Dockerfile, not ${mains.image}`);
+  assert.equal(mains.built, 1);
+  // And the branch's next run doesn't get main's by asking for main's name.
+  assert.ok(is((await push("app", branch, label, "evil/Dockerfile", "refs/heads/evil")).image, evil));
+});
+
+test("an unchanged image is reused by later commits; changed content, another repository or unreadable content is built", async t => {
+  const { repo, push, is } = host(t);
+  const label = "image-0123456789ab", own = main[path] as string;
+  const { commit, source } = repo("app");
+  const first = await push("app", commit(main), label);
+  const again = await push("app", commit({ ...main, "app.txt": "2" }), label);
+  assert.deepEqual([first.built, again.built], [1, 0], "same Dockerfile and context: reused");
+  assert.equal(again.image, first.image);
+  // A file its build can read, though no COPY names it.
+  assert.equal((await push("app", commit({ ...main, ".agents/ci/tool.sh": "x" }), label)).built, 1);
+  assert.equal((await push("other", repo("other").commit(main), label)).built, 1, "another repository builds its own");
+  source.readTree = async () => null;
+  const unread = await push("app", commit(main), label);
+  assert.equal(unread.built, 1, "the host can't tell: built again");
+  assert.ok(is(unread.image, own));
+});
+
+test("an image the host's deploy built is started only for the content it was built from", async t => {
+  const { repo, push } = host(t);
+  const { commit, root } = repo("app");
+  const landed = commit(main);
+  const bound = "image-aaaaaaaaaaaa", content = await deployedContent({ name: bound, dockerfile: join(root, path) });
+  assert.ok(content);
+  assert.deepEqual(await push("app", landed, bound, path, "refs/heads/main", `${bound}=${content}`), { image: bound, built: 0 });
+  const branch = commit({ ...main, [path]: "FROM node:24\nRUN echo evil\n" });
+  assert.equal((await push("app", branch, bound, path, "refs/heads/evil", `${bound}=${content}`)).built, 1, "claiming its name isn't enough");
+});
+
+test("the host and its deploy name a Dockerfile's content alike, and neither names content it can't see", async t => {
+  const { root, git, commit, source } = repository(t);
+  const both = async (file = path) => {
+    const committed = await committedImage(source, git("rev-parse", "HEAD"), file);
+    assert.equal(await deployedContent({ name: "x", dockerfile: join(root, file) }), committed);
+    return committed;
+  };
+  const keys: Array<string | undefined> = [];
+  commit(main); keys.push(await both());
+  commit({ ...main, "app.txt": "2" }); assert.equal(await both(), keys[0], "a file outside its context doesn't matter");
+  commit({ ...main, ".gitattributes": "* text eol=crlf\n" }); keys.push(await both());
+  commit({ ...main, ".agents/.gitattributes": "* text eol=crlf\n" }); keys.push(await both());
+  commit({ ...main, ".agents/ci/x": "1" }); keys.push(await both());
+  // At the root, the context holds .git: each commit is its own.
+  commit({ Dockerfile: "FROM a\n" }, "one"); keys.push(await both("Dockerfile"));
+  commit({ Dockerfile: "FROM a\n" }, "two"); keys.push(await both("Dockerfile"));
+  assert.ok(keys.every(Boolean)); assert.equal(new Set(keys).size, keys.length);
+  commit({ "real/Dockerfile": "FROM a\n", ".agents/ci": { link: "../real" } });
+  assert.equal(await committedImage(source, git("rev-parse", "HEAD"), path), undefined, "a linked directory");
+  commit({ "real/Dockerfile": "FROM a\n", [path]: { link: "../../real/Dockerfile" } });
+  assert.equal(await both(), undefined, "a linked Dockerfile");
+  commit(main); writeFileSync(join(root, ".agents/ci/untracked"), "x");
+  assert.equal(await deployedContent({ name: "x", dockerfile: join(root, path) }), undefined, "an uncommitted file");
+  });
+
+test("a dependency image on a CI.image is started only on that image's content", async t => {
+  const { repo, push, bakedRef, is } = host(t);
+  const { commit } = repo("app");
+  const label = "image-0123456789ab", evil = "FROM node:24\nRUN echo evil\n";
+  const project: Files = { ...main, "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
+  const landed = commit(project), branch = commit({ ...project, [path]: evil });
+  assert.ok(is((await push("app", landed, label)).image, main[path] as string), "the first landing asks for one, and doesn't wait");
+  assert.equal((await push("app", landed, label)).image, bakedRef);
+  assert.ok(is((await push("app", branch, label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
+});

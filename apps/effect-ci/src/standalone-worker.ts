@@ -27,7 +27,8 @@ import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts"
 import { hostSecrets } from "./host-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
-  type ImageHost, type RequiredImage } from "./host-images.ts";
+  type IdentifiedImage, type ImageHost } from "./host-images.ts";
+import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, setupDependencies, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
@@ -60,7 +61,7 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
-  /** Images built from the project's CI.image Dockerfiles, comma-separated. */
+  /** Images the host's deploy built from the project's CI.image Dockerfiles, by content (image-source.ts boundImage). */
   readonly EFFECT_CI_IMAGES?: string;
   /** This host's name: its registry repository for images runs build is `<name>-ci-images`. */
   readonly EFFECT_CI_HOST_NAME?: string;
@@ -109,14 +110,17 @@ const defaultRef = async (environment: Environment, parameters: GitHubCloudflare
  * bound, or the digest this host built in a run. An image build runs in the default image plus Docker Engine. */
 const hostContainer = (environment: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
   const host = environment as Environment;
+  // What the host chose for the run (imageHost), never the name its workflow asked for.
+  const chosen = (value: unknown) => builtImageRef(value, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
+    (typeof value === "string" && /^image-[0-9a-f]{12}$/.test(value) ? value : undefined);
+  const imageRef = chosen((parameters as { imageRef?: unknown }).imageRef);
+  if (GitHubCloudflare.runImage(parameters) && !imageRef) throw Error("The host chose no image for this run's CI.image");
   return {
     ...(GitHubCloudflare.runBuild(parameters) ? imageBuilderContainerOptions(host.EFFECT_CI_WORKSPACE_IMAGE || undefined)
-      : selfHostContainerOptions(builtImageRef((parameters as { imageRef?: unknown }).imageRef, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
-        GitHubCloudflare.runImage(parameters) ?? (host.EFFECT_CI_WORKSPACE_IMAGE || undefined),
+      : selfHostContainerOptions(imageRef ?? (host.EFFECT_CI_WORKSPACE_IMAGE || undefined),
         host.EFFECT_CI_CLI_VERSION || undefined)),
     // A project's dependency image is a shortcut: a check whose Container can't start from it installs.
-    ...(runDependencies(parameters)?.imageRef ? { fallbackImage: builtImageRef(runDependencies(parameters)!.fallback, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
-      GitHubCloudflare.runImage(parameters) ?? managedImage } : {}),
+    ...(runDependencies(parameters)?.imageRef ? { fallbackImage: chosen(runDependencies(parameters)!.fallback) ?? managedImage } : {}),
     instance: instance(host),
   };
 };
@@ -338,11 +342,11 @@ const instance = (environment: Environment): Cloudflare.ContainerInstance =>
     ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : hostInstance;
 
 /** The image build a run asked for (`build`, set only by the host, below). */
-const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): RequiredImage | undefined => {
+const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): IdentifiedImage | undefined => {
   const image = GitHubCloudflare.runBuild(parameters);
-  const path = (parameters as { readonly build?: { readonly path?: unknown } }).build?.path;
-  return image && typeof path === "string" && /^[A-Za-z0-9_@./-]{1,300}$/.test(path) &&
-    path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path } : undefined;
+  const { path, name } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown } }).build ?? {};
+  return image && isImageRecordName(name) && typeof path === "string" && /^[A-Za-z0-9_@./-]{1,300}$/.test(path) &&
+    path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path, name } : undefined;
 };
 
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
@@ -607,25 +611,35 @@ const registryPushEnvironment = async (environment: Environment, instanceId: str
 };
 
 /** The images this host can run in, and how a run builds one it lacks (host-images.ts). */
-const imageHost = (environment: Environment, exports: unknown, instanceId: string,
-  build: (required: RequiredImage) => Promise<void>): ImageHost => {
+const imageHost = (environment: Environment, exports: unknown, instanceId: string, parameters: GitHubCloudflare.WorkflowParameters,
+  build: (required: IdentifiedImage) => Promise<void>): ImageHost => {
   const store = imageStore(exports);
-  const deployed = async (image: string) => (environment.EFFECT_CI_IMAGES ?? "").split(",").includes(image) ||
-    // The Durable Object runs the newest deploy, so it sees an image this Worker's environment predates.
-    await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-      .getByName("image-probe").getImageIdentity({ image }) !== undefined;
+  /** What the Dockerfile at `path` builds from in the run's own commit; undefined when the host can't tell. */
+  const committed = async (repo: string, path: string) => {
+    try {
+      using artifacts = await environment.ARTIFACTS!.get(repo);
+      return await committedImage(artifacts, parameters.revision, path);
+    } catch (error) { console.warn("[images] content not read, so built again", { repo, path, error: String(error) }); return undefined; }
+  };
   return {
     current: parameters => GitHubCloudflare.runImage(parameters as GitHubCloudflare.WorkflowParameters),
-    resolve: async image => await deployed(image) ? image : await store.useImage(image, Date.now()),
+    resolve: async ({ path }) => {
+      const repo = environment.ARTIFACTS && artifactsRepoName(environment, parameters.repository);
+      const content = repo ? await committed(repo, path) : undefined;
+      if (!repo || !content) return { name: await unreadImageName(instanceId, path) };
+      const name = await imageRecordName(repo, content);
+      const ref = boundImage(environment.EFFECT_CI_IMAGES, content) ?? await store.useImage(name, Date.now());
+      return { name, ...(ref ? { ref } : {}) };
+    },
     // Building needs a Containers token.
     builder: containersApiEnabled(environment) ? {
       build,
-      publish: async image => {
+      publish: async name => {
         const target = hostRegistry(environment);
         const token = await imageToken(environment, instanceId);
-        const ref = await pushedImage(target, image, await registryCredential(target, token, ["pull"]));
+        const ref = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
         await prepareImage(target, ref, token);
-        await store.recordImage(image, ref, Date.now());
+        await store.recordImage(name, ref, Date.now());
         return ref;
       },
       prune: async keep => {
@@ -673,7 +687,7 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
 
 /** The run's dependency image (dependency-image.ts), and on a landed run without one, its build: a run
  * of its own that nothing waits for. Any failure here only means the run's checks install. */
-const startDependencies = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, root: string, base?: RequiredImage): Promise<DependencyChoice> => {
+const startDependencies = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, root: string, base?: IdentifiedImage): Promise<DependencyChoice> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const started = Date.now();
   if (!repo || !environment.ARTIFACTS) return { reason: "this repository isn't on the host" };
@@ -764,13 +778,13 @@ export class EffectCIWorkflow extends RunWorkflow {
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
           () => this.#attempt(event, prefixedSteps(step, "build: ")));
       }
-      const build = async (required: RequiredImage) => {
+      const build = async (required: IdentifiedImage) => {
         await this.#attempt({ ...event, payload: { ...event.payload, build: required } as unknown as GitHubCloudflare.WorkflowParameters },
           prefixedSteps(step, `build ${required.image}:`));
       };
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
       // Before any Container starts: they start from the project's dependency image when it has one.
-      const choose = (name: string, base?: RequiredImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "15 seconds" },
+      const choose = (name: string, base?: IdentifiedImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "15 seconds" },
         async () => {
           const { key, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
           return { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
@@ -778,7 +792,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
-      const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, build), started, step, root,
+      const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
         (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
         needed => choose(`${needed.image}: dependencies`, needed));
       // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
