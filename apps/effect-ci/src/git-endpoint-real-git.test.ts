@@ -44,6 +44,38 @@ test("real git: push to main through the host lands only green commits, with the
   void red;
 });
 
+test("real git: ci setup has the host build the project's image from main, not the branch checked out, and follows it", async t => {
+  const { dir, work, port, commit, run, storageHead, storageGit, started, close } = await setup();
+  t.after(close);
+  const main = commit("first");
+  git(work, "checkout", "--quiet", "-b", "feature");
+  const feature = commit("unlanded work");
+  const build = () => run(work, ["--input-type=module", "-e", `import { buildProjectImage } from ${JSON.stringify(new URL("../../../packages/cli/src/push.ts", import.meta.url).href)};
+    await buildProjectImage(process.cwd() + "/", "http://127.0.0.1:${port}", console.log);`],
+    { command: process.execPath, env: { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: join(dir, "gitconfig") }, timeout: 60_000 });
+  // The project's directory names its repository.
+  git(work, "remote", "add", "origin", `http://127.0.0.1:${port}/git/app.git`);
+  const result = await build();
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, new RegExp(`Building the image for app on the host, from main \\(${main.slice(0, 7)}\\)`));
+  assert.match(result.output, /project image: build passed/);
+  assert.match(result.output, /the project's image is ready: checks install nothing/);
+  // One run, the build, of main's commit; main isn't created by it, and the ref is gone.
+  assert.deepEqual(started, [`dependencies-${main}`]);
+  assert.equal(storageHead("refs/heads/main"), undefined);
+  assert.equal(storageGit("for-each-ref"), "");
+  assert.equal(storageHead(`${feature}^{commit}`), undefined, "the branch checked out never reached the host");
+
+  // A build that fails says so, claims no image, and setup goes on.
+  git(work, "checkout", "--quiet", "main");
+  commit("broken install");
+  const failed = await build();
+  assert.equal(failed.status, 0, failed.output);
+  assert.match(failed.output, /project image: build failed/);
+  assert.doesNotMatch(failed.output, /image is ready/);
+  assert.equal(storageGit("for-each-ref"), "");
+});
+
 test("real git: agents push to main at once; each waits its turn and lands, rebased by the host; a broken one and a conflict are refused", async t => {
   const { work, remote, commit, push, run, storageHead, storageGit, started, close } = await setup();
   t.after(close);

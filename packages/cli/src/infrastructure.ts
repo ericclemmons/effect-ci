@@ -6,6 +6,7 @@ import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
 import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
 import { readUserConfig, runLogin } from "./login.ts"
+import { buildProjectImage } from "./push.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 
 export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSource | undefined => {
@@ -29,6 +30,8 @@ export interface SetupDependencies {
   /** \`ci login <url>\`; the second argument signs in without a browser when the session is still valid. */
   readonly login?: (url: string, existingSession: boolean) => Promise<void>
   readonly log?: (line: string) => void
+  /** Has the host build the project's image, and follows it. */
+  readonly projectImage?: (hostOrigin: string, log: (line: string) => void) => Promise<void>
   /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
   readonly ready?: (url: string) => Promise<void>
 }
@@ -64,7 +67,8 @@ container and Access applications. No API tokens unless --deploy-from-main.
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
-session for it is still valid. Rerun pnpx effect-ci@latest setup to update the host.
+session for it is still valid. Run it in your project: the host then builds the
+project's image (tools and dependencies), so your checks install nothing. Rerun pnpx effect-ci@latest setup to update the host.
 
 --name <worker>          Host name (default effect-ci)
 --email <address>        Who may sign in (repeatable; default: your cf login email)
@@ -108,6 +112,9 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
       throw new Error(`The host is deployed, but signing in failed: ${error instanceof Error ? error.message : String(error)}\nRun: ci login ${result.url}`)
     }
   }
+  // The host is up and signed in: a project's image is only a shortcut, so its failure is reported, not thrown.
+  try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
+  catch (error) { log(`The project's image was not built: ${error instanceof Error ? error.message : String(error)}`) }
   log(["", ...nextText(result, true)].join("\n"))
 }
 

@@ -34,6 +34,12 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
           early: await host.replacedDependencyImages(2000), due: await host.replacedDependencyImages(2001) };
         await host.forgetDependencyImage("ref-1");
         dependencies.left = await host.replacedDependencyImages(9000);
+        // Setup's image finishing after main's own never takes its place; before it, main's replaces it.
+        await host.setDependencyImage("repo", { name: "image-2", ref: "ref-late", temporary: true }, 9500);
+        dependencies.late = [(await host.dependencyImage("repo")).image.ref, await host.replacedDependencyImages(9999)];
+        await host.setDependencyImage("new", { name: "image-4", ref: "ref-setup", temporary: true }, 9600);
+        await host.setDependencyImage("new", { name: "image-4", ref: "ref-main" }, 9700);
+        dependencies.first = (await host.dependencyImage("new")).image;
         return Response.json({ first, second, held: Object.keys(held.leases), cap: held.cap, receipts: receipts.map(r => r.claim.evidence),
           run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)),
           after: Object.keys(after.leases), dependencies });
@@ -53,7 +59,8 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
       first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true,
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],
-      dependencies: { now: { image: { name: "image-2", ref: "ref-2" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["ref-1"], left: [] },
+      dependencies: { now: { image: { name: "image-2", ref: "ref-2" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["ref-1"], left: [],
+        late: ["ref-2", ["ref-late"]], first: { name: "image-4", ref: "ref-main" } },
     });
   } finally { await runtime.dispose(); }
 });

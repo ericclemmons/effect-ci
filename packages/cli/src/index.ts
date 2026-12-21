@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
+import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRepoName, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
@@ -213,8 +213,7 @@ const pushTarget = (root: string, name: string, connection: ReturnType<typeof re
   if (existing) return existing
   if (hasGitRemote(root, name))
     throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Git remote "${name}" is not this host's Git URL (${origin}/git/<repo>.git)`)
-  const repo = basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
-  const target = useHostRemote(root, name, origin, repo)
+  const target = useHostRemote(root, name, origin, hostRepoName(root))
   log(`Added Git remote ${name} → ${target.remote}`)
   return target
 }

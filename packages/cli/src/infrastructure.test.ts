@@ -25,7 +25,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
-    login: async (url, existingSession) => { logins.push({ url, existingSession }) },
+    login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {},
     ...deps, log: line => lines.push(...line.split("\n")),
   })
   return { lines, logins, deploys }
@@ -162,4 +162,16 @@ test("teardown removes only the torn-down host's workers.dev credential helpers"
   assert.equal(calls[0]!.at(-1), "^credential\\.https://effect-ci-fresh9\\.[a-z0-9-]+\\.workers\\.dev\\.helper$")
   assert.deepEqual(calls[1], ["config", "--global", "--unset-all", "credential.https://effect-ci-fresh9.me.workers.dev.helper"])
   assert.deepEqual(removeGitCredentialHelpers("bad name; rm", () => { throw Error("never") }), [])
+})
+
+test("setup in a terminal builds the project's image once signed in; its failure doesn't fail setup, and a script gets no build", async () => {
+  const built: string[] = []
+  const signedIn = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  assert.deepEqual(built, [url])
+  assert.ok(signedIn.lines.indexOf("building the image") > signedIn.lines.findIndex(line => line.startsWith("Signing in")))
+  const failed = await setup([], { projectImage: async () => { throw new Error("no git") } })
+  assert.ok(failed.lines.includes("The project's image was not built: no git"))
+  assert.ok(failed.lines.includes("Next:"))
+  await setup([], { interactive: false, projectImage: async () => { built.push("headless") } })
+  assert.deepEqual(built, [url])
 })
