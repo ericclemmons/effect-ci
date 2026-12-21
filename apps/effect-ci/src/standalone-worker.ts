@@ -384,7 +384,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const { defaultBranch } = await artifacts.info();
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
   return Cloudflare.branchSupersede({
-    ...(queue ? { queue } : {}),
+    ...(queue ? { queue, landings: async () => await runIndex(exports)?.landings?.(repo, queue.base) ?? [] } : {}),
     namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
@@ -669,6 +669,8 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   if (root !== ".") return { reason: "the project is in a subdirectory" };
   const unable = noDependencyImages(environment, containersApiEnabled(environment));
   if (unable) return { reason: unable };
+  // Off until a deployed host has run a check from an image built on a project's own one.
+  if (base) return { reason: "a project's own CI.image doesn't get its dependencies yet" };
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
     const store = imageStore(exports);

@@ -179,14 +179,14 @@ test("the host and its deploy name a Dockerfile's content alike, and neither nam
   assert.equal(await deployedContent({ name: "x", dockerfile: join(root, path) }), undefined, "an uncommitted file");
   });
 
-test("a dependency image on a CI.image is started only on that image's content", async t => {
-  const { repo, push, bakedRef, is } = host(t);
+test("a run in a CI.image starts in that image, never in a dependency image (off for them: startDependencies)", async t => {
+  const { repo, push, is } = host(t);
   const { commit } = repo("app");
   const label = "image-0123456789ab", evil = "FROM node:24\nRUN echo evil\n";
   const project: Files = { ...main, "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const landed = commit(project), branch = commit({ ...project, [path]: evil });
-  assert.ok(is((await push("app", landed, label)).image, main[path] as string), "the first landing asks for one, and doesn't wait");
-  assert.equal((await push("app", landed, label)).image, bakedRef);
+  assert.ok(is((await push("app", landed, label)).image, main[path] as string), "the first landing");
+  assert.ok(is((await push("app", landed, label)).image, main[path] as string), "and the next");
   assert.ok(is((await push("app", branch, label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
 });
 

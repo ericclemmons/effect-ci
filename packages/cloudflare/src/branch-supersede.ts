@@ -335,9 +335,10 @@ export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
   }
 }
 
-/** How a run supersedes its checks. */
 export const untracedCheckMarker = CIInternal.untracedCheckMarker
+export const alwaysCheckMarker = CIInternal.alwaysCheckMarker
 
+/** How a run supersedes its checks. */
 export interface SupersedeOptions {
   /** This branch's coordinator (`branchCoordinator`). */
   readonly coordinator: BranchCoordinatorApi
@@ -351,6 +352,9 @@ export interface SupersedeOptions {
   /** The default branch's own run of a commit its merge queue landed: the queue candidate's
    * coordinator. Its pass of exactly this commit is what landed it, so it counts here. */
   readonly landedFrom?: BranchCoordinatorApi
+  /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
+   * A pass there counts here when the check's inputs are unchanged since. */
+  readonly landings?: () => Promise<ReadonlyArray<BranchCoordinatorApi>>
   /** Everything a check runs in besides its checkout: its image and the installed CLI. A check may read
    * any file of it, so a pass counts only in the same one. */
   readonly environment: string
@@ -394,15 +398,17 @@ export const branchSupersede = (options: {
   readonly queue?: { readonly base: string }
   /** The run's commit: on the default branch, it may be one its merge queue landed. */
   readonly revision?: string
+  /** The commits the host landed on `queue.base`, newest first. Never one that only asked to land. */
+  readonly landings?: () => Promise<ReadonlyArray<string>>
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
   readonly tracer?: string
   readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
-  // A merge queue candidate has a coordinator of its own: only the branch's run of that commit,
-  // once it landed, reuses its passes (landedFrom).
-  const { queue, revision } = options
+  // A merge queue candidate has a coordinator of its own. Its passes count elsewhere only once it
+  // landed: for the branch's run of that commit (landedFrom), and for later candidates (landings).
+  const { queue, revision, landings } = options
   if (queue && !revision) return undefined
   const branch = queue ? `${queue.base}'s merge queue`
     : options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
@@ -415,6 +421,8 @@ export const branchSupersede = (options: {
     branch, protected: isDefault || !!queue, changes: options.changes, environment: options.environment,
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
+    ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
+      .map(commit => queueCoordinator(options.namespace, options.repository, queue.base, commit)) } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {}),
     ...(options.check ? { check: options.check } : {}),
   }
@@ -620,32 +628,54 @@ const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[$
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
   (line: string) => options.coordinator.log(`${short(check.commit)} ${checkLabel(check)}: ${line}`).catch(() => undefined)
 
+type AskedCheck = Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">
+/** It runs a `CI.always` step: no pass stands in for it. */
+const runsAlways = (check: Pick<SupersededCommand, "command">) => check.command.includes(alwaysCheckMarker)
+
+/** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */
+const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt, result: CheckResult, why: string): Promise<CheckResult> => {
+  const id = `${check.run}\n${proven.key}`
+  await options.coordinator.start({ ...proven, id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
+  await options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) })
+  await checkLog(options, check)(why)
+  return result
+}
+
+/** The merge queue passed this exact commit and landed it: that pass is this run's, recorded on
+ * this branch as its own. Undefined unless `landedFrom` (main's run of a landed commit) holds one. */
+const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
+  if (!options.landedFrom) return undefined
+  const proven = await options.landedFrom.latest(checkKey(options, check), check.run)
+  if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit) return undefined
+  return adopt(options, check, proven, proven.result, `passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
+}
+
+/** A merge queue run's first look at a check: the last candidate that landed with an attempt at it.
+ * Its pass counts when this commit changed nothing it read. Main's own runs don't count: a step may
+ * do less on a push than in the queue. */
+const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
+  for (const landed of await options.landings?.() ?? []) {
+    const proven = await landed.latest(checkKey(options, check), check.run)
+    if (!proven) continue
+    if (proven.state !== "passed" || !proven.result) return undefined
+    if (Supersede.changedInput(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined) return undefined
+    return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`)
+  }
+  return undefined
+}
+
 /**
  * The result of an earlier run's passed attempt of this check whose reads this commit didn't
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
  * first, so a host can ask before it prepares a Container for the check at all.
  */
-/** The merge queue passed this exact commit and landed it: that pass is this run's, recorded on
- * this branch as its own. Undefined unless `landedFrom` (main's run of a landed commit) holds one. */
-const landedResult = async (options: SupersedeOptions,
-  check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
-  if (!options.landedFrom) return undefined
-  const key = checkKey(options, check)
-  const proven = await options.landedFrom.latest(key, check.run)
-  if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit) return undefined
-  const id = `${check.run}\n${key}`
-  await options.coordinator.start({ ...proven, id, run: check.run, state: "running", countsFor: [] })
-  await options.coordinator.update(id, { state: "passed", result: proven.result, ...(proven.reads ? { reads: proven.reads } : {}) })
-  await checkLog(options, check)(`passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
-  return proven.result
-}
-
-export const reusedResult = async (options: SupersedeOptions,
-  check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
+export const reusedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
+  if (runsAlways(check)) return undefined
   const landed = await landedResult(options, check)
   if (landed) return landed
   const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
-  if (earlier?.state !== "passed" || !earlier.result) return undefined
+  if (!earlier) return queuedResult(options, check)
+  if (earlier.state !== "passed" || !earlier.result) return undefined
   if (Supersede.changedInput(earlier.reads, await options.changes(earlier.commit, check.commit)) !== undefined) return undefined
   await options.coordinator.update(earlier.id, { countFor: check.commit })
   await checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)
@@ -660,11 +690,13 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
 
   // The merge queue passed this exact commit and landed it: that pass is this run's.
   // (Only awaited when there is one: an extra await here reorders BranchState's log writes.)
-  const landed = options.landedFrom ? await landedResult(options, check) : undefined
+  const landed = options.landedFrom && !runsAlways(check) ? await landedResult(options, check) : undefined
   if (landed) return landed
 
   // An earlier run's attempt that counts for this commit.
-  const earlier = await coordinator.latest(key, check.run)
+  const earlier = runsAlways(check) ? undefined : await coordinator.latest(key, check.run)
+  const queued = options.landings && !earlier && !runsAlways(check) ? await queuedResult(options, check) : undefined
+  if (queued) return queued
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
     const changes = await options.changes(earlier.commit, check.commit)
     if (earlier.state === "passed") {

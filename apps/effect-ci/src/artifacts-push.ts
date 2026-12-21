@@ -35,6 +35,8 @@ export interface RunIndex {
    * run as the branch with its deploy token and its receipt namespace. */
   landed?(repo: string, branch: string, revision: string): Promise<boolean>;
   setLanded?(repo: string, branch: string, revision: string): Promise<void>;
+  /** The last of them, newest first. */
+  landings?(repo: string, branch: string): Promise<ReadonlyArray<string>>;
 }
 
 export interface PendingMerge { readonly branch: string; readonly base: string }

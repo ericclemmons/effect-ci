@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, alwaysCheckMarker, artifactsReadsChanged, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -31,6 +31,9 @@ const commits: Record<string, Tree> = {
   c0: { "a/input.txt": "one", "b/input.txt": "one", "check.mjs": "" },
   c1: { "a/input.txt": "two", "b/input.txt": "two", "check.mjs": "" },
   c2: { "a/input.txt": "three", "b/input.txt": "two", "check.mjs": "" },
+  // On c1, changing only b/, twice.
+  c4: { "a/input.txt": "two", "b/input.txt": "three", "check.mjs": "" },
+  c5: { "a/input.txt": "two", "b/input.txt": "four", "check.mjs": "" },
   // An empty commit on c2: the same tree.
   c3: { "a/input.txt": "three", "b/input.txt": "two", "check.mjs": "" },
 }
@@ -441,4 +444,77 @@ test("a branch idle past the snapshot sweep still reuses its pass, before any Co
       "the pass, found before any Container or snapshot")
   } finally { Date.now = now }
   assert.deepEqual(executed, ["c2"])
+})
+
+/** One host's merge queue: a coordinator per candidate, and the commits that landed, newest first. */
+const mergeQueue = () => {
+  const objects = new Map<string, EventedState>(), landed: Array<string> = [], executed: Array<string> = []
+  const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, newState()).get(name)! } as unknown as DurableObjectNamespace
+  const options = (commit: string, queue: boolean, environment: string): SupersedeRun => {
+    const found = branchSupersede({ namespace, repository: "repo", ref: queue ? undefined : "refs/heads/main", revision: commit,
+      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => landed, defaultBranch: "main", environment, changes })!
+    return { ...branch(found.coordinator as EventedState, found.branch), ...found }
+  }
+  /** Runs check-a (it reads a/) as the host does: asks for a pass first, then in its Container. */
+  const run = async (commit: string, { queue = true, environment = "image", exitCode = 0, command = "node check.mjs a", container = false } = {}) => {
+    const name = `${queue ? "queue" : "main"}-run@${commit}`
+    const check = { stepId: "check-a", command, cwd: root, run: name, commit }
+    if (!container && await reusedResult(options(commit, queue, environment), check)) return "reused"
+    const before = executed.length
+    await runSuperseded(options(commit, queue, environment), { ...check, root,
+      execute: async () => { executed.push(name); return { exitCode, stdout: "", stderr: "" } },
+      readFile: async () => JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+      interrupt: async () => {} })
+    return executed.length > before ? "ran" : "reused"
+  }
+  return { run, land: (commit: string) => { landed.unshift(commit) } }
+}
+
+test("a merge queue run reuses the pass that landed an earlier commit when the check's inputs are unchanged", async () => {
+  for (const container of [false, true]) {
+    const { run, land } = mergeQueue()
+    assert.equal(await run("c0", { container }), "ran")
+    land("c0")
+    assert.equal(await run("c1", { container }), "ran", "c1 changed a/")
+    land("c1")
+    assert.equal(await run("c4", { container }), "reused", "c4 changed only b/")
+    // c4's own record holds it, so main's run of c4 and the next candidate find it there.
+    land("c4")
+    assert.equal(await run("c4", { queue: false, container }), "reused")
+    assert.equal(await run("c5", { container }), "reused", "c5 changed only b/ again")
+  }
+})
+
+test("a merge queue run reuses only a landed candidate's pass, in the same image: not main's own run's, nor one that failed or never landed", async () => {
+  const unlanded = mergeQueue()
+  await unlanded.run("c1")
+  assert.equal(await unlanded.run("c4"), "ran", "c1 passed but never landed")
+
+  const failed = mergeQueue()
+  await failed.run("c1", { exitCode: 1 })
+  failed.land("c1")
+  assert.equal(await failed.run("c4"), "ran", "the check failed on c1 (an optional one)")
+
+  const image = mergeQueue()
+  await image.run("c1")
+  image.land("c1")
+  assert.equal(await image.run("c4", { environment: "another image" }), "ran")
+
+  // A step may do less on a push than in the queue.
+  const push = mergeQueue()
+  push.land("c1")
+  await push.run("c1", { queue: false })
+  assert.equal(await push.run("c4"), "ran")
+})
+
+test("a check that runs a CI.always step runs on every run: no pass counts for it, not even its own commit's", async () => {
+  const { run, land } = mergeQueue()
+  const command = `${alwaysCheckMarker} node check.mjs a`
+  for (const container of [false, true]) {
+    assert.equal(await run("c1", { command, container }), "ran")
+    land("c1")
+    assert.equal(await run("c1", { command, container, queue: false }), "ran", "landing it runs it again")
+    assert.equal(await run("c4", { command, container }), "ran")
+    assert.equal(await run("c4", { command, container, queue: false }), "ran", "nor main's pass on c1")
+  }
 })

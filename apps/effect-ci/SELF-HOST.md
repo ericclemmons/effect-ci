@@ -150,15 +150,17 @@ For another host name, set `EFFECT_CI_WORKER_NAME` and pass the same name as `--
 ### Settings
 
 All settings are optional. Flags win over the environment. `pnpx effect-ci@latest setup --help`
-lists them.
+lists them. A setting you don't pass keeps the host's current value, on a rerun and
+when the host [deploys itself](#deploy-from-main-with-short-lived-credentials); a new host gets the default.
 
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
-| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default. See [instance size](#instance-size) |
+| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default, `default` goes back to it. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
+| `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
@@ -225,10 +227,14 @@ start from it:
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
-- **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
-- **These install in each check:** Yarn and Bun projects, projects in a subdirectory, hosts with their
-  own workspace image or without a Containers token, an `.npmrc` that needs a credential, and installs that depend on more than those
-  files: a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package.
+- **These install in each check:**
+  - workflows with their own `CI.image`, for now
+  - Yarn and Bun projects, and projects in a subdirectory
+  - an `.npmrc` that needs a credential
+  - a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package
+  - `ignore-scripts`, a lockfile per package, or dependencies outside `node_modules`
+  - npm workspace programs that aren't committed as executable, and symbolic links to install files
+  - hosts with their own workspace image, or without a Containers token
 
 `effect-ci teardown` deletes the images.
 
@@ -462,8 +468,8 @@ EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<
   EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
 ```
 
-`EFFECT_CI_SELF_DEPLOY=1` implies `EFFECT_CI_DEPLOY_FROM_MAIN=1` (`setup --deploy-from-main`):
-a deploy without either deletes the issuer and the deploy token the step needs. That deploy:
+`EFFECT_CI_SELF_DEPLOY=1` implies `EFFECT_CI_DEPLOY_FROM_MAIN=1` (`setup --deploy-from-main`).
+Later setups keep both, from any computer; `--no-deploy-from-main` turns them off. That deploy:
 
 - keeps the deployment state in the account's Cloudflare State Store (Worker
   `alchemy-state-store`), so the host and workstations share it;

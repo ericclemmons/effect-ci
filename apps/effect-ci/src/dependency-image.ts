@@ -179,6 +179,12 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     return { reason: "its pnpmfile can change what an install does" };
   // Its install script reads the project's schema and writes its client into node_modules.
   if (/(?:^|["'/\s])@prisma\/client(?:@|["'])/m.test(locked)) return { reason: "Prisma generates its client from the project's schema when it is installed" };
+  // Settings that make an install write, or run, something an image doesn't hold. pnpm reads them from any of these.
+  const options = [settings, ...texts.map(({ npmrc }) => npmrc ?? ""), JSON.stringify((JSON.parse(texts.find(({ path }) => path === ".")?.manifest ?? "{}") as { pnpm?: unknown }).pnpm ?? {})].join("\n");
+  if (/ignore-?scripts/i.test(options)) return { reason: "its settings say which install scripts run (ignore-scripts)" };
+  if (manager === "pnpm" && /shared-?workspace-?lockfile/i.test(options)) return { reason: "its packages may have a lockfile each (sharedWorkspaceLockfile)" };
+  if (manager === "pnpm" && (/modules-?dir\b/i.test(options) || /node-?linker["']?\s*[:=]\s*["']?pnp\b/i.test(options)))
+    return { reason: "its settings put dependencies outside node_modules" };
   const local = localDependencies(manager, locked);
   if (!local) return { reason: "a `file:` dependency in its lockfile isn't readable" };
   if (local.directories.some(path => projects.includes(path))) return { reason: "a workspace project is installed as a copy (injected)" };
@@ -192,16 +198,33 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   if ([...wanted].some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
     return { reason: "an install reads a file outside the repository or with an unusual name" };
   // By content hash: none is parsed here.
-  const files = await Promise.all(wanted.map(async path => [path, (await find(path))?.hash ?? null] as const));
+  const entries = new Map(await Promise.all(wanted.map(async path => [path, await find(path)] as const)));
+  const files = wanted.map(path => [path, entries.get(path)?.hash ?? null] as const);
   const missing = new Set(files.filter(([, hash]) => hash === null).map(([path]) => path));
   if ([...local.directories, ...local.tarballs].some(path => missing.has(path))) return { reason: "a `file:` dependency isn't in the commit" };
+  // The build gets the link, not the file it points at.
+  const linked = async (hash: string): Promise<boolean> => {
+    const items = await tree(hash);
+    return items.some(item => item.type === "symlink") || (await Promise.all(items.filter(item => item.type === "tree").map(item => linked(item.hash)))).some(Boolean);
+  };
+  const settingsFiles = await Promise.all([lockfile, ...projects.flatMap(path => [`${path}/package.json`, `${path}/.npmrc`])].map(find));
+  if ([...entries.values(), ...settingsFiles].some(entry => entry?.type === "symlink")
+    || (await Promise.all(["patches", ...local.directories].map(path => entries.get(path)).map(entry => entry?.type === "tree" && linked(entry.hash)))).some(Boolean))
+    return { reason: "a file its install reads is a symbolic link" };
+  // npm makes a workspace program executable where it installs: the image's checkout, not the check's.
+  if (manager === "npm" && programs.some(path => entries.get(path) && entries.get(path)!.type !== "exec"))
+    return { reason: "a workspace program isn't committed as executable (git update-index --chmod=+x)" };
+  // How a checkout writes what the build reads (line endings, filters): `.gitattributes` beside or above it.
+  const directories = new Set([...projects.map(path => `${path}/package.json`), ...wanted].flatMap(path =>
+    path.split("/").filter(part => part !== ".").map((_, index, parts) => parts.slice(0, index).join("/"))));
+  const attributes = await Promise.all([...directories].sort().map(async path => [path, (await find(path ? `${path}/.gitattributes` : ".gitattributes"))?.hash ?? null] as const));
   // Its context is the whole repository: every commit would need an image of its own.
   if (base && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
   const keyed = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : installManifest(manifest) }));
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v2", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, base ? [base.path, base.name] : null, scripts, builtPrograms])),
+  return { key: await hex(JSON.stringify(["v3", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
     manager, lockfile, scripts, builtPrograms, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
