@@ -69,6 +69,12 @@ const liveRevisionLost = "This workspace revision was never snapshotted and has 
 /** A check's own checkout: the run's checkout revision it stands for, and what to check out. */
 type ForkCheckout = [revisionId: string, repository: string, revision: string, targetDirectory?: string,
   options?: WorkspaceContainerOptions, token?: string]
+/** The commit as a check checks it out: in the check's own Container, from the run's image. The run
+ * has no checkout, so no Container, of its own; every check that uses this workspace is a fork. */
+export const runCheckout = (workspaceId: string, revision: string, cwd = defaultTargetDirectory): CI.Workspace =>
+  CI.Workspace.remote(workspaceId, cwd, { provider: "cloudflare-container",
+    value: { id: `${runCheckoutId}${revision}`, name: "checkout", size: 0, checkout: true } satisfies ContainerSnapshotValue })
+const runCheckoutId = "live:checkout:"
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
 const forkCheckoutLost = "This fork's checkout is gone: its container stopped. Rerun the workflow"
 // Dependency and toolchain inputs. A prepared environment is saved again only when these change.
@@ -734,6 +740,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker]).then(run => run.output())).exitCode === 0
       if (provisioned && (baked || setupMs < provisionedByImageMs)) {
         if (!imageProvisioned) await provisioned.decline(provisionedByImage).catch(() => undefined)
+      } else if (provisioned && !this.provisioning) {
+        // Saving it takes 14–20 s: another Container does it, once, and no check waits.
+        if (await provisioned.claim()) this.ctx.waitUntil(provisioned.save(options))
       // Taken before any checkout or project command, so it holds only the host's own provisioning.
       } else if (provisioned) {
         try {
@@ -766,6 +775,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         /** Why this key has no snapshot, recorded when it was declined. */
         declined: () => store.getCachedFingerprint().catch(() => undefined),
         decline: (reason: string) => store.putCachedFingerprint(reason),
+        claim: () => store.claimCachedSnapshot("provisioned").catch(() => false),
+        save: (options: WorkspaceContainerOptions) => store.saveProvisionedImage(options).catch(error => console.warn("[workspace] provisioned image not saved", String(error))),
       }
     }
     // An installed workspace is the provisioned image plus one lockfile's install, so it
@@ -1034,6 +1045,28 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     snapshot: ContainerSnapshotValue,
   ): Promise<void> {
     await this.ctx.storage.put(`cache:${key}`, snapshot)
+  }
+
+  /** Provisions this (cache) Object's own Container, only to snapshot it. */
+  private provisioning = false
+  async saveProvisionedImage(options: WorkspaceContainerOptions): Promise<void> {
+    this.provisioning = true
+    try { await this.ensureRunning(options) }
+    finally {
+      this.provisioning = false
+      await this.interrupt("Provisioned")
+    }
+  }
+
+  /** Whether the caller takes this snapshot: false while there is one, or another took the claim
+   * within 10 minutes (longer ago, it died taking it). */
+  async claimCachedSnapshot(key: string): Promise<boolean> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const claimed = await this.ctx.storage.get<number>(`claim:${key}`)
+      if (await this.ctx.storage.get(`cache:${key}`) || (claimed && Date.now() - claimed < 600_000)) return false
+      await this.ctx.storage.put(`claim:${key}`, Date.now())
+      return true
+    })
   }
 
   async getCachedFingerprint(): Promise<string | undefined> {
@@ -1753,7 +1786,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     if (!revision) return options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
     let route = routes.get(stepId)
     if (!route) {
-      route = Promise.resolve().then(() => primary.claimLineage(stepId, revision.id)).catch(() => false)
+      route = (revision.id.startsWith(runCheckoutId) ? Promise.resolve(false)
+        : Promise.resolve().then(() => primary.claimLineage(stepId, revision.id)).catch(() => false))
         .then(claimed => claimed ? primaryName : forkedWorkspaceName(options.workspaceId, stepId))
       routes.set(stepId, route)
     }
@@ -1789,12 +1823,22 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id)) return
     await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
+  /** A host-wide Container cap: the step waits for a slot before its Container first starts. */
+  const slot = async (stepId: string) => {
+    if (!options.containerSlots || slotted.has(stepId)) return
+    slotted.add(stepId)
+    const slots = options.containerSlots
+    const at = `slot:${JSON.stringify(stepId)}`
+    if (!await options.step.do(at, () => slots.acquire(stepId)))
+      await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId), timeout: "24 hours" })
+  }
   /** The fork's Container start as a step of its own (`start:"<step>"`), before the step's first
    * operation, so a run shows its starts apart from its checkouts. */
   const forkStarts = new Set<string>()
   const startFork = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
     if (!options.checkEvents || !input?.checkout || activeBodies.has(stepId) || forkStarts.has(stepId) || await routes.get(stepId) === primaryName) return
     forkStarts.add(stepId)
+    await slot(stepId)
     await options.step.do(`start:${JSON.stringify(stepId)}`, () =>
       container.startFork(input.id, options.repository, options.revision, stepContainer(stepId)))
   }
@@ -2029,14 +2073,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
               }
             }
-            // A host-wide Container cap: the step waits for a slot before its Container first starts.
-            if (options.containerSlots && !slotted.has(stepId)) {
-              slotted.add(stepId)
-              const slots = options.containerSlots
-              const at = `slot:${JSON.stringify(stepId)}`
-              if (!await options.step.do(at, () => slots.acquire(stepId)))
-                await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId), timeout: "24 hours" })
-            }
+            await slot(stepId)
             await startFork(stepId, container, input)
             // A platform fault (a deploy or reset restarts the Object, its Container is gone) loses a
             // launch's result, never the check's: it launches again in a fresh Container, the step's

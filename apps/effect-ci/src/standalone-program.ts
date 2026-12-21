@@ -385,6 +385,11 @@ export interface StandaloneOptions {
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
   readonly releaseCheck?: (stepId: string) => Promise<void>;
+  /** The commit as each check checks it out, in its own Container: the run needs no checkout of its
+   * own unless its plan falls back to a Container. Undefined: checks share the run's checkout. */
+  readonly checkout?: CI.Workspace;
+  /** Frees the run's own Container once a plan that needed one is made. Never throws. */
+  readonly releasePlan?: () => Promise<void>;
   /** The checks an earlier run planned from the same inputs, asked before the planner's
    * Container is prepared; and where a fresh plan is saved, with the trace of what it read. */
   readonly plans?: {
@@ -570,7 +575,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
-  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly notice?: string }>("project workflow", function* () {
+  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // Two ways to plan with no Container, raced: an earlier run's plan of the same inputs (the plan
     // cache), and this commit's own manifest, evaluated in a sandboxed isolate (usually made at push).
@@ -667,7 +672,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // default branch's push another handler (its deploy). The landed run plans for its own event; its
         // checks still replay this run's receipts.
         if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, unInstalled.cwd).catch(() => undefined));
-        return { checks, ...noticed };
+        return { checks, checkedOut: true, ...noticed };
       }
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
@@ -693,10 +698,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           return { check: check.target };
         }
       }
-      if ((yield* CI.executionMode) === "plan") { yield* checkout; return { check: check.target }; }
+      if ((yield* CI.executionMode) === "plan") { if (!options.checkout) yield* checkout; return { check: check.target }; }
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       yield* Effect.ensuring(Effect.gen(function* () {
-        const repository = yield* checkout;
+        const repository = options.checkout ?? (yield* checkout);
         yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check.untraced);
       }), release);
       return { check: check.target };
@@ -709,6 +714,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     workflow: CI.workflow("hosted-ci", function* () {
       const planned = yield* project;
       if (!planned.checks) return;
+      if (options.checkout && planned.checkedOut) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).

@@ -18,8 +18,12 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
       contents: `
       import * as CI from '@effect-ci/ci';
       import * as Effect from 'effect/Effect';
-      import {makeRunner} from './index.ts';
+      import {makeRunner,runCheckout} from './index.ts';
+      import {standaloneProgram} from '../../../apps/effect-ci/src/standalone-program.ts';
       const workflow=(shape)=>{
+        // The host's own program, planned with no Container, its checks on the real runner.
+        if(shape==='host')return standaloneProgram('.',[],undefined,undefined,undefined,undefined,undefined,{containers:20,
+          checkout:runCheckout('run','a'.repeat(40)),plans:{save:async()=>{},lookup:async()=>['left','right','third'].map(id=>({target:id,stepId:id,after:[],optional:false,secrets:[]}))}}).workflow;
         const checkout=CI.step('checkout',function*(){const source=yield* CI.Source;return yield* source.checkout()});
         const install=CI.step('install',function*(){const ws=yield* checkout;return yield* ws.exec('pnpm install --offline --frozen-lockfile')});
         return CI.workflow('fanout',function*(){
@@ -37,13 +41,13 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
           const state={live:undefined,claim:undefined,fork:undefined};
           const s={
             checkout:async()=>{events.push(name+' checkout');},
-            claimLineage:async(stepId,id)=>{if(state.claim)return state.claim===stepId;if(state.live!==id)return false;state.claim=stepId;return true;},
+            claimLineage:async(stepId,id)=>{if(input.shape==='host')events.push(name+' claim');if(state.claim)return state.claim===stepId;if(state.live!==id)return false;state.claim=stepId;return true;},
             commitLive:async(n)=>{const id='live:'+(++serial);state.live=id;state.claim=undefined;events.push(name+' commitLive '+n);return{id,name:n,size:0};},
             checkpoint:async(n)=>{events.push(name+' snapshot '+n);const id='snap-'+(++serial);state.live=id;state.claim=undefined;return{id,name:n,size:1};},
             realizeLive:async(id)=>{events.push(name+' snapshot '+id);return{id:'snap-'+(++serial),size:1};},
             hasForkCheckout:async(id)=>state.fork===id,
             checkoutFork:async(id)=>{state.fork=id;events.push(name+' checkout (fork)');},
-            exists:async()=>true,
+            exists:async()=>true,readFile:async()=>undefined,
             execute:async(command,cwd,stepId,revision)=>{
               // A Container already at this revision runs in place; any other restores it.
               if(revision&&!revision.id.startsWith('live:')&&state.live!==revision.id){state.live=revision.id;events.push(name+' restore '+revision.id);}
@@ -88,6 +92,14 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
     assert.equal(image.filter(e => / run pnpm install --offline --frozen-lockfile && pnpm test /.test(e)).length, 3);
     for (const fork of image.filter(e => e.endsWith("checkout (fork)")).map(e => e.split(" ")[0]!))
       assert.ok(image.indexOf(`${fork} checkout (fork)`) < image.findIndex(e => e.startsWith(`${fork} run `)), JSON.stringify(image));
+
+    // A run whose plan needed no Container has no checkout of its own: every check starts a
+    // Container and checks out, and the run's own Container is never even asked.
+    const host = await call({ shape: "host" });
+    assert.deepEqual(host.filter(e => e.startsWith("run ")), [], JSON.stringify(host));
+    assert.equal(host.filter(e => e.endsWith("checkout (fork)")).length, 3, JSON.stringify(host));
+    assert.equal(host.filter(e => / run # effect-ci run (left|right|third)/.test(e)).length, 3, JSON.stringify(host));
+    assert.deepEqual(host.filter(e => /snapshot|restore|commitLive|claim/.test(e)), [], JSON.stringify(host));
 
     // A shared install changes the workspace: forks of it still restore its snapshot.
     const install = await call({ shape: "install" });

@@ -451,6 +451,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       { containers: runContainers(environment as unknown as Environment),
         ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
+        // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
+        checkout: Cloudflare.runCheckout(instanceId, parameters.revision, checkoutDirectory),
+        releasePlan: () => (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+          .getByName(instanceId).interrupt("Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: async stepId => {
           await Promise.allSettled([
