@@ -621,7 +621,8 @@ export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
   if (current === undefined) return Effect.void
   const name = dockerfileImageName(path)
   return current === name ? Effect.void
-    : Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), name, current))
+    : Effect.flatMap(Effect.serviceOption(CurrentStep), step => Effect.fail(new ImageRequiredError(relative(realpathSync(process.cwd()), realpathSync(path)), name, current,
+      step._tag === "Some" && step.value !== "$workflow" ? step.value : undefined)))
 })
 
 export interface SecretResolver {

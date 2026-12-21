@@ -62,6 +62,11 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   // Another CI.image is an answer: the host runs again in it (host-images.ts). Any other failure isn't a plan.
   const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
   if (message !== undefined && !message.includes("CI_IMAGE_REQUIRED:")) throw error;
+  // Only some steps ask for another image: the targets that do, each planned on its own. The host runs the others in this one.
+  const asks = error instanceof AggregateError ? error.errors : [error];
+  const imaged = message === undefined || !asks.every(ask => ask instanceof CIInternal.ImageRequiredError && ask.step !== undefined) ? undefined
+    : (await Promise.all(Object.keys(targets).map(async name =>
+      await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd, event).then(planned => planned.error !== undefined, () => true) ? [name] : []))).flat();
   // The action each exported target selects: the one node its own plan would end in (planScript).
   const nodes = new Map(plan.nodes.map(node => [node.id, node] as const));
   const rootOf = (ids: ReadonlyArray<string>) => {
@@ -88,5 +93,5 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   // Which events each exported workflow handles (EVENTS-1 routing): its CI.on keys, or every event.
   const on = Object.fromEntries(Object.entries(module).flatMap(([name, value]) => CIInternal.isWorkflow(value)
     ? [[name, CIInternal.routesOf(value as CI.Workflow<unknown>).length ? [...CIInternal.routesOf(value as CI.Workflow<unknown>)] : "all"] as const] : []));
-  return { plan: { plan, ...(message === undefined ? {} : { error: { message } }) }, targets: Object.fromEntries(roots.filter(([, id]) => id)), on };
+  return { plan: { plan, ...(message === undefined ? {} : { error: { message } }) }, ...(imaged ? { imaged } : {}), targets: Object.fromEntries(roots.filter(([, id]) => id)), on };
 };

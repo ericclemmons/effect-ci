@@ -187,12 +187,15 @@ export const dockerfileImageName = (path: string): string => imageName(readFileS
 export class ImageRequiredError extends Error {
   readonly _tag = "ImageRequiredError"
   readonly image: string
+  /** The step that asks, when the whole workflow doesn't. */
+  readonly step: string | undefined
 
   /** `dockerfile` is relative to the project: a host that lacks the image
    * builds it from the run's own checkout. */
-  constructor(dockerfile: string, image: string, current: string) {
+  constructor(dockerfile: string, image: string, current: string, step?: string) {
     super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
     this.image = image
+    this.step = step
   }
 }
 

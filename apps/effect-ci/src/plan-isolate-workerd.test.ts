@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { plannedChecks } from "./standalone-program.ts";
+import { checksBeforeImage, plannedChecks } from "./standalone-program.ts";
 
 const require = createRequire(import.meta.url);
 const pluginPath = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
@@ -75,7 +75,7 @@ const gitObject = (url: string) => {
   const [repo, ...args] = new URL(url).pathname.slice(1).split("/").map(decodeURIComponent) as [string, ...string[]];
   return new Response(execFileSync("git", args, { cwd: repo }));
 };
-type Planned = { planned?: { plan: { plan: { nodes: ReadonlyArray<{ id: string; condition?: unknown }> }; error?: { message: string } }; targets: Record<string, string> };
+type Planned = { planned?: { imaged?: string[]; plan: { plan: { nodes: ReadonlyArray<{ id: string; condition?: unknown }> }; error?: { message: string } }; targets: Record<string, string> };
   goals: ReadonlyArray<string>; reads: ReadonlyArray<string>; dirs: ReadonlyArray<string>; refused?: string; timings?: unknown };
 const plan = async (project: string, options: { event?: { name: string; ref?: string }; image?: string } = {}) =>
   (await host.dispatchFetch("http://host/", { method: "POST", body: JSON.stringify({ project, ...options }) })).json() as Promise<Planned>;
@@ -97,6 +97,9 @@ test("this repository's own ci.ts plans in the sandbox, in the image its landed 
   assert.equal(result.refused, undefined);
   const checks = plannedChecks(result.planned, [], event)!.map(check => check.stepId);
   assert.ok(checks.includes("check") && checks.includes("deploy host"), checks.join(", "));
+  // Only the deploy runs in it: every check comes first, in the default image.
+  assert.deepEqual(asked.planned!.imaged, ["deployHost"]);
+  assert.deepEqual(checksBeforeImage(result.planned, asked.planned!.imaged!, [], event).map(check => check.stepId), checks.filter(check => check !== "deploy host"));
 });
 
 test("a branch push that skips the step with an image plans its checks in the default image", async () => {
