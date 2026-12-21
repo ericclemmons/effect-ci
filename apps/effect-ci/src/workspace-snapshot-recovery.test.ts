@@ -42,7 +42,7 @@ test("recorded execution can be pending during workspace startup without treatin
     execute() { return preparation; }
   }
   const ctx = { container: { running: false, exec: async () => ({ output: async () => ({ exitCode: 0 }) }) },
-    storage: { get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); } },
+    storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); } },
     blockConcurrencyWhile: (f: () => Promise<unknown>) => f(), waitUntil: (p: Promise<unknown>) => { background.push(p); } };
   try {
     await new Preparing(ctx).launchRecordedCommand('startup', ['test', '/workspace', 'test']);
@@ -73,7 +73,7 @@ test("a replacement workspace DO retrieves the same command after losing its liv
     if (business) captured();
     return { output: async () => { if (business) await held; return output; } };
   } };
-  const ctx = { container, storage: { get: async (key: string) => stored.get(key),
+  const ctx = { container, storage: { list: async () => new Map(), get: async (key: string) => stored.get(key),
     put: async (key: string, value: unknown) => { stored.set(key, value); } },
     blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
     waitUntil: (p: Promise<unknown>) => { background.push(p); } };
@@ -165,7 +165,7 @@ test("native result capture is limited to enrolled CI commands and reports only 
             });
           return { output: async () => output };
         },
-      }, storage: { get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); } } }, {});
+      }, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); } } }, {});
       assert.deepEqual(await host.execute("pnpm check", "/workspace/repository", mode === "foreign-action" ? "foreign" : "check",
         undefined, [], "/workspace/repository", { image: mode === "showcase" ? "showcase" : "ci", loginShell: false }),
       { exitCode: 7, stdout: "fixture-output", stderr: "" });
@@ -204,7 +204,7 @@ test("the actual workspace executor returns a recorded nonzero result after tran
       return { output: async () => { if (business) throw Error("lost provider exec channels"); return output; } };
     },
   };
-  const workspace = new CapturedWorkspace({ container, storage: {
+  const workspace = new CapturedWorkspace({ container, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: { list: async () => new Map(),
     get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); },
   } }, {});
   try {
@@ -265,7 +265,7 @@ function fixture() {
       } };
     },
   };
-  const ctx = { container, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: {
+  const ctx = { container, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: { list: async () => new Map(),
     get: async (key: string) => stored.get(key),
     delete: async (key: string) => stored.delete(key),
     put: async (key: string | Record<string, any>, value: any) => {
