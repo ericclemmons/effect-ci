@@ -462,26 +462,9 @@ group), never as the CLI's `node`. A command can't read another process's
 environment (`/proc/<pid>/environ`), so a step's commands see only what `CI.env`
 handed them: not the CLI's secrets, and not another step's. Steps still share the
 checkout and `HOME` (files are group-writable), but a step can't `chmod` or `touch -d`
-a file another step created.
-
-Steps have no `sudo`. Install system packages with
-[a Dockerfile for the workflow](#an-image-for-one-workflow), or, as on
-`ubuntu-latest`, give a step `sudo`:
-
-```ts
-const tools = CI.step("tools", function* () {
-  const workspace = yield* checkout
-  return yield* workspace.exec("sudo apt-get install --yes imagemagick")
-}, { sudo: true })
-```
-
-A step with `sudo: true` runs as `node`, with `sudo`, outside this isolation: while
-it runs, its commands can read any process's environment, the CLI's secrets
-included. A step without it that runs `sudo` fails and says so.
-
-An image with Docker Engine gives every step the Docker socket, and with it root
-in the container: on such an image, any step can read every process's
-environment, with or without `sudo`.
+a file another step created, and steps have no `sudo`: install system packages
+with [a Dockerfile for the workflow](#an-image-for-one-workflow). An image with
+Docker Engine gives every step its socket, and with it root in the container.
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
@@ -505,7 +488,7 @@ The first command in each fresh container installs, as root, what the image
 lacks: Git, curl, Python 3 and sudo (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
 and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Checkout,
 install and the CLI then run as `node` (uid 1000), and each step's commands as
-[that step's own user](#secrets), without `sudo` unless the step asks for it. That
+[that step's own user](#secrets), without `sudo`. That
 takes 30–90 seconds, once: the host then snapshots the provisioned container,
 before any checkout, and every later container starts from that snapshot in
 about 4 seconds. A new host version (its CLI) or a new week provisions again.
