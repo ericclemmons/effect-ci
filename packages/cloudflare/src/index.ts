@@ -1469,6 +1469,9 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   }) => CI.WorkspaceChangeProvider
 }
 
+/** The Container Object an action forked from the run's workspace runs in: one per action. */
+export const forkedWorkspaceName = (workspaceId: string, stepId: string) => `${workspaceId}:step=${stepId}`
+
 export const makeRunner = (options: RunnerOptions): Runner => {
   if (options.commandEnvironment && options.durableCommands) throw new Error("Ephemeral workload credentials cannot be recorded in durable commands")
   let sourceSequence = 0
@@ -1505,7 +1508,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     let route = routes.get(stepId)
     if (!route) {
       route = Promise.resolve().then(() => primary.claimLineage(stepId, revision.id)).catch(() => false)
-        .then(claimed => claimed ? primaryName : `${options.workspaceId}:step=${stepId}`)
+        .then(claimed => claimed ? primaryName : forkedWorkspaceName(options.workspaceId, stepId))
       routes.set(stepId, route)
     }
     // A fresh stub per call, so reconciliation never reuses a broken connection.

@@ -315,6 +315,10 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
+   * after its last command, and it is billed until it stops. Undefined: it stops on its own once
+   * its Object goes idle (~26 s). Never throws. */
+  readonly releaseCheck?: (stepId: string) => Promise<void>;
   /** The checks an earlier run planned from the same inputs, asked before the planner's
    * Container is prepared; and where a fresh plan is saved, with the trace of what it read. */
   readonly plans?: {
@@ -541,9 +545,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           return { check: check.target };
         }
       }
-      const repository = yield* checkout;
-      if ((yield* CI.executionMode) === "plan") return { check: check.target };
-      yield* runGoals(yield* install(repository), [check.target], true, check.untraced);
+      if ((yield* CI.executionMode) === "plan") { yield* checkout; return { check: check.target }; }
+      const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
+      yield* Effect.ensuring(Effect.gen(function* () {
+        const repository = yield* checkout;
+        yield* runGoals(yield* install(repository), [check.target], true, check.untraced);
+      }), release);
       return { check: check.target };
     });
     action = check.optional ? CI.optional(step) : step;
