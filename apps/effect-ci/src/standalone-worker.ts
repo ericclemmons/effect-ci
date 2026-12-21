@@ -451,6 +451,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       { ...dependencies, cliVersion: (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || "latest" }), dependencies.base));
     const build = buildRequest(parameters);
     if (build) return imageBuildProgram(build);
+    const workspace = GitHubCloudflare.runWorkspaceId(parameters, instanceId);
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
     const targets = parameters.trigger === "remote"
@@ -485,12 +486,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
-        checkout: Cloudflare.runCheckout(instanceId, parameters.revision, checkoutDirectory),
-        releasePlan: () => releaseContainer(environment as unknown as Environment, instanceId, "Planned"),
+        checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
+        releasePlan: () => releaseContainer(environment as unknown as Environment, workspace, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: async stepId => {
           await Promise.allSettled([
-            releaseContainer(environment as unknown as Environment, Cloudflare.forkedWorkspaceName(instanceId, stepId), "Check finished"),
+            releaseContainer(environment as unknown as Environment, Cloudflare.forkedWorkspaceName(workspace, stepId), "Check finished"),
             // Its slot in the host's Container budget, for the next check waiting (or its place in the queue).
             containerBudget(exports).release(instanceId, stepId),
           ]);
@@ -736,6 +737,21 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
 
 /** The run, then revocation of any deploy token it minted, whatever the outcome. */
 export class EffectCIWorkflow extends RunWorkflow {
+  /** The run once: as pushed, in its CI.image, or building one. A failed one may leave the Container
+   * that planned it, and a build its own. Released beside what follows: it delays no revocation. */
+  async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
+    let done = false;
+    try {
+      const result = await super.run(event, step);
+      done = GitHubCloudflare.runBuild(event.payload) === undefined;
+      return result;
+    }
+    finally {
+      if (!done) this.ctx.waitUntil(releaseContainer(this.env as unknown as Environment, GitHubCloudflare.runWorkspaceId(event.payload, event.instanceId), "Run over")
+        .catch(error => console.warn("[workspace] not released", String(error))));
+    }
+  }
+
   override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
     let passed = false;
     try {
@@ -745,10 +761,10 @@ export class EffectCIWorkflow extends RunWorkflow {
       const environment = this.env as unknown as Environment;
       if (dependencyBuild(event.payload)) {
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
-          () => super.run(event, prefixedSteps(step, "build: ")));
+          () => this.#attempt(event, prefixedSteps(step, "build: ")));
       }
       const build = async (required: RequiredImage) => {
-        await super.run({ ...event, payload: { ...event.payload, build: required } as unknown as GitHubCloudflare.WorkflowParameters },
+        await this.#attempt({ ...event, payload: { ...event.payload, build: required } as unknown as GitHubCloudflare.WorkflowParameters },
           prefixedSteps(step, `build ${required.image}:`));
       };
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
@@ -762,7 +778,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, build), started, step, root,
-        (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
+        (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
         needed => choose(`${needed.image}: dependencies`, needed));
       // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
       const repo = artifactsRepoName(environment, event.payload.repository);
@@ -772,13 +788,6 @@ export class EffectCIWorkflow extends RunWorkflow {
         effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], { queue }));
       passed = true;
       return result;
-    }
-    catch (error) {
-      // A run that failed before its checks may have left the Container that planned it.
-      // Beside what follows: it delays no revocation.
-      this.ctx.waitUntil(releaseContainer(this.env as unknown as Environment, event.instanceId, "Run failed")
-        .catch(error => console.warn("[workspace] not released", String(error))));
-      throw error;
     }
     finally {
       const environment = this.env as unknown as Environment;

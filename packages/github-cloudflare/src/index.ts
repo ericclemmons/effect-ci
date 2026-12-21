@@ -94,6 +94,14 @@ export const runBuild = (parameters: WorkflowParameters): string | undefined => 
   return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
 }
 
+/** The run's workspace, and its own Container's name; its checks' Containers are forks of it
+ * (`Cloudflare.forkedWorkspaceName`). A run again in another host image (CI.image), and a run's
+ * image build, get workspaces of their own. */
+export const runWorkspaceId = (parameters: WorkflowParameters, instanceId: string): string => {
+  const build = runBuild(parameters), image = runImage(parameters)
+  return build ? `${instanceId}:build-${build}` : image ? `${instanceId}:${image}` : instanceId
+}
+
 export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache" | "container"> {
   /** Workspace container options. A function selects them from the host's
    * deployment-time environment, such as a configured instance type. */
@@ -295,10 +303,7 @@ export const workflowEntrypoint = <A>(
     const cache = typeof options.cache === "function" ? options.cache(event.payload) : options.cache
     // Supersede per check, by inputs, on the run's branch (Cloudflare.branchSupersede).
     const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
-    // A run again in another host image (CI.image) gets workspaces of its own.
-    // A run's image build (CI.image) too.
-    const workspaceId = runBuild(event.payload) ? `${event.instanceId}:build-${runBuild(event.payload)}`
-      : runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId
+    const workspaceId = runWorkspaceId(event.payload, event.instanceId)
     // A host-wide Container cap: a check past it waits for a slot (Cloudflare.RunnerOptions.containerSlots).
     const slots = options.containerSlots?.(this.env, { exports: this.ctx.exports, instanceId: event.instanceId, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
