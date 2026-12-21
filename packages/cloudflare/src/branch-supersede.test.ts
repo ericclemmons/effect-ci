@@ -31,6 +31,8 @@ const commits: Record<string, Tree> = {
   c0: { "a/input.txt": "one", "b/input.txt": "one", "check.mjs": "" },
   c1: { "a/input.txt": "two", "b/input.txt": "two", "check.mjs": "" },
   c2: { "a/input.txt": "three", "b/input.txt": "two", "check.mjs": "" },
+  // An empty commit on c2: the same tree.
+  c3: { "a/input.txt": "three", "b/input.txt": "two", "check.mjs": "" },
 }
 const changes = async (from: string, to: string) => Supersede.changesOf(from, to,
   [...new Set([...Object.keys(commits[from]!), ...Object.keys(commits[to]!)])]
@@ -239,4 +241,22 @@ test("a check that can't run under a tracer (trace: false) runs as is, and passe
   assert.match(executed[1]!, /effect-ci-trace/, "every other check is traced")
   const timeline = (await feature.timeline()).map(line => line.slice(25))
   assert.ok(timeline.some(line => line.endsWith("passed untraced: no trace")), timeline.join("\n"))
+})
+
+test("an untraced check that passed counts for a later commit with the same tree, and reruns once the tree changed", async () => {
+  const feature = newState()
+  const executed: Array<string> = []
+  const run = async (name: string, commit: string) => {
+    await feature.push(commit)
+    return runSuperseded(branch(feature, "feature"), {
+      stepId: "test", command: `${untracedCheckMarker} node --test`, root, cwd: root, run: name, commit,
+      execute: async () => { executed.push(commit); return { exitCode: 0, stdout: `tested ${commit}\n`, stderr: "" } },
+      readFile: async () => undefined, interrupt: async () => {},
+    })
+  }
+  await run("run1", "c2")
+  assert.equal((await run("run2", "c3")).stdout, "tested c2\n", "c3's tree is c2's: nothing it could read changed")
+  assert.deepEqual(executed, ["c2"])
+  await run("run3", "c1")
+  assert.deepEqual(executed, ["c2", "c1"], "no trace says what it reads, so any change reruns it")
 })
