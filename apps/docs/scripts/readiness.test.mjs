@@ -21,6 +21,7 @@ test("the built features page contains the completed snapshot without browser re
   const hosted = JSON.parse(await readFile(new URL("../.cloudflare/state/hosted.json", import.meta.url), "utf8"))
   const run = hosted?.runs.find(run => run.recipe === "system-package")
   if (run?.conclusion === "success") assert.ok(evidence.includes(`href="${run.url}"`) && /🟢 Hosted/.test(evidence))
+  if (run) assert.ok(evidence.includes(`datetime="${hosted.fetchedAt}"`), "Hosted results show the date of their run")
   assert.doesNotMatch(html, /⏳|data-pending|data-refresh|\/api\/readiness|Loading checks from main|Refreshes every/)
 })
 
