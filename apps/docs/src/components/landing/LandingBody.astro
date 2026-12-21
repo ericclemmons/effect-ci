@@ -128,7 +128,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
-    <p>Every step is cached, signed and reused by default when its traced inputs are unchanged, <code>package.json</code> scripts included, on any branch. A pass that wrote nothing is skipped on its host-signed receipt. A pass that wrote files, like a build, runs through the Vite+ task cache, which restores its outputs without running it. The only opt-out is <code>CI.always</code>, for a step that must run every time.</p>
+    <p>Every step is cached, signed and reused by default when its traced inputs are unchanged, <code>package.json</code> scripts included, on any branch. A pass that wrote nothing is skipped on its host-signed receipt. A pass that wrote files, like a build, runs through the Vite+ task cache, which restores its outputs without running it when the host's cache has them. Only runs on the default branch fill that cache today, so a branch build can run again on main. The only opt-out is <code>CI.always</code>, for a step that must run every time.</p>
     <p class="note">Landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, after effect-ci 0.1.98; it ships in the next release. Until then, only steps marked <code>CI.check</code> are reused across branches.</p>
   </Fragment>
   <div class="matrix">
@@ -158,7 +158,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         </figure>
       </details>
     })}
-    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree and printed one "These files already passed" line. Today each step is reused on its own (a host-signed receipt, or the Vite+ cache restoring build's files), so the Effect CI side shows each check in that format.</p>
+    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree and printed one "These files already passed" line. Today each step is reused on its own (a host-signed receipt, or the Vite+ cache restoring build's files), so the Effect CI side shows each check in that format. The <code>vite build ⚡ cached</code> line illustrates the cache-hit path; it isn't a verified branch-to-main host run.</p>
   </div>
 </Section>
 
