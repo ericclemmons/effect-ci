@@ -4,4 +4,4 @@
  * `CI.on({ Push, … })` workflow then ran no steps for it. A spawned run is a plain local push.
  */
 export const localRunEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
-  Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GITHUB_") && key !== "EFFECT_CI_EVENT"))
+  Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GITHUB_") && !key.startsWith("EFFECT_CI_EVENT")))
