@@ -248,12 +248,10 @@ export const dependencyMarker = "/workspace/.effect-ci-dependencies";
 export const needsInstall = 75;
 export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
 
-/** `install` in a container that may have started from an installed-workspace snapshot
- * (@effect-ci/cloudflare's installCommandMarker first line): its node_modules are used
- * only when this checkout's install key, from every manifest and lockfile, Node and the
- * arch, is the one the snapshot recorded. Otherwise it installs; when the host allows it
- * (EFFECT_CI_INSTALLED_SNAPSHOT=write) it records the key and asks the host to save. */
-export const installedSnapshotInstall = (install: string) => ["# effect-ci install", "(",
+/** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
+ * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
+ * image whose build saw just what its key covers can be known to hold the same result. */
+export const projectInstall = (install: string) => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
   // The host computed this commit's key and started its image: nothing to install. The project's own
@@ -267,17 +265,9 @@ export const installedSnapshotInstall = (install: string) => ["# effect-ci insta
   "  else EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"; fi",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
-  `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m;`,
-  "for f in pnpm-lock.yaml pnpm-workspace.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb .npmrc; do [ -f \"$f\" ] && { echo \"$f\"; cat \"$f\"; }; done;",
-  "find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done; } | sha256sum | cut -c1-64)",
-  "if [ -d node_modules ] && [ \"$(cat /workspace/.effect-ci-installed 2>/dev/null)\" = \"$k\" ]; then echo \"installed workspace from snapshot ($k)\" >&2; exit 0; fi",
-  "rm -f /workspace/.effect-ci-installed; s=$(date +%s%3N)",
+  "s=$(date +%s%3N)",
   `${install} || exit $?`,
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
-  "[ \"\${EFFECT_CI_INSTALLED_SNAPSHOT:-}\" = write ] || exit 0",
-  // The request carries node_modules' size (KiB): the host declines one over its limit.
-  "n=$(find . -name node_modules -type d -prune -not -path './.git/*' -print0 | xargs -0 -r du -skc | tail -n 1 | cut -f1); echo \"installed workspace is ${n:-0} KiB\" >&2",
-  "echo \"$k\" > /workspace/.effect-ci-installed && echo \"${n:-0}\" > /tmp/effect-ci-installed-snapshot",
   ")"].join("\n");
 
 /** The host's own steps: they run in the run's own Container, never a check's. */
@@ -441,8 +431,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(installedSnapshotInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
+    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -452,7 +442,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
-    yield* repository.exec(installedSnapshotInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
+    yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
       : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { [CIInternal.uncached]: true });
     return workspace;
   });

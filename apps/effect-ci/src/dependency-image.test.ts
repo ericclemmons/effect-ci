@@ -7,7 +7,7 @@ import test from "node:test";
 import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
-import { dependencyMarker, dependencyScripts, installedSnapshotInstall } from "./standalone-program.ts";
+import { dependencyMarker, dependencyScripts, projectInstall } from "./standalone-program.ts";
 
 const lock = (extra = "") => `---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\n  'packages/@scope/lib': {}\n\n  packages/app:\n    dependencies:\n      lib:\n        specifier: workspace:*\n        version: link:../@scope/lib\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-${extra}}\n`;
 const project = (): Record<string, string> => ({
@@ -187,7 +187,7 @@ test("with real pnpm: a check in the image gets what its own install would give 
       assert.ok(existsSync(join(root, "home/.cache/ms-playwright")), "what the project's own image had in its cache stays");
       // The next commit's check: its checkout beside the image's node_modules.
       write(checkout, { ...committed, ...change });
-      const output = sh(checkout, `sh -c '${local(root, installedSnapshotInstall("pnpm install --frozen-lockfile")).replaceAll("'", "'\\''")}'`,
+      const output = sh(checkout, `sh -c '${local(root, projectInstall("pnpm install --frozen-lockfile")).replaceAll("'", "'\\''")}'`,
         after.key === before.key ? { EFFECT_CI_DEPENDENCY_KEY: after.key } : { EFFECT_CI_DEPENDENCY_REASON: "no image has these dependencies yet" });
       write(fresh, { ...committed, ...change });
       sh(fresh, "pnpm install --frozen-lockfile");
@@ -248,7 +248,7 @@ test("a check in its project's image installs nothing and runs the project's scr
   try {
     const repository = join(root, "repository");
     mkdirSync(join(repository, "node_modules"), { recursive: true });
-    const command = installedSnapshotInstall("echo INSTALLED > installed").replaceAll("/workspace", root).replaceAll("date +%s%3N", "echo 0")
+    const command = projectInstall("echo INSTALLED > installed").replaceAll("/workspace", root).replaceAll("date +%s%3N", "echo 0")
       .replaceAll("sha256sum", "cksum");
     const run = (env: Record<string, string>) => {
       rmSync(join(repository, "installed"), { force: true });
@@ -271,6 +271,8 @@ test("a check in its project's image installs nothing and runs the project's scr
     const none = run({ EFFECT_CI_DEPENDENCY_REASON: "no lockfile" });
     assert.equal(none.installed, true);
     assert.match(none.stderr, /installing here: no lockfile/);
+    // What an earlier install left behind never stands in for one: its scripts read files no key covers.
+    assert.equal(run({ EFFECT_CI_DEPENDENCY_REASON: "no lockfile" }).installed, true);
     // A script that fails fails the check, as a failed install does.
     writeFileSync(dependencyScripts.replace("/workspace", root), "set -e\nfalse\n");
     assert.notEqual(run({ EFFECT_CI_DEPENDENCY_KEY: "key-1" }).status, 0);

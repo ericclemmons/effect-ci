@@ -20,8 +20,6 @@ import type { SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
-import type { DependencySource } from "./dependency-image.ts";
-import { installedWorkspaceKey } from "./installed-workspace.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 import { SecretProxy, secretHosts, secretPlaceholder } from "./secret-proxy.ts";
 
@@ -129,15 +127,6 @@ export class WorkspaceContainer extends Base {
     const active = this.deployment;
     return active && capability === active.capability ? active.proxy.fetch(request)
       : new Response("Deployment proxy inactive", { status: 403 });
-  }
-
-  /** A commit's installed workspace, read from Artifacts before its container starts. */
-  protected override async installedSnapshotKey(repository: string, revision: string): Promise<string | undefined> {
-    const environment = this.env as ArtifactsEnvironment;
-    const repo = artifactsRepoName(environment, repository);
-    if (!repo || !environment.ARTIFACTS || !/^[0-9a-f]{40}$/.test(revision)) return undefined;
-    using artifacts = await environment.ARTIFACTS.get(repo);
-    return installedWorkspaceKey(artifacts as unknown as DependencySource, repo, revision);
   }
 
   /** Up to 20 first parents of `revision`, nearest first, read from Artifacts (a checkout's baseline). */

@@ -88,7 +88,7 @@ const runContainers = (environment: Environment) => {
 };
 
 const defaultBranches = new Map<string, Promise<string>>();
-/** Whether a run is on its repository's default branch: only those save installed workspaces and write the task cache. */
+/** Whether a run is on its repository's default branch: only those write the task cache. */
 /** The repository's default branch ref (`refs/heads/main`), or undefined off Artifacts. */
 const defaultRef = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<string | undefined> => {
   const repo = artifactsRepoName(environment, parameters.repository);
@@ -105,7 +105,7 @@ const defaultRef = async (environment: Environment, parameters: GitHubCloudflare
 };
 
 /** Whether this run is its default branch's run of a commit the host landed there (artifacts-push.ts
- * landedRun): only that run deploys, writes the default branch's receipts and its installed snapshot. */
+ * landedRun): only that run deploys, writes the default branch's receipts. */
 /** The default image, or the CI.image a workflow asked for on its rerun: the name a host deploy
  * bound, or the digest this host built in a run. An image build runs in the default image plus Docker Engine. */
 const hostContainer = (environment: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
@@ -526,7 +526,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
         ...await taskCacheEnvironment(environment as unknown as Environment, run.exports, parameters),
-        ...await hostLandedRun(environment as unknown as Environment, run.exports, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
         ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
