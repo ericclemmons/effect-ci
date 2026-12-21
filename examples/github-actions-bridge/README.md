@@ -10,7 +10,7 @@ App, no webhook.
 - uses: actions/checkout@v4
   with: { fetch-depth: 0, persist-credentials: false }
 - run: git checkout -B "gh/pr-${{ github.event.pull_request.number }}"
-- run: npx --yes effect-ci push --format=text
+- run: npx --yes effect-ci push --force --format=text
   env:
     EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
     CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -66,6 +66,11 @@ same lines, but **exits 0 when a check fails**: the host moves a branch before
 it runs it, so Git reports the ref update as accepted. Only the default branch
 is gated (`! [remote rejected] main -> main (checks failed …)`). `effect-ci push`
 reads the host's `✗` line and exits 1.
+
+`--force`: each PR update is a new merge commit (and a rebase rewrites the
+branch), so the job replaces the host's `gh/pr-<number>` instead of
+fast-forwarding it. Without it, the second push of a PR is rejected
+(`! [rejected] HEAD -> gh/pr-1 (fetch first)`). `main` is pushed without it.
 
 A push to `main`:
 

@@ -25,9 +25,9 @@ jobs:
       # A PR checks out GitHub's merge commit, detached: name it gh/pr-<number>.
       # main stays main, so the host's protected main gates it (and may deploy).
       - run: git checkout -B "${{ github.event_name == 'pull_request' && format('gh/pr-{0}', github.event.pull_request.number) || github.ref_name }}"
-      # effect-ci <= 0.1.95 wants GitHub OIDC inside Actions and ignores the service
-      # token; drop `GITHUB_ACTIONS=false` once the fix in this PR is released.
-      - run: GITHUB_ACTIONS=false npx --yes effect-ci@0.1.95 push --format=text
+      # A PR's merge commit is new on every update (and a rebase rewrites the branch):
+      # GitHub owns gh/pr-<number>, so the host's copy is replaced, not fast-forwarded.
+      - run: npx --yes effect-ci@latest push --format=text ${{ github.event_name == 'pull_request' && '--force' || '' }}
         env:
           EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
