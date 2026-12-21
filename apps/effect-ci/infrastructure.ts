@@ -29,6 +29,7 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
+import { keepSettings, liveSettings } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, deployedContent, workflowImages } from "./workflow-images.ts"
@@ -61,9 +62,11 @@ const assertCanCreateTokens = async (token: string, source: "token" | "login") =
   cf auth login --force`)
 }
 
-/** Authenticate with the cf login and default the operator to the logged-in user. */
-export const prepareDeployment = async () => {
+/** Authenticate with the cf login and default the operator to the logged-in user. For the host itself
+ * (`host`), settings this deploy doesn't name stay as the live host has them. */
+export const prepareDeployment = async (options: { readonly host?: boolean } = {}) => {
   const login = await cloudflareLogin()
+  if (options.host) keepSettings(process.env, await liveSettings(login, process.env.EFFECT_CI_WORKER_NAME || "effect-ci", process.env))
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
     if (deployFromMain()) await assertCanCreateTokens(login.token, process.env.CLOUDFLARE_API_TOKEN ? "token" : "login")
@@ -142,8 +145,8 @@ const githubRepository = () => process.env.CI ? undefined : process.env.EFFECT_C
 
 /** `setup --deploy-from-main` (and this repo's host CD): two user API tokens, the issuer and
  * CI's deploy token. The issuer gives runs on main deploy credentials, and builds images and
- * deletes snapshots. A plain setup creates no API tokens and has none of those. Pass it on
- * every setup: one without it deletes both tokens. */
+ * deletes snapshots. A plain setup creates no API tokens and has none of those. A host set up
+ * with it keeps it (live-settings.ts); `--no-deploy-from-main` deletes both tokens. */
 // A host that deploys itself (EFFECT_CI_SELF_DEPLOY, selfDeploySecrets) deploys from main too.
 const deployFromMain = () => ["1", "true"].includes(process.env.EFFECT_CI_DEPLOY_FROM_MAIN ?? "") || !!githubRepository() || !!process.env.EFFECT_CI_SELF_DEPLOY
 
@@ -318,6 +321,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
+      // The next setup reads these two back (live-settings.ts).
+      ...(profile.image ? { EFFECT_CI_CUSTOM_IMAGE: profile.image } : {}),
+      ...(process.env.EFFECT_CI_STATE_STORE ? { EFFECT_CI_STATE_STORE: process.env.EFFECT_CI_STATE_STORE } : {}),
       EFFECT_CI_IMAGES: found.map(image => `${image.name}=${image.content}`).join(","),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
@@ -393,7 +399,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }))
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  await prepareDeployment()
+  await prepareDeployment({ host: true })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
@@ -412,7 +418,7 @@ const runAlchemist = <A>(program: Effect.Effect<A, unknown, any>) =>
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. */
 export const destroyHost = async (source: HostSource, options: { confirm: boolean }) => {
-  const login = await prepareDeployment()
+  const login = await prepareDeployment({ host: true })
   const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
   // The registry keeps a host's images after its container applications go: list them too.
   const credential = await registryCredential({ host: "registry.cloudflare.com", accountId: login.accountId, repository: "" }, login.token, ["push", "pull"])
