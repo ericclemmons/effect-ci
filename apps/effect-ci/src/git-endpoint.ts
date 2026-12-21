@@ -391,6 +391,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
   const asked = new Set<string>();
+  // An error's lines already shown: a check's error comes again in the run's (#839).
+  const shown = new Set<string>();
+  const errorLines = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
   const quietMs = context.pollMs ?? 2000;
   /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the
    * run does, so whenever it is quiet `stop` decides whether to keep reading. Returns how many it read. */
@@ -422,7 +425,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         let event: RunEvent & { eventId?: number };
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
-        for (const text of eventLines(event)) progress(text);
+        for (const text of event.error ? errorLines(event) : eventLines(event)) progress(text);
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
@@ -445,7 +448,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       if (outcome === "failed") {
         const status = await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
-        if (typeof message === "string") for (const line of eventLines({ error: { message } })) progress(line);
+        if (typeof message === "string") for (const line of errorLines({ error: { message } })) progress(line);
       }
       progress(outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed`);
       return outcome;
@@ -513,13 +516,17 @@ export const eventLines = (event: RunEvent): string[] => {
         return [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`, error.output?.stderr ?? "", error.output?.stdout ?? ""].join("\n");
       } catch { return line; }
     }).join("\n");
-    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line)).slice(-40);
+    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line) && !installChatter(line)).slice(-40);
   }
   if (event.type !== "step_completed") return [];
   let value = event.output;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { /* plain text */ } }
   const output = value && typeof value === "object" ? value as { stdout?: unknown; stderr?: unknown } : undefined;
   return [output?.stdout, output?.stderr].filter((text): text is string => typeof text === "string" && text.trim() !== "")
-    .flatMap(text => text.trimEnd().split("\n"));
+    .flatMap(text => text.trimEnd().split("\n")).filter(line => !installChatter(line));
 };
+
+/** pnpm's progress: redrawn counters and the bar of `+`s. What it installed, and its errors, stay. */
+const installChatter = (line: string) =>
+  /^(Progress: resolved \d+|Packages: [+-]\d+|[+-]{8,}\s*$)/.test(line.split("\r").at(-1)!.trim()) || /^Progress: resolved \d+/.test(line);
 

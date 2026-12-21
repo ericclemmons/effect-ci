@@ -390,6 +390,25 @@ test("git push of a failing branch prints what failed, not only that it failed",
   assert.ok(progress.slice(0, failed).some(line => line.includes("✖ queue race: broken on purpose")), progress.join("\n"));
 });
 
+// #839: the remote output repeated each check's error: once from its step's event, again from the run's error.
+test("git push of a failing branch prints each failure once", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  // The check's step fails with the same error the run then fails with.
+  const failure = { version: 1, stepId: "test", exitCode: 1, output: { stdout: "✔ counter works\n✖ queue race: broken on purpose\n", stderr: "" } };
+  setEvents(async () => new Response(`${JSON.stringify({ eventId: 1, type: "step_failed", stepName: "test",
+    error: { message: `[effect-ci-command-error-v1]${JSON.stringify(failure)}` } })}\n`));
+  const { progress } = await push("refs/heads/feature", zero, broken);
+  assert.equal(progress.filter(line => line.includes("✖ queue race: broken on purpose")).length, 1, progress.join("\n"));
+});
+
+test("a step's output drops pnpm's progress chatter, keeping what it said", () => {
+  const stdout = "Progress: resolved 1, reused 0, downloaded 0, added 0\rProgress: resolved 812, reused 790, downloaded 22, added 812, done\n" +
+    "Packages: +812\n++++++++++++++++++++++++++++++++\nProgress: resolved 812, reused 790, downloaded 22, added 812, done\n" +
+    "dependencies:\n+ effect 3.19.0\nDone in 4.2s\n✔ counter works\n";
+  assert.deepEqual(eventLines({ type: "step_completed", output: { stdout } }), ["dependencies:", "+ effect 3.19.0", "Done in 4.2s", "✔ counter works"]);
+});
+
 // The bridge's main push on 58f1fda printed only "✗ main was not updated": a busy run's event stream
 // never goes quiet, so the queue heard the failure first and stopped the push's follower before it
 // read the run's error.
