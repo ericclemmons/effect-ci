@@ -343,6 +343,19 @@ export const keepalive = (write: (line: string) => void, every = keepaliveEvery,
 /** The default branch moves only to a commit that passed, through its merge queue.
  * The push waits for its place in line; the queue may land it as a rebased commit.
  * Returns the rejection, or undefined when it landed. */
+/** A host deployed seconds ago can answer its first Durable Object or Workflow calls with the
+ * runtime's "internal error; reference = …": call again. enqueue is idempotent per commit and
+ * poll only reads, so a repeat is safe. */
+export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, attempts = 5): Promise<A> {
+  for (let attempt = 1; ; attempt++) {
+    try { return await call(); }
+    catch (error) {
+      if (attempt >= attempts || !/internal error/i.test(String(error))) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(baseMs, 500) * 2 ** (attempt - 1)));
+    }
+  }
+}
+
 async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
   progress: (line: string) => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
@@ -355,11 +368,11 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     }
   }
   const queue = context.queue(repo, branch);
-  const { id } = await queue.enqueue({ before: update.before, after: update.after });
+  const { id } = await retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs);
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {
-    const status = await queue.poll(id, seen);
+    const status = await retryInternal(() => queue.poll(id, seen), context.pollMs);
     // The run it follows failed: let the follower print what failed (the run's error) before the
     // queue says so. A busy run's events never go quiet, so the queue often hears it first.
     if (following && status.done && "error" in status.done && status.done.runId === following.runId) await following.done;

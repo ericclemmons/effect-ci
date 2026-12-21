@@ -526,3 +526,16 @@ test("a pushed approval with no summary still prompts, with the title alone", ()
   assert.ok(approval);
   assert.deepEqual(approvalLines(approval).slice(0, 2), ["⏸ Approval requested: Ship it?", "  Run: https://host.example/runs/run-1"]);
 });
+
+test("the push gate calls the merge queue again after the runtime's internal error, and only then", async () => {
+  const { retryInternal } = await import("./git-endpoint.ts");
+  let calls = 0;
+  assert.equal(await retryInternal(async () => { if (++calls < 3) throw new Error("internal error; reference = abc"); return "ok"; }, 1), "ok");
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(retryInternal(async () => { calls++; throw new Error("the merge queue lost this push"); }, 1), /lost this push/);
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(retryInternal(async () => { calls++; throw new Error("internal error; reference = x"); }, 1, 3), /internal error/);
+  assert.equal(calls, 3);
+});
