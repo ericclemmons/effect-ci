@@ -95,26 +95,36 @@ test("a Container that can't start from its project's image starts from the defa
     stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
       import { WorkspaceContainer } from "./index.ts";
       export default { async fetch(request) {
-        const { options, broken } = await request.json();
-        const log = [];
+        const { options, broken, reset } = await request.json();
+        const log = [], stored = new Map();
+        const storage = { get: async key => stored.get(key), put: async (key, value) => { stored.set(key, value); }, delete: async key => stored.delete(key), sync: async () => {} };
         const container = { running: false, destroy: async () => { log.push("destroy"); container.running = false; },
           exec: async argv => { log.push(argv.join(" ")); return { output: async () => ({ exitCode: 0 }) }; } };
-        const receiver = { container: () => container, startWorkspace: async options => {
+        const receiver = { ctx: { storage }, container: () => container, startWorkspace: async options => {
           log.push("start " + options.image); container.running = true;
           if (options.image === broken) throw new Error("no such image");
+          if (options.image === reset) { log.push("Object restarts"); await new Promise(() => {}); }
         } };
-        try { await WorkspaceContainer.prototype.ensureRunning.call(receiver, options); } catch (error) { log.push(error.message); }
+        const ensure = () => WorkspaceContainer.prototype.ensureRunning.call(receiver, options);
+        try {
+          await Promise.race([ensure(), ...(reset ? [new Promise(resolve => setTimeout(resolve, 100))] : [])]);
+          if (reset) await ensure();
+        } catch (error) { log.push(error.message); }
         return Response.json(log);
       } };` },
     bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"],
   });
   const runtime = new Miniflare({ workers: [{ config: { name: "fallback-image-test", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } } } }] });
-  const call = async (options: unknown, broken?: string) =>
-    (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ options, broken }) })).json();
+  const call = async (options: unknown, broken?: string, reset?: string) =>
+    (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ options, broken, reset }) })).json();
   try {
     assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }), ["start baked"]);
     assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }, "baked"), ["start baked", "destroy", "start default", "touch /tmp/effect-ci-other-image"]);
+    // The Object restarts while the default image sets up: the next call finds a running Container and still marks it.
+    assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }, "baked", "default"),
+      ["start baked", "destroy", "start default", "Object restarts", "touch /tmp/effect-ci-other-image"]);
+    assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }, undefined, "baked"), ["start baked", "Object restarts"]);
     assert.deepEqual(await call({ image: "baked" }, "baked"), ["start baked", "no such image"]);
   } finally { await runtime.dispose(); }
 });
