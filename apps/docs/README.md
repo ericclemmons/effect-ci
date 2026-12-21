@@ -20,15 +20,16 @@ them, so HTML, search, and Markdown exports share the same content. The committe
 `nimbus.json` records the reviewed starter version; `.nimbus/` is a generated cache.
 
 The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
-docs behind it. It shows rather than tells: the prototype banner, the payoff, and Effect CI
-and GitHub Actions running the same merge commit side by side, each header's bar growing
-for its run time. ABOUT.md's "Typical CI vs Effect CI" table follows, drawn as what each
-side types or prints (`Compare.astro`). Each section then shows one differentiator: Effect
-CI on the left, GitHub Actions on the right (or Effect CI alone where GitHub has no
-equivalent), as replaying terminals, code over its terminal (`Ide.astro`), a waterfall
-(`Trace.astro`) or a plan graph. Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+,
-🔏 verified by a host-signed receipt. "Real world" closes with the paired-run replay and the
-Effect-TS/effect case study. Brand accent is Cloudflare orange; no red/green pairs.
+docs behind it. It shows rather than tells. Every Effect CI vs GitHub Actions comparison is
+one window (`Window.astro`) split down the middle, Effect CI left, stacked on narrow screens:
+recorded paired runs race on one timeline with a finish line when Effect CI is done
+(`Race.astro`, the hero and the reuse tabs); code examples are one IDE window, two editor
+tabs over one terminal split on the same line (`Ide.astro`); supersede is a waterfall
+(`Trace.astro`); the rest are two terminals (`SplitTerm.astro`). ABOUT.md's "Typical CI vs
+Effect CI" table is drawn the same way (`Compare.astro`). Effect CI alone where GitHub has
+no equivalent. Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+, 🔏 verified by a
+host-signed receipt. "Real world" closes with the paired-run replay and the Effect-TS/effect
+case study. Brand accent is Cloudflare orange; no red/green pairs.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 
