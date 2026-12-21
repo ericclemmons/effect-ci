@@ -17,6 +17,8 @@ export interface IsolatePlan {
   readonly planned: unknown;
   /** Every path the evaluation read, found or not: what a later commit must leave alone to reuse it. */
   readonly reads: ReadonlyArray<string>;
+  /** Where the time went: reading and stripping the files, then loading and evaluating them. */
+  readonly timings?: { readonly readMs: number; readonly evaluateMs: number };
 }
 
 const limits = { files: 64, bytes: 1024 * 1024 };
@@ -61,6 +63,7 @@ export const planInIsolate = async (options: {
   readonly cwd: string;
 }): Promise<IsolatePlan | undefined> => {
   const entry = options.workflowPath ?? ".agents/ci.ts";
+  const started = Date.now();
   const modules: Record<string, { js: string }> = {};
   const reads: Array<string> = [];
   let bytes = 0;
@@ -94,6 +97,7 @@ export const planInIsolate = async (options: {
     if (unsupported || /\bimport\s*\(\s*[^"'\s)]/.test(code) || /\brequire\s*\(/.test(code)) return undefined;
     modules[`project/${path}`] = { js: code };
   }
+  const read = Date.now();
   const sources = { "main.js": { js: mainModule(`project/${entry}`) }, ...modules };
   const id = `plan-${planSdkVersion}-${await digest(JSON.stringify(sources))}`;
   const worker = options.loader.get(id, async () => ({
@@ -106,7 +110,8 @@ export const planInIsolate = async (options: {
   }));
   const planner = worker.getEntrypoint("Planner") as unknown as { plan(goals: ReadonlyArray<string>, cwd: string): Promise<string> };
   try {
-    return { planned: JSON.parse(await planner.plan([...options.goals], options.cwd)), reads };
+    const planned = JSON.parse(await planner.plan([...options.goals], options.cwd));
+    return { planned, reads, timings: { readMs: read - started, evaluateMs: Date.now() - read } };
   } catch { return undefined; }
 };
 
