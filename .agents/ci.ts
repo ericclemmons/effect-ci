@@ -96,7 +96,9 @@ export const deployHost = CI.step("deploy host", function* () {
     'EFFECT_CI_OPERATOR_EMAILS="$HOST_OPERATOR_EMAILS" CLOUDFLARE_ACCOUNT_ID="$HOST_ACCOUNT_ID" EFFECT_CI_WORKER_NAME="$HOST_NAME"',
     'pnpm exec alchemy deploy --stage "$HOST_NAME" --yes',
   ].join(" "));
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } });
+  // The deploy builds the repository browser and bundles the Worker: in the default 4 GiB it peaked
+  // at 3.99 GiB and the Container killed it (effect-ci-checks, 2026-12-21).
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, memory: "8 GiB" });
 
 const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
 
