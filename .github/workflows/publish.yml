@@ -50,7 +50,11 @@ jobs:
         id: version
         working-directory: packages/effect-ci
         run: |
-          latest=$(npm view effect-ci version 2>/dev/null || echo 0.0.0)
+          # npm's registry can lag a release by minutes, so also read the newest release tag.
+          git fetch --quiet --tags origin
+          npm_latest=$(npm view effect-ci version 2>/dev/null || echo 0.0.0)
+          tag_latest=$(git tag --list 'v[0-9]*' | sed 's/^v//' | sort -V | tail -1)
+          latest=$(printf '%s\n%s\n' "$npm_latest" "${tag_latest:-0.0.0}" | sort -V | tail -1)
           current=$(node -p 'require("./package.json").version')
           # Keep a version set by hand if it's newer than npm's; otherwise bump npm's patch.
           if [ "$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)" != "$latest" ]; then
