@@ -7,8 +7,9 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - .github/workflows/e2e.yml
-  push:
-    branches: [main, codex/oidc-runner-integration]
+  # Main at release (publish.yml dispatches it) or by hand: not every main push.
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:

@@ -1,11 +1,10 @@
 name: Documentation
 
+# Builds on pull requests; publishes at release (publish.yml dispatches it) or by hand.
 on:
   pull_request:
-  workflow_run:
-    workflows: ["GitHub Actions / Recipe checks", "Effect CI / Monorepo", "Parallel recipes"]
-    types: [completed]
-    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -35,8 +34,7 @@ jobs:
     name: Publish documentation
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.event == 'push')
+      github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -52,7 +50,7 @@ jobs:
       # Only same-repository main pushes reach this job; never execute PR artifacts.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 20
       # publish.yml pushes release commits with GITHUB_TOKEN, so no checks run on them.
       # The docs show the change a release commit releases.
