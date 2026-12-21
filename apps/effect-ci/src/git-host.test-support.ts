@@ -15,6 +15,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
+import { runWithDeadline } from "./deadline.test-support.ts";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { gitReader } from "./git-reader.test-support.ts";
 import { memoryQueues } from "./merge-queue.ts";
@@ -118,8 +119,9 @@ export const setup = async (options: StorageOptions = {}) => {
   const repoPath = (name: string) => join(bare, `${name}.git`);
   const states = new Map<string, string>();
   const started: string[] = [];
-  const has = (revision: string, word: string) => spawnSync("git", ["grep", "-q", word, revision], { cwd: repoPath("app") }).status === 0;
-  // A run fails when any file of its commit says "broken"; one that says "ship" waits
+  const has = (revision: string, word: string) => spawnSync("git", ["grep", "-qI", word, revision], { cwd: repoPath("app") }).status === 0;
+  // Text files only (-I): a random 16 MB blob says "ship" once in ~256 pushes, and its push then waits for an approval.
+  // A run fails when any text file of its commit says "broken"; one that says "ship" waits
   // for approval of its deploy step, and passes when approved.
   const workflow = {
     create: async ({ id, params }: { id: string; params: { revision: string } }) => {
@@ -191,19 +193,18 @@ export const setup = async (options: StorageOptions = {}) => {
   // `timeout` kills the command: a hang fails the test, not the whole run.
   const run = (cwd: string, args: string[], options: { command?: string; env?: NodeJS.ProcessEnv; timeout?: number;
     onOutput?: (output: string, child: ChildProcessWithoutNullStreams) => void } = {}) =>
-    new Promise<{ status: number | null; output: string }>(resolve => {
-      const child = spawn(options.command ?? "git", args, { cwd, ...(options.env ? { env: options.env } : {}), ...(options.timeout ? { timeout: options.timeout } : {}) });
-      let output = "";
-      const take = (chunk: Buffer) => { output += chunk; options.onOutput?.(output, child); };
-      child.stderr.on("data", take);
-      if (options.command) child.stdout.on("data", take);
-      child.on("close", status => resolve({ status, output }));
-    });
+    runWithDeadline(options.command ?? "git", args, { cwd, ...(options.env ? { env: options.env } : {}), timeoutMs: options.timeout, onOutput: options.onOutput,
+      label: `${options.command ?? "git"} ${args.join(" ")}` });
   const push = (...refspecs: string[]) => run(work, ["push", remote, ...refspecs]);
   const storageHead = (ref: string) => { try { return git(repoPath("app"), "rev-parse", "--verify", ref); } catch { return undefined; } };
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
   /** A plain Git server over the same storage: what `git` does without the host. */
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
   return { dir, work, remote, port, commit, push, run, storageHead, storageGit, started, decisions, plainRemote, seen: artifactsStorage.seen,
-    close: () => { host.close(); artifactsStorage.server.close(); plainStorage.server.close(); rmSync(dir, { recursive: true, force: true }); } };
+    // Everything ends: a push still following a waiting run would keep this process alive after its tests.
+    close: () => {
+      for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");
+      for (const server of [host, artifactsStorage.server, plainStorage.server]) { server.close(); server.closeAllConnections(); }
+      rmSync(dir, { recursive: true, force: true });
+    } };
 };

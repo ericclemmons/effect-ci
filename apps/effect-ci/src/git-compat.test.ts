@@ -13,8 +13,10 @@ const report = (results: ReadonlyArray<Result>) =>
 
 // Four tests, each with a quarter of the cases and a host of its own, so a test run can split them.
 const parts = 4;
+// Every case takes under a few seconds. A git command that takes this long hung: it fails with its name, output and processes.
+const timeoutMs = 20_000;
 for (let part = 0; part < parts; part++)
-test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host answer every git command alike`, { timeout: 180_000 }, async t => {
+test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host answer every git command alike`, { timeout: 120_000 }, async t => {
   const context = await setup();
   t.after(context.close);
   const plain = context.plainRemote("plain");
@@ -22,9 +24,9 @@ test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host 
   const [server, host] = await Promise.all([
     // A bare repository per case against plain Git: its http-backend races itself when one case deletes a ref
     // another case's push is reading ("remote: fatal: bad object refs/heads/…" on a loaded machine).
-    runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 8, select,
+    runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 8, timeoutMs, select,
       perCase: slug => { const remote = context.plainRemote(`plain-${slug}`); return { name: "plain git", remote, seed: remote }; } }),
-    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8, select }),
+    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8, timeoutMs, select }),
   ]);
   t.diagnostic(`\n${matrixTable([{ title: "plain git", results: server }, { title: "host", results: host }])}`);
   assert.equal(report(server), "", "the cases hold against plain Git");
