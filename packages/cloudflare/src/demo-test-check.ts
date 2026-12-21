@@ -22,8 +22,8 @@ export const testNotesRef = "refs/notes/effect-ci-demo-tests-v1";
 export const testCommand =
   "env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp CI=true ./node_modules/.bin/vp test --run";
 export const testFixedInputs: Record<string, string> = {
-  "package.json": "9aabd129db669e1425060fbec3edef028555f5d0cb52d8c33ecbeb9ac2c7e421",
-  "package-lock.json": "6e20955a04361c914efdd5ed701335bfa507607cbd70cee748da8f5068bd93aa",
+  "package.json": "92adaa533b7d457639689303bec3683c7475651042354448e552a1ede0313a8c",
+  "package-lock.json": "26a69161aec5c09847d188d7c3b440f5d461384651e0cf977d4d0feb5f18a684",
   "vite.config.ts": "7bc09977035bc1a7542df0053a8ecaf6e61b111c443b302518210cd7754bf14e",
   "tsconfig.json": "0b416efba95d4742f4bfbcae9af3d25342caa622f4401e711d2d0fe62eb1864e",
   "src/app.ts": "04b8af3ea0986e7719a2155bd6c4fd5f909a9fc8a87e6cb5cd9875c1b497c0d4",
