@@ -19,11 +19,21 @@ The loader resolves repository links and source snippets before Nimbus renders
 them, so HTML, search, and Markdown exports share the same content. The committed
 `nimbus.json` records the reviewed starter version; `.nimbus/` is a generated cache.
 
-The About homepage lives outside Getting started. Its checklist links to runnable
-examples and distinguishes current capabilities from the simulated future flow.
+The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
+docs behind it. It opens with the prototype banner (Effect Days, December 2026), the
+payoff, and Effect CI and GitHub Actions running the same merge commit side by side, then
+four sourced numbers. The "Typical CI vs Effect CI" table follows. After that, each section
+names one differentiator and compares it: Effect CI on the left, Typical CI (GitHub Actions)
+on the right, each shown working: a terminal that replays line by line, a plan graph, or
+code. "Real world" closes with the paired-run replay and the Effect-TS/effect case study. Terminal
+output is copied from the walkthrough, an example's recorded run or the replay data; anything
+assembled for illustration says so in its title. It ends with links into the docs.
+
+The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
+
 Getting started → Install renders the root README's setup instructions at `/install/`.
 
-The homepage replays one real run of each scenario (a commit on a branch, then
+Under "Real world", the homepage replays one real run of each scenario (a commit on a branch, then
 each GitHub merge button) at real speed: GitHub's own job log beside what
 `effect-ci push` printed, each line at the moment it appeared. Above them, "Effect
 CI vs GitHub" breaks both runs into the same steps (push, start, setup, install,
@@ -37,19 +47,12 @@ browser replays the selected tab when it scrolls into view.
 
 [Run replay](./src/components/RunReplay.astro "source")
 
-Right after the replay, the home page renders `ABOUT.md`: "How it beats GitHub
-Actions" is a table of the differences behind the replay, each true of the current
-release. The walkthrough links to it instead of keeping its own copy.
+Right after the hero, the home page renders `ABOUT.md`: "Typical CI vs Effect CI"
+is a table of the differences, each true of the current release. The walkthrough links to it instead of keeping its own copy.
 
-After it, "A real week of Effect's CI" replays every push of the effect-replay pilot (20 merged
-Effect-TS/effect PRs and their merges, Dec 3–10) at its real time, compressed to 80 seconds with
-quiet stretches shortened: GitHub's measured runs above, Effect CI's simulated runs below, one lane
-per PR plus `main`, with live counters. The data is `src/effect-week.json`, written by the case
-study's `scripts/effect-week.ts`; its README says what is measured and what is predicted. The page
-renders the whole week finished; the browser fetches the same file and plays it when it scrolls
-into view, or shows the finished week with reduced motion.
-
-[Effect week](./src/components/EffectWeek.astro "source")
+The hero's "merges verified before they land" number comes from `src/effect-week.json`,
+written by the effect-replay case study's `scripts/effect-week.ts`; its README says what is
+measured and what is predicted.
 
 `/examples/supersede-by-inputs/` ends with "The next push", which compares what
 happens when a new push lands while CI runs. GitHub's column is Effect-TS/effect's
