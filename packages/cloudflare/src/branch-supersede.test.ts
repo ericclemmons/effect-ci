@@ -432,7 +432,7 @@ test("a pass doesn't count again after a commit that changed what it read, thoug
     if (await reusedResult(branch(main, "main"), check)) return "reused"
     await runSuperseded(branch(main, "main"), { ...check, root, interrupt: async () => {},
       execute: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "" } },
-      readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
     return ran ? "ran" : "reused"
   }
   await main.push("c1")

@@ -114,7 +114,7 @@ const approvals = () => {
             return { exitCode, stdout: "", stderr: approved ? "" : `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId: "ship", title, summary: "", key })}\n` };
           },
           // Only what follows the approval reads ship.txt.
-          readFile: async () => JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
+          readFile: async (path: string) => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
           .catch(() => ({ error: "Container stopped" }));
       },
     }, `approval-${++runs}`);
