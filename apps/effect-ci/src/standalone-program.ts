@@ -545,37 +545,46 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // The Worker's own plan can't see the project's checks: a stand-in marks the
       // checkout as forked. Each check checks the commit out in its own Container.
       return { checks: [{ target: "planned checks", stepId: "planned checks", after: [], optional: false, secrets: [] }] };
-    const workspace = yield* install(repository);
-    const goals = yield* goalsOf(workspace);
+    const unInstalled = root === "." ? repository : repository.directory(root);
+    const goals = yield* goalsOf(unInstalled);
     // The whole workflow in one command (no plan to fork): granted every secret the plan declares.
     let declared: ReadonlyArray<string> = [];
+    let installed: CI.Workspace | undefined;
     if (fanOut) {
       // The plan goes in the repository's own `.git`, above a monorepo project's directory.
       const written = root === "." ? planFile : `${root.split("/").map(() => "..").join("/")}/${planFile}`;
       const planFlags = flags.filter(flag => flag.startsWith("--workflow")).join(" ");
       const traceFile = root === "." ? planTraceFile : `${root.split("/").map(() => "..").join("/")}/${planTraceFile}`;
-      const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}'`,
+      // As the host workspace, as each check's `effect-ci run` is: a local run's `git status`
+      // reads every file, and the traced plan would depend on the whole tree.
+      const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1`,
         `node --input-type=module > ${written} <<'EFFECT_CI_PLAN' || true\n${planScript}\nEFFECT_CI_PLAN`].join(" ");
       // Traced, so a later commit that changed none of what planning read reuses the plan.
       const traced = options.plans
         ? `rm -f ${written} ${traceFile}; if [ -x ${tracer} ]; then EFFECT_CI_TRACED=1 ${tracer} ${traceFile} /bin/sh -c ${quote(planCommand)} || ` +
           `{ rm -f ${traceFile}; /bin/sh -c ${quote(planCommand)}; }; else /bin/sh -c ${quote(planCommand)}; fi`
         : `rm -f ${written}; ${planCommand}`;
-      yield* workspace.exec(traced, { [CIInternal.uncached]: true });
-      const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
-      let plan: unknown;
-      try { plan = text ? JSON.parse(text) : undefined; } catch { plan = undefined; }
+      const planIn = (workspace: CI.Workspace) => Effect.gen(function* () {
+        yield* workspace.exec(traced, { [CIInternal.uncached]: true });
+        const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
+        try { return text ? JSON.parse(text) as unknown : undefined; } catch { return undefined; }
+      });
+      // The CLI brings its own @effect-ci/ci and effect, so most workflows plan before any
+      // install (seconds, not the install's minute). One that imports the project's own
+      // dependencies fails to load; it plans again once they are installed.
+      let plan = yield* planIn(unInstalled);
+      if (!plannedChecks(plan, goals, options.event)) plan = yield* planIn(installed = yield* install(repository));
       const checks = plannedChecks(plan, goals, options.event);
       declared = planSecrets(plan);
       if (checks?.length) {
         const trace = options.plans ? yield* repository.readFile(planTraceFile).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
         // A merge-queue run: the checks the same plan gives the default branch's push, for the run of the commit it lands.
         const landing = options.plans?.landingEvent ? plannedChecks(plan, goals, options.plans.landingEvent) : undefined;
-        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, workspace.cwd, landing).catch(() => undefined));
+        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, unInstalled.cwd, landing).catch(() => undefined));
         return { checks };
       }
     }
-    yield* runGoals(workspace, goals, false, declared);
+    yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
     return {};
   });
   /** One planned check, in its own Container: a fresh checkout of the commit in the
