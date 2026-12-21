@@ -352,7 +352,7 @@ remote: effect-ci: checking 3094609 on main (e704650)
 remote: effect-ci: main 3094609: run https://<host>/runs/artifacts-queue-app-3094609…
 remote: effect-ci: ✓ main 3094609: checks passed
 remote: effect-ci: ✓ main → 3094609
-remote: effect-ci: 3094609 on main: run https://<host>/runs/artifacts-app-3094609…-main
+remote: effect-ci: 3094609 on main: run https://<host>/runs/artifacts-landed-app-3094609…
 remote: effect-ci: ✓ 3094609 on main: checks passed
 ```
 
