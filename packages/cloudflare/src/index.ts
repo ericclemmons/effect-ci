@@ -262,10 +262,15 @@ interface LaunchRecord {
   readonly finished?: number
   readonly outcome?: CheckOutcome
   readonly notified?: true
+  /** Where its command writes its result (captured-command.ts): a next incarnation of this
+   * Object (a deploy) reads it there while the Container runs on. */
+  readonly capture?: string
 }
 
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
+  /** The capture directory of the launched check whose command runs next (launchCheck). */
+  private checkCapture: string | undefined
 
   /** Host enrollment only. The first prototype supports trusted command-only
    * compute, without cache restoration or post-command effects. */
@@ -361,17 +366,45 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * their reports: each launch it took and never reported is reported now, lost when it never
    * finished. Its run fails now, not at its step's timeout (models/events.tla.ts). */
   protected async resumeLaunches(): Promise<void> {
-    const lost = await this.ctx.blockConcurrencyWhile(async () => {
+    const containerRunning = () => { try { return this.container().running } catch { return false } }
+    const { lost, running } = await this.ctx.blockConcurrencyWhile(async () => {
       const lost: Array<{ key: string; instance: string; outcome: CheckOutcome }> = []
+      const running: Array<{ key: string; record: LaunchRecord }> = []
       for (const [key, record] of await this.ctx.storage.list<LaunchRecord>({ prefix: "check-launch:" })) {
         if (record.notified) continue
+        // A deploy restarts this Object but keeps its Container running: the command runs on there.
+        if (!record.outcome && record.capture && containerRunning()) { running.push({ key, record }); continue }
         const outcome: CheckOutcome = record.outcome ?? { error: "Container command result unavailable" }
         if (!record.outcome) await this.ctx.storage.put(key, { ...record, finished: Date.now(), outcome })
         lost.push({ key, instance: record.instance, outcome })
       }
-      return lost
+      for (const { key } of running) this.launching.add(key)
+      if (running.length && !await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+      return { lost, running }
     })
     for (const { key, instance, outcome } of lost) this.ctx.waitUntil(this.reportLaunch(key, instance, outcome))
+    for (const { key, record } of running) this.ctx.waitUntil(this.reattachLaunch(key, record))
+  }
+
+  /** Waits in the Container (never a poll from here) for a launch's command an earlier incarnation
+   * started, then reports the result it captured; lost when the Container stopped without one. */
+  protected async reattachLaunch(key: string, record: LaunchRecord): Promise<void> {
+    const directory = record.capture!
+    let outcome: CheckOutcome
+    try {
+      const container = this.container()
+      await (await container.exec(["/bin/sh", "-c", 'while [ ! -f "$1/result" ]; do [ -d "$1" ] || exit 2; sleep 1; done', "sh", directory])).output()
+      const output = await readCapturedCommand({ directory, running: () => container.running, exec: argv => container.exec([...argv]) })
+      const secrets = this.secretValues().filter(value => value.length >= 4)
+      const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
+      outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr) })
+        : { error: "Container command result unavailable" }
+    } catch {
+      outcome = { error: "Container command result unavailable" }
+    }
+    await this.ctx.storage.put(key, { instance: record.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
+    this.launching.delete(key)
+    await this.reportLaunch(key, record.instance, outcome)
   }
 
   /** Sends a launch's outcome to its run, retried, never polled; then forgets the outcome. */
@@ -397,9 +430,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async launchCheck(launch: CheckLaunch, revision?: ContainerSnapshotValue, cachePaths?: ReadonlyArray<string>,
     options?: WorkspaceContainerOptions, environment?: Record<string, string>, bindings?: Record<string, string>): Promise<void> {
     const key = `check-launch:${launch.id}`
+    const capture = `/tmp/effect-ci-check-${launch.id.replace(/[^a-zA-Z0-9_-]/g, "")}`
     const fresh = await this.ctx.blockConcurrencyWhile(async () => {
       if (await this.ctx.storage.get(key)) return false
-      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, capture } satisfies LaunchRecord)
       return true
     })
     if (!fresh) return
@@ -407,7 +441,12 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
     const { command, cwd, stepId, root } = launch
     // `CI.env` bindings: visible to the command only, redacted from its output (run).
-    const execute = (text: string) => this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
+    // Its command writes its result into `capture`, which a next incarnation reads (resumeLaunches).
+    const execute = (text: string) => {
+      this.checkCapture = capture
+      return this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
+        .finally(() => { this.checkCapture = undefined })
+    }
     const work = (async (): Promise<CheckOutcome> => {
       try {
         const branch = launch.supersede && await this.checkSupersede(launch.supersede.context)
@@ -804,14 +843,19 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const argv = [...this.processCommand(command, cwd, options)]
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
-    if (businessCommand && this.captureExecutionResult(options)) {
+    const checkCapture = businessCommand ? this.checkCapture : undefined
+    if (checkCapture) this.checkCapture = undefined
+    if (businessCommand && (checkCapture || this.captureExecutionResult(options))) {
       if (this.recording) await this.ctx.storage.put(this.recording.key, {
         digest: this.recording.digest, directory: this.recording.directory, started: true,
       } satisfies RecordedCommand)
+      // Scrubbed in the Container too: a next incarnation reads the capture without these values.
+      const redactEnv = [...Object.keys(bindings ?? {}), ...Object.entries(providedEnvironment ?? {})
+        .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value.length >= 4 ? [name] : [])]
       const output = await capturedCommand({ argv,
-        ...(bindings ? { redactEnv: Object.keys(bindings) } : {}),
-        directory: this.recording?.directory ?? `/tmp/effect-ci-command-${crypto.randomUUID()}`,
-        ...(this.recording ? { retain: true } : {}),
+        ...(redactEnv.length ? { redactEnv } : {}),
+        directory: this.recording?.directory ?? checkCapture ?? `/tmp/effect-ci-command-${crypto.randomUUID()}`,
+        ...(this.recording || checkCapture ? { retain: true } : {}),
         running: () => this.container().running,
         exec: args => this.container().exec([...args], execOptions),
       })

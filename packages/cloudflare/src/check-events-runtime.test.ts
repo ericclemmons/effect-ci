@@ -146,3 +146,77 @@ test("event-driven checks: a launch lost to the Object's restart fails its run w
     assert.equal((await call("inspect")).sent, 1, "reported once")
   } finally { await runtime.dispose() }
 })
+
+// A deploy restarts every Durable Object but keeps its Container running (scheduling policy
+// durable_object): the check's command runs on and writes its result. The next incarnation
+// reattaches to it and reports what the command did, not "result unavailable" (7f23b8e: `test`
+// failed on main three times during a burst of host deploys).
+test("event-driven checks: a deploy that restarts the Object while its Container runs on reports the command's own result", { timeout: 90_000 }, async () => {
+  const require = createRequire(import.meta.url)
+  const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
+  const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
+  const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
+  const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+    import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
+    import * as Effect from 'effect/Effect';
+    import * as CI from '@effect-ci/ci';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    const bytes=text=>new TextEncoder().encode(text).buffer;
+    export class WorkspaceContainer extends DurableObject {
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      alarm(){return Real.prototype.alarm.call(this);}
+      launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
+      reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
+      reattachLaunch(...args){return Real.prototype.reattachLaunch.apply(this,args);}
+      secretValues(){return [];}
+      async checkSupersede(){return undefined;}
+      async notifyRun(instance,type,payload){
+        const sent=(await this.ctx.storage.get('sent')??0)+1;await this.ctx.storage.put('sent',sent);
+        await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
+      async execute(){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+      // The Container the deploy left running: the command finished there and wrote its capture.
+      container(){const storage=this.ctx.storage;return {running:true,async exec(argv){
+        const script=argv[2]??'';const reply=(exitCode,stdout='',stderr='')=>({output:async()=>({exitCode,stdout:bytes(stdout),stderr:bytes(stderr)})});
+        if(script.includes('cat "$1/stdout"')){await storage.put('reattached',argv[4]);return reply(0,'survived\\n','');}
+        if(script.includes('"$d/result"'))return reply(0,'{"version":1,"exitCode":0}\\n');
+        return reply(0);}};}
+      async interrupt(){}
+      async reset(){this.ctx.abort('deploy');}
+      async inspect(){return Object.fromEntries(await this.ctx.storage.list());}
+    }
+    export class Native extends WorkflowEntrypoint {
+      async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
+        binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
+        const result=await Effect.runPromise(runner.executor.execute({command:'test',commandIndex:0,stepId:'test',options:{timeout:'45 seconds'},
+          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
+        return {exitCode:result.exitCode,stdout:result.stdout};}
+    }
+    export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName('deployed');
+      if(p.op==='start'){await ctx.exports.Native.create({id:'deployed',params:{}});return Response.json({ok:true});}
+      if(p.op==='status')return Response.json(await(await ctx.exports.Native.get('deployed')).status());
+      if(p.op==='reset'){await object.reset().catch(()=>undefined);return Response.json({ok:true});}
+      return Response.json(await object.inspect());}}
+  ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "check-events-deployed", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
+    exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Native: { type: "workflow", name: "check-events-deployed" } },
+  } }] })
+  const call = async (op: string): Promise<any> => (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op }) })).json()
+  try {
+    await call("start")
+    for (let poll = 0; poll < 1000 && !(await call("inspect")).started; poll++) await new Promise(resolve => setTimeout(resolve, 20))
+    await call("reset")
+    let status: any
+    for (let poll = 0; poll < 2000; poll++) {
+      status = await call("status")
+      if (["complete", "errored"].includes(status.status)) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(status.status, "complete", JSON.stringify(status.error ?? status))
+    assert.deepEqual(status.output, { exitCode: 0, stdout: "survived\n" }, "the command's own result, read from its capture")
+    const state = await call("inspect")
+    assert.match(String(state.reattached), /^\/tmp\/effect-ci-check-/, "read from the launch's own capture directory")
+    assert.equal(state.sent, 1, "reported once")
+  } finally { await runtime.dispose() }
+})

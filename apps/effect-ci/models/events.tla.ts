@@ -6,7 +6,8 @@
 //            runs again), runs the command after it returns, stores it finished, then sends the outcome
 //            (notifyRun, retried with backoff).
 // Faults: a launch RPC lost before or after the Object took it (the step retries), a transient
-// sendEvent failure, a duplicate event, and the Object's restart (a deploy): its in-memory work is gone.
+// sendEvent failure, a duplicate event, the Object's restart (a deploy): its in-memory work is gone,
+// while its Container (scheduling policy durable_object) runs on, and the Container stopping.
 // Model assumptions: sendEvent failures are transient (fewer than notifyRun's 5 tries); an event sent
 // before the Workflow waits is kept for it (Workflows buffer events per instance).
 // The waitForEvent timeout always can end a run; the invariants say a run never needs it.
@@ -16,11 +17,17 @@ type Record = "none" | "started" | "finished" | "notified";
 
 /** The fix: a new incarnation of the Object reports the launches the old one took and never reported. */
 const recover = true;
+/** The fix (7f23b8e): a new incarnation reattaches to a command its Container still runs, by the
+ * result the command captures (captured-command.ts), and reports that, not "no result". */
+const reattach = true;
 
 let wf: Wf = "launching";
 let tries = 0;
 let record: Record = "none";
-let running = false; // the Object's in-memory command (waitUntil)
+let running = false; // the command, running in the Container
+let watching = false; // the Object waits on the command (its waitUntil)
+let captured = false; // the command's result, in its capture directory in the Container
+let containerGone = false;
 let notifying = false; // the Object's in-memory notifyRun loop
 let lostResult = false; // the outcome the Object sends is "no result" (the command was lost)
 let executions = 0;
@@ -35,7 +42,7 @@ let duplicates = 0;
 export const launch = (lost: "none" | "before" | "after") => {
   if (wf !== "launching" || tries >= 3) return;
   tries = tries + 1;
-  if (lost !== "before" && record === "none") { record = "started"; running = true; }
+  if (lost !== "before" && record === "none") { record = "started"; running = true; watching = true; }
   if (lost === "none") wf = "waiting";
   else if (tries === 3) wf = "failed"; // the step's retries ran out: the run fails, no wait
 };
@@ -43,7 +50,23 @@ export const runCommand = () => {
   if (!running) return;
   running = false;
   executions = executions + 1;
+  captured = true;
+  if (!watching) return;
+  watching = false;
   record = "finished";
+  lostResult = false;
+  notifying = true;
+};
+/** The Container stops (a crash, an interrupt): the command and its capture are gone. */
+export const stopContainer = () => {
+  if (containerGone) return;
+  containerGone = true;
+  running = false;
+  captured = false;
+  if (!watching) return;
+  watching = false;
+  record = "finished";
+  lostResult = true;
   notifying = true;
 };
 export const notify = (ok: boolean) => {
@@ -65,16 +88,19 @@ export const take = () => {
   takenLost = lostResult;
   wf = "got";
 };
-/** The Object restarts (a deploy): its running command and its notifyRun loop are gone. */
+/** The Object restarts (a deploy): its wait on the command and its notifyRun loop are gone. */
 export const restart = () => {
   if (restarts >= 1) return;
   restarts = restarts + 1;
-  running = false;
+  watching = false;
   notifying = false;
   if (!recover) return;
-  // The new incarnation: a launch started and never finished is lost; one finished and never
-  // reported is reported again.
-  if (record === "started") { record = "finished"; lostResult = true; notifying = true; }
+  // The new incarnation: a launch started and never finished is awaited again while its Container
+  // runs (its result read from the capture), lost once the Container is gone; one finished and
+  // never reported is reported again.
+  if (record === "started" && reattach && !containerGone) {
+    if (captured) { record = "finished"; lostResult = false; notifying = true; } else watching = true;
+  } else if (record === "started") { record = "finished"; lostResult = true; notifying = true; }
   else if (record === "finished") notifying = true;
 };
 
@@ -84,4 +110,6 @@ export const commandRunsAtMostOnce = () => executions <= 1;
 export const oneOutcome = () => taken <= 1 && (taken === 0 || takenLost || executions === 1);
 /** No lost launch: a waiting run always has something on its way (the command, its outcome, or an
  * event kept for it). Otherwise only the step's timeout (an hour by default) ends it. */
-export const waitingRunIsAwaited = () => wf !== "waiting" || running || notifying || buffered > 0;
+export const waitingRunIsAwaited = () => wf !== "waiting" || (running && watching) || notifying || buffered > 0;
+/** A run fails for a lost command only when its Container is gone: a deploy alone never fails it. */
+export const lostOnlyWithTheContainer = () => !(taken > 0 && takenLost) || containerGone;
