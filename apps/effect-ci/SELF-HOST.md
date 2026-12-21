@@ -11,10 +11,36 @@ cf auth login
 pnpx effect-ci@latest setup
 ```
 
-That deploys the host from npm: no clone, no build, no Docker. It prints the host URL and the private agent credentials file. Then run:
+That deploys the host from npm: no clone, no build, no Docker. In a terminal it
+then signs you in (`effect-ci login`), unless your Access session for that host is
+still valid:
+
+```console
+$ pnpx effect-ci@latest setup
+Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev
+Agent token: ~/.config/effect-ci/effect-ci.env
+Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…
+Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
+
+Next:
+  git push https://effect-ci.<subdomain>.workers.dev/git/<repo>.git main    # or: ci push
+
+GitHub Actions (examples/github-actions-bridge), in your repository:
+  EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev
+  CF_ACCESS_CLIENT_ID      secret    from ~/.config/effect-ci/effect-ci.env
+  CF_ACCESS_CLIENT_SECRET  secret    from ~/.config/effect-ci/effect-ci.env
+  set -a; . ~/.config/effect-ci/effect-ci.env; set +a
+  gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"
+  printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID
+  printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET
+```
+
+Without a terminal (`CI`, `--format=json`, `--plan`) setup never signs in; it
+prints `ci login <url>` as the next step, and `--format=json` adds a
+`githubActions` object with the same sources and commands. Secret values are never
+printed. Then push from your app:
 
 ```sh
-pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
 pnpx effect-ci push        # in your app
 ```
 

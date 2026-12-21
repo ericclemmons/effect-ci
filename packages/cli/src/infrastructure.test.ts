@@ -1,16 +1,106 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { setupText } from "./infrastructure.ts"
+import { runInfrastructure, setupText, type SetupDependencies } from "./infrastructure.ts"
 
-test("setup names the host, its URL and the next commands", () => {
-  assert.equal(setupText({ host: "effect-ci", url: "https://effect-ci.example.workers.dev", credentialsFile: "/home/me/.config/effect-ci/effect-ci.env" }), [
-    "Effect CI host effect-ci is deployed at https://effect-ci.example.workers.dev",
-    "Agent token: /home/me/.config/effect-ci/effect-ci.env",
+const url = "https://effect-ci.example.workers.dev"
+const credentialsFile = "/home/me/.config/effect-ci/effect-ci.env"
+const deployed = { host: "effect-ci", url, credentialsFile }
+const githubActions = [
+  "GitHub Actions (examples/github-actions-bridge), in your repository:",
+  `  EFFECT_CI_REMOTE_URL     variable  ${url}`,
+  `  CF_ACCESS_CLIENT_ID      secret    from ${credentialsFile}`,
+  `  CF_ACCESS_CLIENT_SECRET  secret    from ${credentialsFile}`,
+  `  set -a; . ${credentialsFile}; set +a`,
+  `  gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"`,
+  `  printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID`,
+  `  printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET`,
+]
+const jwt = (exp: number) => `e30.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.sig`
+const now = () => Math.floor(Date.now() / 1000)
+const source = { kind: "prebuilt", template: "/pkg/host", cliVersion: "0.0.0" } as const
+
+/** `ci setup` with Cloudflare and the browser faked; returns what the person sees and which logins ran. */
+const setup = async (args: string[], deps: Partial<SetupDependencies> & { format?: "text" | "json" } = {}) => {
+  const lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = []
+  await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
+    deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
+    interactive: true, accessToken: () => undefined, configured: () => undefined,
+    login: async (url, existingSession) => { logins.push({ url, existingSession }) },
+    ...deps, log: line => lines.push(...line.split("\n")),
+  })
+  return { lines, logins, deploys }
+}
+
+test("setup names the host, its URL, the next commands and the GitHub Actions values", () => {
+  assert.equal(setupText(deployed), [
+    `Effect CI host effect-ci is deployed at ${url}`,
+    `Agent token: ${credentialsFile}`,
     "",
     "Next:",
-    "  ci login https://effect-ci.example.workers.dev",
-    "  git push https://effect-ci.example.workers.dev/git/<repo>.git main    # or: ci push",
+    `  ci login ${url}`,
+    `  git push ${url}/git/<repo>.git main    # or: ci push`,
+    "",
+    ...githubActions,
   ].join("\n"))
+})
+
+test("setup in a terminal signs in to the host it deployed", async () => {
+  const { lines, logins } = await setup([])
+  assert.deepEqual(logins, [{ url, existingSession: false }])
+  assert.deepEqual(lines, [
+    `Effect CI host effect-ci is deployed at ${url}`,
+    `Agent token: ${credentialsFile}`,
+    `Signing in to ${url} (ci login)…`,
+    "",
+    "Next:",
+    `  git push ${url}/git/<repo>.git main    # or: ci push`,
+    "",
+    ...githubActions,
+  ])
+})
+
+test("setup keeps a valid Access login for that exact host and never opens a browser for it", async () => {
+  const signedIn = await setup([], { accessToken: () => jwt(now() + 3600), configured: () => `${url}/` })
+  assert.deepEqual(signedIn.logins, [])
+  assert.ok(signedIn.lines.includes(`Already signed in to ${url}.`))
+
+  // A valid session, but another host is remembered: verify it without a browser and remember this one.
+  const other = await setup([], { accessToken: () => jwt(now() + 3600), configured: () => "https://other.example" })
+  assert.deepEqual(other.logins, [{ url, existingSession: true }])
+
+  // An expired session signs in again.
+  const expired = await setup([], { accessToken: () => jwt(now() - 10), configured: () => url })
+  assert.deepEqual(expired.logins, [{ url, existingSession: false }])
+})
+
+test("setup without a terminal, with --format=json or --plan never signs in", async () => {
+  const headless = await setup([], { interactive: false })
+  assert.deepEqual(headless.logins, [])
+  assert.equal(headless.lines.join("\n"), setupText(deployed))
+
+  const json = await setup(["--format=json"], { format: "json" })
+  assert.deepEqual(json.logins, [])
+  assert.deepEqual(JSON.parse(json.lines.join("\n")), { ok: true, command: "setup", ...deployed, githubActions: {
+    variables: { EFFECT_CI_REMOTE_URL: url },
+    secrets: { CF_ACCESS_CLIENT_ID: credentialsFile, CF_ACCESS_CLIENT_SECRET: credentialsFile },
+    commands: githubActions.slice(4).map(line => line.trim()),
+  } })
+
+  const plan = await setup(["--plan"])
+  assert.deepEqual(plan.logins, [])
+  assert.deepEqual(plan.deploys, [{ plan: true, adopt: false }])
+  assert.deepEqual(plan.lines, ["Planned changes:", "  update Host"])
+})
+
+test("a failed sign-in after deploying says the host is up and how to finish", async () => {
+  await assert.rejects(setup([], { login: async () => { throw new Error("cf access login https://effect-ci.example.workers.dev failed") } }),
+    new RegExp(`host is deployed, but signing in failed: cf access login .* failed\\nRun: ci login ${url}`))
+})
+
+test("GitHub Actions commands quote an unusual credentials path and never contain secret values", () => {
+  const text = setupText({ ...deployed, credentialsFile: "/Users/me/My Config/effect-ci.env" })
+  assert.match(text, /set -a; \. '\/Users\/me\/My Config\/effect-ci\.env'; set \+a/)
+  assert.doesNotMatch(text, /CLIENT_SECRET=|--body "\$CF_ACCESS/)
 })
 
 test("setup --plan lists only planned changes", () => {

@@ -54,8 +54,7 @@ One command deploys a host to your Cloudflare account, behind Cloudflare Access
 
 ```sh
 cf auth login
-ci setup                     # prints the host URL
-ci login https://effect-ci.<subdomain>.workers.dev
+ci setup                     # deploys, then signs you in (ci login)
 ci push                      # in your app's Git repository
 ```
 
