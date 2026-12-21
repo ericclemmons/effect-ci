@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { runWithDeadline } from "./deadline.test-support.ts";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { gitReader } from "./git-reader.test-support.ts";
@@ -123,7 +123,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const repositoryUrl = (name: string) => `http://127.0.0.1:${artifactsStorage.port}/${name}.git`;
   const states = new Map<string, string>();
   const started: string[] = [];
-  const storageOf = (repository: string) => repoPath(new URL(repository).pathname.slice(1, -".git".length));
+  const storageOf = (repository: string) => repoPath(basename(repository, ".git"));
   const has = (cwd: string, revision: string, word: string) => spawnSync("git", ["grep", "-qI", word, revision], { cwd }).status === 0;
   // Text files only (-I): a random 16 MB blob says "ship" once in ~256 pushes, and its push then waits for an approval.
   // A run fails when any text file of its commit says "broken"; one that says "ship" waits
@@ -221,7 +221,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
   /** A plain Git server over the same storage: what `git` does without the host. */
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
-  return { dir, work, remote, port, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
+  return { dir, work, remote, port, environment, workflow, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
     // Everything ends: a push still following a waiting run would keep this process alive after its tests.
     close: () => {
       for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");

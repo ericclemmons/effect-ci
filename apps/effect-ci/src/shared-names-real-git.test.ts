@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import * as Supersede from "@effect-ci/ci/supersede";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { BranchState, branchSupersede, runSuperseded, type CheckResult } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { dispatchArtifactsPush, queueRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { git, setup, type RunParameters } from "./git-host.test-support.ts";
 
 const tracer = traceBinary();
@@ -125,7 +126,7 @@ test("a run started with X's queue ref (POST /runs, any commit) never supplies X
 
 // Another repository of the same host is another project's: its runs say nothing about this one's.
 for (const [name, other] of [["app", "queue-app"], ["my-app", "my.app"], ["acme-corporation-customer-portal-web", "acme-corporation-customer-portal-api"],
-  [`${"long-".repeat(12)}web`, `${"long-".repeat(12)}api`]] as const)
+  [`${"long-".repeat(12)}web`, `${"long-".repeat(12)}api`]] as const) {
   test(`repository ${other} never supplies ${name}'s runs: a commit that passes there is checked here, and each lands with a run of its own`, { timeout: 60_000 }, async t => {
     const runs: Array<{ readonly repo: string; readonly ref: string | undefined; readonly revision: string }> = [];
     let red: string | undefined;
@@ -155,3 +156,46 @@ for (const [name, other] of [["app", "queue-app"], ["my-app", "my.app"], ["acme-
     assert.equal(await main(name), first, "main never moved to X");
     assert.equal(runs.filter(run => run.repo === name && run.revision === red).length, 1, "X's own check ran");
   });
+
+  test(`repository ${other} never supplies ${name}'s runs: a commit that passes there, pushed straight to ${name}'s storage, is taken off main and gets a queue run of its own`, { timeout: 60_000 }, async t => {
+    const runs: Array<{ readonly repo: string; readonly ref: string | undefined; readonly revision: string }> = [];
+    const s = await setup({ checks: async ({ params }) => {
+      runs.push({ repo: basename(params.repository, ".git"), ref: params.ref, revision: params.revision });
+      return true;
+    } });
+    t.after(s.close);
+    const push = (repo: string, ref: string) => s.run(s.work, ["push", s.hostRemote(repo), `HEAD:refs/heads/${ref}`]);
+    const first = s.commit("first");
+    for (const repo of [other, name]) assert.equal((await push(repo, "main")).status, 0);
+    const x = s.commit("X");
+    for (const ref of ["x", "main"]) assert.equal((await push(other, ref)).status, 0, `X passes in ${other}`);
+    // Storage moves main first and says so later: the event is all the host gets.
+    const storage = join(s.dir, "storage", `${name}.git`);
+    git(s.work, "push", "--quiet", storage, `${x}:refs/heads/main`);
+    const values = new Map<string, unknown>();
+    const key = (...parts: ReadonlyArray<string>) => JSON.stringify(parts);
+    const index: RunIndex = {
+      runFor: async (repo, commit) => values.get(key("run", repo, commit)) as string | undefined,
+      setRunFor: async (repo, commit, id) => { values.set(key("run", repo, commit), id); },
+      recordHostMove: async (...move) => { values.set(key("move", ...move), true); },
+      forgetHostMove: async (...move) => { values.delete(key("move", ...move)); },
+      takeHostMove: async (...move) => values.delete(key("move", ...move)),
+      setPendingMerge: async (repo, revision, merge) => { values.set(key("pending", repo, revision), merge); },
+      pendingMerge: async (repo, revision) => values.get(key("pending", repo, revision)) as PendingMerge | undefined,
+      landed: async (...commit) => values.get(key("landed", ...commit)) === true,
+      setLanded: async (...commit) => { values.set(key("landed", ...commit), true); },
+    };
+    // The dispatch takes only Artifacts' own URLs: the same storage, by the name it has live.
+    const live = `https://${"0".repeat(32)}.artifacts.cloudflare.net/git/acme-ci/`, local = s.repository.replace(/app\.git$/, "");
+    const send = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => send(url.replace(live, local), init));
+    const environment = { ...s.environment, ARTIFACTS: { get: async (repo: string) => ({ ...await s.environment.ARTIFACTS.get(repo),
+      info: async () => ({ remote: `${live}${repo}.git`, defaultBranch: "main" }) }) } as unknown as Artifacts };
+    const result = await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: name },
+      payload: { ref: "refs/heads/main", before: first, after: x } }, environment, s.workflow, index);
+    assert.equal(git(storage, "rev-parse", "refs/heads/main"), first, "main is back at its last checked commit");
+    assert.ok("instanceId" in result && result.started, JSON.stringify(result));
+    assert.deepEqual(runs.filter(run => run.repo === name && run.revision === x).map(run => run.ref), [queueRef("main", x)], "X's only run is its own, for the queue");
+    assert.equal(await index.landed!(name, "main", x), false, "X never counts as landed");
+  });
+}
