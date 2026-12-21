@@ -1880,7 +1880,10 @@ export const when = <A, E, R>(
     const parent = yield* CurrentStep
 
     if (runtime.mode === "plan") {
-      const value = yield* effect
+      // This event skips it, so an image only it runs in doesn't move the run there.
+      const event = yield* WorkflowEvent
+      const value = yield* matchesCondition(condition, event) ? effect
+        : effect.pipe(Effect.catchIf(error => error instanceof ImageRequiredError, () => Effect.undefined))
       const node = runtime.nodes.get(stepId)
       if (node) node.condition = condition
       return value

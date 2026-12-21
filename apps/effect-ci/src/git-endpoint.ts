@@ -541,8 +541,9 @@ export const eventLines = (event: RunEvent): string[] => {
   if (event.type !== "step_completed") return [];
   let value = event.output;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { /* plain text */ } }
-  const output = value && typeof value === "object" ? value as { stdout?: unknown; stderr?: unknown } : undefined;
-  return [output?.stdout, output?.stderr].filter((text): text is string => typeof text === "string" && text.trim() !== "")
+  const output = value && typeof value === "object" ? value as { stdout?: unknown; stderr?: unknown; data?: { notice?: unknown } | null } : undefined;
+  // A host step's own notice (`project workflow` that planned in a Container, and why).
+  return [output?.stdout, output?.stderr, output?.data?.notice].filter((text): text is string => typeof text === "string" && text.trim() !== "")
     .flatMap(text => text.trimEnd().split("\n")).filter(line => !installChatter(line));
 };
 

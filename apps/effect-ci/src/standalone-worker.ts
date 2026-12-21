@@ -377,8 +377,9 @@ const eventRoutes = (environment: Environment, exports: unknown): EventRoutes =>
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
   if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return undefined;
   const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
-  return (await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
-    cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } }))?.on;
+  const manifest = await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
+    cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
+  return "refused" in manifest ? undefined : manifest.on;
 };
 
 /** Plans with no Container (plan-manifest.ts): the commit's manifest, made at push or now. */
@@ -395,7 +396,9 @@ const isolatePlanner = (environment: Environment, exports: unknown, parameters: 
   // A queue run's commit lands as a push to its base branch.
   const base = (remote?.queue as { readonly base?: unknown } | undefined)?.base;
   const landing = typeof base === "string" ? { name: "push", ref: `refs/heads/${base}` } : undefined;
+  const image = GitHubCloudflare.runImage(parameters);
   return (goals: ReadonlyArray<string>, workflowPath: string, landed?: boolean) => workflowManifest({
+    ...(image ? { image } : {}),
     loader, artifacts, repo, revision: parameters.revision, workflowPath, goals, cwd: checkoutDirectory,
     ...((landed ? landing : event) ? { event: (landed ? landing : event)! } : {}),
     store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) },
