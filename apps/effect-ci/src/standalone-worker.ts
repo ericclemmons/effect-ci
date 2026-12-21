@@ -5,7 +5,6 @@ import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
-import * as Supersede from "@effect-ci/ci/supersede";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
@@ -19,6 +18,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
+import { planCacheOf } from "./plan-cache.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 
@@ -322,10 +322,9 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).
 HostContainer.supersedeWith = runSupersede as typeof HostContainer.supersedeWith;
 
-/** Plans this host made for a repository, keyed by everything outside the checkout that shapes
- * one (project, goals, CLI, image, event) and by namespace (reuseNamespaces): a plan's trace comes from
- * the run's own container, so a run reuses only its own branch's plans and the default branch's.
- * An entry counts for a commit that changed none of what the plan read. */
+/** The host's plan cache (plan-cache.ts), keyed by everything outside the checkout that shapes a
+ * plan (project, goals, CLI, image, event). A merge-queue run also keeps its plan's checks for
+ * the default branch's push, which main's run of the commit it lands reuses. */
 const planCache = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters,
   root: string, targets: ReadonlyArray<string>, workflow: string | undefined) => {
   const repo = artifactsRepoName(environment, parameters.repository);
@@ -335,26 +334,15 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   // The event too: which checks a plan forks depends on its CI.when conditions (a main push
   // forks deploy; a queue candidate reading main's plans must not).
   const event = projectEvent(parameters).event;
+  const base = parameters.trigger === "remote" ? (parameters.queue as { readonly base?: unknown } | undefined)?.base : undefined;
+  const landingEvent = typeof base === "string" ? projectEvent({ trigger: "remote", ref: `refs/heads/${base}` } as GitHubCloudflare.WorkflowParameters).event : undefined;
   // "checks-v2": a planned check carries its declared secrets (least privilege).
-  const key = JSON.stringify(["checks-v2", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
+  const key = (event: CI.Event | undefined) => JSON.stringify(["checks-v2", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
     ...(event ? [event._tag, event.ref ?? null] : [])]);
-  const changes = Cloudflare.artifactsChanges(artifacts, repo);
-  const namespaces = reuseNamespaces(environment, exports, parameters);
-  const keyed = (namespace: string) => JSON.stringify([namespace, key]);
-  return {
-    lookup: async () => {
-      for (const namespace of (await namespaces).reads)
-        for (const entry of await store.plans(repo, keyed(namespace)))
-          if (Supersede.changedInput(entry.reads, await changes(entry.commit, parameters.revision)) === undefined) return entry.checks;
-      return undefined;
-    },
-    save: async (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => {
-      const { own } = await namespaces;
-      const reads = Cloudflare.checkReadsOf(checkoutDirectory, cwd, JSON.parse(trace));
-      if (reads && own) await store.addPlan(repo, keyed(own), { commit: parameters.revision, reads, checks });
-    },
-  };
+  return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}), ...(landingEvent ? { landingEvent } : {}),
+    namespaces: reuseNamespaces(environment, exports, parameters), changes: Cloudflare.artifactsChanges(artifacts, repo),
+    readsOf: (cwd, trace) => Cloudflare.checkReadsOf(checkoutDirectory, cwd, trace as Parameters<typeof Cloudflare.checkReadsOf>[2]) });
 };
 
 /** The event the run's project sees (deploy-credentials.ts's runEnvironment), as a CI event. */
