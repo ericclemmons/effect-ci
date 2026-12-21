@@ -21,3 +21,16 @@ test("an install beside a tool's cache is still an install", () => {
   assert.equal(Trace.uncacheable(root, run(["node_modules", "node_modules/pkg"])), "it installs dependencies")
   assert.equal(Trace.uncacheable(root, run(["node_modules"])), "it installs dependencies")
 })
+
+test("a big trace's inputs take milliseconds, not minutes (each path no longer scans every write)", () => {
+  // A docs build writes tens of thousands of files. Scanning every write per path made this
+  // quadratic: 10k writes took 5.6s, and a check's Durable Object burned 203s of CPU.
+  const writes = Array.from({ length: 50_000 }, (_, i) => `${root}/dist/d${i % 200}/f${i}.js`).concat(`${root}/node_modules/.vite/x`)
+  const reads = Array.from({ length: 50_000 }, (_, i) => `${root}/src/s${i % 300}/f${i}.ts`)
+  const start = performance.now()
+  const inputs = Trace.tracedInputs(root, root, { reads, readDirs: [`${root}/src`, `${root}/dist/d1`], writes })
+  assert.ok(performance.now() - start < 2000, `took ${Math.round(performance.now() - start)}ms`)
+  assert.equal(inputs.files.length, 50_000)
+  assert.deepEqual(inputs.dirs, ["src"])
+  assert.equal(Trace.uncacheable(root, { exitCode: 0, incomplete: null, reads, readDirs: [], writes }), undefined)
+})
