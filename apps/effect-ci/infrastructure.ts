@@ -293,20 +293,17 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, EFFECT_CI_DEPLOY_REFS: profile.deployRefs, EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,
     },
   })
-  // Plain `git push` can't do Access's browser login, so Access skips /git/* (as it
-  // skips the OIDC and webhook paths); the Worker verifies the token Git sends
-  // (an Access JWT for this app's audience, or the API token) in git-auth.ts.
-  yield* Cloudflare.Access.Application("GitAccess", {
-    name: `${profile.name}-git`, type: "self_hosted", appLauncherVisible: false,
-    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/git` }),
-    policies: [{ name: "host verifies git sign-in", decision: "bypass", include: [{ everyone: {} }] }],
-  })
-  // Providers (a flag service, Cloudflare Notifications, Slack) can't sign in either: Access skips
-  // /events/*, and the Worker verifies each event's EFFECT_CI_EVENTS_SECRET signature (event-ingest.ts).
-  yield* Cloudflare.Access.Application("EventsAccess", {
-    name: `${profile.name}-events`, type: "self_hosted", appLauncherVisible: false,
-    domain: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/events` }),
-    policies: [{ name: "host verifies event signatures", decision: "bypass", include: [{ everyone: {} }] }],
+  // Plain `git push` and event providers (a flag service, Cloudflare Notifications, Slack)
+  // can't do Access's browser login, so one bypass app skips /git/* and /events/* (as Access
+  // skips the OIDC and webhook paths). The Worker verifies each request itself: the token Git
+  // sends (an Access JWT for the protected app's audience, or the API token) in git-auth.ts,
+  // and each event's EFFECT_CI_EVENTS_SECRET signature in event-ingest.ts.
+  const hostPath = (path: string) => Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return `${new URL(url).host}/${path}` })
+  yield* Cloudflare.Access.Application("BypassAccess", {
+    name: `${profile.name}-bypass`, type: "self_hosted", appLauncherVisible: false,
+    domain: hostPath("git"),
+    destinations: [{ type: "public", uri: hostPath("git") }, { type: "public", uri: hostPath("events") }],
+    policies: [{ name: "host verifies git sign-in and event signatures", decision: "bypass", include: [{ everyone: {} }] }],
   })
   // git-auth.ts accepts JWTs from this team only.
   const accessIssuer = yield* AccessIssuer({ url: Output.map(worker.url, url => { if (!url) throw Error("Worker URL missing"); return url }), aud: access.aud })
