@@ -272,6 +272,9 @@ export const otherImageFile = "/tmp/effect-ci-other-image"
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
 export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
 
+/** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
+export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"
+
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()
 

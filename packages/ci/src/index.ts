@@ -202,6 +202,8 @@ export interface PlanNode {
     readonly paths: ReadonlyArray<string>
   }>
   readonly optional: boolean
+  /** `CI.always`: it runs every time. */
+  readonly always?: true
   readonly options: InternalStepOptions
   /** Secret names required by the step. Values are never part of the plan. */
   readonly secrets: ReadonlyArray<string>
@@ -3188,6 +3190,7 @@ const toPlan = (
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),
       optional: runtime.optionalSteps.has(node.id),
+      ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       status: node.status,

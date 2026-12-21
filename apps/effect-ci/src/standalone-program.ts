@@ -197,6 +197,8 @@ export interface PlannedCheck {
   readonly optional: boolean;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
+  /** It runs a `CI.always` step, prerequisites included: no earlier pass stands in for it. */
+  readonly always?: true;
   /** The secrets its steps declare, prerequisites included: the host grants its `effect-ci run`
    * these and no others, and nothing else in its Container any. */
   readonly secrets: ReadonlyArray<string>;
@@ -204,11 +206,15 @@ export interface PlannedCheck {
   readonly memory?: CI.StepOptions["memory"];
 }
 
+/** What a check's command says about it, for the branch's records (branch-supersede.ts). */
+type CheckMarks = Pick<PlannedCheck, "untraced" | "always">;
+
 interface PlanNodeShape {
   readonly id: string;
   readonly dependencies: ReadonlyArray<string>;
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
+  readonly always?: boolean;
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
@@ -339,7 +345,8 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
     return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
-      ...(untraced ? { untraced: true as const } : {}), secrets: declaredSecrets(byId, own),
+      ...(untraced ? { untraced: true as const } : {}),
+      ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, own),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
 };
@@ -475,14 +482,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
   // A check's first line names it: the branch coordinator labels its decisions with it.
   const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
-    untraced = false) =>
+    marks: CheckMarks = {}) =>
     [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
       // In another image than the host chose, nothing is reused and nothing it proves is recorded.
       `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
-      ...(untraced ? [CIInternal.untracedCheckMarker] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approvalVariables(approved),
       "$r run", ...goals, ...flags,
@@ -490,17 +497,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, untraced = false) => {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, untraced), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, untraced: boolean) => Effect.gen(function* () {
+    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -513,7 +520,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
       : Effect.succeed(target);
     yield* writeEvidence(workspace);
-    const command = (approved: ReadonlyArray<HostApproval>) => goalsCommand(goals, check, named, approved, untraced);
+    const command = (approved: ReadonlyArray<HostApproval>) => goalsCommand(goals, check, named, approved, marks);
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
@@ -640,7 +647,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], check.untraced);
+        const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
         const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
         if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
@@ -651,7 +658,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check.untraced);
+        yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check);
       }), release);
       return { check: check.target };
     }, check.memory ? { memory: check.memory } : {});

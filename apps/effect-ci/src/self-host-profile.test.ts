@@ -733,6 +733,15 @@ test("a check whose run has a trace: false command runs untraced on the host", (
   ]);
 });
 
+test("a check that runs a CI.always step, its own or on its way, is marked: the host never reuses its pass", async () => {
+  const smoke = CI.step("smoke", function* () {}).pipe(CI.always);
+  const ship = CI.step("ship", function* () { yield* smoke; });
+  const lint = CI.step("lint", function* () {});
+  const { plan } = await Effect.runPromise(CI.run(CI.workflow("ci", () => CI.all([ship, lint])), { mode: "plan", output: "silent" }));
+  assert.deepEqual(plannedChecks({ plan: { plan }, targets: { ship: "ship", lint: "lint" } }, [])?.map(check => [check.target, check.always ?? false]).sort(),
+    [["lint", false], ["ship", true]]);
+});
+
 test("a check asks for the most memory any step it runs asks for, prerequisites included", () => {
   const node = (id: string, dependencies: ReadonlyArray<string> = [], memory?: string) =>
     ({ id, dependencies, after: [], ...(memory ? { options: { memory } } : {}) });
