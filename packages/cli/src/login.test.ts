@@ -115,3 +115,18 @@ process.stdout.write(String(redactedSpawn(1)("effect-ci-no-such-tool", []).error
     assert.match(missing.stdout, /ENOENT/)
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
+
+test("ci login says it is waiting for the browser, and shows the sign-in link alone on a line", () => {
+  const link = "https://ci.example/cdn-cgi/access/cli?aud=abc&token=x%3D"
+  // What cloudflared prints on stderr, in chunks, then a question of its own.
+  const tool = `process.stderr.write("A browser window should have opened at the following URL:\\n\\nhttps://ci.example/cdn")
+setTimeout(() => process.stderr.write("${link.slice(22)}\\n\\nIf the browser failed to open, please visit the URL above directly in your browser."), 300)
+setTimeout(() => process.stderr.write("\\nContinue? "), 400)
+setTimeout(() => {}, 900)`
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", `
+import { redactedSpawn } from ${JSON.stringify(new URL("./login.ts", import.meta.url).href)}
+redactedSpawn(1)(process.execPath, ["-e", ${JSON.stringify(tool)}])
+`], { encoding: "utf8" })
+  assert.deepEqual(run.stderr.split("\n").filter(Boolean),
+    ["Waiting for you to sign in in the browser. If no tab opened, open this link:", link, "Continue? "])
+})

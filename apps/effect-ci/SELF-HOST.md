@@ -11,15 +11,22 @@ cf auth login
 pnpx effect-ci@latest setup
 ```
 
+pnpm 12 first asks `Choose which packages to build` (`workerd`): press Enter, setup doesn't need it.
+
 That deploys the host from npm: no clone, no build, no Docker. In a terminal it
 then signs you in (`effect-ci login`), unless your Access session for that host is
-still valid:
+still valid. A browser tab opens; if none does, open the link setup prints:
 
 ```console
 $ pnpx effect-ci@latest setup
 Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev
 Agent token: ~/.config/effect-ci/effect-ci.env
 Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…
+
+Waiting for you to sign in in the browser. If no tab opened, open this link:
+
+https://effect-ci.<subdomain>.workers.dev/cdn-cgi/access/cli?…
+
 Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
 
 Next:
