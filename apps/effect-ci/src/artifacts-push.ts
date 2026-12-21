@@ -449,12 +449,19 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
   return moved;
 };
 
+/** `ci setup` pushes the project's default-branch commit to a ref under this one, so its image is built before its first push. */
+export const setupRefs = "refs/effect-ci/setup/";
+
 /** A queue ref has done its job, landed or not. */
-export const dropCandidate = async (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) => {
+export const dropCandidate = (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) =>
+  dropRef(environment, repo, queueRef(branch, revision), revision);
+
+/** Delete a ref of the host's own (`refs/effect-ci/…`). */
+export const dropRef = async (environment: ArtifactsEnvironment, repo: string, ref: string, revision: string) => {
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const { remote } = await artifacts.info();
   const write = await artifacts.createToken("write", 60);
-  try { await updateRef(remote, write.plaintext, queueRef(branch, revision), revision, zero); }
+  try { await updateRef(remote, write.plaintext, ref, revision, zero); }
   catch { /* already gone */ }
   finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
 };

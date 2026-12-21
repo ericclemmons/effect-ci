@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, lockedProjects, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, installedSnapshotInstall } from "./standalone-program.ts";
@@ -110,6 +110,30 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   // A failed build says which run failed; the image in use stays for its own key.
   assert.match((await choose({ image: { name: "image-000000000000", ref: "old" }, failed: { name, run: "dependencies-x" } }, false)).reason!, /build failed \(run dependencies-x\)/);
   assert.equal((await choose({ image: { name, ref: "ref-a" }, failed: { name: "image-1", run: "r" } }, false)).imageRef, "ref-a");
+  // Setup's temporary image: a landed run ignores it and builds main's own.
+  const temporary: DependencyImage = { image: { name, ref: "ref-setup", temporary: true } };
+  assert.equal((await choose(temporary, false)).imageRef, "ref-setup");
+  const first = await choose(temporary, true);
+  assert.equal(first.imageRef, undefined);
+  assert.equal(first.build?.name, name);
+});
+
+test("setup builds the commit the host landed as main; what it pushed only while there is no main, as a temporary image", async () => {
+  const dependencies = await built(project());
+  const name = await dependencyImageName("app", dependencies.key);
+  const keyed: string[] = [];
+  const plan = (head: { revision: string; landed: boolean } | undefined, current?: DependencyImage) => setupDependencies({ repo: "app", pushed: "pushed",
+    head: async () => head, key: async revision => { keyed.push(revision); return dependencies; }, current: async () => current });
+  assert.deepEqual((await plan({ revision: "landed", landed: true })).build, { name, dependencies, revision: "landed", temporary: false });
+  assert.deepEqual((await plan(undefined)).build, { name, dependencies, revision: "pushed", temporary: true });
+  // Main holds a commit the host never checked: nothing is built, and the pushed commit isn't used instead.
+  assert.equal((await plan({ revision: "unchecked", landed: false })).build, undefined);
+  assert.deepEqual(keyed, ["landed", "pushed"]);
+  assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r" } })).build, undefined);
+  // Main's own image replaces a temporary one.
+  assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r", temporary: true } })).build?.temporary, false);
+  assert.match((await setupDependencies({ repo: "app", pushed: "p", head: async () => undefined, key: async () => ({ reason: "no lockfile" }), current: async () => undefined })).message,
+    /each check installs: no lockfile/);
 });
 
 test("the image's layers get the checkout only as a mount, and no credential; the project's .dockerignore can't hide manifests", async () => {

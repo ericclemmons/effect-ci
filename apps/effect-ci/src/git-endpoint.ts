@@ -9,7 +9,7 @@
 // `! [remote rejected] main -> main (<reason>)`.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { queueRef, descends, dropCandidate, landedRunId, receivePack, runOutcome, runState, startArtifactsBranchRun,
+import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 
@@ -145,6 +145,8 @@ export interface GitHost {
   readonly runUrl: (instanceId: string) => string;
   /** The protected branch's merge queue (merge-queue.ts). */
   readonly queue: (repo: string, branch: string) => MergeQueue;
+  /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
+  readonly setupImage?: (repo: string, revision: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
 }
@@ -283,6 +285,14 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
     updates.filter(update => !held.includes(update)).forEach(runBranch);
+    // `ci setup`: build the project's image, and say so until it is ready.
+    for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
+      tasks.push((async () => {
+        const { message, instanceId } = await context.setupImage!(repo, update.after);
+        progress(message);
+        if (instanceId && await follow(context, instanceId, progress, "project image", undefined, "build") === "passed") progress("the project's image is ready: checks install nothing");
+        await dropRef(context.environment, repo, update.ref, update.after);
+      })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
       results.set(update.ref, await gate(context, update, progress, queued));
@@ -413,7 +423,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
 }
 
 /** Stream a run's output on Git's progress channel until it ends. */
-async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal) {
+async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal, what = "checks") {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
   const asked = new Set<string>();
@@ -476,7 +486,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
         if (typeof message === "string") for (const line of errorLines({ error: { message } })) progress(line);
       }
-      progress(outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed`);
+      progress(outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed`);
       return outcome;
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");

@@ -204,9 +204,12 @@ the plan.
 
 ### Dependencies
 
-Checks don't install. When a commit lands on the default branch with a new lockfile, the host
-builds an image with its `node_modules` in the background, in a run named `dependencies-<image>`.
-Later runs with the same dependencies start from it; nothing waits for the build.
+Checks don't install. The host builds an image with your project's `node_modules`, and checks
+start from it:
+
+- **At setup:** run `effect-ci setup` in your project. Your machine needs no Docker.
+- **After that:** a commit that lands on the default branch with a new lockfile builds the next one
+  in the background, in a run named `dependencies-<image>`. Nothing waits for it.
 
 - **What makes a new image:** the lockfile, a workspace manifest's dependencies or install scripts,
   `.npmrc`, pnpm settings, patches, or the package manager's version.
@@ -215,6 +218,8 @@ Later runs with the same dependencies start from it; nothing waits for the build
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
+- **Before anything has landed**, setup builds from your local default branch. That image is
+  temporary: the first commit that lands builds the one that replaces it.
 - **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
   workflows with their own `CI.image`, hosts with their own workspace image, and projects in a
   subdirectory.
