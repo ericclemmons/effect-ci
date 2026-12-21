@@ -3,6 +3,7 @@ import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { CheckReads } from "@effect-ci/cloudflare";
 import type { PlannedCheck } from "./standalone-program.ts";
 import type { WorkflowManifest } from "./plan-manifest.ts";
+import { putManifest, type ManifestStorage } from "./manifest-ttl.ts";
 
 /** A plan a host run made, and the checkout paths it read. */
 export interface PlanEntry {
@@ -82,7 +83,8 @@ export class CheckReceipts extends DurableObject {
     return this.ctx.storage.get<WorkflowManifest>(`#manifest/${repo}/${key}`);
   }
   async setManifest(repo: string, key: string, manifest: WorkflowManifest): Promise<void> {
-    await this.ctx.storage.put(`#manifest/${repo}/${key}`, manifest);
+    // Kept 14 days: a miss makes it again (manifest-ttl.ts).
+    await putManifest(this.ctx.storage as unknown as ManifestStorage, `#manifest/${repo}/${key}`, manifest, Date.now());
   }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.
