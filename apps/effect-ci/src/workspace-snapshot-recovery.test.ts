@@ -91,7 +91,7 @@ test("a released Container stops though its Object restarts, its destroy fails, 
         if (trouble === "failure" && !refused++) throw new Error("internal error");
         this.running = false;
       } };
-    const object = () => new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); } })({ container, exports: {},
+    const object = () => new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); this.stopTimeout = 1_000; } })({ container, exports: {},
       waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
       storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async (key: any) => { for (const k of [key].flat()) stored.delete(k); },
         put: async (key: any, value: unknown) => { stored.set(key, value); }, getAlarm: async () => alarm, setAlarm: async (at: number) => { alarm = at; }, deleteAlarm: async () => { alarm = null; } } }) as any;
@@ -105,6 +105,28 @@ test("a released Container stops though its Object restarts, its destroy fails, 
     if (trouble !== "starting") { assert.ok(alarm, "an alarm will stop it"); await fork.alarm(); }
     assert.equal(container.running, false, trouble);
     assert.equal(alarm, null, "and the Object sleeps");
+  }
+});
+
+test("a Container Cloudflare never stops is asked again ever later, then its Object gives up, says so and sleeps", async t => {
+  for (const trouble of ["refuses", "hangs"] as const) {
+    const stored = new Map<string, unknown>(), background: Promise<unknown>[] = [], waits: number[] = [];
+    const errors = t.mock.method(console, "error", () => {});
+    t.mock.method(console, "warn", () => {});
+    let alarm: number | null = null, destroys = 0;
+    const container = { running: true, images: {}, destroy() { destroys++; return trouble === "refuses" ? Promise.reject(new Error("internal error")) : new Promise<void>(() => {}); } };
+    const fork = new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); this.stopTimeout = 5; } })({ container, exports: {},
+      waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async (key: any) => { for (const k of [key].flat()) stored.delete(k); },
+        put: async (key: any, value: unknown) => { stored.set(key, value); }, getAlarm: async () => alarm, setAlarm: async (at: number) => { alarm = at; }, deleteAlarm: async () => { alarm = null; } } } as any) as any;
+    await fork.release("Check finished");
+    await Promise.all(background);
+    while (alarm && waits.length < 20) { waits.push(Math.round((alarm - Date.now()) / 1000)); await fork.alarm(); }
+    assert.deepEqual(waits, [10, 20, 40, 80, 160, 320], trouble);
+    assert.equal(destroys, 7);
+    assert.equal(alarm, null, "the Object sleeps, so Cloudflare stops the Container");
+    assert.match(String(errors.mock.calls.at(-1)?.arguments[0]), /not stopped after 7 tries/);
+    t.mock.restoreAll();
   }
 });
 
