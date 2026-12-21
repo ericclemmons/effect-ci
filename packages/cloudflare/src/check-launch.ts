@@ -18,6 +18,8 @@ export interface CheckLaunch {
   /** Supersede this command by inputs on the run's branch (branch-supersede.ts). The Object builds
    * the branch's options from `context`, the host's own run description (`checkSupersede`). */
   readonly supersede?: { readonly run: string; readonly commit: string; readonly context: unknown }
+  /** Which of its step's commands this is, for its usual time (stall.ts), and the host's own run description. */
+  readonly timing?: { readonly sequence: number; readonly context: unknown }
 }
 
 /** The completion event's payload: the command's result, or why there is none. */

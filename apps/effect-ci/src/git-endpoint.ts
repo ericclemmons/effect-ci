@@ -12,6 +12,7 @@ import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { queueRef, descends, dropCandidate, landedRunId, receivePack, runOutcome, runState, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
+import { runningSteps, type RunningSteps, type UsualTimes } from "./running-steps.ts";
 
 const zero = "0".repeat(40);
 const sha = /^[a-f0-9]{40}$/;
@@ -145,6 +146,8 @@ export interface GitHost {
   readonly runUrl: (instanceId: string) => string;
   /** The protected branch's merge queue (merge-queue.ts). */
   readonly queue: (repo: string, branch: string) => MergeQueue;
+  /** How long the repository's commands usually take (host-object.ts). */
+  readonly usualTimes?: (repo: string) => Promise<UsualTimes>;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
 }
@@ -225,6 +228,8 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
 }): Promise<Response> {
+  const running = runningSteps();
+  const following = { ...context, running };
   const { repo, defaultBranch } = context;
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
   // Git probes a large push with an empty request first; receive-pack answers that with nothing.
@@ -273,14 +278,14 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
         const signal = gated.length ? decided.signal : undefined;
-        if (await follow(context, run.instanceId, progress, label, signal) === "running" && signal?.aborted)
+        if (await follow(following, run.instanceId, progress, label, signal) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
     updates.filter(update => !held.includes(update)).forEach(runBranch);
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress));
+      results.set(update.ref, await gate(following, update, progress));
     })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -311,7 +316,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   }
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const quiet = keepalive(line => controller.enqueue(band(2, encoder.encode(`effect-ci: ${line}\n`), sideBand)));
+      const quiet = keepalive(line => controller.enqueue(band(2, encoder.encode(`effect-ci: ${line}\n`), sideBand)), { doing: running.describe });
       try { await finish(quiet.progress); }
       finally {
         quiet.stop();
@@ -328,14 +333,17 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
 export const keepaliveEvery = 30_000;
 
 /** Progress that says "still running" whenever nothing else was said for `every` ms. */
-export const keepalive = (write: (line: string) => void, every = keepaliveEvery, now = () => Date.now()) => {
+export const keepalive = (write: (line: string) => void, { every = keepaliveEvery, doing = () => "" }: { readonly every?: number
+  /** What is running now: named, so a quiet push says what it waits for. */
+  readonly doing?: () => string } = {}, now = () => Date.now()) => {
   const started = now();
   let last = started;
   const progress = (line: string) => { last = now(); write(line); };
   const timer = setInterval(() => {
     if (now() - last < every) return;
     const seconds = Math.round((now() - started) / 1000);
-    progress(`still running (${seconds >= 60 ? `${Math.floor(seconds / 60)}m${seconds % 60 ? `${seconds % 60}s` : ""}` : `${seconds}s`})`);
+    const what = doing();
+    progress(`still running (${seconds >= 60 ? `${Math.floor(seconds / 60)}m${seconds % 60 ? `${seconds % 60}s` : ""}` : `${seconds}s`})${what && `: ${what}`}`);
   }, Math.max(1, Math.floor(every / 3)));
   return { progress, stop: () => clearInterval(timer) };
 };
@@ -356,7 +364,7 @@ export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, att
   }
 }
 
-async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
+async function gate(context: Following & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
   progress: (line: string) => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
@@ -406,10 +414,13 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   }
 }
 
+type Following = GitHost & { readonly repo: string; readonly running: RunningSteps };
+
 /** Stream a run's output on Git's progress channel until it ends. */
-async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal) {
+async function follow(context: Following, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal) {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
+  const usual = await context.usualTimes?.(context.repo).catch(() => undefined) ?? {};
   const asked = new Set<string>();
   // An error's lines already shown: a check's error comes again in the run's (#839).
   const shown = new Set<string>();
@@ -445,6 +456,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         let event: RunEvent & { eventId?: number };
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
+        context.running.seen(instanceId, event, usual, progress);
         for (const text of event.error ? errorLines(event) : eventLines(event)) progress(text);
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
@@ -457,7 +469,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     signal?.removeEventListener("abort", cancel);
     return count;
   };
-  for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
+  try { for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
     const outcome = await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
     if (outcome !== "running") {
@@ -476,11 +488,11 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
     // A stream with nothing new yet: wait before asking again.
     if (count <= 0) await new Promise(resolve => setTimeout(resolve, quietMs));
-  }
+  } } finally { context.running.end(instanceId); }
   return "running" as const;
 }
 
-interface RunEvent { readonly type?: string; readonly stepName?: unknown; readonly output?: unknown; readonly error?: { readonly message?: unknown } }
+interface RunEvent { readonly type?: string; readonly stepName?: unknown; readonly timestamp?: unknown; readonly output?: unknown; readonly error?: { readonly message?: unknown } }
 
 /** A request the run published (github-cloudflare's approval handler), with where to answer it. */
 export interface PushApproval {

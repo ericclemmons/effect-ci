@@ -504,7 +504,7 @@ test("a run whose event stream has nothing yet: the push waits for it and hears 
 
 test("a quiet push stream says it's still running, so idle networks don't cut it", async () => {
   const lines: string[] = [];
-  const quiet = keepalive(line => lines.push(line), 40);
+  const quiet = keepalive(line => lines.push(line), { every: 40 });
   const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
   // Talking keeps it quiet: no keepalive while lines come faster than `every`.
   for (let i = 0; i < 5; i++) { quiet.progress(`line ${i}`); await sleep(15); }

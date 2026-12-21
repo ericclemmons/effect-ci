@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./stall": "./src/stall.ts",
     "./schedule": "./src/schedule.ts",
     "./artifacts-source": "./src/artifacts-source.ts",
     "./r2-source": "./src/r2-source.ts",

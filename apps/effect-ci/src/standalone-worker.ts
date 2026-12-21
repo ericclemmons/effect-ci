@@ -217,6 +217,7 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
+        usualTimes: repo => (context.exports as unknown as { Host: DurableObjectNamespace<Host> }).Host.getByName("host").usualTimes(repo),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).

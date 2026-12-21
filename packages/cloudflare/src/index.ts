@@ -29,6 +29,8 @@ import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
 import { runSuperseded, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { StallWatch, type StepTime } from "./stall.ts"
+export type { CheckLaunch } from "./check-launch.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
@@ -282,7 +284,14 @@ export const platformAttempts = 3
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
   /** The capture directory of the launched check whose command runs next (launchCheck). */
-  private checkCapture: string | undefined
+  private checkCapture: { readonly directory: string; readonly key: string; readonly launch: CheckLaunch } | undefined
+  /** Whether each launched command still works (stall.ts). */
+  private readonly stalls = new StallWatch({ storage: this.ctx.storage, container: () => this.container(),
+    secrets: () => this.secretValues(), interrupt: reason => this.interrupt(reason) })
+
+  /** Host-owned: how long this command's last passing runs took. */
+  protected async stepTimes(_launch: CheckLaunch): Promise<ReadonlyArray<StepTime>> { return [] }
+  protected async recordStepTime(_launch: CheckLaunch, _time: StepTime): Promise<void> {}
 
   /** Host enrollment only. The first prototype supports trusted command-only
    * compute, without cache restoration or post-command effects. */
@@ -388,7 +397,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         console.info("[check-launch] resume", { key, running: alive, capture: !!record.capture, finished: !!record.outcome, ageMs: record.started ? Date.now() - record.started : undefined })
         // A deploy restarts this Object but keeps its Container running: the command runs on there.
         if (!record.outcome && record.capture && alive) { running.push({ key, record }); continue }
-        const outcome: CheckOutcome = record.outcome ?? { error: "Container command result unavailable" }
+        const { outcome } = record.outcome ? { outcome: record.outcome }
+          : await this.stalls.settle(key, { error: "Container command result unavailable" })
         if (!record.outcome) await this.ctx.storage.put(key, { ...record, finished: Date.now(), outcome })
         lost.push({ key, instance: record.instance, outcome })
       }
@@ -407,7 +417,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     let outcome: CheckOutcome
     try {
       const container = this.container()
-      await (await container.exec(["/bin/sh", "-c", 'while [ ! -f "$1/result" ]; do [ -d "$1" ] || exit 2; sleep 1; done', "sh", directory])).output()
+      const ended = this.stalls.resume(key).then(how => { if (how === "lost") throw Error("Container or process gone") })
+      await Promise.race([ended, container.exec(["/bin/sh", "-c", 'while [ ! -f "$1/result" ]; do [ -d "$1" ] || exit 2; sleep 1; done', "sh", directory]).then(process => process.output())])
       const output = await readCapturedCommand({ directory, running: () => container.running, exec: argv => container.exec([...argv]) })
       const secrets = this.secretValues().filter(value => value.length >= 4)
       const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
@@ -418,6 +429,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       outcome = { error: "Container command result unavailable" }
     }
     if ("error" in outcome) console.warn("[check-launch] reattach found no result", { key })
+    outcome = (await this.stalls.settle(key, outcome)).outcome
     await this.ctx.storage.put(key, { instance: record.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
     this.launching.delete(key)
     await this.reportLaunch(key, record.instance, outcome)
@@ -447,9 +459,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     options?: WorkspaceContainerOptions, environment?: Record<string, string>, bindings?: Record<string, string>): Promise<void> {
     const key = `check-launch:${launch.id}`
     const capture = `/tmp/effect-ci-check-${launch.id.replace(/[^a-zA-Z0-9_-]/g, "")}`
+    const launchedAt = Date.now()
     const fresh = await this.ctx.blockConcurrencyWhile(async () => {
       if (await this.ctx.storage.get(key)) return false
-      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, capture } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { started: launchedAt, instance: launch.instance, capture } satisfies LaunchRecord)
       return true
     })
     if (!fresh) return
@@ -459,7 +472,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // `CI.env` bindings: visible to the command only, redacted from its output (run).
     // Its command writes its result into `capture`, which a next incarnation reads (resumeLaunches).
     const execute = (text: string) => {
-      this.checkCapture = capture
+      this.checkCapture = { directory: capture, key, launch }
       return this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
         .finally(() => { this.checkCapture = undefined })
     }
@@ -489,7 +502,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         return { error: "Container command result unavailable" }
       }
     })()
-    this.ctx.waitUntil(work.then(async outcome => {
+    this.ctx.waitUntil(work.then(async result => {
+      const { outcome, ms } = await this.stalls.settle(key, result)
+      // Beside the receipts, never in one: only a passing run says how long it usually takes.
+      if (ms !== undefined && "exitCode" in outcome && outcome.exitCode === 0)
+        this.ctx.waitUntil(this.recordStepTime(launch, { ms, wall: Date.now() - launchedAt }).catch(error => console.warn("[stall] time not recorded", String(error))))
       // Kept until it is sent, so a new incarnation of this Object can send it (resumeLaunches).
       await this.ctx.storage.put(key, { instance: launch.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
       this.launching.delete(key)
@@ -579,6 +596,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   override async alarm(): Promise<void> {
     await this.resumed
     if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+    await this.stalls.check()
     await this.sweepDueSnapshots()
   }
 
@@ -954,13 +972,22 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // Scrubbed in the Container too: a next incarnation reads the capture without these values.
       const redactEnv = [...Object.keys(bindings ?? {}), ...Object.entries(providedEnvironment ?? {})
         .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value.length >= 4 ? [name] : [])]
-      const output = await capturedCommand({ argv,
+      const directory = this.recording?.directory ?? checkCapture?.directory ?? `/tmp/effect-ci-command-${crypto.randomUUID()}`
+      const capturing = capturedCommand({ argv,
         ...(redactEnv.length ? { redactEnv } : {}),
-        directory: this.recording?.directory ?? checkCapture ?? `/tmp/effect-ci-command-${crypto.randomUUID()}`,
+        directory,
         ...(this.recording || checkCapture ? { retain: true } : {}),
         running: () => this.container().running,
         exec: args => this.container().exec([...args], execOptions),
       })
+      const output = checkCapture ? await Promise.race([capturing, this.stalls.begin(checkCapture.key, {
+        stepId: checkCapture.launch.stepId, directory, redact, times: () => this.stepTimes(checkCapture.launch),
+      }).then(async how => {
+        const container = this.container()
+        const result = how === "finished" ? await readCapturedCommand({ directory, running: () => container.running, exec: args => container.exec([...args]) }) : undefined
+        if (!result) throw Error("Container or process gone")
+        return { ...result, recovered: true }
+      })]) : await capturing
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
       return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)) }
@@ -1687,7 +1714,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const recordedCommands = new Set<string>()
   const launchSequences = new Map<string, number>()
   /** Each step's commands that ran by event, in order: a relaunch in a fresh Container runs them again first. */
-  const launched = new Map<string, Array<{ readonly command: string; readonly bound?: Record<string, string> }>>()
+  const launched = new Map<string, Array<{ readonly command: string; readonly sequence: number; readonly bound?: Record<string, string> }>>()
   const bodyOperation = <A>(stepId: string, name: string, operation: () => Promise<A>): Promise<A> =>
     activeBodies.has(stepId) ? operation() : options.step.do(name, operation as () => Promise<any>) as Promise<A>
   const fileOperation = <A>(stepId: string, kind: "read" | "exists", operation: () => Promise<A>): Promise<A> => {
@@ -1980,7 +2007,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             launchSequences.set(stepId, sequence)
             const name = `command:${JSON.stringify([stepId, sequence])}`
             /** One launch, by event: its outcome, or why there is none. */
-            const launch = async (at: string, text: string, sup: typeof supersede, env?: Record<string, string>): Promise<CheckOutcome> => {
+            const launch = async (at: string, text: string, ordinal: number, sup: typeof supersede, env?: Record<string, string>): Promise<CheckOutcome> => {
               // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
               const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
               await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
@@ -1988,6 +2015,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
+                  timing: { sequence: ordinal, context: events.context ?? null },
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
               })
@@ -2011,7 +2039,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // launch's result, never the check's: it launches again in a fresh Container, the step's
             // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).
             const earlier = launched.get(stepId) ?? []
-            let outcome = await launch(name, command, supersede, bound)
+            let outcome = await launch(name, command, sequence, supersede, bound)
             // Only a forked check's Container can start fresh: the run's own primary holds its state.
             const route = "error" in outcome ? await routes.get(stepId) : undefined
             const fork = route !== undefined && route !== primaryName
@@ -2020,16 +2048,16 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               await options.step.do(`${at}:fresh`, () => containerFor(stepId, workspace).then(c => c.interrupt("Lost to a platform fault: launching again")).catch(() => undefined))
               let replayed: CheckOutcome | undefined
               for (const [index, before] of earlier.entries()) {
-                replayed = await launch(`${at}:before:${index}`, before.command, undefined, before.bound)
+                replayed = await launch(`${at}:before:${index}`, before.command, before.sequence, undefined, before.bound)
                 if ("error" in replayed || replayed.exitCode !== 0) break
                 replayed = undefined
               }
               outcome = replayed && "exitCode" in replayed
                 // An earlier command that passed before fails now: that is its own result, not a fault.
                 ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr }
-                : replayed ?? await launch(at, command, supersede, bound)
+                : replayed ?? await launch(at, command, sequence, supersede, bound)
             }
-            launched.set(stepId, [...earlier, { command, ...(bound ? { bound } : {}) }])
+            launched.set(stepId, [...earlier, { command, sequence, ...(bound ? { bound } : {}) }])
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd, memoryHint(stepId))
             const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.

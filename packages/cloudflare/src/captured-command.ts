@@ -38,9 +38,11 @@ if [ "$1" = "--redact-env" ]; then
 fi
 mkdir -m 700 -- "$d"
 cat "$boot" >"$d/boot"
+echo "$$" >"$d/pid"
 mkfifo "$d/out-pipe" "$d/err-pipe"
 filter <"$d/out-pipe" >"$d/stdout" & out=$!
 filter <"$d/err-pipe" >"$d/stderr" & err=$!
+echo "$out $err" >"$d/filters"
 if "$@" >"$d/out-pipe" 2>"$d/err-pipe"; then status=0; else status=$?; fi
 wait "$out"
 wait "$err"

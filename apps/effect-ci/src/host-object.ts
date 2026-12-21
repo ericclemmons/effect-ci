@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import { keptStepTimes, usualWall, type StepTime } from "@effect-ci/cloudflare/stall";
 import type { CheckReads } from "@effect-ci/cloudflare";
 import type { PlannedCheck } from "./standalone-program.ts";
 import type { WorkflowManifest } from "./plan-manifest.ts";
@@ -94,6 +95,24 @@ export class Host extends DurableObject<HostEnvironment> {
   async setManifest(repo: string, key: string, manifest: WorkflowManifest): Promise<void> {
     // Kept 14 days: a miss makes it again (manifest-ttl.ts).
     await putManifest(this.ctx.storage as unknown as ManifestStorage, `#manifest/${repo}/${key}`, manifest, Date.now());
+  }
+
+  // How long each command's last passing runs took (stall.ts), by `["<step>",<which of its
+  // commands>]`. Beside the receipts, never in one: time decides nothing about reuse.
+  async stepTimes(repo: string, key: string): Promise<ReadonlyArray<StepTime>> {
+    return (await this.ctx.storage.get<ReadonlyArray<StepTime>>(`#timing/${repo}/${key}`)) ?? [];
+  }
+  async addStepTime(repo: string, key: string, time: StepTime): Promise<void> {
+    await this.ctx.storage.put(`#timing/${repo}/${key}`, [time, ...await this.stepTimes(repo, key)].slice(0, keptStepTimes));
+  }
+  /** Each command's usual time from launch to result. */
+  async usualTimes(repo: string): Promise<Record<string, number>> {
+    const prefix = `#timing/${repo}/`;
+    const entries = await this.ctx.storage.list<ReadonlyArray<StepTime>>({ prefix });
+    return Object.fromEntries([...entries].flatMap(([key, times]) => {
+      const usual = usualWall(times);
+      return usual === undefined ? [] : [[key.slice(prefix.length), usual]];
+    }));
   }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.

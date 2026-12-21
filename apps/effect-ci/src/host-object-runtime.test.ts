@@ -26,7 +26,10 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         const receipts = await host.forRepository("repo");
         await host.release("run-1", "check");
         const after = await host.inspect();
-        return Response.json({ first, second, held: Object.keys(held.leases), cap: held.cap, receipts: receipts.map(r => r.claim.evidence),
+        await host.addStepTime("repo", '["test 1 of 2",3]', { ms: 9000, wall: 11000 });
+        for (let run = 0; run < 12; run++) await host.addStepTime("repo", '["test 1 of 2",3]', { ms: 10000, wall: 12000 });
+        await host.addStepTime("repository", '["other",1]', { ms: 1, wall: 1 });
+        return Response.json({ usual: await host.usualTimes("repo"), kept: (await host.stepTimes("repo", '["test 1 of 2",3]')).length, first, second, held: Object.keys(held.leases), cap: held.cap, receipts: receipts.map(r => r.claim.evidence),
           run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)),
           after: Object.keys(after.leases) });
       } };
@@ -42,6 +45,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
   try {
     const result = await (await runtime.dispatchFetch("https://fixture.invalid")).json();
     assert.deepEqual(result, {
+      usual: { '["test 1 of 2",3]': 12000 }, kept: 10,
       first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true,
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],

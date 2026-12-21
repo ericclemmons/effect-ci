@@ -14,10 +14,11 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
-    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';import {StallWatch} from './stall.ts';
+    const watch=object=>new StallWatch({storage:object.ctx.storage,container:()=>object.container(),secrets:()=>[],interrupt:reason=>object.interrupt(reason)});
     // The real launchCheck, over a simulated process: the Workflow, RPCs, events and SQLite are real.
     export class WorkspaceContainer extends DurableObject {
-      launching=new Set();launchHeartbeat=60000;
+      launching=new Set();launchHeartbeat=60000;stalls=watch(this);async recordStepTime(){}
       alarm(){return Real.prototype.alarm.call(this);}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
@@ -98,10 +99,11 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
-    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';import {StallWatch} from './stall.ts';
+    const watch=object=>new StallWatch({storage:object.ctx.storage,container:()=>object.container(),secrets:()=>[],interrupt:reason=>object.interrupt(reason)});
     const push=async(storage,key,value)=>{const list=await storage.get(key)??[];list.push(value);await storage.put(key,list);};
     export class WorkspaceContainer extends DurableObject {
-      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.stalls=watch(this);this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
@@ -168,10 +170,11 @@ test("event-driven checks: a deploy that restarts the Object while its Container
     import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
-    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';import {StallWatch} from './stall.ts';
+    const watch=object=>new StallWatch({storage:object.ctx.storage,container:()=>object.container(),secrets:()=>[],interrupt:reason=>object.interrupt(reason)});
     const bytes=text=>new TextEncoder().encode(text).buffer;
     export class WorkspaceContainer extends DurableObject {
-      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.stalls=watch(this);this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}

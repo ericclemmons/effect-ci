@@ -16,7 +16,9 @@
 // substitutes it on outbound requests to the fixed `credential.ci` capability.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
-import type { SupersedeOptions } from "@effect-ci/cloudflare";
+import type { CheckLaunch, SupersedeOptions } from "@effect-ci/cloudflare";
+import type { StepTime } from "@effect-ci/cloudflare/stall";
+import type { Host } from "./host-object.ts";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
@@ -113,6 +115,22 @@ export class WorkspaceContainer extends Base {
 
   protected override async checkSupersede(context: unknown) {
     return WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never });
+  }
+
+  /** Where this command's times are kept (host-object.ts): its repository's, by step. */
+  private stepTiming(launch: CheckLaunch) {
+    const repository = (launch.timing?.context as { readonly repository?: unknown } | null | undefined)?.repository;
+    const repo = typeof repository === "string" ? artifactsRepoName(this.env as ArtifactsEnvironment, repository) : undefined;
+    return repo && { host: (this.ctx.exports as unknown as { Host: DurableObjectNamespace<Host> }).Host.getByName("host"), repo,
+      key: JSON.stringify([launch.stepId, launch.timing!.sequence]) };
+  }
+  protected override async stepTimes(launch: CheckLaunch): Promise<ReadonlyArray<StepTime>> {
+    const timing = this.stepTiming(launch);
+    return timing ? await timing.host.stepTimes(timing.repo, timing.key) : [];
+  }
+  protected override async recordStepTime(launch: CheckLaunch, time: StepTime): Promise<void> {
+    const timing = this.stepTiming(launch);
+    if (timing) await timing.host.addStepTime(timing.repo, timing.key, time);
   }
 
   /** The running command's Cloudflare credentials, held here: its process gets placeholders. */
