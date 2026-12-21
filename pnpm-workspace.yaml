@@ -12,7 +12,7 @@ packages:
 
 catalog:
   typescript: 7.1.1-rc
-  vite-plus: 1.8.0
+  vite-plus: 1.11.1
 
 allowBuilds:
   "@google/genai": false

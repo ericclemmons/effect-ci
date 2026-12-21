@@ -97,10 +97,10 @@ test("on the protected branch, a Vite+ script runs on, and its pass never counts
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test("a script that only starts Vite+ tasks is cached through them; any other says why it isn't, once", async () => {
+test("a script that only starts Vite+ tasks is cached through them; one that mixes in other commands is cached whole", async () => {
   const read = (name: string) => `node -e "console.log('${name}', require('fs').readFileSync('src/input.txt', 'utf8').trim())"`
   const { root } = project(
-    { lint: "vpr lint:source", both: "vpr lint:source && vp run test:source", mixed: "node -e 0 && vpr lint:source" },
+    { lint: "vpr lint:source", both: "vpr lint:source && vp run test:source", mixed: `${read("check")} && vpr lint:source` },
     { "lint:source": read("lint"), "test:source": read("test") })
   try {
     await run(root, ["lint", "both"])
@@ -108,14 +108,13 @@ test("a script that only starts Vite+ tasks is cached through them; any other sa
     assert.doesNotMatch(again, /untraceable|cache disabled/, again)
     // Each task replays: lint once, both twice.
     assert.equal(again.match(/│ \$ .*⚡ cached/g)?.length, 3, again)
-    // A script that does more: it runs uncached, and the reason is one line at the default level, and in JSON.
-    const text = spawnSync(process.execPath, [bin, "run", "mixed", "--format=text"], { cwd: root, encoding: "utf8", env, timeout: 60000 })
-    assert.equal(text.status, 0, text.stderr)
-    const reasons = `${text.stdout}${text.stderr}`.split("\n").filter(line => /not cached/.test(line))
-    assert.equal(reasons.length, 1, text.stdout + text.stderr)
-    assert.match(reasons[0]!, /\[mixed\] npm run mixed: not cached: its script starts a cached Vite\+ task inside another command, which Vite\+ 1\.8\.0 can't trace \(1\.10 can\); call the task directly, as `vpr lint:source`/)
-    const json = JSON.parse(spawnSync(process.execPath, [bin, "run", "mixed", "--format=json"], { cwd: root, encoding: "utf8", env, timeout: 60000 }).stdout)
-    assert.ok(json.logs?.some((log: { step: string; message: string }) => log.step === "mixed" && /not cached: its script starts/.test(log.message)), JSON.stringify(json.logs))
+    // A script that does more: Vite+ 1.10 and later trace its nested task, so it is cached whole.
+    // (Vite+ 1.9 and earlier: one-line reason, in vite-plus-nested.test.ts in @effect-ci/ci.)
+    await run(root, ["mixed"])
+    const mixed = await run(root, ["mixed"])
+    assert.doesNotMatch(mixed, /not cached|untraceable/, mixed)
+    // Vite+ runs it as two steps: the command, then the task. Both replay.
+    assert.equal(mixed.match(/│ \$ .*⚡ cached/g)?.length, 2, mixed)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

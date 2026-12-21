@@ -102,6 +102,8 @@ Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
   ```console
   [mixed] pnpm mixed: not cached: its script starts a cached Vite+ task inside another command, which Vite+ 1.8.0 can't trace (1.10 can); call the task directly, as `vpr lint:source`
   ```
+  On Vite+ 1.10 and later the same script is traced and cached whole: its steps
+  replay as `⚡ cached`.
 - Without `vp`, scripts run with the package manager named by `packageManager`,
   else by the lockfile.
 
