@@ -92,9 +92,16 @@ Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
   upgrade to a traced tool (TypeScript 7.1), run `vp cache clean` once.
 - A traced command can't start another trace. An `effect-ci` started by a
   cached command runs its commands uncached; `-v` prints
-  `cache skipped: already inside a traced command`. On Vite+ 1.9 and earlier, a
-  cached script that starts a cached `vp run` fails with `os error 22`; Effect
-  CI warns and runs it again uncached.
+  `cache skipped: already inside a traced command`.
+- Vite+ 1.9 and earlier can't trace a cached task started inside another
+  command. A script that only starts tasks (`"lint": "vpr lint:source"`, or
+  several joined by `&&`) runs those tasks directly, cached. Any other script
+  that nests one runs uncached, and says why in one line (in `--format=json`
+  too):
+
+  ```console
+  [mixed] pnpm mixed: not cached: its script starts a cached Vite+ task inside another command, which Vite+ 1.8.0 can't trace (1.10 can); call the task directly, as `vpr lint:source`
+  ```
 - Without `vp`, scripts run with the package manager named by `packageManager`,
   else by the lockfile.
 

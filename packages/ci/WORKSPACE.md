@@ -45,7 +45,7 @@ deployed v1
 $ ci run -v
 [build] mkdir -p dist && cp src/app.js dist/app.js && echo built dist/app.js ⚡ cached
 built dist/app.js
-Ship it? ⚡ previously approved
+✓ Ship it? ⚡ previously approved
 [deploy] node deploy.mjs ⚡ cached
 deployed v1
 ✓ build ⚡ cached

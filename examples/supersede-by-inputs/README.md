@@ -79,6 +79,12 @@ counts for both.
 - A check that finished before the new commit isn't rerun by this run. The
   next run replays it when its inputs match.
 - Cancelling stops the command and every process it started.
+- A package script in a Vite+ project is superseded the same way: Vite+'s own
+  plan of its last cached run predicts what it reads. Vite+ fingerprints a
+  task after it ran, so a pass whose inputs changed while it ran would replay
+  for the new files: Effect CI clears the Vite+ cache (`vp cache clean`) then.
+- A check that reran on the new commit is that commit's result: the next run
+  replays it.
 
 ## Run it
 
