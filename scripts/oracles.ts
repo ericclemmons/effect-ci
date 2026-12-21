@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process"
 import { globSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
+import { acquire } from "./machine-slots.ts"
 
 const argument = process.argv[2]
 if (argument && !/^\d+\/\d+$/.test(argument)) throw new Error(`usage: node scripts/oracles.ts [<i>/<n>], not ${argument}`)
@@ -22,7 +23,13 @@ const packages = globSync("packages/*/package.json")
   .map(dirname)
   .sort()
 
-const run = (directory: string) => new Promise<boolean>(resolve => {
+// Each package's run takes a machine slot, shared with test shards on the same machine (scripts/machine-slots.ts).
+const run = async (directory: string) => {
+  const release = await acquire()
+  try { return await runPackage(directory) } finally { release() }
+}
+
+const runPackage = (directory: string) => new Promise<boolean>(resolve => {
   const started = Date.now()
   // Each package's `test:oracles`, with 2 Vitest workers: the packages share a 4 vCPU Container,
   // which may report its host's CPUs instead.
