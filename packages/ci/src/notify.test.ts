@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as CI from "./index.ts"
 import * as Slack from "./slack.ts"
+import { localRunEnv } from "./local-run-env.test-support.ts"
 
 const example = fileURLToPath(new URL("../../../examples/notifications", import.meta.url))
 const cli = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
@@ -41,7 +42,7 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
     const run = spawn(process.execPath, [cli, "run", "--force", "--format=text"], {
       cwd: example,
       env: {
-        ...process.env,
+        ...localRunEnv(),
         AI_AGENT: "",
         CI: "",
         DISCORD_WEBHOOK_URL: `http://127.0.0.1:${port}/api/webhooks/1/token`,
