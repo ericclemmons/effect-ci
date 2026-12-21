@@ -11,7 +11,7 @@ const width = PAD * 2 + cols * W + (cols - 1) * GX
 const height = PAD * 2 + rows * H + (rows - 1) * GY
 const pos = (n: Node) => ({ x: PAD + n.col * (W + GX), y: PAD + n.row * (H + GY) })
 const byId = new Map(nodes.map(n => [n.id, n]))
-const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "🔏" } as const
+const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺" } as const
 ---
 <figure class="graph" data-play>
   <figcaption>

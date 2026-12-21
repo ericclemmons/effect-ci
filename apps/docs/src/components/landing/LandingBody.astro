@@ -13,12 +13,11 @@ import Terminal from "./Terminal.astro"
 import Graph from "./Graph.astro"
 import Bars from "./Bars.astro"
 import Ide from "./Ide.astro"
-import Timeline, { type Lane } from "./Timeline.astro"
-import Axis from "./Axis.astro"
-import TermSplit from "./TermSplit.astro"
+import type { Lane } from "./Timeline.astro"
+import Trace from "./Trace.astro"
 import Race from "./Race.astro"
-import Window from "./Window.astro"
 import SplitTerm from "./SplitTerm.astro"
+import Approvals from "./Approvals.astro"
 
 const g = week.github.totals, e = week.effect.totals
 const s = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}s`
@@ -31,59 +30,50 @@ const events = [
   { id: "rebase", label: "Rebase and merge", sub: "same files" },
 ].map(event => ({ ...event, scene: replay.scenes.find(scene => scene.id === event.id)! }))
 
-// examples/supersede-by-inputs, as a trace: push 2 changes a/ while both checks run.
-// Effect CI restarts check-a and keeps check-b, whose pass counts for push 2; GitHub's
-// concurrency group cancels both and runs both again. Units: 40 ms of replay each.
+// examples/supersede-by-inputs, as a trace, with real check names: while lint and test run
+// on commit #1, commit #2 changes test/. Effect CI restarts test and keeps lint, whose pass
+// counts for commit #2 (the example's real `ci run -v` lines, trimmed); GitHub's concurrency
+// group cancels both and runs both again. Units: seconds, replayed at 40 ms each.
 const supersede = { max: 115, ms: 40, push: 40 }
 const supersedeLanes: Lane[] = [
-  { name: "Effect CI", tone: "effect", done: "✓ check-a, check-b", total: { at: 85, text: "" }, steps: [
-    { label: "▸ check-a", start: 0, end: 40, state: "cancelled", track: 0 },
-    { label: "▸ check-b", start: 0, end: 70, track: 1 },
-    { label: "✗ check-a superseded · ▸ check-b keeps running", start: 40, end: 85, track: 0 },
-    { label: "✓ check-b counts for push 2", start: 70, end: 70, track: 1 },
+  { name: "Effect CI", tone: "effect", total: { at: 86, text: "86s" }, steps: [
+    { label: "▸ lint", start: 0, end: 70, track: 0 },
+    { label: "▸ test", start: 0, end: 40, state: "cancelled", track: 1 },
+    { label: "▸ test · commit #2", start: 41, end: 86, track: 1 },
   ] },
-  { name: "GitHub Actions", tone: "github", done: "✓ check-a, check-b", total: { at: 110, text: "" }, steps: [
-    { label: "▸ check-a", start: 0, end: 40, state: "cancelled", track: 0 },
-    { label: "▸ check-b", start: 0, end: 40, state: "cancelled", track: 1 },
-    { label: "✗ both cancelled · ▸ check-a", start: 40, end: 85, track: 0 },
-    { label: "▸ check-b", start: 40, end: 110, track: 1 },
+  { name: "GitHub Actions", tone: "github", total: { at: 112, text: "112s" }, steps: [
+    { label: "▸ lint", start: 0, end: 40, state: "cancelled", track: 0 },
+    { label: "▸ test", start: 0, end: 40, state: "cancelled", track: 1 },
+    { label: "▸ lint · commit #2", start: 42, end: 112, track: 0 },
+    { label: "▸ test · commit #2", start: 42, end: 87, track: 1 },
   ] },
 ]
 const at = (unit: number) => unit * supersede.ms
 const supersedeEffect = [
-  { text: "$ git push", at: 0 },
-  { text: "▸ check-a", at: at(1) },
-  { text: "▸ check-b", at: at(1) },
-  { text: "$ git push   # changes a/input.txt", at: at(40) },
-  { text: "✗ check-a: superseded, rerunning on push 2", at: at(41) },
-  { text: "▸ check-b: inputs unchanged, keeps running", at: at(41) },
-  { text: "✓ check-b: counts for push 2", at: at(70) },
-  { text: "✓ check-a", at: at(85) },
+  { text: "$ ci run -v", at: 0 },
+  { text: "▸ [lint] vp lint src: cache miss", at: at(1) },
+  { text: "▸ [test] vp test: cache miss", at: at(1) },
+  { text: "$ git commit -qam \"commit #2\"", at: at(40) },
+  { text: "✗ [test] vp test: superseded by commit #2: 'test/math.test.ts' changed, cancelled and rerunning on commit #2", at: at(41) },
+  { text: "▸ [lint] vp lint src: commit #2 landed on feature, inputs unchanged: keeps running for commit #2", at: at(41) },
+  { text: "✓ [lint] vp lint src: passed on commit #1, counts for commit #2: inputs unchanged", at: at(70) },
+  { text: "✓ test", at: at(86) },
 ]
 const supersedeGithub = [
   { text: "$ git push", at: 0 },
-  { text: "▸ check-a", at: at(1) },
-  { text: "▸ check-b", at: at(1) },
+  { text: "▸ lint", at: at(1) },
+  { text: "▸ test", at: at(1) },
   { text: "$ git push", at: at(40) },
-  { text: "✗ check-a: Canceling since a higher priority waiting request exists", at: at(41) },
-  { text: "✗ check-b: Canceling since a higher priority waiting request exists", at: at(41) },
-  { text: "▸ check-a", at: at(42) },
-  { text: "▸ check-b", at: at(42) },
-  { text: "✓ check-a", at: at(85) },
-  { text: "✓ check-b", at: at(110) },
+  { text: "✗ lint: Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists", at: at(41) },
+  { text: "✗ test: Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists", at: at(41) },
+  { text: "▸ lint", at: at(42) },
+  { text: "▸ test", at: at(42) },
+  { text: "✓ test", at: at(87) },
+  { text: "✓ lint", at: at(112) },
 ]
-// The walkthrough's deploy, written for intent: deploy on main after a human says yes.
-// Like every step, it is skipped when its inputs are unchanged.
+// The walkthrough's deploy (tutorial/ci.conditional.ts): on main, after a human says yes.
+// `ci plan` and `ci run` output below is from this exact file, run locally.
 const conditional = `import * as CI from "effect-ci"
-
-export default CI.workflow("ci", function* ({ event }) {
-  const [, workspace] = yield* CI.all([lint, build])
-  if (event.branch === "main") {
-    const approval = yield* CI.Approval
-    yield* approval.request({ title: "Ship it?" })
-    yield* workspace.exec("cf deploy")
-  }
-})
 
 const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace
@@ -93,7 +83,59 @@ const lint = CI.step("lint", function* () {
 const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace
   return yield* workspace.exec("pnpm build")
+})
+
+const deploy = CI.step("deploy", function* () {
+  const [, workspace] = yield* CI.all([lint, build])
+  const approval = yield* CI.Approval
+  yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
+  yield* workspace.exec("pnpm deploy:prod")
+})
+
+export default CI.workflow("ci", function* () {
+  yield* CI.all([lint, build])
+  yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
 })`
+const setup = `      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile`
+// The same pipeline in GitHub Actions. Required reviewers on an environment are answered on
+// github.com ("Review deployments", then "Approve and deploy"); for private repositories
+// they need GitHub Enterprise (docs.github.com, deployments and environments).
+const typicalDeploy = `on:
+  push:
+    branches: [main]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+${setup}
+      - run: pnpm lint
+  build:
+    runs-on: ubuntu-latest
+    steps:
+${setup}
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+  deploy:
+    needs: [lint, build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+${setup}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: pnpm deploy:prod`
 
 // The GitHub Actions workflow the paired replay ran, from the baseline repository.
 const baselineYaml = `on:
@@ -128,27 +170,17 @@ const cacheScripts = `{
     "build": "tsc -b && vp build"
   }
 }`
-const typicalCache = `steps:
-  - uses: actions/checkout@v4
-  - uses: actions/cache@v4
-    with:
-      path: |
-        node_modules/.cache
-        dist
-      key: build-\${{ runner.os }}-\${{ hashFiles('pnpm-lock.yaml', 'src/**') }}
-  - run: pnpm install --frozen-lockfile
-  - run: pnpm build`
-const typicalDeploy = `jobs:
-  lint: # …
-  build: # …
-  deploy:
-    needs: [lint, build]
-    if: github.ref == 'refs/heads/main'
-    environment: production # reviewers: repo Settings
+const typicalCache = `on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-      - run: cf deploy`
+${setup}
+      - uses: actions/cache@v4
+        with:
+          path: dist
+          key: build-\${{ runner.os }}-\${{ hashFiles('pnpm-lock.yaml', 'src/**') }}
+      - run: pnpm build`
 // The GitHub Actions bridge (examples/github-actions-bridge, merged in #665), signal only.
 const githubBridge = `- uses: actions/checkout@v4
 - run: npx effect-ci push
@@ -156,10 +188,26 @@ const githubBridge = `- uses: actions/checkout@v4
     EFFECT_CI_REMOTE_URL: \${{ vars.EFFECT_CI_REMOTE_URL }}
     CF_ACCESS_CLIENT_ID: \${{ secrets.CF_ACCESS_CLIENT_ID }}
     CF_ACCESS_CLIENT_SECRET: \${{ secrets.CF_ACCESS_CLIENT_SECRET }}`
-const approvalDiff = `export default CI.workflow("ci", function* () {
-  // …
+// The same workflow, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
+const workflowBody = ` export default CI.workflow("ci", function* () {
+   yield* CI.all([lint, build])
+   yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)`
+const approvalLayers = {
+  terminal: `import * as CI from "effect-ci"
+
+${workflowBody.replace(/^ /gm, "")}
+})`,
+  slack: `+import * as Slack from "effect-ci/slack"
+
+${workflowBody}
 -})
-+}).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`
++}).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`,
+  phone: `+import * as Ntfy from "effect-ci/ntfy"
+
+${workflowBody}
+-})
++}).pipe(CI.provide(Ntfy.layer({ topic: "my-app-deploys" })))`,
+}
 ---
 <div class="chapters">
 
@@ -180,35 +228,33 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <Section id="automatic-caching" wide kicker="Zero-config caching" title="Cached by default. No keys."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Ide title="build, touch, edit"
+  <Ide title="build, touch, change"
     effect={{ file: "package.json", code: cacheScripts, lang: "json", lines: [
       "$ ci run build",
-      "⚡ tsc -b",
-      "⚡ vp build",
+      "▸ tsc -b",
+      "▸ vp build",
       "",
       "$ touch worker/index.ts",
       "$ ci run build",
       "⚡ tsc -b",
       "⚡ vp build",
       "",
-      "# edit worker/index.ts",
+      "$ echo \"// change\" >> worker/index.ts",
       "$ ci run build",
-      "▸ tsc -b · worker/index.ts modified",
-      "▸ vp build · worker/index.ts modified",
+      "▸ tsc -b · cache miss: 'worker/index.ts' modified",
+      "▸ vp build · cache miss: 'worker/index.ts' modified",
     ] }}
     github={{ file: ".github/workflows/ci.yml", code: typicalCache, lang: "yaml", lines: [
       "$ git push",
-      "▸ actions/cache",
+      "Cache not found for input keys: build-Linux-3f9a…",
+      "▸ pnpm build",
+      "",
+      "$ git commit --allow-empty -m retry && git push",
       "Cache restored from key: build-Linux-3f9a…",
       "▸ pnpm build",
       "",
-      "$ touch src/index.ts && git push",
-      "▸ actions/cache",
-      "Cache restored from key: build-Linux-3f9a…",
-      "▸ pnpm build",
-      "",
-      "# edit src/index.ts",
-      "$ git push",
+      "$ echo \"// change\" >> src/index.ts",
+      "$ git commit -am change && git push",
       "Cache not found for input keys: build-Linux-8c1e…",
       "▸ pnpm build",
     ] }} />
@@ -216,13 +262,11 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <h2 class="chapter" id="reduce"><span>02</span> Reduce <em>Less compute, less waiting.</em></h2>
 
-<Section id="supersede" wide kicker="Supersede by inputs" title="A new push restarts only the checks that read what changed."
+<Section id="supersede" wide kicker="Supersede by inputs" title="A new commit restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Window title="push 2 changes a/ while both checks run" light>
-    <Axis slot="header" max={supersede.max} ms={supersede.ms} marker={{ at: supersede.push, label: "push 2 changes a/" }} />
-    <TermSplit effect={supersedeEffect} github={supersedeGithub} />
-    <Timeline lanes={supersedeLanes} max={supersede.max} ms={supersede.ms} marker={{ at: supersede.push }} />
-  </Window>
+  <Trace title="commit #2 changes test/ while lint and test run" effect={supersedeEffect} github={supersedeGithub}
+    lanes={supersedeLanes} max={supersede.max} ms={supersede.ms} tick={{ every: 20, unit: "s" }}
+    marker={{ at: supersede.push, label: "commit #2 changes test/" }} />
 </Section>
 
 <h2 class="chapter" id="zero-config-chapter"><span>03</span> Zero config <em>TypeScript when you need more.</em></h2>
@@ -251,22 +295,27 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     ] }} />
 </Section>
 
-<Section id="typescript" wide kicker="TypeScript when you need more" title="Deploy from main after a human says yes."
+<Section id="typescript" wide kicker="TypeScript when you need more" title="Human-in-the-loop (HITL)"
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Ide title="deploy on main, after approval"
     effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: [
-      "$ git push cloudflare main",
-      "🔏 lint",
-      "⚡ build",
-      "⏸ Ship it? [y/N] y",
-      "▸ cf deploy",
+      "$ ci run",
+      "$ vp lint",
+      "$ tsc -b && vp build",
+      "",
+      "⏸ Approval requested: Ship it?",
+      "  Lint and build passed.",
+      "Ship it? [y/N] y",
+      "$ wrangler deploy",
+      "✓ deploy if approved",
     ] }}
     github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
       "$ git push origin main",
       "▸ lint",
       "▸ build",
-      "⏸ deploy: waiting for review (production)",
-      "▸ cf deploy",
+      "⏸ deploy waits for a reviewer, on github.com:",
+      "  Review deployments → Approve and deploy",
+      "  (private repos: GitHub Enterprise only)",
     ] }} />
 </Section>
 
@@ -275,34 +324,33 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   <Graph title="ci plan" rows={2}
     nodes={[
       { id: "install", label: "install", col: 0, row: 0, at: 200 },
-      { id: "lint", label: "lint", col: 1, row: 0, at: 700 },
-      { id: "build", label: "build", col: 1, row: 1, at: 700 },
-      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait", note: "if: main" },
-      { id: "deploy", label: "deploy", col: 3, row: 0, at: 1900, note: "if: approved" },
+      { id: "build", label: "build", col: 1, row: 0, at: 700 },
+      { id: "lint", label: "lint", col: 1, row: 1, at: 700 },
+      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait" },
+      { id: "deploy", label: "deploy", col: 3, row: 0, at: 1900, note: "if: main, approved" },
     ]}
-    edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]} />
+    edges={[["install", "build"], ["install", "lint"], ["build", "ship"], ["lint", "ship"], ["ship", "deploy"]]} />
   <Terminal title="ci plan" lines={[
     "$ ci plan",
-    "○ lint",
-    "○ build",
+    "CI plan: ci",
+    "Environment: development",
+    "",
+    "○ install",
+    "  $ pnpm install --frozen-lockfile",
+    "○ build depends on install",
+    "  $ pnpm build",
+    "○ lint depends on install",
+    "  $ pnpm lint",
     "⏸ Ship it? depends on build, lint",
     "○ deploy if approved",
-    "  if: branch is main",
+    "  if: ref in [refs/heads/main]",
+    "  $ pnpm deploy:prod",
   ]} />
 </Section>
 
 <Section id="swappable-layers" wide kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack."
   docs={{ label: "CI.Notifier layers", href: "/packages/ci/notifier/" }}>
-  <Ide title="ask in Slack instead"
-    effect={{ file: ".agents/ci.ts", code: approvalDiff, lang: "diff", lines: [
-      "$ ci run",
-      "⏸ Ship it? [y/N] y",
-      "▸ deploy",
-    ] }}
-    github={{ file: ".github/workflows/ci.yml", code: `deploy:\n  environment: production # reviewers: repo Settings`, lang: "yaml", lines: [
-      "$ gh run view",
-      "⏸ deploy: waiting for review (production)",
-    ] }} />
+  <Approvals code={approvalLayers} />
 </Section>
 
 <h2 class="chapter" id="agents"><span>04</span> Built for agents</h2>
@@ -311,8 +359,10 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Walkthrough: protect main on push", href: "/walkthrough/#8-protect-main-on-push" }}>
   <SplitTerm title="a type error, pushed" effect={[
     "$ git push",
-    "remote: ✗ pnpm lint",
-    "remote: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "remote: effect-ci: queued for main: first in line",
+    "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint",
+    "remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass",
     " ! [remote rejected] main -> main (checks failed)",
   ]} github={[
     "$ git push",
@@ -323,24 +373,23 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
   docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
-  <SplitTerm title="a step waits for approval" effect={[
-    "$ ci run                # you",
-    "⏸ Ship it? [y/N] n",
+  <SplitTerm title="a step waits for approval" effectTab="You" githubTab="Your agent" effect={[
+    "$ ci run",
+    "⏸ Approval requested: Ship it?",
+    "  Lint and build passed.",
+    "Ship it? [y/N] n",
     "Error [CI_APPROVAL_REJECTED]: deploy was rejected",
-    "",
-    "$ ci run                # your agent",
+  ]} github={[
+    "$ ci run",
     "{",
+    "  \"schemaVersion\": 1,",
     "  \"ok\": false,",
     "  \"error\": {",
     "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
-    "    \"message\": \"deploy waits for approval: Ship it?",
-    "      🤖 To approve, rerun with",
-    "      EFFECT_CI_APPROVAL_DEPLOY=approved ci run\",",
+    "    \"message\": \"deploy waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
+    "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"deploy\" }",
     "  }",
     "}",
-  ]} github={[
-    "$ gh run view",
-    "⏸ deploy: waiting for review (production)",
   ]} />
 </Section>
 
@@ -349,27 +398,29 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 <Section id="protected-main" kicker="Protected main and a merge queue" title="main only moves to a commit that passed."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <Terminal title="8 agents push to main at once" lines={[
-    "$ git push cloudflare main",
-    "remote: queued for main: 5 ahead",
-    "remote: ✓ main → 4a40242",
+    "$ git push",
+    "remote: effect-ci: queued for main: 5 ahead of 4a40242",
+    "remote: effect-ci: ✓ main 4a40242: checks passed",
+    "remote: effect-ci: ✓ main → 4a40242",
     "",
-    "$ git push cloudflare main",
-    "remote: ✗ main was not updated: 4f4e1e6 did not pass",
+    "$ git push",
+    "remote: effect-ci: queued for main: 6 ahead of 4f4e1e6",
+    "remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass",
     " ! [remote rejected] main -> main (checks failed)",
   ]} />
 </Section>
 
 <Section id="trusted-checks" kicker="Trusted checks, thin clients" title="Only a pass the host signed lets a check skip."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
-  <Terminal title="terminal" lines={[
-    "$ ci run lint            # laptop or agent",
-    "⚡ vp lint               # fast, stays local",
+  <Terminal title="laptop, then host" lines={[
+    "$ ci run lint",
+    "▸ vp lint",
     "",
-    "$ git push               # host runs it, signs it",
-    "remote: ✓ lint",
+    "$ git push origin my-branch",
+    "remote: effect-ci: ✓ lint",
     "",
     "$ git push origin main",
-    "remote: 🔏 lint",
+    "remote: effect-ci: ↺ lint",
   ]} />
 </Section>
 

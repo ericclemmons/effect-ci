@@ -1,10 +1,10 @@
 // Terminal lines, timed and classified the same way everywhere. Icons: ▸ ran ·
-// ⚡ cached by Vite+ · 🔏 verified by a host-signed receipt · ✗ failed · ⏸ waits for a human.
+// ⚡ cached by Vite+ · ↺ reused from a host-signed receipt · ✗ failed · ⏸ waits for a human.
 export type Line = string | { text: string; at?: number }
 export const kind = (text: string) =>
   /^\$ /.test(text) ? "cmd"
   : /✗|Error|rejected|cancelled|superseded/.test(text) ? "err"
-  : /⚡|🔏|keeps running|counts for/.test(text) ? "skip"
+  : /⚡|↺|keeps running|counts for/.test(text) ? "skip"
   : /✓|passed|→ /.test(text) ? "ok"
   : /^⏸|\? \[y/.test(text) ? "ask"
   : /^\s*$|^…$|^#/.test(text) ? "dim"

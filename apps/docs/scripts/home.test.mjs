@@ -86,18 +86,19 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
   // The hero runs one merge commit on both CIs and names the checks.
   const hero = landing.slice(race, landing.indexOf('id="reuse"'))
-  assert.match(hero, /class="axis-lane"[^]*?class="terminal"[^]*?class="lanes"[^]*?Effect CI[^]*?GitHub Actions/, "a time-axis title bar, the dark terminal, then one compact lane per CI")
+  assert.match(hero, /class="dots"[^]*?data-replay-btn[^]*?class="terminal"[^]*?class="axis-lane"[^]*?class="lanes"[^]*?Effect CI[^]*?GitHub Actions/, "the terminal's title bar, the dark terminal, then the timeline: its time axis, one compact lane per CI")
   assert.equal([...hero.matchAll(/class="lane /g)].length, 2, "one lane per CI")
   assert.equal([...hero.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
   assert.match(hero, /class="marker"[^>]*>Effect CI done/, "a finish line marks when Effect CI is done")
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
-  assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?4 of 4 ran again/)
-  // Effect CI names each check it reused: 🔏 verified by a signed receipt, ⚡ cached.
-  assert.match(hero, /🔏 lint[^]*?🔏 typecheck[^]*?🔏 test[^]*?⚡ build[^]*?4 of 4 reused/)
+  assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?✓ checks succeeded/)
+  // Effect CI names each check it reused: ↺ reused from a signed receipt, ⚡ cached.
+  assert.match(hero, /↺ lint[^]*?↺ typecheck[^]*?↺ test[^]*?⚡ build[^]*?✓ Workflow completed/)
+  assert.doesNotMatch(hero, /4 of 4|🔏/, "the lanes carry no verdict; the terminal's last line is the result")
   for (const id of ["merge", "squash", "rebase"]) {
     const row = landing.match(new RegExp(`data-tab-panel="${id}"[^]*?</figure>`))?.[0]
     assert.ok(row, id)
-    for (const check of ["lint", "typecheck", "test"]) assert.match(row, new RegExp(`🔏 ${check}<`), `${id} ${check}`)
+    for (const check of ["lint", "typecheck", "test"]) assert.match(row, new RegExp(`↺ ${check}<`), `${id} ${check}`)
     assert.match(row, /⚡ build</, `${id} build`)
   }
   assert.doesNotMatch(landing, />Source: |<details class="mrow"|cancel-in-progress: true\n/, "no source footers, no collapsed rows")
@@ -125,6 +126,13 @@ test("the homepage is a landing page: prototype banner, then each value proposit
     if (url.hash) assert.ok(page.includes(`id="${url.hash.slice(1)}"`), href)
   }
   assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
+  // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
+  assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
+  for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
+  const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agents"'))
+  for (const tab of ["Terminal", "Slack", "Phone (ntfy)"]) assert.match(approvals, new RegExp(`data-tab-for="[a-z]+"[^>]*>${tab.replace(/[()]/g, "\\$&")}<`), tab)
+  assert.match(approvals, /Approve: Ship it\?[^]*?Reject/, "Slack shows the real Approve and Reject buttons")
+  assert.doesNotMatch(approvals, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
   // Every number is drawn as a bar.
   const stats = [...landing.matchAll(/<a class="stat"[^]*?<\/a>/g), ...homepage.matchAll(/<ul class="stats"[^]*?<\/ul>/g)]
   for (const [html] of stats) for (const card of html.split(/<li>|<a class="stat"/).slice(1)) assert.match(card, /class="bars"/, card.slice(0, 120))

@@ -1,7 +1,8 @@
 ---
 // One IDE window: Effect CI's file and GitHub Actions' workflow side by side as two
 // editor tabs, and one terminal panel below, split on the same line, so each side's
-// output sits under its file. Stacks per side on narrow screens.
+// output sits under its file. Both editors take the shorter file's natural height; the
+// taller one scrolls inside it. Stacks per side on narrow screens.
 import { Code } from "../ui/code"
 import Window from "./Window.astro"
 import Lines from "./Lines.astro"
@@ -9,13 +10,17 @@ import type { Line } from "./lines"
 type Side = { file: string; code: string; lang: string; lines: Line[] }
 interface Props { title: string; effect: Side; github: Side; step?: number }
 const { title, effect, github, step } = Astro.props
+// The taller file sizes nothing (height 0, then stretched to the row), so the row is the
+// shorter file's height and the taller one scrolls.
+const rows = (code: string) => code.split("\n").length
+const taller = rows(effect.code) > rows(github.code) ? "e" : rows(github.code) > rows(effect.code) ? "g" : undefined
 ---
 <Window title={title} class="ide" light>
   <div class="grid">
     <div class="tab e" style="grid-area: et">{effect.file}</div>
     <div class="tab g" style="grid-area: gt">{github.file}</div>
-    <div class="editor" style="grid-area: ee"><Code code={effect.code} lang={effect.lang} /></div>
-    <div class="editor g" style="grid-area: ge"><Code code={github.code} lang={github.lang} /></div>
+    <div class:list={["editor", { fit: taller === "e" }]} style="grid-area: ee"><Code code={effect.code} lang={effect.lang} /></div>
+    <div class:list={["editor g", { fit: taller === "g" }]} style="grid-area: ge"><Code code={github.code} lang={github.lang} /></div>
     <div class="term-head" style="grid-area: th"><span>terminal</span></div>
     <div class="out" style="grid-area: eo"><Lines lines={effect.lines} step={step} /></div>
     <div class="out g" style="grid-area: go"><Lines lines={github.lines} step={step} /></div>
@@ -33,6 +38,8 @@ const { title, effect, github, step } = Astro.props
   .editor { background: var(--nb-background); }
   .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
   .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; max-height: 24rem; overflow: auto; font-size: .76rem !important; }
+  .editor.fit { height: 0; min-height: 100%; overflow: auto; }
+  .editor.fit :global(pre) { max-height: none; }
   .term-head, .out { background: #0d1015; }
   .out.g { border-left: 1px solid #1f2630; }
   .term-head { padding: .35rem 1rem; border-bottom: 1px solid #1f2630; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: #5d6776; }
@@ -41,5 +48,6 @@ const { title, effect, github, step } = Astro.props
     .tab.g, .editor.g, .out.g { border-left: 0; }
     .tab.g { border-top: 1px solid var(--nb-border); }
     .term-head { display: none; }
+    .editor.fit { height: auto; max-height: 24rem; }
   }
 </style>
