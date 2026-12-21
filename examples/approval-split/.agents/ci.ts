@@ -22,10 +22,13 @@ export const announce = CI.step("announce", function* () {
 })
 
 export default CI.on({
-  Push: function* () {
-    yield* deploy
-    yield* CI.approval({ title: "Announce it?", summary: "The deploy is live." })
-    yield* announce
+  Push: function* ({ branch }) {
+    yield* build
+    if (branch === "main") {
+      yield* deploy
+      yield* CI.approval({ title: "Announce it?", summary: "The deploy is live." })
+      yield* announce
+    }
   },
   MergeQueue: () => build,
 })

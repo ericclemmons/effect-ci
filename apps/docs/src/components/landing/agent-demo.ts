@@ -27,10 +27,6 @@ export const agentPush = [
   { text: "$ git push", at: 5400 },
   { text: "remote: effect-ci: queued for main: first in line", at: 5700 },
   { text: "remote: effect-ci: checking 9c1d2e4 on main (d6e673d)", at: 6000 },
-  { text: "remote: effect-ci: ✓ install", at: 6400 },
-  { text: "remote: effect-ci: ✓ lint depends on install", at: 6900 },
-  { text: "remote: effect-ci: ✓ test depends on install", at: 7000 },
-  { text: "remote: effect-ci: ✓ build depends on install, lint, test", at: 7300 },
   { text: "remote: effect-ci: ✓ main 9c1d2e4: checks passed", at: 7500 },
   { text: "remote: effect-ci: ✓ main → 9c1d2e4", at: 7600 },
 ]

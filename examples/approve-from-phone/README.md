@@ -14,8 +14,8 @@ this run and this exact question, and expires after 24 hours.
 POST the link straight from the notification, so one tap answers without opening
 a page.
 
-Your phone must reach the run. Tunnel the run's link port, then run with the
-tunnel's URL:
+Your phone must reach the run. Tunnel the run's link port, then run on
+`main` with the tunnel's URL:
 
 ```sh
 cloudflared tunnel --url http://127.0.0.1:8790

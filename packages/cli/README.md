@@ -349,14 +349,16 @@ remote: effect-ci: retitle 648c636: run https://<host>/runs/artifacts-app-648c63
 remote: effect-ci: ✓ retitle 648c636: checks passed
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 3094609 on main (e704650)
-remote: effect-ci: main 3094609: run https://<host>/runs/artifacts-app-3094609…
+remote: effect-ci: main 3094609: run https://<host>/runs/artifacts-queue-app-3094609…
 remote: effect-ci: ✓ main 3094609: checks passed
 remote: effect-ci: ✓ main → 3094609
+remote: effect-ci: 3094609 on main: run https://<host>/runs/artifacts-app-3094609…-main
+remote: effect-ci: ✓ 3094609 on main: checks passed
 ```
 
-The branch's checks don't decide the merge; main's do. `ci merge` ends once main
-moved or refused it; a branch run that is still going (waiting for an approval,
-say) keeps running on the host:
+Once main moves, the push follows main's own run: deploys happen there, and their
+[approvals](#approvals) ask there. A branch run that is still going then keeps
+running on the host:
 
 ```console
 remote: effect-ci: ✓ main → 3094609
@@ -369,16 +371,28 @@ When a run reaches `approval.request(…)`, the push asks in your terminal:
 
 ```console
 $ ci push
-remote: effect-ci: release 99e6ae4: run https://<host>/runs/artifacts-my-app-99e6ae4…
+…
+remote: effect-ci: ✓ main → 99e6ae4
+remote: effect-ci: 99e6ae4 on main: run https://<host>/runs/artifacts-my-app-99e6ae4…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 Approve? [y/n, Enter to answer later] y
   Approved.
-remote: effect-ci: ✓ release 99e6ae4: checks passed
+remote: effect-ci: ✓ 99e6ae4 on main: checks passed
+```
+
+Ask only on main, or every branch push asks too:
+
+```ts
+Push: function* () {
+  yield* CI.all([lint, build])
+  yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+},
 ```
 
 Enter leaves the run waiting: answer later on its run page, from another
-terminal, or in Slack.
+terminal, or in Slack. The push keeps following it; main already moved, so
+Ctrl-C undoes nothing.
 
 A local `ci run` asks `Approve? [y/N]`. It can't wait, so Enter rejects.
 Without a terminal it fails unless a variable answers. Each approval's id is

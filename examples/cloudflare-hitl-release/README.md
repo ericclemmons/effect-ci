@@ -30,8 +30,8 @@ The checkout, install, and build actions it depends on are ordinary:
 
 ## Define the workflow
 
-Create `.agents/ci.ts`. Requesting the release runs everything
-before it:
+Create `.agents/ci.ts`. Branches build; only `main`
+asks and releases:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
@@ -55,5 +55,5 @@ cd examples/cloudflare-hitl-release
 effect-ci run
 ```
 
-Local execution asks in the terminal. Release prints a message rather than
+On `main`, local execution asks in the terminal. Release prints a message rather than
 deploying a production service.

@@ -19,7 +19,10 @@ export const deploy = CI.step("deploy", function* () {
 })
 
 export default CI.on({
-  Push: () => deploy,
+  Push: function* () {
+    yield* build
+    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+  },
   MergeQueue: () => build,
 }).pipe(CI.provide(
   // On ntfy.sh, anyone who knows the topic can read it and tap Approve: make it hard to guess.

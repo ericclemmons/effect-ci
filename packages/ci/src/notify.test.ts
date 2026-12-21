@@ -43,6 +43,8 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
       cwd: example,
       env: {
         ...localRunEnv(),
+        // The example deploys only from main.
+        GITHUB_REF: "refs/heads/main",
         AI_AGENT: "",
         CI: "",
         DISCORD_WEBHOOK_URL: `http://127.0.0.1:${port}/api/webhooks/1/token`,
