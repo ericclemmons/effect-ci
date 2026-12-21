@@ -27,7 +27,40 @@ export const writeUserConfig = (config: { remoteUrl: string }, path = userConfig
 
 type Spawn = (file: string, args: ReadonlyArray<string>) => { status: number | null; error?: Error }
 
-const interactive: Spawn = (file, args) => spawnSync(file, args, { stdio: "inherit" })
+/** An Access token (a JWT) in a login tool's output. */
+export const accessTokenPattern = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g
+export const redactAccessTokens = (text: string): string => text.replace(accessTokenPattern, "[Access token, not shown]")
+
+// Runs the tool with its stdout piped through redactAccessTokens, streamed: `cf`/`cloudflared access
+// login` print the sign-in URL while they wait, then the token itself, which must never reach a
+// terminal, a log or a recording. Text after the last whitespace is held until more arrives, so a
+// token split across chunks is still caught. Exits with the tool's status; 127 when it isn't installed.
+const redactor = `
+const { spawn } = require("node:child_process")
+const [file, ...args] = process.argv.slice(1)
+const pattern = new RegExp(${JSON.stringify(accessTokenPattern.source)}, "g")
+const redact = text => text.replace(pattern, "[Access token, not shown]")
+const child = spawn(file, args, { stdio: ["inherit", "pipe", "inherit"] })
+let held = ""
+child.stdout.setEncoding("utf8")
+child.stdout.on("data", chunk => {
+  const text = held + chunk
+  const cut = Math.max(text.lastIndexOf("\\n"), text.lastIndexOf(" ")) + 1
+  held = text.slice(cut)
+  process.stdout.write(redact(text.slice(0, cut)))
+})
+child.on("error", () => process.exit(127))
+child.on("close", code => { process.stdout.write(redact(held)); process.exit(code ?? 1) })
+`
+
+/** Runs a login tool with its stdout redacted and sent to `stdout` (1, or 2 when stdout is Git's). */
+export const redactedSpawn = (stdout: 1 | 2 = 1): Spawn => (file, args) => {
+  const result = spawnSync(process.execPath, ["-e", redactor, file, ...args], { stdio: [stdout === 2 ? "ignore" : "inherit", stdout, "inherit"] })
+  if (result.error) return result
+  return result.status === 127 ? { status: null, error: new Error(`spawn ${file} ENOENT`) } : { status: result.status }
+}
+
+const interactive: Spawn = redactedSpawn(1)
 
 /** Browser login through `cf access login`; `cloudflared` only when `cf` isn't installed. */
 export const accessLogin = (origin: string, run: Spawn = interactive): "cf" | "cloudflared" => {

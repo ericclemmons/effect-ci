@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -83,4 +84,34 @@ test("login requires a host and the remembered host has the lowest precedence", 
   assert.equal(resolveRemote({}, undefined, { url: "https://project.example" }, user).url, "https://project.example")
   assert.equal(resolveRemote({ EFFECT_CI_REMOTE_URL: "https://env.example" }, undefined, undefined, user).url, "https://env.example")
   assert.throws(() => writeUserConfig({ remoteUrl: "http://insecure.example" }, join(tmpdir(), "never.json")), /HTTPS/)
+})
+
+// #839: `cf`/`cloudflared access login` print the Access JWT they fetched. It must never reach the
+// terminal (or a demo recording): the sign-in URL still shows, the token doesn't.
+test("ci login never prints the Access token a login tool prints, and still shows its sign-in URL", () => {
+  const directory = scratch()
+  try {
+    const jwt = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.eyJhdWQiOlsiYWJjIl0sImV4cCI6MTc5OTk5OTk5OX0.c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWduYXR1cmU"
+    // A stand-in tool: the URL, then the token split across two writes, then exit 0.
+    const tool = join(directory, "tool.mjs")
+    writeFileSync(tool, `process.stdout.write("Please open https://ci.example/cdn-cgi/access/cli?token=x\\n")
+process.stdout.write("Successfully fetched your token:\\n\\n${jwt.slice(0, 40)}")
+setTimeout(() => process.stdout.write("${jwt.slice(40)}\\n\\n"), 50)
+`)
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+import { redactedSpawn } from ${JSON.stringify(new URL("./login.ts", import.meta.url).href)}
+const status = redactedSpawn(1)(process.execPath, [${JSON.stringify(tool)}])
+process.stderr.write(JSON.stringify(status))
+`], { encoding: "utf8" })
+    assert.deepEqual(JSON.parse(result.stderr), { status: 0 })
+    assert.ok(!result.stdout.includes(jwt.slice(0, 40)) && !result.stdout.includes(jwt.slice(40)), result.stdout)
+    assert.match(result.stdout, /https:\/\/ci\.example\/cdn-cgi\/access\/cli/)
+    assert.match(result.stdout, /\[Access token, not shown\]/)
+    // A tool that isn't installed reads as missing, so cf falls back to cloudflared.
+    const missing = spawnSync(process.execPath, ["--input-type=module", "-e", `
+import { redactedSpawn } from ${JSON.stringify(new URL("./login.ts", import.meta.url).href)}
+process.stdout.write(String(redactedSpawn(1)("effect-ci-no-such-tool", []).error))
+`], { encoding: "utf8" })
+    assert.match(missing.stdout, /ENOENT/)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })
