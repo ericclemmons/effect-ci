@@ -2,16 +2,21 @@ import * as CI from "@effect-ci/ci"
 
 import * as actions from "./ci/actions.ts"
 
-const workflow = CI.workflow("customize-container", function* () {
+function* runWithBun() {
   yield* CI.image(new URL("./ci/Dockerfile", import.meta.url))
 
-  return yield* CI.when(
-    CI.Condition.any(
-      CI.Condition.event("PullRequest", "Dispatch"),
-      CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
-    ),
-    actions.runWithBun,
-  )
+  return yield* actions.runWithBun
+}
+
+const workflow = CI.on({
+  Push: function* () {
+    yield* CI.image(new URL("./ci/Dockerfile", import.meta.url))
+
+    return yield* CI.when(CI.Condition.ref("refs/heads/main"), actions.runWithBun)
+  },
+  PullRequest: runWithBun,
+  MergeQueue: runWithBun,
+  Dispatch: runWithBun,
 })
 
 export default workflow

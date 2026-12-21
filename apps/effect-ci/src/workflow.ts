@@ -14,9 +14,8 @@ const release = CI.step("release", function* () {
   return yield* workspace.exec("echo npx cf deploy --prebuilt --mode production")
 })
 
-export default CI.workflow("hosted-ci", function* () {
-  const event = yield* CI.WorkflowEvent
-  const target = (event.raw.payload as { readonly target?: unknown } | undefined)?.target
+function* hosted({ raw }: CI.Event) {
+  const target = (raw.payload as { readonly target?: unknown } | undefined)?.target
 
   if (target === "release") {
     return yield* release
@@ -27,4 +26,10 @@ export default CI.workflow("hosted-ci", function* () {
   }
 
   return yield* build
+}
+
+export default CI.on({
+  Push: hosted,
+  MergeQueue: () => build,
+  Dispatch: hosted,
 })

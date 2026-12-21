@@ -36,7 +36,7 @@ console.log("checked " + text)`)
   writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
 const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
 ${Object.keys(scripts).map(name => `export const ${name} = CI.step(${JSON.stringify(name)}, function* () { yield* (yield* checkout).exec("npm run ${name}") })`).join("\n")}
-export default CI.workflow("supersede", () => CI.all([${Object.keys(scripts).join(", ")}]))
+export default CI.on({ Push: () => CI.all([${Object.keys(scripts).join(", ")}]) })
 `)
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")

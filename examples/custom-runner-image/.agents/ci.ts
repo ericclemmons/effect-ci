@@ -2,8 +2,9 @@ import * as CI from "@effect-ci/ci"
 
 import * as actions from "./ci/actions.ts"
 
-const workflow = CI.workflow("custom-runner-image", function* () {
-  return yield* actions.verifyPython
+const workflow = CI.on({
+  Push: () => actions.verifyPython,
+  MergeQueue: () => actions.verifyPython,
 })
 
 export default workflow

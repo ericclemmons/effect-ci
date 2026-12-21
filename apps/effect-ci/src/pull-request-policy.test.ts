@@ -23,7 +23,8 @@ test("org approval is an ordinary inspectable action; planning invokes no capabi
   const approvalPlan = await CI.runPromise(CI.workflow("approval-plan", () => actions.approve), { mode: "plan", output: "silent" });
   assert.equal(approvalPlan.plan.nodes[0]?.options.retries?.limit, 0);
   assert.equal(CIInternal.isStep(approve), true);
-  assert.deepEqual((await CI.runPromise(authored, { mode: "plan", output: "silent" })).plan.nodes, []);
+  assert.deepEqual((await CI.runPromise(authored, { mode: "plan", output: "silent",
+    event: CI.Event.PullRequest({ raw: { provider: "cloudflare" } }) })).plan.nodes, []);
   await assert.rejects(CI.runPromise(CI.workflow("unbound-approval", () => approve), { output: "silent" }), /requires its trusted host capabilities/);
 });
 

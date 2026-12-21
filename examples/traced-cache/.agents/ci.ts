@@ -20,9 +20,14 @@ export const test = CI.step("test", function* () {
   return yield* workspace.exec("bun test")
 })
 
-export default CI.workflow("traced-cache", function* () {
+function* checks() {
   // On an Effect CI host, run in an image with Bun; a local run uses your machine's.
   yield* CI.image(new URL("./Dockerfile", import.meta.url))
   yield* build
   yield* test
+}
+
+export default CI.on({
+  Push: checks,
+  MergeQueue: checks,
 })

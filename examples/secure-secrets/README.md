@@ -3,7 +3,7 @@
 Use `CI.env` just before the first command that needs the secret. Here, both
 commands run in the same step. Only the second sees `DEMO_KEY`.
 
-[Need 22: before and after CI.env](./need-22.ts#L6-L8 "source")
+[Need 22: before and after CI.env](./need-22.ts#L5-L7 "source")
 
 The host must allow the name. Run with the public dummy value:
 

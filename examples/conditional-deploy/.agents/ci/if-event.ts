@@ -7,11 +7,14 @@ const test = CI.step("test", function* () {
   return yield* workspace.exec("echo test")
 })
 
-export default CI.workflow("conditional-deploy-event", function* ({ event }) {
-  yield* test
+export default CI.on({
+  Push: function* ({ branch }) {
+    yield* test
 
-  // A push or manual run on main. Pull requests and merge-queue checks have another branch.
-  if (event.branch === "main") {
-    yield* actions.deploy
-  }
+    // A push to main deploys. A merge-queue check only tests: it has not landed yet.
+    if (branch === "main") {
+      yield* actions.deploy
+    }
+  },
+  MergeQueue: () => test,
 })

@@ -6,10 +6,17 @@ interface Parameters {
   readonly offline?: boolean
 }
 
-export default CI.workflow("package-manager-cache", function* ({ event }) {
-  const parameters = (event.raw.payload ?? {}) as Parameters
+const verify = ({ raw }: CI.Event) => {
+  const parameters = (raw.payload ?? {}) as Parameters
 
-  return yield* actions.verify(
+  return actions.verify(
     parameters.offline === undefined ? {} : { offline: parameters.offline },
   )
+}
+
+export default CI.on({
+  Push: verify,
+  PullRequest: verify,
+  MergeQueue: verify,
+  Dispatch: verify,
 })

@@ -43,19 +43,20 @@ Export one aggregate deploy action that calls the two deployments in order:
 
 ## Condition the whole group
 
-Create `.agents/ci.ts`. `CI.when` gates the aggregate deploy action,
-so both deployments and their shared build run only for pull requests,
-pushes to `main`, and manual runs. The
-condition appears in the plan.
+Create `.agents/ci.ts`. Pull requests and manual runs deploy. On a push,
+`CI.when` gates the aggregate deploy action, so both deployments and their
+shared build run only for pushes to `main`. The condition appears in the plan.
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {6-12}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6-8}")
 
 ## Run it
 
 ```sh
 cd examples/ordered-deploy
-effect-ci run
+EFFECT_CI_EVENT=workflow_dispatch effect-ci run
 ```
+
+A plain `effect-ci run` is a push of your branch: off `main`, it skips the deploy.
 
 The two Workers build with `cf build` and deploy with
 `cf deploy --prebuilt --dry-run`. No credentials or live deployment are needed.

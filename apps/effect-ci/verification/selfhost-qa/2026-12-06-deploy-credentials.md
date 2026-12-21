@@ -16,12 +16,12 @@ const deploy = CI.action("deploy", function* () {
   };
 });
 
-export default CI.workflow("walkthrough", function* () {
-  yield* CI.parallel([lint(), build()]);
-  return yield* CI.when(
-    CI.Condition.all(CI.Condition.event("push"), CI.Condition.ref("refs/heads/main")),
-    deploy(),
-  );
+export default CI.on({
+  Push: function* () {
+    yield* CI.parallel([lint(), build()]);
+    return yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy());
+  },
+  MergeQueue: () => CI.parallel([lint(), build()]),
 });
 ```
 

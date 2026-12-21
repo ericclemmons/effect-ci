@@ -16,7 +16,8 @@ That return value is what the runner saves:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
 
-Create `.agents/ci.ts`. It builds on manual runs:
+Create `.agents/ci.ts`. It builds on pushes, pull requests, merge-queue checks
+and manual runs:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 

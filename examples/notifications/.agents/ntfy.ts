@@ -17,6 +17,6 @@ const ntfy = CI.notifier("ntfy", async (event) => {
   }
 })
 
-export default CI.workflow("ntfy", function* () {
-  yield* deploy
+export default CI.on({
+  Push: () => deploy,
 }).pipe(CI.provide(ntfy))

@@ -7,10 +7,13 @@ import { hostedCheckCache } from "../../../../packages/cloudflare/src/check-cach
 import { verifyEnrolledCheckEvidence } from "../../../../packages/cloudflare/src/check-evidence.ts"
 import { evaluateHealth } from "../../../../packages/cloudflare/src/health-gate.ts"
 import type { ReleaseManager } from "../../release-manager/src/release-manager.ts"
-import workflow from "../../../../examples/release-flywheel/.agents/ci.ts"
+import { build } from "../../../../examples/release-flywheel/.agents/ci.ts"
 import { identifyFlywheel, fixtureRoot, repository, command, runtimeCommand, policyDigest, verifyBuild, type BuildReceipt } from "./flywheel-identity.ts"
 import trust from "./flywheel-trust.ts"
 import { probeBatch, cohortSample, type ProbeBatch } from "./hmd-cohort.ts"
+
+// The recipe's build, as a workflow whose value is the candidate's workspace.
+const workflow = CI.workflow("release-flywheel", () => build)
 
 const baseline = "156c4427-b574-49e8-a6c9-cf2d034131b3"
 const origin = "https://effect-ci-hmd-demo.ericclemmons.workers.dev"
@@ -98,7 +101,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
       checkReused: result.plan.nodes.find(node => node.id === "worker-tests")?.status === "verified",
     }))
     if (mode === "verify") return verification
-    const candidateModule = await Effect.runPromise(runner.fileSystem.readFile(result.value as CI.Workspace, "candidate.mjs", "proof-artifact"))
+    const candidateModule = await Effect.runPromise(runner.fileSystem.readFile(result.value, "candidate.mjs", "proof-artifact"))
     if (!build || !candidateModule || !await verifyBuild(build, revision, candidateModule, publicKey)) {
       throw new NonRetryableError("Candidate is not bound to the tested module by an enrolled build receipt")
     }

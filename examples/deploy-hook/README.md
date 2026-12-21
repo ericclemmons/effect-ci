@@ -34,7 +34,7 @@ Create `.agents/ci.ts`. The `requested` condition matches both
 `deploy_hook` and GitHub's `deployment` event. The workflow deploys only when it
 matches, so pull requests skip deployment:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {5,8}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5,8-10}")
 
 Receiving and authenticating an HTTP webhook belongs to the hosted service.
 

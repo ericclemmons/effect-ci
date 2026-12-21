@@ -43,7 +43,7 @@ successful deployment:
 The workflow builds, then deploys only when `dist/**` differs from that
 baseline:
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {3}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {4}")
 
 ## Try it
 

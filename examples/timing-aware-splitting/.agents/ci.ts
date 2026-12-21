@@ -1,7 +1,13 @@
 import * as CI from "@effect-ci/ci"
 import { shards, recordTimings } from "./ci/actions.ts"
 
-export default CI.workflow("timing-aware-splitting", function* () {
+function* checks() {
   yield* CI.all(shards.map((shard) => shard))
   yield* recordTimings
+}
+
+export default CI.on({
+  Push: checks,
+  PullRequest: checks,
+  MergeQueue: checks,
 })

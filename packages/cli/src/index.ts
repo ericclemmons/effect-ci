@@ -805,7 +805,7 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
   } catch { /* Missing metadata cannot authorize skipping work. */ }
   const comparison = process.env.EFFECT_CI_BASE_REVISION
     ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
-    : githubSourceComparison(event ?? "workflow_dispatch", payload, revision)
+    : githubSourceComparison(event ?? "push", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
   // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from a phone.
@@ -837,8 +837,8 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
     ...(detailsUrl ? { detailsUrl } : {}),
     ...(checkCache ? { checkCache } : {}),
     env: process.env.NODE_ENV ?? (process.env.CI ? "test" : "development"),
-    // A plain local run has no provider event name: it is a Dispatch with raw: { provider: "local" }.
-    event: CIInternal.eventFromName(event ?? "workflow_dispatch", {
+    // A plain local run has no provider event name: it is a Push of the local branch with raw: { provider: "local" }.
+    event: CIInternal.eventFromName(event ?? "push", {
       ...(event ? {} : { unnamed: true }),
       provider,
       ...(provider === "local" ? localCheckout(root) : {}),

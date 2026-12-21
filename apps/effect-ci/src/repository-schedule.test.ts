@@ -9,7 +9,7 @@ const workflowFile = (schedule: string) => `import * as CI from "@effect-ci/ci"
 
 ${schedule}
 
-export default CI.workflow("ci", function* () {})
+export default CI.on({ Schedule: () => CI.ignore })
 `;
 
 /** An Artifacts repository whose commits each hold one `.agents/ci.ts`. */

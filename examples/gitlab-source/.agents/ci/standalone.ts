@@ -17,4 +17,7 @@ const verify = CI.step("verify restored GitLab source", function* () {
   // Commit/release the downstream container as part of normal workspace handoff.
   return workspace;
 });
-export default CI.workflow("gitlab-source-standalone", () => verify);
+export default CI.on({
+  Push: () => verify,
+  MergeQueue: () => verify,
+});

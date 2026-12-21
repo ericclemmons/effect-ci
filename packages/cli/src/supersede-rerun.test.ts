@@ -42,7 +42,7 @@ console.log("read " + name + ": " + readFileSync(name, "utf8").trim())`)
     writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
 const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
 export const check = CI.step("check", function* () { yield* (yield* checkout).exec("node check.mjs") })
-export default CI.workflow("rerun", () => check)
+export default CI.on({ Push: () => check })
 `)
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=ci@example.com", "-c", "user.name=CI", ...args], { cwd: root, encoding: "utf8" }).trim()
     git("init", "-q", "-b", "main")

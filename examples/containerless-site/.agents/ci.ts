@@ -44,6 +44,7 @@ const verify = CI.step<string>(
       return yield* (yield* SiteHost).verify(site);
     },
 );
-export default CI.workflow("containerless-site", function* () {
-  return yield* verify;
+export default CI.on({
+  Push: () => verify,
+  MergeQueue: () => verify,
 });

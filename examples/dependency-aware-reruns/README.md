@@ -41,7 +41,7 @@ Create `.agents/ci.ts`. Lint, the optional format check and build
 (with its test) start together once install is ready. Build depends on test, so
 rerunning `test` also reruns `build`:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {6-9}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6-7}")
 
 ## Plan a rerun
 

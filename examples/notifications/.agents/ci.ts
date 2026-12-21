@@ -24,6 +24,7 @@ export const deploy = CI.step("deploy", function* () {
   yield* output.exec("echo deployed dist/index.js")
 })
 
-export default CI.workflow("notifications", function* () {
-  yield* deploy
+export default CI.on({
+  Push: () => deploy,
+  MergeQueue: () => CI.all([lint, build]),
 }).pipe(CI.provide(Slack.layer({ channel: "#deploys" }), Discord.layer))

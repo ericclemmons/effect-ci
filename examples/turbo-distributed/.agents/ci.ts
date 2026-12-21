@@ -13,10 +13,13 @@ const install = CI.step("install", function* () {
   return yield* workspace.exec("npm ci")
 })
 
-export default CI.workflow("turbo-distributed", function* () {
-  return yield* CI.step("Turbo CI", function* () {
-    const workspace = yield* install
-    const turbo = yield* CI.Toolchain.turbo(workspace)
-    return yield* turbo.tags("ci")
-  })
+const turboCI = CI.step("Turbo CI", function* () {
+  const workspace = yield* install
+  const turbo = yield* CI.Toolchain.turbo(workspace)
+  return yield* turbo.tags("ci")
+})
+
+export default CI.on({
+  Push: () => turboCI,
+  MergeQueue: () => turboCI,
 })

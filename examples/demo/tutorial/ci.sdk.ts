@@ -5,6 +5,7 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build");
 });
 
-export default CI.workflow("walkthrough", function* () {
-  return yield* build;
+export default CI.on({
+  Push: () => build,
+  MergeQueue: () => build,
 });

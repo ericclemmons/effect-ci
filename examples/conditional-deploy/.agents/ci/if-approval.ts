@@ -10,13 +10,16 @@ const build = CI.step("build", function* () {
   return yield* workspace.exec("echo build")
 })
 
-export default CI.workflow("conditional-deploy-approval", function* ({ event }) {
-  const [, workspace] = yield* CI.all([lint, build])
+export default CI.on({
+  Push: function* ({ branch }) {
+    const [, workspace] = yield* CI.all([lint, build])
 
-  // On main, ask first; the deploy runs only once it is approved.
-  if (event.branch === "main") {
-    const approval = yield* CI.Approval
-    yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
-    yield* workspace.exec("echo deploy")
-  }
+    // On main, ask first; the deploy runs only once it is approved.
+    if (branch === "main") {
+      const approval = yield* CI.Approval
+      yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
+      yield* workspace.exec("echo deploy")
+    }
+  },
+  MergeQueue: () => CI.all([lint, build]),
 })

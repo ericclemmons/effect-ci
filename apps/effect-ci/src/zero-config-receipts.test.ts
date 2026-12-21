@@ -61,7 +61,7 @@ export const smoke = CI.step("smoke", function* () {
   const workspace = yield* CI.workspace
   yield* workspace.exec("npm run smoke")
 }).pipe(CI.always)
-export default CI.workflow("smoke", function* () { yield* smoke })
+export default CI.on({ Push: () => smoke, MergeQueue: () => smoke })
 `);
   writeFileSync(join(root, ".gitignore"), "node_modules\ndist\n.effect-ci\n");
   execFileSync("pnpm", ["install"], { cwd: root, stdio: "ignore" });

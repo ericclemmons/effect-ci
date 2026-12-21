@@ -48,6 +48,7 @@ test("a scheduled instance pins the default branch once; the next tick sees its 
   await assert.rejects(scheduledParameters(tick, instance(), {}, undefined), /not configured/)
   assert.throws(() => workflowSchedules({ schedule: "0 0 3 * * *" }))
   assert.throws(() => workflowSchedules({ schedule: "0 99 * * *" }))
+  // With no event, a run is a local Push, as a plain `effect-ci run` is.
   const local = await CI.runPromise(workflow, { output: "silent" })
-  assert.equal(local.value?.at(0), "Dispatch")
+  assert.equal(local.value?.at(0), "Push")
 })

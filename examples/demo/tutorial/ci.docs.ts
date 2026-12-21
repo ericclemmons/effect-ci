@@ -5,7 +5,7 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build");
 });
 
-export default CI.workflow("walkthrough", function* () {
+function* checks() {
   const source = yield* CI.Source;
   const changes = yield* source.changes();
   if (
@@ -15,4 +15,9 @@ export default CI.workflow("walkthrough", function* () {
   )
     return;
   return yield* build;
+}
+
+export default CI.on({
+  Push: checks,
+  MergeQueue: checks,
 });

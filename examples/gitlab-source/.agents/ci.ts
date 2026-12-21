@@ -21,4 +21,7 @@ const verify = CI.step("verify GitLab source", function* () {
     return yield* Effect.fail(new WorkflowError("Pinned GitLab fixture VERSION mismatch"))
   }
 })
-export default CI.workflow("gitlab-source", () => verify)
+export default CI.on({
+  Push: () => verify,
+  MergeQueue: () => verify,
+})

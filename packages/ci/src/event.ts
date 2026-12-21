@@ -2,7 +2,7 @@ import * as Data from "effect/Data"
 import type { SourceReference } from "./index.ts"
 import type { SourceComparison } from "./source-changes.ts"
 
-/** Who sent the event. A local run and a GitHub manual run are both `Dispatch`; `raw.provider` tells them apart. */
+/** Who sent the event. A plain local run is a `Push` of the local branch; `raw.provider` tells it from a real push. */
 export type EventProvider = "local" | "github" | "gitlab" | "artifacts" | "cloudflare"
 
 /** Fields every event has. */

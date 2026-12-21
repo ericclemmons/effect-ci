@@ -119,13 +119,16 @@ const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build")
 })
 
-export default CI.workflow("ci", function* ({ event }) {
-  const workspace = yield* build
-  if (event.branch === "main") {
-    const approval = yield* CI.Approval
-    yield* approval.request({ title: "Ship it?", summary: "Deploys dist/ to production." })
-    yield* workspace.exec("cf deploy")
-  }
+export default CI.on({
+  Push: function* ({ branch }) {
+    const workspace = yield* build
+    if (branch === "main") {
+      const approval = yield* CI.Approval
+      yield* approval.request({ title: "Ship it?", summary: "Deploys dist/ to production." })
+      yield* workspace.exec("cf deploy")
+    }
+  },
+  MergeQueue: () => build,
 })`
 // `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed (effect-ci
 // with CLI-2's step headers and footers, #719, approval lines from #735; `cf deploy` ran with --dry-run, output cut).
@@ -348,8 +351,9 @@ const shards = [1, 2, 3, 4].map(n => CI.step(\`test \${n}/4\`, function* () {
   yield* workspace.exec(\`pnpm vitest run --shard=\${n}/4\`)
 }))
 
-export default CI.workflow("ci", function* () {
-  yield* CI.all(shards)
+export default CI.on({
+  Push: () => CI.all(shards),
+  MergeQueue: () => CI.all(shards),
 })`
 // The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
 const matrix = [

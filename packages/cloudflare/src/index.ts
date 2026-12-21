@@ -2202,7 +2202,9 @@ export const workflowEntrypoint = <
     const definition = typeof workflow === "function"
       ? await workflow(parameters, step)
       : workflow
-    const runEvent = CIInternal.eventFromName(parameters.event?.type ?? "workflow_dispatch", {
+    // No event: a plain run of the revision, a Push, as a plain local `effect-ci run` is.
+    const runEvent = CIInternal.eventFromName(parameters.event?.type ?? "push", {
+      ...(parameters.event ? {} : { unnamed: true }),
       provider: parameters.event?.provider ?? "cloudflare",
       payload: parameters.event?.payload ?? parameters,
       ...(parameters.event?.ref ? { ref: parameters.event.ref } : {}),

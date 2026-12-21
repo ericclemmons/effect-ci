@@ -7,8 +7,9 @@ export const production = CI.Condition.all(
   CI.Condition.ref("refs/heads/main"),
 )
 
-const workflow = CI.workflow("conditional-deploy", function* () {
-  return yield* CI.when(production, actions.deploy)
+const workflow = CI.on({
+  Push: () => CI.when(production, actions.deploy),
+  PullRequest: () => CI.when(production, actions.deploy),
 })
 
 export default workflow

@@ -7,8 +7,13 @@ export const local = ({ root }: { readonly root: string }) =>
 
 export { compare, inspect, restore } from "./ci/actions.ts"
 
-export default CI.workflow("workspace", function* () {
+function* checks() {
   yield* actions.inspect
   yield* actions.compare
   return yield* actions.restore
+}
+
+export default CI.on({
+  Push: checks,
+  MergeQueue: checks,
 })

@@ -43,7 +43,7 @@ runner) runs one action per task. A runner with one workspace (no runner, a loca
 container, or a workflow inside one host Container) runs the planned tasks there
 with Turbo's own scheduler, in one action, and takes no snapshot.
 
-[Run tagged tasks](../../examples/turbo-distributed/.agents/ci.ts#symbol=default "source")
+[Run tagged tasks](../../examples/turbo-distributed/.agents/ci.ts#symbol=turboCI "source")
 
 [Turbo](../../examples/turbo-distributed)
 

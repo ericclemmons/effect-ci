@@ -10,11 +10,16 @@ Status: accepted (API-1, 2026-12-20).
 ## 1. `if (event…)`
 
 ```ts
-export default CI.workflow("conditional-deploy-event", function* ({ event }) {
-  yield* test
-  if (event.branch === "main") yield* actions.deploy
+export default CI.on({
+  Push: function* ({ branch }) {
+    yield* test
+    if (branch === "main") yield* actions.deploy
+  },
+  MergeQueue: () => test,
 })
 ```
+
+(Shown in today's `CI.on` form, EVENTS-1. API-1 shipped it as `CI.workflow("conditional-deploy-event", function* ({ event }) { … })`.)
 
 [`examples/conditional-deploy/.agents/ci/if-event.ts`](../../examples/conditional-deploy/.agents/ci/if-event.ts "source")
 

@@ -41,7 +41,7 @@ export const build = CI.step("build", function* () {
   const workspace = yield* checkout
   yield* workspace.exec("npm run build")
 })
-export default CI.workflow("untraced", function* () { yield* build })
+export default CI.on({ Push: () => build })
 `)
     writeFileSync(join(root, "src/input.txt"), "traced")
     writeFileSync(join(tool, "build.cjs"), `require("fs").writeFileSync("out.txt", "untraced")`)

@@ -13,8 +13,8 @@ runs these scripts by name:
 ## Run the scripts
 
 GitHub starts both workflows on pull requests and pushes to `main`.
-`effect-ci run` is a `Dispatch`, as is a manual run on GitHub, so both run
-the scripts.
+`effect-ci run` is a `Push` of your branch, so it runs the scripts too.
+`MergeQueue` checks a commit before the Effect CI host lands it on `main`.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 

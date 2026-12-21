@@ -20,7 +20,7 @@ Create `.agents/ci.ts`. `CI.image` runs the workflow in that image on an Effect
 CI host. The `local` export builds the same Dockerfile for `effect-ci run`'s
 local container:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {8,14}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {8,20}")
 
 The `import.meta.url` check keeps the workflow loadable in a Cloudflare Worker
 runner, which has no `import.meta.url` and names its container image itself.
@@ -43,7 +43,7 @@ $ effect-ci run
 Version: ImageMagick 7.1.1-43 Q16 x86_64 22550 https://imagemagick.org
 Copyright: (C) 1999 ImageMagick Studio LLC
 
-CI execution summary: system-package
+CI execution summary: effect-ci-system-package-fixture
 Environment: local-container
 
 ✓ checkout

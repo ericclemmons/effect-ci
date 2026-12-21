@@ -11,20 +11,20 @@ decisions and recovery. Sequential `yield*` runs in order;
 [CI.Notifier](./NOTIFIER.md) ·
 [CI.env and CI.secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.step](./STEP.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
-[CI.workflow](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
+[CI.on](./WORKFLOW.md) · [CI.Workspace](./WORKSPACE.md)
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
 
 ```console
-$ effect-ci run
+$ EFFECT_CI_EVENT=workflow_dispatch effect-ci run
 …
-CI execution summary: ci
+CI execution summary: effect-ci-workers-deploy-fixture
 Environment: development
 
 ✓ install
 ✓ build depends on install
 ✓ test depends on install
-✓ deploy after build, test
+✓ deploy depends on build, test
 ```
 
 Shared prerequisites run once: `npm ci` runs once for both `test` and `build`.
@@ -43,7 +43,7 @@ out and installs first. `CI.workspace` runs the package manager's locked install
 (`npm ci`, `pnpm install --frozen-lockfile`, …) once per run, however many
 steps ask.
 
-Putting lint before test only in the default workflow is not enough: a caller can
+Putting lint before test only in a `CI.on` handler is not enough: a caller can
 request `effect-ci run test` directly. The test step must own its required validation.
 
 ## Keep the runner out of the program

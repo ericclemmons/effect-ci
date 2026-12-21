@@ -24,4 +24,4 @@ const verify = CI.step("verify", function* () {
 })
 
 // Host-only adapter regression; no deployment or external side effects.
-export default CI.workflow("artifact-policy-probe", () => verify)
+export default CI.on({ Push: () => verify })

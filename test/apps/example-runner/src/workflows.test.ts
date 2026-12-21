@@ -63,19 +63,24 @@ for (const [name, workflow, expected] of [
       } : {}),
     })
 
-    // A direct `effect-ci run` is a local Dispatch.
-    const result = await run({ _tag: "Dispatch", raw: { provider: "local" }, source: { kind: "local", path: resolve("examples") } })
+    // A direct `effect-ci run` is a local Push of your branch.
+    const result = await run({ _tag: "Push", raw: { provider: "local" }, ref: "refs/heads/topic", branch: "topic",
+      source: { kind: "local", path: resolve("examples") } })
     assert.deepEqual(result.plan.nodes.map((node) => node.id).sort(), [...expected].sort())
     assert.ok(result.plan.nodes.every((node) => node.status === "planned"))
     if (workflow === nodeNpm || workflow === nodePnpm || workflow === nodeVersion ||
       workflow === workspace || workflow === pythonToolchain) {
+      // Every push, pull request and merge-queue check runs the checks; GitHub's own
+      // trigger narrows pushes to main. Only the Cloudflare recipes handle a manual Dispatch.
+      const dispatches = workflow === workspace || workflow === pythonToolchain
       for (const [event, runs] of [
         [{ _tag: "PullRequest", raw: { provider: "github" } }, true],
+        [{ _tag: "MergeQueue", raw: { provider: "github" }, ref: "refs/heads/gh-readonly-queue/main/pr-1", base: "main" }, true],
         [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" }, true],
-        [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/topic" }, false],
-        [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/tags/main" }, false],
-        [{ _tag: "Push", raw: { provider: "github" } }, false],
-        [{ _tag: "Dispatch", raw: { provider: "github" }, ref: "refs/heads/main" }, true],
+        [{ _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/topic" }, true],
+        [{ _tag: "Push", raw: { provider: "github" } }, true],
+        [{ _tag: "Dispatch", raw: { provider: "github" }, ref: "refs/heads/main" }, dispatches],
+        [{ _tag: "Schedule", raw: { provider: "github" }, ref: "refs/heads/main" }, false],
         [{ _tag: "Other", name: "release", raw: { provider: "github" } }, false],
       ] as const) {
         const { plan } = await run(event)
