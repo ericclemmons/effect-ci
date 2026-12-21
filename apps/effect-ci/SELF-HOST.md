@@ -449,39 +449,13 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 
 | Worker secret | What a run gets |
 | --- | --- |
-| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` for the checks that declare it (`CI.env("<NAME>")` or `CI.secret("<NAME>")` in the check or a step it depends on), and only in their `effect-ci run`. `CI.env` passes it to the commands after it in its own step. Checkout, install, planning and every other check never see it. |
+| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
 | `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
 List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw
 environment variable, as on a GitHub runner, for what isn't HTTPS (an SSH key, a
 database password): any code its step runs can read it.
-
-Each step's commands run as that step's own user (uid 20000 and up, in `node`'s
-group), never as the CLI's `node`. A command can't read another process's
-environment (`/proc/<pid>/environ`), so a step's commands see only what `CI.env`
-handed them: not the CLI's secrets, and not another step's. Steps still share the
-checkout and `HOME` (files are group-writable), but a step can't `chmod` or `touch -d`
-a file another step created.
-
-Steps have no `sudo`. Install system packages with
-[a Dockerfile for the workflow](#an-image-for-one-workflow), or, as on
-`ubuntu-latest`, give a step `sudo`:
-
-```ts
-const tools = CI.step("tools", function* () {
-  const workspace = yield* checkout
-  return yield* workspace.exec("sudo apt-get install --yes imagemagick")
-}, { sudo: true })
-```
-
-A step with `sudo: true` runs as `node`, with `sudo`, outside this isolation: while
-it runs, its commands can read any process's environment, the CLI's secrets
-included. A step without it that runs `sudo` fails and says so.
-
-An image with Docker Engine gives every step the Docker socket, and with it root
-in the container: on such an image, any step can read every process's
-environment, with or without `sudo`.
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
@@ -503,9 +477,9 @@ built or pushed, so setup needs no Docker.
 
 The first command in each fresh container installs, as root, what the image
 lacks: Git, curl, Python 3 and sudo (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
-and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Checkout,
-install and the CLI then run as `node` (uid 1000), and each step's commands as
-[that step's own user](#secrets), without `sudo` unless the step asks for it. That
+and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
+1000). Like the `ubuntu-latest` runner user, `node` may run `sudo` without a
+password, so a workflow can `sudo apt-get install` a system package. That
 takes 30–90 seconds, once: the host then snapshots the provisioned container,
 before any checkout, and every later container starts from that snapshot in
 about 4 seconds. A new host version (its CLI) or a new week provisions again.

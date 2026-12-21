@@ -37,7 +37,6 @@ import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { grantedSecrets, uncached } from "./uncached.ts"
-import { spawnAsStepUser, stepSpawnerVariable, type CommandProcess } from "./step-users.ts"
 import { aliasTasks, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -81,14 +80,6 @@ export interface WorkflowStepConfig {
    * A host bills provisioned memory, so ask for what the step uses. Locally it does nothing.
    */
   readonly memory?: `${number} GiB`
-  /**
-   * On a host, each step's commands run as that step's own user, without `sudo`, so they
-   * can't read the CLI's or another step's environment. `true` runs this step's commands as
-   * the image user with `sudo`, as on `ubuntu-latest` (`sudo apt-get install`). They are
-   * outside that isolation: with `sudo`, they can read any process's environment while they
-   * run. Prefer `CI.image` for system packages. Locally it does nothing.
-   */
-  readonly sudo?: boolean
 }
 
 export type StepOptions = WorkflowStepConfig
@@ -2067,7 +2058,7 @@ export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
 // which image the run is in, that it is a host workspace. A command the check runs is
 // not on the host: a nested `effect-ci run` in it (a test, a package script) runs as it
 // would on any machine, and must not demand the host's image or its check cache.
-const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_UNTRACED_CHECK", "EFFECT_CI_HOSTED_APPROVALS", stepSpawnerVariable] as const
+const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_UNTRACED_CHECK", "EFFECT_CI_HOSTED_APPROVALS"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
@@ -2078,7 +2069,7 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
   supportsEnv: true,
-  execute: ({ bindings, command, onOutput, options, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  execute: ({ bindings, command, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     // This descriptor belongs to the current runtime/reporter process pair.
@@ -2097,15 +2088,14 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
           process.stderr.isTTY ? process.stderr.getColorDepth() : 1,
         )
       : 1
-    const env = colorDepth > 1
-      ? { ...commandEnvironment, FORCE_COLOR: colorDepth >= 24 ? "3" : colorDepth >= 8 ? "2" : "1" }
-      : commandEnvironment
-    // On a host, the launcher runs it as its step's own uid (step-users.ts): no other
-    // step's command, nor this one, can read this process's or each other's environment.
-    const spawner = process.env[stepSpawnerVariable]
-    const asStepUser = spawner ? spawnAsStepUser(spawner, { step: stepId, command, cwd: workspace.cwd, env, ...(options.sudo === true ? { sudo: true } : {}) }) : undefined
-    const child: CommandProcess = asStepUser
-      ?? spawn(command, { cwd: workspace.cwd, env, shell: true, stdio: ["inherit", "pipe", "pipe"] })
+    const child = spawn(command, {
+      cwd: workspace.cwd,
+      env: colorDepth > 1
+        ? { ...commandEnvironment, FORCE_COLOR: colorDepth >= 24 ? "3" : colorDepth >= 8 ? "2" : "1" }
+        : commandEnvironment,
+      shell: true,
+      stdio: ["inherit", "pipe", "pipe"],
+    })
 
     const forward = (stream: "stdout" | "stderr", chunk: string) => {
       const text = bindings ? chunk : scrubSecrets(chunk)
@@ -2144,8 +2134,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
         done(Effect.void)
       } else {
         child.once("close", () => done(Effect.void))
-        if (asStepUser) asStepUser.stop()
-        else killTree(child.pid)
+        killTree(child.pid)
       }
     })
   }),
@@ -2853,8 +2842,6 @@ const makeRuntime = (
                 ...(definitionOptions?.timeout === undefined
                   ? {}
                   : { timeout: definitionOptions.timeout }),
-                // Who the command runs as on a host (step-users.ts): the step's own user, or with sudo.
-                ...(definitionOptions?.sudo === true ? { sudo: true } : {}),
               },
               stepId,
               workflowId,
