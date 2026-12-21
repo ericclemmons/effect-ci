@@ -50,6 +50,99 @@ test("recorded execution can be pending during workspace startup without treatin
   } finally { finish({ exitCode: 0, stdout: '', stderr: '' }); await Promise.all(background); }
 });
 
+test("a fork's start returns when its Container answers; its checkout waits for the setup, starting nothing twice", async () => {
+  const events: string[] = [], stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
+  let finishSetup!: () => void;
+  const setup = new Promise<void>(resolve => { finishSetup = resolve; });
+  const container = { running: false, images: {}, start() { this.running = true; events.push("start"); },
+    exec: async (argv: string[]) => ({ output: async () => {
+      if (argv.includes("the setup")) { await setup; events.push("setup done"); }
+      return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+    } }) };
+  class Forking extends WorkspaceContainer {
+    constructor() { super({ container, exports: {}, waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: any, value: unknown) => { stored.set(key, value); }, delete: async () => true } }, {}); }
+    async checkout() { events.push("checkout"); }
+  }
+  const fork = new Forking();
+  const options = { setupCommand: "the setup" };
+  await fork.startFork("live:1", "https://example.invalid/r.git", "a".repeat(40), options);
+  assert.deepEqual(events, ["start"]);
+  const checkedOut = fork.checkoutFork("live:1", "https://example.invalid/r.git", "a".repeat(40), undefined, options);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(events, ["start"]);
+  finishSetup();
+  await checkedOut;
+  assert.deepEqual(events, ["start", "setup done", "checkout"]);
+  await Promise.all(background);
+});
+
+// A Container nobody stops bills on and holds back the host's cap.
+test("a released Container stops though its Object restarts, its destroy fails, or it is still starting; its run waits for none of it", async () => {
+  for (const trouble of ["restart", "failure", "starting"] as const) {
+    const stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
+    let alarm: number | null = null, refused = 0, answered!: () => void, destroying = true;
+    const slowSetup = new Promise<void>(resolve => { answered = resolve; });
+    const container = { running: trouble !== "starting", images: {}, start() { this.running = true; },
+      exec: async (argv: string[]) => ({ output: async () => { if (argv.includes("the setup")) await slowSetup; return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() }; } }),
+      async destroy() {
+        // The Object restarts while its first destroy is on its way.
+        if (trouble === "restart" && destroying) { destroying = false; return new Promise<void>(() => {}); }
+        if (trouble === "failure" && !refused++) throw new Error("internal error");
+        this.running = false;
+      } };
+    const object = () => new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); } })({ container, exports: {},
+      waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async (key: any) => { for (const k of [key].flat()) stored.delete(k); },
+        put: async (key: any, value: unknown) => { stored.set(key, value); }, getAlarm: async () => alarm, setAlarm: async (at: number) => { alarm = at; }, deleteAlarm: async () => { alarm = null; } } }) as any;
+    let fork = object();
+    if (trouble === "starting") await fork.startFork("live:1", "https://example.invalid/r.git", "a".repeat(40), { setupCommand: "the setup" });
+    await fork.release("Check finished");
+    assert.equal(container.running, true, "the run did not wait for the destroy");
+    if (trouble === "starting") answered();
+    if (trouble === "restart") fork = object();
+    else await Promise.all(background);
+    if (trouble !== "starting") { assert.ok(alarm, "an alarm will stop it"); await fork.alarm(); }
+    assert.equal(container.running, false, trouble);
+    assert.equal(alarm, null, "and the Object sleeps");
+  }
+});
+
+test("the first checks after a deploy each run the host's setup; one other Container saves it, once, and no check waits", async () => {
+  const objects = new Map<string, any>(), background: Promise<unknown>[] = [], events: string[] = [];
+  const object = (name: string): any => {
+    if (objects.has(name)) return objects.get(name);
+    const stored = new Map<string, unknown>();
+    const label = name.startsWith("provisioned") ? "saver" : name;
+    const container = { running: false, images: {}, start(options: any) { this.running = true; events.push(label + (options.containerSnapshot ? " restores" : " starts")); },
+      async destroy() { this.running = false; events.push(label + " stops"); },
+      async snapshotContainer() { events.push(label + " snapshots"); return { id: "provisioned-1", size: 1, name: "provisioned" }; },
+      exec: async (argv: string[]) => ({ output: async () => {
+        if (argv.includes("the setup")) await new Promise(resolve => setTimeout(resolve, 3_100));
+        return { exitCode: argv[0] === "test" ? 1 : 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+      } }) };
+    class Checking extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); }
+      async checkout() { events.push(label + " checks out"); } }
+    const made = new Checking({ container, exports: { WorkspaceContainer: { idFromName: (id: string) => id, get: object } },
+      waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
+        put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } });
+    objects.set(name, made);
+    return made;
+  };
+  const check = async (name: string) => {
+    const args = ["live:1", "https://example.invalid/r.git", "a".repeat(40)] as const, options = { setupCommand: "the setup" };
+    await object(name).startFork(...args, options);
+    await object(name).checkoutFork(...args, undefined, options);
+  };
+  await Promise.all(["a", "b", "c"].map(check));
+  assert.ok(!events.some(event => / snapshots/.test(event)), "no check waited for a snapshot: " + events.join(", "));
+  while (background.length) await background.shift();
+  assert.deepEqual(events.filter(event => event.startsWith("saver")), ["saver starts", "saver snapshots", "saver stops"]);
+  await check("later");
+  assert.ok(events.includes("later restores"), events.join(", "));
+});
+
 test("a replacement workspace DO retrieves the same command after losing its live exec connection", async () => {
   const root = await mkdtemp(join(tmpdir(), "effect-ci-replaced-execution-"));
   const boot = join(root, "boot"), effects = join(root, "effects");

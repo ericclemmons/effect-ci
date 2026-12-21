@@ -89,6 +89,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for workflow in docs.yml transition-baseline.yml e2e.yml; do
+          for workflow in transition-baseline.yml e2e.yml; do
             gh workflow run "$workflow" --ref main
           done
+          # A release never runs the recipes on the live host; only a dispatch by hand does.
+          gh workflow run docs.yml --ref main -f skip_recipes=true

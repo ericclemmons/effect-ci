@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { cellResult, complete, hostedResult, validateHosted, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
+import { forward, cellResult, complete, hostedResult, validateHosted, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
 
 test("the built features page contains the completed snapshot without browser requests", async () => {
   const snapshot = await loadReadiness()
@@ -20,6 +21,7 @@ test("the built features page contains the completed snapshot without browser re
   const hosted = JSON.parse(await readFile(new URL("../.cloudflare/state/hosted.json", import.meta.url), "utf8"))
   const run = hosted?.runs.find(run => run.recipe === "system-package")
   if (run?.conclusion === "success") assert.ok(evidence.includes(`href="${run.url}"`) && /🟢 Hosted/.test(evidence))
+  if (run) assert.ok(evidence.includes(`datetime="${hosted.fetchedAt}"`), "Hosted results show the date of their run")
   assert.doesNotMatch(html, /⏳|data-pending|data-refresh|\/api\/readiness|Loading checks from main|Refreshes every/)
 })
 
@@ -108,4 +110,39 @@ test("hosted cells come from host runs and never hide a missing or failed run", 
   assert.equal(absent.state, "not run on the host")
   assert.equal(hostedResult(validateHosted(null), "node-npm").state, "not run (no hosted results)")
   assert.throws(() => validateHosted({ sha: "short", runs: [] }), /Invalid hosted snapshot/)
+})
+
+test("docs only move forward, from one queue", () => {
+  for (const status of ["ahead", "identical"]) assert.ok(forward(status), status)
+  for (const status of ["behind", "diverged", undefined]) assert.ok(!forward(status), String(status))
+  const workflow = readFileSync(new URL("../../../.github/workflows/docs.yml", import.meta.url), "utf8")
+  // The check and the deploy are only atomic while every publish shares one queue.
+  assert.match(workflow, /group: docs-publish\n\s+cancel-in-progress: false/)
+  assert.match(workflow, /--verify-current\n\s+- name: Publish static documentation/)
+})
+
+test("a publish that keeps old readiness results is ordered by its own commit, not theirs", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "docs-forward-"))
+  const stub = join(temporary, "github.mjs")
+  const [old, live, next] = ["a", "b", "c"].map(letter => letter.repeat(40))
+  const verify = async (commit, status, liveFiles) => {
+    await writeFile(stub, `const files = ${JSON.stringify(liveFiles)}; globalThis.fetch = async url => {
+      const { hostname, pathname } = new URL(url)
+      if (hostname === "api.github.com") return pathname.endsWith("compare/${live}...${commit}") ? Response.json({ status: "${status}" }) : new Response("", { status: 500 })
+      const file = files[pathname.slice(1)]
+      return file ? Response.json(file) : new Response("", { status: 404 })
+    }`)
+    return spawnSync(process.execPath, ["--import", stub, new URL("./snapshot.mjs", import.meta.url).pathname, "--verify-current"],
+      { env: { ...process.env, DOCS_COMMIT: commit, GITHUB_TOKEN: "test-only" }, encoding: "utf8", timeout: 10_000 }).status
+  }
+  try {
+    const files = { "commit.json": { sha: live }, "readiness.json": { sha: old } }
+    assert.equal(await verify(next, "ahead", files), 0)
+    assert.equal(await verify(live, "identical", files), 0)
+    assert.notEqual(await verify(old, "behind", files), 0, "older than commit.json, though equal to readiness.json")
+    assert.equal(await verify(next, "ahead", { "readiness.json": { sha: live } }), 0, "docs published before commit.json")
+    assert.notEqual(await verify(next, "ahead", {}), 0, "an unreadable live commit fails closed")
+  } finally {
+    await rm(temporary, { recursive: true, force: true })
+  }
 })

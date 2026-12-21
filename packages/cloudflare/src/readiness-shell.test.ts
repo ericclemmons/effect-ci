@@ -85,3 +85,35 @@ test(
     }
   },
 );
+
+test("a Container that can't start from its project's image starts from the default one; with no fallback it fails", async () => {
+  const require = createRequire(import.meta.url);
+  const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url));
+  const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
+  const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
+  const bundle = await build({
+    stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+      import { WorkspaceContainer } from "./index.ts";
+      export default { async fetch(request) {
+        const { options, broken } = await request.json();
+        const log = [];
+        const container = { running: false, destroy: async () => { log.push("destroy"); container.running = false; } };
+        const receiver = { container: () => container, startWorkspace: async options => {
+          log.push("start " + options.image); container.running = true;
+          if (options.image === broken) throw new Error("no such image");
+        } };
+        try { await WorkspaceContainer.prototype.ensureRunning.call(receiver, options); } catch (error) { log.push(error.message); }
+        return Response.json(log);
+      } };` },
+    bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"],
+  });
+  const runtime = new Miniflare({ workers: [{ config: { name: "fallback-image-test", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } } } }] });
+  const call = async (options: unknown, broken?: string) =>
+    (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ options, broken }) })).json();
+  try {
+    assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }), ["start baked"]);
+    assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }, "baked"), ["start baked", "destroy", "start default"]);
+    assert.deepEqual(await call({ image: "baked" }, "baked"), ["start baked", "no such image"]);
+  } finally { await runtime.dispose(); }
+});

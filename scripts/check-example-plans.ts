@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-const examples = readdirSync("examples", { withFileTypes: true })
+/** The examples named as arguments, or every one: `node scripts/check-example-plans.ts turborepo nx`. */
+const examples = process.argv.length > 2 ? process.argv.slice(2) : readdirSync("examples", { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
   .sort()

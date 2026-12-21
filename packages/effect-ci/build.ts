@@ -1,7 +1,8 @@
 // Bundle the CLI and SDK for npm: workspace packages and `@cloudflare/*` are
 // inlined, other npm dependencies stay external, and the SDK lives in one
 // shared chunk so a project's `import * as CI from "effect-ci"` is the instance the CLI runs.
-import { execFileSync } from "node:child_process"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -30,7 +31,25 @@ const external: Plugin = {
   },
 }
 
+/** Runs a Node program; the declarations and the repository browser build beside the bundles. */
+const node = async (args: string[], cwd = here) => {
+  const [status] = await once(spawn(process.execPath, args, { cwd, stdio: "inherit" }), "close")
+  if (status !== 0) throw new Error(`node ${args.join(" ")} exited ${status}`)
+}
+const app = join(packages, "..", "apps", "effect-ci")
+const host = join(here, "host")
+const types = join(dist, "types")
+
 rmSync(dist, { recursive: true, force: true })
+rmSync(host, { recursive: true, force: true })
+const declarations = node([join(here, "node_modules", "typescript", "bin", "tsc"), "-p", join(sdk, "..", "tsconfig.json"),
+  "--noEmit", "false", "--declaration", "--emitDeclarationOnly", "--rewriteRelativeImportExtensions",
+  "--rootDir", sdk, "--outDir", types])
+// The repository browser the Worker serves at /repos.
+const browser = node([join(app, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(app, "repo-browser", "vite.config.ts"), "--logLevel", "warn"], app)
+// Either failing fails the build where it is awaited, not as an unhandled rejection before that.
+void Promise.allSettled([declarations, browser])
+
 const { metafile } = await build({
   entryPoints: [
     { in: join(packages, "cli", "src", "effect-ci.ts"), out: "effect-ci" },
@@ -57,11 +76,8 @@ await build({
   outfile: join(dist, "chunks", "local-bridge.js"), bundle: true, format: "esm", platform: "neutral",
   conditions: ["workerd", "import"], external: ["node:*", "cloudflare:workers", "cloudflare:workflows"], logLevel: "warning",
 })
-execFileSync(process.execPath, [join(here, "node_modules", "typescript", "bin", "tsc"), "-p", join(sdk, "..", "tsconfig.json"),
-  "--noEmit", "false", "--declaration", "--emitDeclarationOnly", "--rewriteRelativeImportExtensions",
-  "--rootDir", sdk, "--outDir", join(dist, "types")], { stdio: "inherit" })
+await declarations
 // Declarations: published `.js` specifiers, no test or oracle declarations.
-const types = join(dist, "types")
 for (const name of readdirSync(types)) {
   const path = join(types, name)
   if (name.endsWith(".test.d.ts") || name.endsWith(".oracle.d.ts")) rmSync(path)
@@ -69,12 +85,8 @@ for (const name of readdirSync(types)) {
 }
 
 // Ship a runtime-ready Worker, independent of cf configuration or Build Output.
-const app = join(packages, "..", "apps", "effect-ci")
-const host = join(here, "host")
-rmSync(host, { recursive: true, force: true })
-// The repository browser it serves at /repos goes inside, as text.
-execFileSync(process.execPath, [join(app, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(app, "repo-browser", "vite.config.ts"), "--logLevel", "warn"],
-  { cwd: app, stdio: "inherit" })
+// The repository browser goes inside, as text.
+await browser
 await build({
   entryPoints: [join(app, "src", "standalone-worker.ts")], outfile: join(host, "index.js"),
   bundle: true, format: "esm", platform: "neutral", target: "es2022", loader: { ".txt": "text" },

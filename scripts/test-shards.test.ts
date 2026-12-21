@@ -4,7 +4,7 @@ import { files, shard, units } from "./test.ts"
 
 test("every test file runs in exactly one shard, a split file's parts all of them", () => {
   const all = files()
-  const weights = { [all[0]!]: [40, 10] as const, [all[1]!]: [9, 9] as const, [all[2]!]: [0.5, 0.2] as const }
+  const weights = { [all[0]!]: [40], [all[1]!]: [7, 2], [all[2]!]: [0.5] }
   for (const count of [1, 3, 6, 7]) {
     const shards = shard(units(all, weights, () => 3), count)
     assert.equal(shards.length, count)
@@ -17,6 +17,6 @@ test("every test file runs in exactly one shard, a split file's parts all of the
   }
   // A 40 s file with 3 top-level tests splits 3 ways (not more than it declares); a 9 s file 2 ways.
   assert.equal(units([all[0]!], weights, () => 3).length, 3)
-  assert.equal(units([all[1]!], weights, () => 3).length, 2)
+  assert.deepEqual(units([all[1]!], weights, () => 3).map(unit => unit.seconds), [7, 2], "parts keep their measured times")
   assert.equal(units([all[2]!], weights, () => 3).length, 1)
 })

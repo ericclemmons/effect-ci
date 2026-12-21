@@ -3,7 +3,8 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { checkRunMarker, imageRequired, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { eventLines } from "./git-endpoint.ts";
+import { checkRunMarker, imageRequired, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -86,8 +87,9 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
   ]);
 });
 
+// CI empty: under it the stack leaves EFFECT_CI_GITHUB_REPOSITORY to the deploy that set the environment up.
 const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
-  encoding: "utf8", env: { ...process.env, EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
+  encoding: "utf8", env: { ...process.env, CI: "", EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
   stdio: ["ignore", "pipe", "pipe"],
 }).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string> };
 
@@ -402,6 +404,7 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void) => {
+  let runCheckouts = 0;
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
@@ -416,11 +419,14 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     return cwd.replace(project, copy);
   };
   let failure: unknown;
+  // Each step's result, as its Workflow step keeps it.
+  let outputs: Readonly<Record<string, unknown>> = {};
   try {
     await CI.runPromise(program.workflow, {
+      onAttempt: attempt => { outputs = attempt.outputs; },
       output: "silent",
       ci: true,
-      source: { checkout: Effect.sync(() => CI.Workspace.local(project)) },
+      source: { checkout: Effect.sync(() => { runCheckouts++; return CI.Workspace.local(project); }) },
       workspaceFileSystem: {
         readFile: (workspace, path, stepId) =>
           Effect.sync(() => { try { return readFileSync(join(checkout(stepId, workspace.cwd), path), "utf8"); } catch { return undefined; } }),
@@ -450,7 +456,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     });
   } catch (error) { failure = error; }
   finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
-  return { commands, failure };
+  return { commands, failure, outputs, runCheckouts };
 };
 
 /** A temporary copy of examples/supersede-by-inputs: check-a reads a/, check-b reads b/. */
@@ -795,18 +801,57 @@ test("a host run reports its passing checks for receipts from a monorepo subfold
   } finally { rmSync(repository, { recursive: true, force: true }); }
 });
 
-// Two ways to plan with no Container are raced: a plan cache lookup still out never holds up the
-// commit's own sandbox plan (plan-manifest.ts), and neither starts the plan Container.
-test("a sandbox plan that is ready doesn't wait on a plan cache lookup still out", async () => {
+/** A run whose sandbox answers `sandbox`: the commands it ran, and what each step returned. */
+const runSandboxed = async (sandbox: Awaited<ReturnType<NonNullable<StandaloneOptions["planInIsolate"]>>>) => {
+  const project = twoChecks();
+  try { return await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, planInIsolate: async () => sandbox })); }
+  finally { rmSync(project, { recursive: true, force: true }); }
+};
+
+test("a workflow that exports no step runs whole from its sandbox plan: no Container plans it", async () => {
+  const node = { id: "build", after: [], dependencies: [], secrets: ["TOKEN"] };
+  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [node] } }, targets: {} }, reads: [], dirs: [], goals: [] });
+  assert.equal(failure, undefined, String(failure));
+  assert.ok(!planCommands(commands).includes("plan"), "the workflow only runs");
+  assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 1);
+});
+
+test("a plan the sandbox refuses is made in a Container, and the push output says why", async () => {
+  const { commands, failure, outputs } = await runSandboxed({ refused: ".agents/ci.ts imports zod, which the sandbox doesn't have" });
+  assert.equal(failure, undefined, String(failure));
+  assert.ok(planCommands(commands).includes("plan"));
+  assert.deepEqual(eventLines({ type: "step_completed", output: { kind: "value", data: outputs["project workflow"] } }),
+    ["planned in a Container, not the sandbox: .agents/ci.ts imports zod, which the sandbox doesn't have"]);
+});
+
+test("a sandbox plan that needs a CI.image fails its step before any Container starts, so the host starts the run again in it", async () => {
+  const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "image-da9a5838c418" image (.agents/ci/deploy-host.Dockerfile), not "default"`;
+  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [] }, error: { message } }, targets: {} }, reads: [], dirs: [], goals: [] });
+  assert.match(String(failure), /CI_IMAGE_REQUIRED/);
+  assert.deepEqual(commands, []);
+});
+
+// The run's own Container only checked the commit out, and each check does that itself: 4-8 s of
+// every push, and ~60 s on the first one after a deploy (OVERHEAD).
+test("a normal push starts no Container before its checks; a plan that needs one frees it before they start", async () => {
   const project = twoChecks();
   try {
     const { planProgram } = await import("./plan-runtime.ts");
     const planned = await planProgram(await import("../../../examples/supersede-by-inputs/.agents/ci.ts"), [], project);
-    const plans = { lookup: () => new Promise<undefined>(() => {}), save: async () => {}, saveReads: async () => {} };
-    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined,
-      { containers: 20, plans, planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"] }) }));
-    assert.equal(failure, undefined, String(failure));
-    assert.deepEqual(planCommands(commands), []);
-    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+    const plans = { lookup: async () => undefined, save: async () => {} };
+    const run = async (sandbox: boolean) => {
+      const freed: number[] = [];
+      const result = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+        containers: 20, plans, ...(sandbox ? { planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"], dirs: [], goals: [] }) } : {}),
+        checkout: CI.Workspace.local(project), releasePlan: async () => { freed.push(Date.now()); } }));
+      assert.equal(result.failure, undefined, String(result.failure));
+      assert.deepEqual(result.commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+      return { ...result, freed };
+    };
+    const normal = await run(true);
+    assert.deepEqual([normal.runCheckouts, normal.freed.length], [0, 0]);
+    const fallback = await run(false);
+    assert.deepEqual([fallback.runCheckouts, fallback.freed.length], [1, 1]);
+    assert.ok(fallback.commands.filter(({ stepId }) => stepId !== "project workflow").every(({ started }) => started >= fallback.freed[0]!));
   } finally { rmSync(project, { recursive: true, force: true }); }
 });

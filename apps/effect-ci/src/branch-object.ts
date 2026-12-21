@@ -83,13 +83,15 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     return status;
   }
 
-  /** A run of this queue ended: move on in a moment (its instance reads complete once it returns). */
-  async nudge() {
+  /** A run of this queue ended: move on now if it says it passed, else in a moment (its instance
+   * reads errored once it returns). */
+  async nudge(passed?: string) {
     const where = await this.ctx.storage.get<Where>("queue:where");
     if (!where) return;
     await this.ctx.storage.put("queue:quiet", 0);
-    this.#open(where.repo, where.branch, where.origin);
-    await this.#keepMoving(1000);
+    const queue = this.#open(where.repo, where.branch, where.origin);
+    if (passed) queue.passed(passed);
+    await this.#keepMoving(passed ? 0 : 1000);
   }
 
   async #queueAlarm() {
@@ -134,9 +136,9 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
 
 const branchObject = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string) => namespace.getByName(`${repo}\n${branch}`);
 
-/** Tell `repo`'s `branch` queue that one of its runs ended. */
-export const nudgeQueue = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string) =>
-  branchObject(namespace, repo, branch).nudge();
+/** Tell `repo`'s `branch` queue that one of its runs ended; `passed`, the run that did. */
+export const nudgeQueue = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string, passed?: string) =>
+  branchObject(namespace, repo, branch).nudge(passed);
 
 /** The queue for `repo`'s `branch`, on the host at `origin`. */
 export const mergeQueue = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string, origin?: string): MergeQueue => {

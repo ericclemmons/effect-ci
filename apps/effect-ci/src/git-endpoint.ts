@@ -9,7 +9,7 @@
 // `! [remote rejected] main -> main (<reason>)`.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { queueRef, descends, dropCandidate, landedRunId, receivePack, runOutcome, runState, startArtifactsBranchRun,
+import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 
@@ -145,6 +145,8 @@ export interface GitHost {
   readonly runUrl: (instanceId: string) => string;
   /** The protected branch's merge queue (merge-queue.ts). */
   readonly queue: (repo: string, branch: string) => MergeQueue;
+  /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
+  readonly setupImage?: (repo: string, revision: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
 }
@@ -226,6 +228,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
+  const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
   // Git probes a large push with an empty request first; receive-pack answers that with nothing.
   if (!updates.length) { await context.revoke(); return new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } }); }
@@ -258,10 +261,13 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       else results.set(update.ref, error);
     }
   }
-  await context.revoke();
+  const stored = Date.now();
 
   const finish = async (progress: (line: string) => void) => {
-    const tasks: Promise<void>[] = [];
+    // Beside the run's start, not before it: the pusher's checks don't wait on it.
+    const tasks: Promise<void>[] = [context.revoke().then(() => undefined, error => console.warn("[git] token not revoked", String(error)))];
+    // From the whole upload to a queued run: no Workflow step covers it.
+    const queued = () => console.info("[phase] push", { bytes: body.byteLength, store: stored - received, queue: Date.now() - stored });
     // A push that also moves the default branch ends once it decided (ci merge): a branch run
     // pushed with it, which may wait days for an approval, is no longer followed then.
     const decided = new AbortController();
@@ -270,6 +276,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
       tasks.push((async () => {
         const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after);
+        queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
         const signal = gated.length ? decided.signal : undefined;
@@ -278,9 +285,17 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
     updates.filter(update => !held.includes(update)).forEach(runBranch);
+    // `ci setup`: build the project's image, and say so until it is ready.
+    for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
+      tasks.push((async () => {
+        const { message, instanceId } = await context.setupImage!(repo, update.after);
+        progress(message);
+        if (instanceId && await follow(context, instanceId, progress, "project image", undefined, "build") === "passed") progress("the project's image is ready: checks install nothing");
+        await dropRef(context.environment, repo, update.ref, update.after);
+      })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress));
+      results.set(update.ref, await gate(context, update, progress, queued));
     })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -346,18 +361,19 @@ export const keepalive = (write: (line: string) => void, every = keepaliveEvery,
 /** A host deployed seconds ago can answer its first Durable Object or Workflow calls with the
  * runtime's "internal error; reference = …": call again. enqueue is idempotent per commit and
  * poll only reads, so a repeat is safe. */
-export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, attempts = 5): Promise<A> {
+export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, attempts = 5,
+  again = (error: unknown) => /internal error/i.test(String(error))): Promise<A> {
   for (let attempt = 1; ; attempt++) {
     try { return await call(); }
     catch (error) {
-      if (attempt >= attempts || !/internal error/i.test(String(error))) throw error;
+      if (attempt >= attempts || !again(error)) throw error;
       await new Promise(resolve => setTimeout(resolve, Math.min(baseMs, 500) * 2 ** (attempt - 1)));
     }
   }
 }
 
 async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
-  progress: (line: string) => void): Promise<string | undefined> {
+  progress: (line: string) => void, queued: () => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
@@ -369,6 +385,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   }
   const queue = context.queue(repo, branch);
   const { id } = await retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs);
+  queued();
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {
@@ -407,7 +424,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
 }
 
 /** Stream a run's output on Git's progress channel until it ends. */
-async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal) {
+async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal, what = "checks") {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
   const asked = new Set<string>();
@@ -470,7 +487,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
         if (typeof message === "string") for (const line of errorLines({ error: { message } })) progress(line);
       }
-      progress(outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed`);
+      progress(outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed`);
       return outcome;
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
@@ -541,8 +558,9 @@ export const eventLines = (event: RunEvent): string[] => {
   if (event.type !== "step_completed") return [];
   let value = event.output;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { /* plain text */ } }
-  const output = value && typeof value === "object" ? value as { stdout?: unknown; stderr?: unknown } : undefined;
-  return [output?.stdout, output?.stderr].filter((text): text is string => typeof text === "string" && text.trim() !== "")
+  const output = value && typeof value === "object" ? value as { stdout?: unknown; stderr?: unknown; data?: { notice?: unknown } | null } : undefined;
+  // A host step's own notice (`project workflow` that planned in a Container, and why).
+  return [output?.stdout, output?.stderr, output?.data?.notice].filter((text): text is string => typeof text === "string" && text.trim() !== "")
     .flatMap(text => text.trimEnd().split("\n")).filter(line => !installChatter(line));
 };
 

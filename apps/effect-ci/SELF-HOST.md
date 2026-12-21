@@ -202,6 +202,30 @@ changes. If a container is lost mid-run, the run fails and you rerun it.
 Keep action bodies free of side effects outside `exec`: they also run during
 the plan.
 
+### Dependencies
+
+Checks don't install. The host builds an image with your project's `node_modules`, and checks
+start from it:
+
+- **At setup:** run `effect-ci setup` in your project. Your machine needs no Docker.
+- **After that:** a commit that lands on the default branch with a new lockfile builds the next one
+  in the background, in a run named `dependencies-<image>`. Nothing waits for it.
+
+- **What makes a new image:** the lockfile, a workspace manifest's dependencies or install scripts,
+  `.npmrc`, pnpm settings, patches, or the package manager's version.
+- **Your own `postinstall` and `prepare`** still run in each check, on its own checkout.
+- **Each check says which it did:** `dependencies: from the project's image, no install`, or
+  `dependencies: installing here:` and why.
+- **Only landed commits build images**, and the build gets no secrets. A branch that changes the
+  lockfile installs until it lands.
+- **Before anything has landed**, setup builds from your local default branch. That image is
+  temporary: the first commit that lands builds the one that replaces it.
+- **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
+  workflows with their own `CI.image`, hosts with their own workspace image, and projects in a
+  subdirectory.
+
+`effect-ci teardown` deletes the images.
+
 ## Push a project
 
 ```sh
@@ -437,8 +461,9 @@ a deploy without either deletes the issuer and the deploy token the step needs. 
   account permissions a host deploy needs;
 - stores what the step needs as the host's own secrets (Worker secrets
   `EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN`, `EFFECT_CI_SECRET_HOST_TOKEN_ISSUER`,
-  `EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS`, `EFFECT_CI_SECRET_HOST_NAME` and
-  `EFFECT_CI_SECRET_HOST_ACCOUNT_ID`), which the step reads as `HOST_*`.
+  and `EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS`), which the step reads as `HOST_*`.
+  Where to deploy isn't secret: every project command gets the host's name and
+  account as `EFFECT_CI_HOST_NAME` and `EFFECT_CI_DEPLOY_ACCOUNT_ID`.
 
 To deploy from GitHub Actions instead, add `EFFECT_CI_GITHUB_REPOSITORY=<owner/repo>`
 and `GITHUB_TOKEN=$(gh auth token)`: the deploy writes the job's secrets into the

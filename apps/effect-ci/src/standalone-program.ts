@@ -158,20 +158,23 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
 /** The steps a run adds to build the CI.image it needs (host-images.ts):
  * check out the run's commit, `docker build` from it with no credentials, then
  * push with the short-lived registry credential only that step receives. */
-export function imageBuildProgram(required: RequiredImage) {
+export const imageBuildProgram = (required: RequiredImage) => buildAndPush(required.image, buildCommand(required));
+
+/** `command` builds `effect-ci/<image>` from the run's checkout; then the push. */
+export function buildAndPush(image: string, command: string) {
   const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
   });
-  const build = CI.step(`build ${required.image}`, function* () {
+  const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    return yield* repository.exec(buildCommand(required), { [CIInternal.uncached]: true });
+    return yield* repository.exec(command, { [CIInternal.uncached]: true });
   });
-  const push = CI.step(`push ${required.image}`, function* () {
+  const push = CI.step(`push ${image}`, function* () {
     const repository = yield* build;
-    return yield* repository.exec(pushCommand(required.image), { [CIInternal.uncached]: true });
+    return yield* repository.exec(pushCommand(image), { [CIInternal.uncached]: true });
   });
-  return CI.workflow(`build ${required.image}`, () => push);
+  return CI.workflow(`build ${image}`, () => push);
 }
 
 /** Marks the command that runs one planned check in its own Container. The host
@@ -239,6 +242,11 @@ export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
   return declaredSecrets(byId, byId.keys());
 };
 
+/** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
+ * commands that run the project's own install scripts from its checkout. */
+export const dependencyMarker = "/workspace/.effect-ci-dependencies";
+export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
+
 /** `install` in a container that may have started from an installed-workspace snapshot
  * (@effect-ci/cloudflare's installCommandMarker first line): its node_modules are used
  * only when this checkout's install key, from every manifest and lockfile, Node and the
@@ -247,6 +255,16 @@ export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
 export const installedSnapshotInstall = (install: string) => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
+  // The host computed this commit's key and started its image: nothing to install. The project's own
+  // scripts read its source, so they run on this checkout, never from the image.
+  `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
+  `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
+  `    s=$(date +%s%3N); sh ${dependencyScripts} >&2 || exit $?`,
+  "    echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; exit 0",
+  "  fi",
+  "  EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"",
+  "fi",
+  "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m;`,
   "for f in pnpm-lock.yaml pnpm-workspace.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb .npmrc; do [ -f \"$f\" ] && { echo \"$f\"; cat \"$f\"; }; done;",
   "find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done; } | sha256sum | cut -c1-64)",
@@ -337,25 +355,14 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
 /** A plan that failed with CI_IMAGE_REQUIRED fails its step with the same message: the host's
  * inRequiredImage reads it and runs the whole run again in that image. */
 export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ readonly message: string }> {}
+const planError = (planned: unknown) =>
+  (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
 export const imageRequired = (planned: unknown): Effect.Effect<void, PlanImageRequired> => {
-  const message = (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
+  const message = planError(planned);
   return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? Effect.fail(new PlanImageRequired({ message })) : Effect.void;
 };
 
 /** Where the host checks a run's commit out (the runner's default target directory). */
-/** The first of `promises` to resolve defined, or undefined once all have resolved without one. */
-const firstDefined = <A>(promises: ReadonlyArray<Promise<A | undefined> | undefined>): Promise<A | undefined> => {
-  const pending = promises.filter((promise): promise is Promise<A | undefined> => promise !== undefined);
-  if (!pending.length) return Promise.resolve(undefined);
-  return new Promise(resolve => {
-    let left = pending.length;
-    for (const promise of pending) promise.then(value => {
-      if (value !== undefined) resolve(value);
-      else if (--left === 0) resolve(undefined);
-    }, () => { if (--left === 0) resolve(undefined); });
-  });
-};
-
 export const checkoutDirectory = "/workspace/repository";
 // Inside `.git`, like the plan: never part of a traced listing.
 const planTraceFile = ".git/effect-ci-plan-trace.json";
@@ -383,20 +390,30 @@ export interface StandaloneOptions {
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
   readonly releaseCheck?: (stepId: string) => Promise<void>;
+  /** The commit as each check checks it out, in its own Container: the run needs no checkout of its
+   * own unless its plan falls back to a Container. Undefined: checks share the run's checkout. */
+  readonly checkout?: CI.Workspace;
+  /** Frees the run's own Container once a plan that needed one is made. Never throws. */
+  readonly releasePlan?: () => Promise<void>;
   /** The checks an earlier run planned from the same inputs, asked before the planner's
    * Container is prepared; and where a fresh plan is saved, with the trace of what it read. */
   readonly plans?: {
     readonly lookup: () => Promise<ReadonlyArray<PlannedCheck> | undefined>;
-    readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string, landing?: ReadonlyArray<PlannedCheck>) => Promise<unknown>;
-    readonly saveReads?: (checks: ReadonlyArray<PlannedCheck>, reads: { readonly files: Readonly<Record<string, true>>; readonly dirs: Readonly<Record<string, true>> },
-      landing?: ReadonlyArray<PlannedCheck>) => Promise<unknown>;
-    /** A merge-queue run's: the default branch's push, which the commit's landed run will have. */
-    readonly landingEvent?: CI.Event | undefined;
+    readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => Promise<unknown>;
   } | undefined;
-  /** Plans the project with no Container (plan-isolate.ts): planScript's output and the files it
-   * read, or undefined when it can't (the host then plans in a Container). */
-  /** `landing`: plan for the event the queue's landed commit gets on the default branch (a push to it). */
-  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, landing?: boolean) => Promise<{ readonly planned: unknown; readonly reads: ReadonlyArray<string> } | undefined>) | undefined;
+  /** Plans the project with no Container (plan-isolate.ts): planScript's output and what it read, or
+   * why it can't (the host then plans in a Container, and the run says so). */
+  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
+}
+
+export interface SandboxPlan {
+  readonly planned: unknown;
+  readonly reads: ReadonlyArray<string>;
+  readonly dirs: ReadonlyArray<string>;
+  /** The goals it planned: the run's, or an empty ci.ts's usual scripts. */
+  readonly goals: ReadonlyArray<string>;
+  /** An earlier commit's plan: this one changed nothing it read. */
+  readonly reused?: true;
 }
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
@@ -560,39 +577,36 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
-  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck> }>("project workflow", function* () {
+  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
-    // Two ways to plan with no Container, raced: an earlier run's plan of the same inputs (the plan
-    // cache), and this commit's own manifest, evaluated in a sandboxed isolate (usually made at push).
-    // Either is this commit's plan; the first with checks wins.
-    const sandboxed = fanOut && !planning && options.planInIsolate && root === "."
-      ? options.planInIsolate(targets, workflow ?? ".agents/ci.ts").catch(() => undefined) : undefined;
-    const isolatedChecks = sandboxed?.then(isolated => {
-      const checks = isolated ? plannedChecks(isolated.planned, targets, options.event) : undefined;
-      return isolated && checks?.length ? { isolated, checks } : undefined;
-    });
-    const cached = fanOut && !planning && options.plans ? options.plans.lookup().catch(() => undefined) : undefined;
-    type Planned = { readonly cached: ReadonlyArray<PlannedCheck> }
-      | { readonly found: { readonly isolated: { readonly planned: unknown; readonly reads: ReadonlyArray<string> }; readonly checks: ReadonlyArray<PlannedCheck> } };
-    const first = yield* Effect.promise(() => firstDefined<Planned>([
-      cached?.then(checks => checks?.length ? { cached: checks } : undefined),
-      isolatedChecks?.then(found => found && { found }),
-    ]));
-    if (first && "cached" in first) return { checks: first.cached };
-    if (first && "found" in first) {
-      const { isolated, checks } = first.found;
-      const reads = { files: Object.fromEntries(isolated.reads.map(path => [path, true] as const)), dirs: {} };
-      // Kept for later commits whose reads match (the plan cache); this run doesn't wait on it. A queue
-      // run's landing push is planned for its own event: a CI.on workflow runs another handler for it.
-      const { plans, planInIsolate } = options;
-      if (plans?.saveReads) void (async () => {
-        const landed = plans.landingEvent ? await planInIsolate!(targets, workflow ?? ".agents/ci.ts", true).catch(() => undefined) : undefined;
-        const landing = landed && plans.landingEvent ? plannedChecks(landed.planned, targets, plans.landingEvent) : undefined;
-        await plans.saveReads!(checks, reads, landing);
-      })().catch(() => undefined);
+    // Planned with no Container: this commit's manifest (plan-manifest.ts), usually made at push. A
+    // project the sandbox refuses may still have an earlier run's Container plan of the same inputs.
+    const sandboxed: Promise<SandboxPlan | { readonly refused: string }> | undefined = !fanOut || planning ? undefined
+      : root !== "." ? Promise.resolve({ refused: `the project is in ${root}, not the repository's root` })
+      : options.planInIsolate?.(targets, workflow ?? ".agents/ci.ts").catch(error => ({ refused: error instanceof Error ? error.message : String(error) }))
+        ?? Promise.resolve({ refused: "this host has no plan sandbox" });
+    const isolated = sandboxed && (yield* Effect.promise(() => sandboxed));
+    if (isolated && !("refused" in isolated)) {
+      // Its CI.image, first: the host starts the run again in it.
+      yield* imageRequired(isolated.planned);
+      const checks = plannedChecks(isolated.planned, isolated.goals, options.event);
+      const reused = isolated.reused ? { notice: "↺ plan  reused" } : {};
+      if (!checks?.length) {
+        // It exports no step to run on its own: it runs whole, with nothing left to plan.
+        yield* Effect.logInfo("planned with no Container: no check is an exported step, so the whole workflow runs here");
+        const repository = yield* checkout;
+        yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned));
+        return reused;
+      }
       yield* Effect.logInfo(`planned ${checks.length} checks with no Container`);
-      return { checks };
+      return { checks, ...reused };
     }
+    const cached = isolated && options.plans ? yield* Effect.promise(() => options.plans!.lookup().catch(() => undefined)) : undefined;
+    if (cached?.length) return { checks: cached, notice: "↺ plan  reused" };
+    // Never silent: planning here costs a checkout and a Container on every push (4-9 s).
+    const notice = isolated ? `planned in a Container, not the sandbox: ${isolated.refused}` : undefined;
+    if (notice) yield* Effect.logWarning(notice);
+    const noticed = notice ? { notice } : {};
     const repository = yield* checkout;
     if (fanOut && planning)
       // The Worker's own plan can't see the project's checks: a stand-in marks the
@@ -639,11 +653,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // default branch's push another handler (its deploy). The landed run plans for its own event; its
         // checks still replay this run's receipts.
         if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, unInstalled.cwd).catch(() => undefined));
-        return { checks };
+        return { checks, checkedOut: true, ...noticed };
       }
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
-    return {};
+    return noticed;
   });
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
@@ -665,10 +679,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           return { check: check.target };
         }
       }
-      if ((yield* CI.executionMode) === "plan") { yield* checkout; return { check: check.target }; }
+      if ((yield* CI.executionMode) === "plan") { if (!options.checkout) yield* checkout; return { check: check.target }; }
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       yield* Effect.ensuring(Effect.gen(function* () {
-        const repository = yield* checkout;
+        const repository = options.checkout ?? (yield* checkout);
         yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check.untraced);
       }), release);
       return { check: check.target };
@@ -680,6 +694,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   return {
     workflow: CI.workflow("hosted-ci", function* () {
       const planned = yield* project;
+      // No checks: the plan's Container ran the whole workflow, and is done too.
+      if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       if (!planned.checks) return;
       const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled

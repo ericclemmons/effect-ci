@@ -185,13 +185,15 @@ const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", 
  * host grants only to runs of commits it landed on its default branch (standalone-worker.ts):
  * the deploy token and issuer this stack mints, the operators, and where to deploy. Each deploy
  * writes them again, so the step's own deploy keeps them. Needs EFFECT_CI_STATE_STORE=cloudflare. */
-const selfDeploySecrets = (host: { name: string; accountId: string; emails: ReadonlyArray<string>; deployToken: unknown; issuer: unknown }) => {
+const selfDeploySecrets = (host: { emails: ReadonlyArray<string>; deployToken: unknown; issuer: unknown }) => {
   if (!process.env.EFFECT_CI_SELF_DEPLOY) return {}
   if (process.env.EFFECT_CI_STATE_STORE !== "cloudflare") throw Error("EFFECT_CI_SELF_DEPLOY needs EFFECT_CI_STATE_STORE=cloudflare: the host's own deploy reads the state there")
   return {
     EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN: host.deployToken, EFFECT_CI_SECRET_HOST_TOKEN_ISSUER: host.issuer,
     EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS: Redacted.make(host.emails.join(",")),
-    EFFECT_CI_SECRET_HOST_NAME: Redacted.make(host.name), EFFECT_CI_SECRET_HOST_ACCOUNT_ID: Redacted.make(host.accountId),
+    // Not the host's name or account: every secret value is scrubbed from all output, and a host named
+    // `effect-ci` would scrub its own markers (an approval request). Commands get those plainly
+    // (EFFECT_CI_HOST_NAME, EFFECT_CI_DEPLOY_ACCOUNT_ID in standalone-worker.ts).
   }
 }
 
@@ -354,7 +356,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   const secrets: Record<string, unknown> = {
     ...Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
       value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : [])),
-    ...(tokens ? selfDeploySecrets({ name: profile.name, accountId, emails, deployToken: tokens.deployToken.value, issuer: tokens.issuer.value }) : {}),
+    ...(tokens ? selfDeploySecrets({ emails, deployToken: tokens.deployToken.value, issuer: tokens.issuer.value }) : {}),
   }
   const versionId = Object.keys(secrets).length
     ? (yield* Providers.WorkerSecrets("RunSecrets", { scriptName: worker.workerName, versionId: worker.versionId,

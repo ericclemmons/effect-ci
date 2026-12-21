@@ -60,6 +60,9 @@ export async function readSnapshot(sha, read = github) {
 
 export const complete = snapshot => snapshot.check_runs.length > 0 && snapshot.check_runs.every(check => check.status === "completed")
 
+/** Whether docs may replace the published ones, from GitHub's `compare/<published>...<commit>` status. */
+export const forward = status => status === "ahead" || status === "identical"
+
 export async function loadReadiness() {
   return validateSnapshot(JSON.parse(await readFile(snapshotPath, "utf8")))
 }

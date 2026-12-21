@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_recipes:
-        description: Keep the published Hosted results; don't push to the Effect CI host
+        description: Keep the published check and Hosted results; don't wait for checks or push to the Effect CI host
         type: boolean
         default: false
 
@@ -46,9 +46,9 @@ jobs:
       contents: read
       checks: read
     concurrency:
-      # A publish that skips the recipes takes minutes, so it doesn't wait behind one that runs
-      # them. `--verify-current` below keeps an older run from publishing over a newer one.
-      group: docs-publish${{ inputs.skip_recipes && '-fast' || '' }}
+      # One queue for every publish: `--verify-current` and the deploy after it must not overlap
+      # another run's, or an older commit could replace a newer one.
+      group: docs-publish
       cancel-in-progress: false
     env:
       DOCS_READINESS_SNAPSHOT: .cloudflare/state/readiness.json
@@ -65,14 +65,17 @@ jobs:
         run: |
           sha=$(git log -1 --format=%H --invert-grep --grep='^chore(release): ' HEAD)
           git checkout --quiet "$sha"
-          echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"
+          echo "DOCS_COMMIT=$sha" >> "$GITHUB_ENV"
+          if [ "$SKIP" != true ]; then echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"; fi
+        env:
+          SKIP: ${{ inputs.skip_recipes }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
       - name: Collect completed checks for this main commit
         id: snapshot
-        run: node apps/docs/scripts/snapshot.mjs --wait
+        run: node apps/docs/scripts/snapshot.mjs ${{ inputs.skip_recipes && '--published' || '--wait' }}
       - uses: pnpm/action-setup@v4
         if: steps.snapshot.outputs.ready == 'true'
       - run: pnpm install --frozen-lockfile

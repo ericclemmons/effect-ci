@@ -77,6 +77,7 @@ export class BranchQueue implements MergeQueue {
   #state: QueueState | undefined;
   #busy: Promise<unknown> = Promise.resolve();
   #ticked = 0;
+  readonly #passed = new Set<string>();
 
   constructor(dependencies: QueueDependencies, store: QueueStore) {
     this.#dependencies = dependencies;
@@ -94,6 +95,10 @@ export class BranchQueue implements MergeQueue {
     this.#busy = next.catch(() => undefined);
     return next;
   }
+
+  /** A run's own word that it passed, before its instance reads complete. In memory: lost, the
+   * queue asks for the instance's state as ever. */
+  passed(runId: string) { this.#passed.add(runId); }
 
   /** Whether anything still waits: the host keeps an alarm while it does. */
   async pending() {
@@ -143,18 +148,19 @@ export class BranchQueue implements MergeQueue {
     const drop = (revision: string) => cleanup.push(dropCandidate(environment, repo, branch, revision).catch(() => undefined));
     const finish = (entry: QueueEntry, outcome: QueueOutcome) => {
       entry.done = outcome;
+      if (entry.runId) this.#passed.delete(entry.runId);
       state.entries.splice(state.entries.indexOf(entry), 1);
       state.done.unshift(entry);
       state.done.splice(200);
-      if ("error" in outcome || entry.after !== entry.built) drop(entry.after);
-      if ("error" in outcome && entry.built && entry.built !== entry.after) drop(entry.built);
+      drop(entry.after);
+      if (entry.built && entry.built !== entry.after) drop(entry.built);
     };
 
     // Land from the front, in order. A pushed commit already on the branch is done.
     for (let entry = state.entries[0]; entry; entry = state.entries[0]) {
       if (entry.after === head) { finish(entry, { landed: head }); continue; }
       if (!entry.runId || entry.onto !== head) break;
-      const outcome = await runPhase(workflow, entry.runId);
+      const outcome = this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
       if (outcome === "waiting") {
         const url = this.#dependencies.runUrl?.(entry.runId) ?? entry.runId;
         for (const behind of state.entries.slice(1)) {
@@ -239,6 +245,22 @@ export class BranchQueue implements MergeQueue {
     return { built: rebased.head };
   }
 }
+
+/** The end of a run: its deploy credentials are revoked, and only then does its queue hear that it
+ * passed. One whose revocation fails does not land: it says nothing, and its instance reads errored. */
+export const settleRun = async ({ passed, revoke, nudge }: {
+  readonly passed: boolean;
+  readonly revoke: () => Promise<unknown>;
+  readonly nudge: (passed: boolean) => Promise<unknown>;
+}) => {
+  try { await revoke(); }
+  catch (error) {
+    await nudge(false);
+    if (passed) throw Error(`Its checks passed, but its deploy credentials could not be revoked, so it does not land: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw error;
+  }
+  await nudge(passed);
+};
 
 /** Queues in this process, one per repository and branch: tests and local hosts. */
 export const memoryQueues = (dependencies: Omit<QueueDependencies, "repo" | "branch">) => {

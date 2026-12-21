@@ -4,6 +4,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { after } from "node:test";
+import { packageBuild } from "./machine-slots.ts";
 
 // Every temporary directory goes, even when a test fails.
 const temporaryDirectories: string[] = [];
@@ -18,7 +19,8 @@ after(() => {
 
 const template = resolve("examples/demo");
 
-test("outside the monorepo: README skips CI, shared TS changes publish once, failed build keeps baseline", { timeout: 120_000 }, async () => {
+/** The tutorial's project outside the monorepo, with this checkout's effect-ci installed and its first publish done. */
+const published = async () => {
   const root = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-test-")));
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci)(?:\/|$)/.test(path) });
   // Install into this copy's own real node_modules. pnpm deliberately refuses
@@ -52,13 +54,15 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   // as the walkthrough installs effect-ci. No link back into the monorepo's sources.
   // `pnpm pack` builds the package itself (prepack); it runs while the fixture installs and checks.
   const packed = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-package-")));
+  // Take the lock before the commands below: they block this process's event loop.
+  const release = await packageBuild();
   const packing = new Promise<string>(done => {
     const child = spawn("pnpm", ["pack", "--pack-destination", packed], { cwd: resolve("packages/effect-ci"), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", chunk => { output += chunk; });
     child.stderr.on("data", chunk => { output += chunk; });
     child.on("close", status => done(status === 0 ? "" : `pnpm pack failed (${status})\n${output}`));
-  });
+  }).finally(release);
   run("pnpm", ["install", "--prefer-offline"]);
   run("pnpm", ["check"]);
   assert.equal(await packing, "");
@@ -81,7 +85,12 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
     .filter(path => statSync(join(root, "dist", String(path))).isFile()).sort();
   assert.deepEqual(assets, ["app.js", "index.html", "message.js"],
     "the hosted publisher must serve every emitted artifact, including shared JavaScript dependencies");
-  const first = readFileSync(pointer, "utf8");
+  return { root, run, invoke, parsed, pointer, hasPublish, first: readFileSync(pointer, "utf8") };
+};
+
+// Two scenarios, each from its own first publish, so test shards can share them (scripts/test.ts).
+test("outside the monorepo: an unchanged site publishes once, README skips CI, failed build keeps baseline", { timeout: 240_000 }, async () => {
+  const { root, run, invoke, parsed, pointer, hasPublish, first } = await published();
   assert.ok(!hasPublish(parsed()));
   assert.equal(readFileSync(pointer, "utf8"), first);
   run("git", ["switch", "-c", "demo/readme"]);
@@ -92,6 +101,14 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
   assert.ok(!hasPublish(readme));
   assert.deepEqual(readme.plan.nodes, [], "Markdown-only changes skip checkout, checks, build, and publication");
   assert.equal(readFileSync(pointer, "utf8"), first);
+  writeFileSync(join(root, "packages/greeting/message.ts"), "export const greeting = ;\n");
+  assert.notEqual(invoke(false).status, 0);
+  assert.equal(readFileSync(pointer, "utf8"), first);
+});
+
+test("outside the monorepo: shared TS changes publish once, failed build keeps the new baseline", { timeout: 240_000 }, async () => {
+  const { root, run, invoke, parsed, pointer, hasPublish, first } = await published();
+  run("git", ["switch", "-c", "demo/shared"]);
   const appSource = readFileSync(join(root, "src/app.ts"), "utf8");
   writeFileSync(join(root, "packages/greeting/message.ts"), 'export const greeting = "Shared code ships too.";\n');
   run("git", ["add", "packages/greeting/message.ts"]);

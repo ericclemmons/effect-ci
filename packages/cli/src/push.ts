@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
+import { basename } from "node:path"
 import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 
@@ -32,6 +33,43 @@ export const hostRemote = (root: string, name: string, hostOrigin: string): Host
     const repo = url.origin === hostOrigin ? hostGitPath.exec(url.pathname)?.[1] : undefined
     return repo ? { remote: `${url.origin}${url.pathname}`, repo } : undefined
   } catch { return undefined }
+}
+
+/** The host repository a project pushes to on first use: its directory's name. */
+export const hostRepoName = (root: string) =>
+  basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
+
+const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
+  try { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined }
+  catch { return undefined }
+}
+
+/** The project's default branch, never the branch checked out: as its remote has it, else the local main or master. */
+export const defaultBranchCommit = (root: string): { readonly branch: string; readonly revision: string } | undefined => {
+  const origin = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+  for (const branch of [...(origin ? [origin] : []), "origin/main", "origin/master", "main", "master"]) {
+    const revision = git(root, "rev-parse", "--verify", "--quiet", `${branch.startsWith("origin/") ? "refs/remotes/" : "refs/heads/"}${branch}^{commit}`)
+    if (revision) return { branch, revision }
+  }
+  return undefined
+}
+
+/** `ci setup` in a project: the host builds its image (tools and dependencies) from its default branch,
+ * and this follows the build. The push is Git's own, so nothing else is needed on this machine.
+ * The image is a shortcut: without it each check installs, so nothing here fails setup. */
+export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (line: string) => void,
+  push: typeof gitPush = gitPush): Promise<void> => {
+  const root = git(cwd, "rev-parse", "--show-toplevel")
+  if (!root) return log("Not in a Git repository: run ci setup in your project to build its image. Until then each check installs.")
+  const commit = defaultBranchCommit(root)
+  if (!commit) return log("No commit on main yet: the first one that lands builds the project's image.")
+  if (git(root, "rev-parse", "--is-shallow-repository") === "true")
+    return log("This is a shallow clone: the first commit that lands builds the project's image.")
+  const target = hostRemote(root, "origin", hostOrigin) ?? hostRemote(root, "cloudflare", hostOrigin) ??
+    { remote: `${hostOrigin}/git/${hostRepoName(root)}.git`, repo: hostRepoName(root) }
+  log(`Building the image for ${target.repo} on the host, from ${commit.branch} (${commit.revision.slice(0, 7)}). It takes a few minutes; Ctrl-C doesn't stop the build.`)
+  const result = await pushUntilFound(() => push(root, target, [`${commit.revision}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
+  if (result.status !== 0) log("The host didn't build the image. The first commit that lands builds it; until then each check installs.")
 }
 
 /** Add `name` as the host's Git URL for `repo`. */

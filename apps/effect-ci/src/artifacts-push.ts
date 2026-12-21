@@ -152,7 +152,7 @@ const startRun = async (
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
     prefetchRunCheckout(repository, repo, revision);
-    makeManifest(repo, revision, runEventName({ ref, ...extra }));
+    makeManifest(repo, revision, { ref, ...extra });
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -246,17 +246,24 @@ const pinBase = (repository: string, repo: string, revision: string) =>
 
 /** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while
  * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
-const makeManifest = (repo: string, revision: string, event: { readonly name: string; readonly ref?: string } | undefined) => {
+const makeManifest = (repo: string, revision: string, run: { readonly ref: string; readonly queue?: { readonly base: string } }) => {
   const work = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
     const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
     const receipts = (workers?.exports as unknown as { readonly Host?: DurableObjectNamespace<import("./host-object.ts").Host> } | undefined)?.Host;
     if (!environment?.LOADER || !environment.ARTIFACTS || !receipts || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return;
     const store = receipts.getByName("host");
-    const { workflowManifest } = await import("./plan-manifest.ts");
+    const { manifestScopes, planEvent, workflowManifest } = await import("./plan-manifest.ts");
+    const event = planEvent(run);
     const { checkoutDirectory } = await import("./standalone-program.ts");
-    await workflowManifest({ loader: environment.LOADER, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
-      cwd: checkoutDirectory, ...(event ? { event } : {}), store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
+    const make = (image?: string) => workflowManifest({ ...(image ? { image } : {}), loader: environment.LOADER!, artifacts: environment.ARTIFACTS!, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
+      cwd: checkoutDirectory, ...(event ? { event } : {}), scopes: main => manifestScopes(run.ref, main), store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
+    const made = await make();
+    // The run starts again in the CI.image this asks for: its plan there is made now too.
+    const { requiredImage } = await import("./host-images.ts");
+    const message = "planned" in made && (made.planned as { plan?: { error?: { message?: unknown } } }).plan?.error?.message;
+    const image = typeof message === "string" ? requiredImage(new Error(message), ".")?.image : undefined;
+    if (image) await make(image);
   })().catch(error => console.warn("[phase] manifest failed", String(error)));
   (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
 };
@@ -402,7 +409,6 @@ export const landedRunId = (repo: string, branch: string, revision: string) =>
 export const startLandedRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
   repo: string, branch: string, revision: string) => {
   const id = landedRunId(repo, branch, revision);
-  if (await runState(workflow, id)) return { instanceId: id, started: false };
   const { remote } = await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`);
   const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision };
   try {
@@ -430,7 +436,8 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
   return state === "waiting" ? "waiting" : state === "complete" ? "passed" : state === undefined || state === "errored" || state === "terminated" ? "failed" : "running";
 };
 
-/** After a passing run: move `branch` from `base` to `revision` (compare-and-swap), then drop the candidate ref. */
+/** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
+ * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
   branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
@@ -438,17 +445,23 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
   if (moved === "ok") await index?.setLanded?.(repo, branch, revision);
-  if (moved === "ok") await dropCandidate(environment, repo, branch, revision);
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
 };
 
+/** `ci setup` pushes the project's default-branch commit to a ref under this one, so its image is built before its first push. */
+export const setupRefs = "refs/effect-ci/setup/";
+
 /** A queue ref has done its job, landed or not. */
-export const dropCandidate = async (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) => {
+export const dropCandidate = (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) =>
+  dropRef(environment, repo, queueRef(branch, revision), revision);
+
+/** Delete a ref of the host's own (`refs/effect-ci/…`). */
+export const dropRef = async (environment: ArtifactsEnvironment, repo: string, ref: string, revision: string) => {
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const { remote } = await artifacts.info();
   const write = await artifacts.createToken("write", 60);
-  try { await updateRef(remote, write.plaintext, queueRef(branch, revision), revision, zero); }
+  try { await updateRef(remote, write.plaintext, ref, revision, zero); }
   catch { /* already gone */ }
   finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
 };
@@ -546,6 +559,7 @@ export const landPendingMerge = async (environment: ArtifactsEnvironment, index:
   }
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
   if (moved === "ok" && workflow) await startLandedRun(environment, workflow, repo, pending.branch, revision);
+  if (moved === "ok") await dropCandidate(environment, repo, pending.branch, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };
 };

@@ -103,7 +103,8 @@ export const inRequiredImage = async <P, R>(
         return []
       }))
     }
-    return await run({ ...event, payload: { ...event.payload, image, imageRef: ref } as P }, image)
+    return await run({ ...event, payload: { ...event.payload, image, imageRef: ref,
+      dependencies: { reason: "the workflow runs in its own CI.image" } } as P }, image)
   }
 }
 
@@ -207,6 +208,15 @@ export const builtImageRef = (value: unknown, accountId: string | undefined): st
   typeof value === "string" && accountId && value.startsWith(`${managedRegistry}/${accountId}/`) &&
     /^registry\.cloudflare\.com\/[a-f0-9]{32}\/[a-z0-9._-]{1,128}@sha256:[a-f0-9]{64}$/.test(value) ? value : undefined
 
+/** Build a Dockerfile the host wrote (dependency-image.ts), with the checkout as its context. The
+ * project's own .dockerignore must not hide manifests: the Dockerfile's takes its place. */
+export const writtenBuildCommand = (image: string, dockerfile: string) => [
+  `d=/tmp/effect-ci-${image}; mkdir -p "$d" && cat > "$d/Dockerfile" <<'DEPENDENCIES_DOCKERFILE' && printf '.git\\n' > "$d/Dockerfile.dockerignore" || exit 1`,
+  `${dockerfile}DEPENDENCIES_DOCKERFILE`,
+  `docker build --platform linux/amd64 --file "$d/Dockerfile" --tag effect-ci/${image} . || exit $?`,
+  buildProcessesGone,
+].join("\n")
+
 /** The push step's command: log in with the short-lived credential in its own
  * Docker config (removed after), tag the built image, push it. The credential
  * reaches only this command, never the build. */
@@ -219,11 +229,23 @@ export const pushCommand = (image: string) => [
   `docker push "$EFFECT_CI_REGISTRY_REPOSITORY:${image}"`,
 ].join("\n")
 
+/** Ends a build step: fails unless every process its image build started is gone. Each `RUN` has a pid
+ * namespace of its own, which the kernel empties when it ends. The next command holds the registry
+ * login, so nothing a project's install script or Dockerfile started may still be running. */
+export const buildProcessesGone = [
+  "for i in $(seq 1 50); do",
+  "  left=$(grep -lE '^NSpid:([[:space:]]+[0-9]+){2,}' /proc/[0-9]*/status 2>/dev/null | wc -l)",
+  "  [ \"$left\" -gt 0 ] || exit 0",
+  "  sleep 0.2",
+  "done",
+  "echo \"$left processes the image build started are still running: not pushing it\" >&2; exit 1",
+].join("\n")
+
 /** The build step's command: the Dockerfile's own directory is the context, as
  * in a host deploy, so `COPY` reads the run's checkout. */
 export const buildCommand = ({ image, path }: RequiredImage) => {
   const context = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "."
-  return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}'`
+  return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}' || exit $?\n${buildProcessesGone}`
 }
 
 /** A host's own repositories in the account's registry (`<account>/<name>` from the catalog):

@@ -4,6 +4,7 @@ import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget,
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { CheckReads } from "@effect-ci/cloudflare";
 import type { PlannedCheck } from "./standalone-program.ts";
+import type { DependencyImage } from "./dependency-image.ts";
 import type { WorkflowManifest } from "./plan-manifest.ts";
 import { putManifest, type ManifestStorage } from "./manifest-ttl.ts";
 
@@ -113,6 +114,31 @@ export class Host extends DurableObject<HostEnvironment> {
     const entries = await this.ctx.storage.list<{ ref: string; usedAt: number }>({ prefix: "#image/" });
     return [...entries].map(([key, value]) => ({ name: key.slice("#image/".length), ...value }))
       .filter(image => typeof image.ref === "string").sort((a, b) => b.usedAt - a.usedAt);
+  }
+  // Each repository's dependency image (dependency-image.ts): the current one, and replaced ones to delete.
+  async dependencyImage(repo: string): Promise<DependencyImage | undefined> {
+    return this.ctx.storage.get<DependencyImage>(`#dependencies/${repo}`);
+  }
+  /** `image` is the repository's now. The one it replaces is deleted by a later build: running checks may still start from it. */
+  async setDependencyImage(repo: string, image: NonNullable<DependencyImage["image"]>, now: number): Promise<void> {
+    const previous = (await this.dependencyImage(repo))?.image;
+    // Setup's build finished after main's own: main's stays.
+    if (image.temporary && previous && !previous.temporary) { await this.ctx.storage.put(`#dependencies-replaced/${image.ref}`, now); return; }
+    if (previous && previous.ref !== image.ref) await this.ctx.storage.put(`#dependencies-replaced/${previous.ref}`, now);
+    await this.ctx.storage.delete(`#dependencies-replaced/${image.ref}`);
+    await this.ctx.storage.put(`#dependencies/${repo}`, { image } satisfies DependencyImage);
+  }
+  /** A failed build is recorded, and changes nothing else: the image in use stays. */
+  async failDependencyImage(repo: string, failed: NonNullable<DependencyImage["failed"]>): Promise<void> {
+    await this.ctx.storage.put(`#dependencies/${repo}`, { ...await this.dependencyImage(repo), failed } satisfies DependencyImage);
+  }
+  /** Replaced dependency images replaced before `before`. */
+  async replacedDependencyImages(before: number): Promise<ReadonlyArray<string>> {
+    return [...await this.ctx.storage.list<number>({ prefix: "#dependencies-replaced/" })]
+      .filter(([, replacedAt]) => replacedAt < before).map(([key]) => key.slice("#dependencies-replaced/".length));
+  }
+  async forgetDependencyImage(ref: string): Promise<void> {
+    await this.ctx.storage.delete(`#dependencies-replaced/${ref}`);
   }
   async forgetImage(name: string): Promise<void> {
     await this.ctx.storage.delete(`#image/${name}`);

@@ -44,7 +44,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
           checkout:async()=>{},hasForkCheckout:async()=>false,exists:async()=>true,claimLineage:async()=>false,
           commitLive:async(n)=>({id:'live:'+name+n,name:n,size:0}),
           checkpoint:async(n)=>({id:'snap-'+name+n,name:n,size:1}),realizeLive:async(id)=>({id:'snap-'+id,size:1}),
-          checkoutFork:async(...args)=>{record(name,args);},
+          checkoutFork:async(...args)=>{record(name,args);},startFork:async(id,repo,rev,options)=>{record(name,[id,repo,rev,undefined,options]);},
           execute:async(command,...args)=>{record(name,args);
             return command==='oom'?{exitCode:137,stdout:'',stderr:'Killed'}:{exitCode:0,stdout:'',stderr:''};},
         });
