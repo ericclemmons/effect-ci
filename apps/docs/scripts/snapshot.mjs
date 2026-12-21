@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { complete, github, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
+import { complete, forward, github, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
 
 // Published docs only move forward: a run for an older commit keeps a newer published snapshot.
 // main moving on (release commits, other merges) doesn't supersede a commit until its docs publish.
@@ -17,10 +17,20 @@ async function superseded(sha) {
   return (await github(`compare/${sha}...${published}`)).status === "ahead"
 }
 
+// The last check before a deploy. It fails closed: when the published commit can't be read or
+// isn't an ancestor of this one, the published docs stay.
+async function verifyForward(sha) {
+  const response = await fetch(`https://effect-ci-docs.ericclemmons.workers.dev/readiness.json?for=${sha}`, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) })
+  if (!response.ok) throw new Error(`Can't read the published commit (${response.status}); preserving the published docs`)
+  const published = (await response.json())?.sha
+  if (!/^[a-f0-9]{40}$/.test(published ?? "")) throw new Error("The published docs name no commit; preserving them")
+  const status = published === sha ? "identical" : (await github(`compare/${published}...${sha}`)).status
+  if (!forward(status)) throw new Error(`Published docs ${published.slice(0, 7)} are not older than ${sha.slice(0, 7)} (${status}); preserving them`)
+}
+
 async function collect() {
   if (process.argv.includes("--verify-current")) {
-    const snapshot = await loadReadiness()
-    if (await superseded(snapshot.sha)) throw new Error("Newer docs were published; preserving them")
+    await verifyForward((await loadReadiness()).sha)
     return
   }
   const sha = process.env.DOCS_READINESS_SHA

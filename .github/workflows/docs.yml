@@ -46,9 +46,9 @@ jobs:
       contents: read
       checks: read
     concurrency:
-      # A publish that skips the recipes takes minutes, so it doesn't wait behind one that runs
-      # them. `--verify-current` below keeps an older run from publishing over a newer one.
-      group: docs-publish${{ inputs.skip_recipes && '-fast' || '' }}
+      # One queue for every publish: `--verify-current` and the deploy after it must not overlap
+      # another run's, or an older commit could replace a newer one.
+      group: docs-publish
       cancel-in-progress: false
     env:
       DOCS_READINESS_SNAPSHOT: .cloudflare/state/readiness.json
