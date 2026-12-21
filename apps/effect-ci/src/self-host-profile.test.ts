@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
-import { workflowImages } from "../workflow-images.ts";
+import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkRunMarker, localIsolatePeers, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
@@ -202,6 +202,33 @@ test("this repository's container recipes name four CI.image images", () => {
     "cloudflare-toolchain/.agents/Dockerfile", "customize-container/.agents/ci/Dockerfile",
     "docker-in-docker/.agents/ci/Dockerfile", "system-package/.agents/Dockerfile",
   ]);
+});
+
+test("two checkouts of one repository give the same image resources: setup from either plans no image change", () => {
+  // The deploy's state compares each image's props; an absolute path made a setup from another
+  // checkout (a worktree, a fresh clone) rebuild every image.
+  const examples = fileURLToPath(new URL("../../../examples/system-package", import.meta.url));
+  const checkouts = [mkdtempSync(join(tmpdir(), "checkout-a-")), mkdtempSync(join(tmpdir(), "checkout-b-"))];
+  try {
+    const resources = checkouts.map(checkout => {
+      cpSync(examples, join(checkout, "examples/system-package"), { recursive: true });
+      mkdirSync(join(checkout, ".git"));
+      const project = setupProject(checkout, ".");
+      return workflowImages(project).map(image => ({ name: image.name, ...buildContext(image, checkout) }));
+    });
+    assert.deepEqual(resources[0], [{ name: resources[0]![0]!.name, context: "examples/system-package/.agents", dockerfile: "Dockerfile" }]);
+    assert.deepEqual(resources[1], resources[0]);
+  } finally { for (const checkout of checkouts) rmSync(checkout, { recursive: true, force: true }); }
+});
+
+test("setup outside a repository's root refuses, instead of finding no images and deleting them", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "checkout-"));
+  try {
+    mkdirSync(join(checkout, ".git"));
+    mkdirSync(join(checkout, "packages/effect-ci"), { recursive: true });
+    assert.equal(setupProject(checkout, "."), join(checkout, "."));
+    assert.throws(() => setupProject(join(checkout, "packages/effect-ci"), "."), /Run effect-ci setup from your repository's root: .*packages\/effect-ci is not one/);
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
 });
 
 test("the Worker accepts exactly the instance types the deploy profile accepts", () => {

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { dockerfileImageName } from "@effect-ci/ci/internal"
 
 export interface WorkflowImage {
@@ -49,4 +49,18 @@ export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> 
   return [...images.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export const buildContext = (image: WorkflowImage) => ({ context: dirname(image.dockerfile), dockerfile: image.dockerfile })
+/** An image's build inputs for its Container resource, relative to where setup runs (`from`):
+ * the deploy's state compares these props, so an absolute path made a setup from another checkout
+ * of the same repository rebuild every image. Alchemy resolves the context from the working
+ * directory and the Dockerfile from its context. */
+export const buildContext = (image: WorkflowImage, from = process.cwd()) =>
+  ({ context: relative(from, dirname(image.dockerfile)) || ".", dockerfile: basename(image.dockerfile) })
+
+/** The project a packaged setup deploys: the repository it runs in, at `root`. Run anywhere else, it
+ * would find none of the project's `CI.image` Dockerfiles and delete their images, so it refuses. */
+export const setupProject = (cwd: string, root: string): string => {
+  if (!existsSync(join(cwd, ".git")))
+    throw Error(`Run effect-ci setup from your repository's root: ${cwd} is not one (no .git). ` +
+      "The host builds the CI.image Dockerfiles found from there; run elsewhere, it would delete their images.")
+  return join(cwd, root)
+}
