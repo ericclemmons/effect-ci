@@ -361,11 +361,12 @@ export const keepalive = (write: (line: string) => void, every = keepaliveEvery,
 /** A host deployed seconds ago can answer its first Durable Object or Workflow calls with the
  * runtime's "internal error; reference = …": call again. enqueue is idempotent per commit and
  * poll only reads, so a repeat is safe. */
-export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, attempts = 5): Promise<A> {
+export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, attempts = 5,
+  again = (error: unknown) => /internal error/i.test(String(error))): Promise<A> {
   for (let attempt = 1; ; attempt++) {
     try { return await call(); }
     catch (error) {
-      if (attempt >= attempts || !/internal error/i.test(String(error))) throw error;
+      if (attempt >= attempts || !again(error)) throw error;
       await new Promise(resolve => setTimeout(resolve, Math.min(baseMs, 500) * 2 ** (attempt - 1)));
     }
   }

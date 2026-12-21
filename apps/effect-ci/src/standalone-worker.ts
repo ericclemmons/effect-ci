@@ -1,7 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import type * as CI from "@effect-ci/ci";
 import { operatorRemote } from "./remote-identity.ts";
-import { gitEndpoint, isGitRoute } from "./git-endpoint.ts";
+import { gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
@@ -437,6 +437,11 @@ const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readon
     ...(parameters.event ? { payload: parameters.event.payload } : {}) }) } : {};
 };
 
+/** Stops a Container for good: its Object writes that down before this returns, and a call lost to
+ * the Object's restart (a deploy) is made again, on a fresh stub. */
+const releaseContainer = (environment: Environment, name: string, reason: string) => retryInternal(() =>
+  (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason), 500, 5, () => true);
+
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
     const image = GitHubCloudflare.runBuild(parameters);
@@ -480,13 +485,11 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(instanceId, parameters.revision, checkoutDirectory),
-        releasePlan: () => (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-          .getByName(instanceId).release("Planned"),
+        releasePlan: () => releaseContainer(environment as unknown as Environment, instanceId, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: async stepId => {
           await Promise.allSettled([
-            (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-              .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).release("Check finished"),
+            releaseContainer(environment as unknown as Environment, Cloudflare.forkedWorkspaceName(instanceId, stepId), "Check finished"),
             // Its slot in the host's Container budget, for the next check waiting (or its place in the queue).
             containerBudget(exports).release(instanceId, stepId),
           ]);
@@ -763,6 +766,13 @@ export class EffectCIWorkflow extends RunWorkflow {
         effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], { queue }));
       passed = true;
       return result;
+    }
+    catch (error) {
+      // A run that failed before its checks may have left the Container that planned it.
+      // Beside what follows: it delays no revocation.
+      this.ctx.waitUntil(releaseContainer(this.env as unknown as Environment, event.instanceId, "Run failed")
+        .catch(error => console.warn("[workspace] not released", String(error))));
+      throw error;
     }
     finally {
       const environment = this.env as unknown as Environment;

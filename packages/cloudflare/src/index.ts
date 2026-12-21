@@ -64,6 +64,8 @@ const installedSnapshotLimitKiB = 1024 * 1024
 const provisionedByImage = "image provides the setup"
 /** A setup this fast installed nothing: the image is already provisioned. */
 const provisionedByImageMs = 3_000
+/** How soon a Container that should have stopped is stopped again. */
+const stopRetryMs = 10_000
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 /** A check's own checkout: the run's checkout revision it stands for, and what to check out. */
@@ -585,6 +587,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.resumed
     if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
     await this.sweepDueSnapshots()
+    await this.stopDue()
   }
 
   /** How the host deletes Container snapshots (its account, a short-lived token). Returns the ids
@@ -1010,7 +1013,31 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
   async release(reason: string): Promise<void> {
-    this.ctx.waitUntil(this.interrupt(reason).catch(error => console.warn("[workspace] not stopped", String(error))))
+    await this.stopBy(Date.now(), reason)
+    this.ctx.waitUntil(this.stopDue())
+  }
+
+  /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that
+   * failed, never leaves the Container running and billed. */
+  private async stopBy(at: number, reason: string): Promise<void> {
+    await this.ctx.storage.put("stopBy", { at, reason })
+    await this.ctx.storage.setAlarm(Math.max(at, Date.now() + stopRetryMs))
+  }
+
+  private async stopDue(): Promise<void> {
+    const stop = await this.ctx.storage.get<{ at: number; reason: string }>("stopBy")
+    if (!stop) return
+    if (stop.at > Date.now()) return this.ctx.storage.setAlarm(stop.at)
+    try {
+      // A start still on its way would come up after its destroy.
+      await this.forking?.done.catch(() => undefined)
+      await this.interrupt(stop.reason)
+      await this.ctx.storage.delete("stopBy")
+      if (!this.launching.size) await this.ctx.storage.deleteAlarm()
+    } catch (error) {
+      console.warn("[workspace] not stopped; trying again", String(error))
+      await this.ctx.storage.setAlarm(Date.now() + stopRetryMs)
+    }
   }
 
   /** The host's snapshot ledger (instance `snapshots:v1`): when each snapshot was taken or last
@@ -1070,10 +1097,12 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   private provisioning = false
   async saveProvisionedImage(options: WorkspaceContainerOptions): Promise<void> {
     this.provisioning = true
+    // Longer than any setup: if this Object restarts meanwhile, the alarm stops its Container.
+    await this.stopBy(Date.now() + 10 * 60_000, "Provisioning took too long")
     try { await this.ensureRunning(options) }
     finally {
       this.provisioning = false
-      await this.interrupt("Provisioned")
+      await this.release("Provisioned")
     }
   }
 
@@ -1329,7 +1358,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async startFork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions = {}): Promise<void> {
     if (this.forking?.revisionId !== revisionId) {
       if (this.container().running) return
-      await this.ctx.storage.delete(["workingMutation", "forkCheckout"])
+      await this.ctx.storage.delete(["workingMutation", "forkCheckout", "stopBy"])
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
       const done = this.ensureRunning(options, { repository, revision }).finally(() => { this.onStarted = undefined })
       this.ctx.waitUntil(done.catch(() => undefined))
