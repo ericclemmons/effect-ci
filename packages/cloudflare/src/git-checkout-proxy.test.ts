@@ -72,3 +72,39 @@ test("authenticated source URL cannot contain credentials, query, fragments or a
   assert.equal(githubCheckoutRepository(repository.slice(0, -4)), "owner/private.git")
   for (const value of ["https://token@github.com/owner/private.git", repository + "?token=secret", repository + "#x", "http://github.com/owner/private.git", "https://evil.invalid/owner/private.git", "https://github.com/../private.git"]) assert.throws(() => githubCheckoutRepository(value))
 })
+
+// Lever (c): a run's checks each fetch the same commit at depth 1, at once (7.2-7.7 s each
+// through Artifacts, 4.3 s for the plan's lone fetch). That pack is fixed by what the request
+// names, so the plan's fetch serves the rest.
+test("a depth-1 fetch of an exact commit is fetched from upstream once per repository; any negotiation goes upstream", async () => {
+  const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`
+  const sha = "c".repeat(40)
+  const fetchBody = (...lines: string[]) => `${pkt("command=fetch\n")}0001${lines.map(pkt).join("")}0000`
+  const exact = fetchBody(`want ${sha}\n`, "deepen 1\n", "done\n")
+  const negotiated = fetchBody(`want ${sha}\n`, `have ${"d".repeat(40)}\n`, "done\n")
+  const artifacts = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const other = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/other.git"
+  const stored = new Map<string, Response>()
+  const cache = { match: async (key: string) => stored.get(key)?.clone(), put: async (key: string, response: Response) => { stored.set(key, response) } }
+  const upstreamCalls: string[] = []
+  const upstream = async (incoming: Request) => {
+    upstreamCalls.push(incoming.url)
+    return new Response(`pack for ${new URL(incoming.url).pathname}`, { headers: { "content-type": "application/x-git-upload-pack-result" } })
+  }
+  const fetchFrom = async (repository: string, body: string) => {
+    const path = new URL(repository).pathname
+    const response = await gitCheckoutRequest(new Request(`http://github-checkout.ci${path}/git-upload-pack`, {
+      method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" }, body,
+    }), repository, token, upstream, cache)
+    return { status: response.status, text: await response.text() }
+  }
+  const first = await fetchFrom(artifacts, exact)
+  const second = await fetchFrom(artifacts, exact)
+  assert.deepEqual(second, first, "the same pack")
+  assert.equal(upstreamCalls.length, 1, "the second fetch of the commit never reaches Artifacts")
+  await fetchFrom(other, exact)
+  assert.equal(upstreamCalls.length, 2, "another repository's fetch of the same commit is its own")
+  await fetchFrom(artifacts, negotiated)
+  await fetchFrom(artifacts, negotiated)
+  assert.equal(upstreamCalls.length, 4, "a fetch that negotiates (have lines) always goes upstream")
+})

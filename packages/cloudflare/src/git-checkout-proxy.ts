@@ -33,11 +33,30 @@ export function checkoutRepositoryPath(repository: string): string {
   return artifactsCheckoutRepository(repository)?.path ?? githubCheckoutRepository(repository)
 }
 
+/** Where packs of exact commits are kept (the Cache API's `caches.default` on a host). */
+export interface GitPackCache {
+  readonly match: (key: string) => Promise<Response | undefined>
+  readonly put: (key: string, response: Response) => Promise<void>
+}
+
+/** A fetch whose pack is fixed by what it names: exact commits wanted, nothing it has
+ * (no negotiation), done. A run's checks each fetch their commit at depth 1 this way. */
+const exactFetch = (body: ArrayBuffer): boolean => {
+  const text = new TextDecoder().decode(body)
+  return /want [0-9a-f]{40}/.test(text) && /done/.test(text) && !/have |want-ref |command=ls-refs/.test(text)
+}
+
+const packKey = async (repository: string, protocol: string | null, body: ArrayBuffer) => {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode(`${repository}\n${protocol ?? ""}\n`), ...new Uint8Array(body)])))
+  return `https://git-pack-cache.ci/${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
+}
+
 export async function gitCheckoutRequest(
   request: Request,
   repository: string,
   token: string,
   upstream: (request: Request) => Promise<Response> = fetch,
+  cache?: GitPackCache,
 ): Promise<Response> {
   const deny = () => new Response("Git checkout request denied", { status: 403 })
   const url = new URL(request.url)
@@ -59,12 +78,21 @@ export async function gitCheckoutRequest(
     if (encoding) headers.set("content-encoding", encoding)
     const protocol = request.headers.get("git-protocol")
     if (protocol === "version=2") headers.set("git-protocol", protocol)
+    // The same commit's pack, fetched before for this repository: Artifacts isn't asked again.
+    const key = cache && body && !encoding && exactFetch(body) ? await packKey(repository, protocol === "version=2" ? protocol : null, body) : undefined
+    const cached = key ? await cache!.match(key).catch(() => undefined) : undefined
+    if (cached) return new Response(cached.body, { headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-store" } })
     const response = await upstream(new Request(`${artifacts?.origin ?? "https://github.com"}${url.pathname}${url.search}`, { method: request.method, headers, ...(body ? { body } : {}), redirect: "manual" }))
     const type = advertisement ? "application/x-git-upload-pack-advertisement" : "application/x-git-upload-pack-result"
     // Error/redirect bodies and headers may reflect credentials. Do not relay them.
     if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0] !== type) {
       await response.body?.cancel()
       return new Response("Git checkout upstream failed", { status: 502, headers: { "x-effect-ci-git-failure": response.status === 200 ? "unexpected-content-type" : `upstream-http-${response.status}` } })
+    }
+    if (key) {
+      const pack = await response.arrayBuffer()
+      await cache!.put(key, new Response(pack, { headers: { "content-type": type, "cache-control": "max-age=3600" } })).catch(() => undefined)
+      return new Response(pack, { headers: { "content-type": type, "cache-control": "no-store" } })
     }
     return new Response(response.body, { headers: { "content-type": type, "cache-control": "no-store" } })
   } catch {

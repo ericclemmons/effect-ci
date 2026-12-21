@@ -485,7 +485,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
     if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
-    const response = await gitCheckoutRequest(request, checkout.repository, checkout.token)
+    // A run's checks fetch the same commit: its pack comes from the plan's fetch (lever (c)).
+    const cache = typeof caches === "undefined" ? undefined : (caches as unknown as { readonly default: Cache }).default
+    const response = await gitCheckoutRequest(request, checkout.repository, checkout.token, fetch, cache && {
+      match: key => cache.match(key), put: (key, value) => cache.put(key, value),
+    })
     const failure = response.headers.get("x-effect-ci-git-failure")
     if (failure && /^(upstream-http-[1-5][0-9]{2}|unexpected-content-type|upstream-transport)$/.test(failure)) checkout.failure = failure
     return response
