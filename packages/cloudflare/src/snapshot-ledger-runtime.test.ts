@@ -32,8 +32,8 @@ test("the snapshot ledger arms an alarm only for its next due snapshot, and swee
         await ledger.recordSnapshot('b',{slot:'s'});log.push(['replaced',at()]);
         alarm=null;await ledger.alarm();log.push(['swept',at(),[...deleted],[...data.keys()].filter(k=>k.startsWith('snapshot:'))]);
         await ledger.forgetSnapshots(['b']);alarm=null;await ledger.alarm();log.push(['empty',at()]);
-        await ledger.recordSnapshot('main1',{slot:'installed:demo',keepMs:Infinity});log.push(['main kept',at()]);
-        await ledger.recordSnapshot('main2',{slot:'installed:demo',keepMs:Infinity});log.push(['main replaced',at()]);
+        await ledger.recordSnapshot('main1',{slot:'provisioned:demo',keepMs:Infinity});log.push(['main kept',at()]);
+        await ledger.recordSnapshot('main2',{slot:'provisioned:demo',keepMs:Infinity});log.push(['main replaced',at()]);
         alarm=null;deleted.length=0;await ledger.alarm();log.push(['main swept',at(),[...deleted],[...data.keys()].filter(k=>k.startsWith('snapshot:'))]);
         return Response.json(log);
       }};` },
