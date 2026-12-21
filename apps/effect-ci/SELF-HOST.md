@@ -153,6 +153,18 @@ All settings are optional. Flags win over the environment. `pnpx effect-ci@lates
 lists them. A setting you don't pass keeps the host's current value, on a rerun and
 when the host [deploys itself](#deploy-from-main-with-short-lived-credentials); a new host gets the default.
 
+An older version never replaces a newer host by accident:
+
+```console
+$ pnpx effect-ci@latest setup
+Host effect-ci runs version 0.1.200, and this CLI is the older 0.1.95. Nothing was changed.
+Run this instead, with the same flags:
+  pnpx effect-ci@0.1.200 setup
+To roll back on purpose, add --allow-older.
+```
+
+For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFFECT_CI_ALLOW_OLDER=1` does the same.
+
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
