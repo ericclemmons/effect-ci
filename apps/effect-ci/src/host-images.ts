@@ -221,13 +221,14 @@ export const builtImageRef = (value: unknown, accountId: string | undefined): st
   typeof value === "string" && accountId && value.startsWith(`${managedRegistry}/${accountId}/`) &&
     /^registry\.cloudflare\.com\/[a-f0-9]{32}\/[a-z0-9._-]{1,128}@sha256:[a-f0-9]{64}$/.test(value) ? value : undefined
 
-/** Build a Dockerfile the host wrote (dependency-image.ts), with the checkout as its context. The
- * project's own .dockerignore must not hide manifests: the Dockerfile's takes its place. */
-export const writtenBuildCommand = (image: string, dockerfile: string, base?: RequiredImage) => [
+/** Build a Dockerfile the host wrote (dependency-image.ts), with `inputs` of the checkout as its
+ * context and nothing else of it. The project's own .dockerignore doesn't count: the Dockerfile's takes its place. */
+export const writtenBuildCommand = (image: string, dockerfile: string, inputs: ReadonlyArray<string>, base?: RequiredImage) => [
   // On a project's CI.image: built here again from its Dockerfile, so no build needs a registry login to pull it.
   ...(base ? [dockerBuild(base)] : []),
-  `d=/tmp/effect-ci-${image}; mkdir -p "$d" && cat > "$d/Dockerfile" <<'DEPENDENCIES_DOCKERFILE' && printf '.git\\n' > "$d/Dockerfile.dockerignore" || exit 1`,
+  `d=/tmp/effect-ci-${image}; mkdir -p "$d" && cat > "$d/Dockerfile" <<'DEPENDENCIES_DOCKERFILE' && cat > "$d/Dockerfile.dockerignore" <<'DEPENDENCIES_INPUTS' || exit 1`,
   `${dockerfile}DEPENDENCIES_DOCKERFILE`,
+  "*", ...inputs.map(path => `!${path}`), "DEPENDENCIES_INPUTS",
   `docker build --platform linux/amd64 --file "$d/Dockerfile" --tag effect-ci/${image} . || exit $?`,
   buildProcessesGone,
 ].join("\n")

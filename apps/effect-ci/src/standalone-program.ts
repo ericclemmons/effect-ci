@@ -244,6 +244,8 @@ export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
 /** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
  * commands that run the project's own install scripts from its checkout. */
 export const dependencyMarker = "/workspace/.effect-ci-dependencies";
+/** The exit status of those commands when the check must install after all. */
+export const needsInstall = 75;
 export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
 
 /** `install` in a container that may have started from an installed-workspace snapshot
@@ -258,10 +260,11 @@ export const installedSnapshotInstall = (install: string) => ["# effect-ci insta
   // scripts read its source, so they run on this checkout, never from the image.
   `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
   `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
-  `    s=$(date +%s%3N); sh ${dependencyScripts} >&2 || exit $?`,
-  "    echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; exit 0",
-  "  fi",
-  "  EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"",
+  `    s=$(date +%s%3N); sh ${dependencyScripts} >&2; r=$?`,
+  "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; exit 0; }",
+  `    [ $r -eq ${needsInstall} ] || exit $r`,
+  "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
+  "  else EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"; fi",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m;`,

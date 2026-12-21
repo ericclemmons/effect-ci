@@ -56,11 +56,11 @@ const host = (t: TestContext) => {
     // Its dependency image, once a landed run asked for one.
     landed: async (_repo: string, branch: string) => branch === "main",
     create: async ({ params }: { params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
-      baked.set(dependencySlot("app", params.dependencyBuild.base), params.build.image);
+      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: bakedRef, key: params.dependencyBuild.key });
     },
-    dependencyImage: async (slot: string) => baked.has(slot) ? { image: { name: baked.get(slot), ref: bakedRef } } : undefined,
+    dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
   };
-  const baked = new Map<string, string>();
+  const baked = new Map<string, { name: string; ref: string; key: string }>();
   const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
   const digest = (text: string) => `sha256:${createHash("sha256").update(text.trim()).digest("hex")}`;
   const realFetch = globalThis.fetch;

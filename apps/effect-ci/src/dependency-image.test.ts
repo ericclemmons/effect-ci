@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
-import { buildCommand, buildProcessesGone, writtenBuildCommand } from "./host-images.ts";
+import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, installedSnapshotInstall } from "./standalone-program.ts";
 
 const lock = (extra = "") => `---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\n  'packages/@scope/lib': {}\n\n  packages/app:\n    dependencies:\n      lib:\n        specifier: workspace:*\n        version: link:../@scope/lib\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-${extra}}\n`;
@@ -19,7 +19,7 @@ const project = (): Record<string, string> => ({
 });
 
 /** The key of a commit holding `files`, read from a real Git repository as the host reads Artifacts. */
-const keyOf = async (files: Record<string, string>) => {
+const keyOf = async (files: Record<string, string>, base?: IdentifiedImage) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-dependencies-"));
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   try {
@@ -33,11 +33,11 @@ const keyOf = async (files: Record<string, string>) => {
       }),
       readBlob: async hash => ({ arrayBuffer: async () => new Uint8Array(git("cat-file", "blob", hash)).buffer }),
     };
-    return await dependencyKey(source, "HEAD");
+    return await dependencyKey(source, "HEAD", "1.0.0", base);
   } finally { rmSync(root, { recursive: true, force: true }); }
 };
-const built = async (files: Record<string, string>): Promise<Dependencies> => {
-  const result = await keyOf(files);
+const built = async (files: Record<string, string>, base?: IdentifiedImage): Promise<Dependencies> => {
+  const result = await keyOf(files, base);
   assert.ok("key" in result, JSON.stringify(result));
   return result;
 };
@@ -53,20 +53,21 @@ test("the key changes with everything that shapes an install, and with nothing e
   const same = {
     "a source file": { ...project(), "packages/app/index.js": "2\n" },
     "a release's version bump": edit("packages/app/package.json", manifest => { manifest.version = "0.2.0"; }),
+    "what an install script does: each check runs it": edit("packages/app/package.json", manifest => { manifest.scripts.postinstall = "echo changed"; }),
     "a script no install runs": edit("package.json", manifest => { manifest.scripts.test = "vitest"; }),
   };
   for (const [name, files] of Object.entries(same)) assert.equal((await built(files)).key, key, name);
   const different = {
     "the lockfile": { ...project(), "pnpm-lock.yaml": lock("changed") },
     "a workspace manifest's dependencies": edit("packages/app/package.json", manifest => { manifest.dependencies.other = "1"; }),
-    "a project's install script": edit("packages/app/package.json", manifest => { manifest.scripts.postinstall = "echo changed"; }),
+    "another install script": edit("packages/app/package.json", manifest => { manifest.scripts.prepare = "echo new"; }),
     "the package manager's version": edit("package.json", manifest => { manifest.packageManager = "pnpm@11.0.0"; }),
     "a field this code doesn't know": edit("package.json", manifest => { manifest.somethingNew = true; }),
     "pnpm's settings": { ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nnodeLinker: hoisted\n" },
     ".npmrc": { ...project(), ".npmrc": "node-linker=hoisted\n" },
     "a workspace project's .npmrc": { ...project(), "packages/app/.npmrc": "save-exact=true\n" },
     "a patch": { ...project(), "patches/left-pad.patch": "two\n" },
-    "the pnpmfile": { ...project(), ".pnpmfile.cjs": "module.exports = {}\n" },
+    "a workspace program": { ...edit("packages/app/package.json", manifest => { manifest.bin = "./cli.js"; }), "packages/app/cli.js": "#!/usr/bin/env node\n" },
   };
   for (const [name, files] of Object.entries(different)) assert.notEqual((await built(files)).key, key, name);
 });
@@ -78,6 +79,17 @@ test("a project whose install needs a credential, or another package manager, is
       assert.match("reason" in result ? result.reason : "", /registry credential/, `${path} ${npmrc}`);
       assert.doesNotMatch(JSON.stringify(result), /abc123|user:pass/);
     }
+  // Installs whose result depends on more than the key can hold.
+  for (const [files, reason] of [
+    [{ ...project(), ".pnpmfile.cjs": "module.exports = {}\n" }, /pnpmfile/],
+    [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\npnpmfile: tools/hooks.cjs\n" }, /pnpmfile/],
+    [{ ...project(), "packages/app/binding.gyp": "{}" }, /native code/],
+    [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  '@prisma/client@6.0.0':\n    resolution: {integrity: sha512-x}\n` }, /Prisma/],
+    [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:packages/app:\n    resolution: {directory: packages/app, type: directory}\n` }, /installed as a copy/],
+    [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:vendor/dep:\n    resolution: {directory: vendor/dep, type: directory}\n` }, /isn't in the commit/],
+    [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:../dep:\n    resolution: {directory: ../dep, type: directory}\n` }, /outside the repository/],
+    [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
+  ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
   const { "pnpm-lock.yaml": _, ...rest } = project();
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });
   assert.deepEqual(await keyOf(rest), { reason: "no lockfile" });
@@ -91,9 +103,10 @@ test("a project's own install scripts keep an install's order: dependencies firs
 
 test("only a landed commit builds an image, and a run uses only its own repository's image of its own key", async () => {
   const dependencies = await built(project());
-  const name = await dependencyImageName("app", dependencies.key);
-  const choose = (current: DependencyImage | undefined, landed: boolean, repo = "app") =>
-    chooseDependencies({ repo, landed: async () => landed, key: async () => dependencies, current: async () => current });
+  const name = await dependencyImageName("app", dependencies);
+  const { key } = dependencies;
+  const choose = (current: DependencyImage | undefined, landed: boolean) =>
+    chooseDependencies({ repo: "app", landed: async () => landed, key: async () => dependencies, current: async () => current });
   // An unlanded branch: never builds, installs, and says why.
   const branch = await choose(undefined, false);
   assert.equal(branch.build, undefined);
@@ -102,43 +115,91 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const landed = await choose(undefined, true);
   assert.equal(landed.build?.name, name);
   assert.match(landed.reason!, /this run started its build/);
-  assert.deepEqual(await choose({ image: { name, ref: "ref-a" } }, false), { key: dependencies.key, imageRef: "ref-a" });
-  assert.deepEqual(await choose({ image: { name, ref: "ref-a" } }, true), { key: dependencies.key, imageRef: "ref-a" });
-  // Another key's image, or another repository's with this very key, is never used.
-  assert.equal((await choose({ image: { name: "image-000000000000", ref: "old" } }, false)).imageRef, undefined);
-  assert.equal((await choose({ image: { name, ref: "ref-a" } }, false, "other")).imageRef, undefined);
+  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key } }, false), { key, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key } }, true), { key, imageRef: "ref-a" });
+  // Another key's image is never used; another repository's is recorded apart, under a name of its own.
+  assert.equal((await choose({ image: { name, ref: "old", key: "other" } }, false)).imageRef, undefined);
+  assert.notEqual(await dependencyImageName("other", dependencies), name);
   // A failed build says which run failed; the image in use stays for its own key.
-  assert.match((await choose({ image: { name: "image-000000000000", ref: "old" }, failed: { name, run: "dependencies-x" } }, false)).reason!, /build failed \(run dependencies-x\)/);
-  assert.equal((await choose({ image: { name, ref: "ref-a" }, failed: { name: "image-1", run: "r" } }, false)).imageRef, "ref-a");
+  assert.match((await choose({ image: { name: "x", ref: "old", key: "other" }, failed: { name, run: "dependencies-x" } }, false)).reason!, /build failed \(run dependencies-x\)/);
+  assert.equal((await choose({ image: { name, ref: "ref-a", key }, failed: { name: "y", run: "r" } }, false)).imageRef, "ref-a");
+  // The host has a newer CLI: the image is used as it is, and a landed run builds the one with that CLI.
+  const newer = { ...dependencies, cliVersion: "2.0.0" };
+  const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
+  assert.deepEqual(await upgraded(false), { key, imageRef: "ref-a" });
+  assert.deepEqual(await upgraded(true), { key, imageRef: "ref-a", build: { name: await dependencyImageName("app", newer), dependencies: newer } });
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {
-  const dependencies = await built(project());
   const base = { image: "image-aaaaaaaaaaaa", path: ".agents/ci/Dockerfile", name: "one" };
-  const plain = await dependencyImageName("app", dependencies.key);
-  const choose = (current: DependencyImage | undefined, own?: typeof base) => chooseDependencies({ repo: "app", ...(own ? { base: own } : {}),
-    landed: async () => true, key: async () => dependencies, current: async () => current });
-  const { build } = await choose({ image: { name: plain, ref: "default" } }, base);
-  assert.ok(build && build.name !== plain);
-  assert.deepEqual(build.dependencies.base, base);
-  assert.equal((await choose({ image: { name: build.name, ref: "own" } }, base)).imageRef, "own");
-  assert.equal((await choose({ image: { name: build.name, ref: "own" } })).imageRef, undefined);
-  // A changed Dockerfile is another image, recorded where the old one was, so the old one is deleted.
-  assert.ok((await choose({ image: { name: build.name, ref: "own" } }, { ...base, name: "two" })).build);
+  const [plain, own, changed] = [await built(project()), await built(project(), base), await built(project(), { ...base, name: "two" })];
+  assert.notEqual(own.key, plain.key);
+  // The image's content (image-source.ts) is part of the key. A changed one is recorded where the old one was, so the old one is deleted.
+  assert.notEqual(changed.key, own.key);
   assert.equal(dependencySlot("app", base), dependencySlot("app", { ...base, name: "two" }));
   assert.notEqual(dependencySlot("app", base), dependencySlot("app"));
-  const dockerfile = dependencyDockerfile({ ...build.dependencies, cliVersion: "1.2.3" });
+  assert.match(JSON.stringify(await keyOf(project(), { ...base, path: "Dockerfile" })), /built from the repository's root/);
+  const dockerfile = dependencyDockerfile(own);
   assert.match(dockerfile, /^FROM effect-ci\/image-aaaaaaaaaaaa\nUSER root\n/);
   // Its Dockerfile is built first, on the same machine, and the leftover-process check still ends the step.
-  const command = writtenBuildCommand(build.name, dockerfile, base);
+  const command = writtenBuildCommand("dependencies-aaaaaaaaaaaa", dockerfile, own.inputs, base);
   assert.ok(command.startsWith("docker build --platform linux/amd64 --file '.agents/ci/Dockerfile' --tag effect-ci/image-aaaaaaaaaaaa '.agents/ci' || exit $?\n"));
   assert.ok(command.endsWith(buildProcessesGone));
   assert.equal(spawnSync("/bin/sh", ["-n", "-c", command]).status, 0);
 });
 
+/** The image's own install and then a check's, both on this machine: a home and a workspace under `root`. */
+const local = (root: string, script: string) => script.replaceAll("/workspace", join(root, "workspace")).replaceAll("/home/node", join(root, "home"))
+  .replaceAll("/mnt/source", join(root, "source")).replaceAll("sha256sum", "cksum").replaceAll("date +%s%3N", "echo 0").replaceAll("/tmp/lockfile-verified", join(root, "lockfile-verified"));
+const write = (root: string, files: Record<string, string>) => {
+  for (const [path, content] of Object.entries(files)) { mkdirSync(join(root, dirname(path)), { recursive: true }); writeFileSync(join(root, path), content); }
+};
+
+test("with real pnpm: a check in the image gets what its own install would give it, never what an earlier commit left", async () => {
+  const cases: Record<string, { base: Record<string, string>; change: Record<string, string>; read: string }> = {
+    "a file: directory": { base: { "package.json": JSON.stringify({ name: "r", private: true, dependencies: { dep: "file:vendor/dep" } }), "pnpm-workspace.yaml": "packages: []\n",
+      "vendor/dep/package.json": '{"name":"dep","version":"1.0.0","main":"i.js"}', "vendor/dep/i.js": "module.exports='OLD'" }, change: { "vendor/dep/i.js": "module.exports='NEW'" }, read: "require('dep')" },
+    "a file an install script runs": { base: { "package.json": JSON.stringify({ name: "r", private: true, scripts: { postinstall: "node scripts/post.js" } }), "pnpm-workspace.yaml": "packages: []\n",
+      "scripts/post.js": "const f=require('fs');f.mkdirSync('node_modules/tool',{recursive:true});f.writeFileSync('node_modules/tool/index.js','module.exports=\"OLD\"')" },
+      change: { "scripts/post.js": "// nothing" }, read: "(()=>{try{return require('tool')}catch{return 'absent'}})()" },
+    "a program an install script builds": { base: { "package.json": JSON.stringify({ name: "r", private: true, dependencies: { a: "workspace:*" } }), "pnpm-workspace.yaml": "packages: [a]\n",
+      "a/package.json": JSON.stringify({ name: "a", version: "1.0.0", bin: { tool: "out/t.js" }, scripts: { postinstall: "node build.js" } }),
+      "a/build.js": "const f=require('fs');f.mkdirSync('out',{recursive:true});f.writeFileSync('out/t.js','#!/usr/bin/env node\\nconsole.log(1)')" },
+      change: { "a/build.js": "const f=require('fs');f.mkdirSync('out',{recursive:true});f.writeFileSync('out/t.js','#!/usr/bin/env node\\nconsole.log(2)')" },
+      read: "require('fs').existsSync('node_modules/.bin/tool')&&require('child_process').execFileSync('node_modules/.bin/tool').toString().trim()" },
+  };
+  for (const [name, { base, change, read }] of Object.entries(cases)) {
+    const root = mkdtempSync(join(tmpdir(), "effect-ci-baked-"));
+    try {
+      const environment = { ...process.env, CI: "true", HOME: join(root, "home"), PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0" };
+      const sh = (cwd: string, script: string, env: Record<string, string> = {}) => execFileSync("/bin/sh", ["-c", `${script} 2>&1`], { cwd, encoding: "utf8", env: { ...environment, ...env } });
+      const [source, checkout, fresh] = [join(root, "source"), join(root, "workspace/repository"), join(root, "fresh")];
+      for (const path of [source, checkout, fresh, join(root, "home/.cache/ms-playwright")]) mkdirSync(path, { recursive: true });
+      write(fresh, base);
+      sh(fresh, "pnpm install --lockfile-only");
+      const committed = { ...base, "pnpm-lock.yaml": readFileSync(join(fresh, "pnpm-lock.yaml"), "utf8") };
+      const before = await built(committed), after = await built({ ...committed, ...change });
+      // The build's context: the key's inputs.
+      write(source, Object.fromEntries(Object.entries(committed).filter(([path]) => before.inputs.some(input => path === input || path.startsWith(`${input}/`)))));
+      const install = /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile(before))![1]!;
+      sh(root, `sh -c '${local(root, install).replaceAll("'", "'\\''")}'`);
+      assert.deepEqual(execFileSync("find", [".", "-name", "node_modules", "-prune", "-o", "-type", "f", "-print"], { cwd: checkout, encoding: "utf8" }), "", `${name}: only node_modules is left`);
+      assert.ok(existsSync(join(root, "home/.cache/ms-playwright")), "what the project's own image had in its cache stays");
+      // The next commit's check: its checkout beside the image's node_modules.
+      write(checkout, { ...committed, ...change });
+      const output = sh(checkout, `sh -c '${local(root, installedSnapshotInstall("pnpm install --frozen-lockfile")).replaceAll("'", "'\\''")}'`,
+        after.key === before.key ? { EFFECT_CI_DEPENDENCY_KEY: after.key } : { EFFECT_CI_DEPENDENCY_REASON: "no image has these dependencies yet" });
+      write(fresh, { ...committed, ...change });
+      sh(fresh, "pnpm install --frozen-lockfile");
+      const value = (cwd: string) => execFileSync(process.execPath, ["-p", read], { cwd, encoding: "utf8" }).trim();
+      assert.equal(value(checkout), value(fresh), `${name}: ${output}`);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
 test("setup builds only the commit the host landed as main", async () => {
   const dependencies = await built(project());
-  const name = await dependencyImageName("app", dependencies.key);
+  const name = await dependencyImageName("app", dependencies);
   const keyed: string[] = [];
   const plan = (head: { revision: string; landed: boolean } | undefined, current?: DependencyImage) => setupDependencies({ repo: "app",
     head: async () => head, key: async revision => { keyed.push(revision); return dependencies; }, current: async () => current });
@@ -149,17 +210,17 @@ test("setup builds only the commit the host landed as main", async () => {
   assert.match(first.message, /nothing has landed yet: the first push installs/);
   assert.equal((await plan({ revision: "unchecked", landed: false })).build, undefined);
   assert.deepEqual(keyed, ["landed"]);
-  assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r" } })).build, undefined);
+  assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r", key: dependencies.key } })).build, undefined);
   assert.match((await setupDependencies({ repo: "app", head: async () => ({ revision: "a", landed: true }), key: async () => ({ reason: "no lockfile" }), current: async () => undefined })).message,
     /each check installs: no lockfile/);
 });
 
 test("the image's layers get the checkout only as a mount, and no credential; the project's .dockerignore can't hide manifests", async () => {
   const dependencies = await built(project());
-  const dockerfile = dependencyDockerfile({ ...dependencies, cliVersion: "1.2.3" });
+  const dockerfile = dependencyDockerfile(dependencies);
   assert.doesNotMatch(dockerfile, /^(COPY|ADD|ARG|ENV) /m);
   assert.match(dockerfile, /RUN --mount=type=bind,source=\.,target=\/mnt\/source/);
-  const command = writtenBuildCommand("image-0123456789ab", dockerfile);
+  const command = writtenBuildCommand("image-0123456789ab", dockerfile, dependencies.inputs);
   assert.doesNotMatch(command, /REGISTRY|TOKEN|PASSWORD/);
   assert.match(command, /Dockerfile\.dockerignore/);
   assert.equal(spawnSync("/bin/sh", ["-n", "-c", command]).status, 0);
@@ -167,7 +228,7 @@ test("the image's layers get the checkout only as a mount, and no credential; th
 
 test("a build whose processes are still alive fails before the push step gets the registry login", () => {
   // Both builds, a project's CI.image too, end with the check.
-  for (const command of [buildCommand({ image: "image-0123456789ab", path: "Dockerfile" }), writtenBuildCommand("image-0123456789ab", "FROM x\n")])
+  for (const command of [buildCommand({ image: "image-0123456789ab", path: "Dockerfile" }), writtenBuildCommand("image-0123456789ab", "FROM x\n", [])])
     assert.ok(command.endsWith(buildProcessesGone));
   const proc = mkdtempSync(join(tmpdir(), "effect-ci-proc-"));
   try {
