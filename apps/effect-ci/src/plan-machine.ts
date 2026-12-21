@@ -30,6 +30,8 @@ const environment = (values: Record<string, string>) => {
     get: (target, name) => { known(name); return target[name as string]; },
     has: (target, name) => { known(name); return name in target; },
     getOwnPropertyDescriptor: (target, name) => { known(name); return Object.getOwnPropertyDescriptor(target, name); },
+    // As Node keeps them: strings.
+    set: (target, name, value) => { target[name as string] = String(value); return true; },
     ownKeys: () => refuse("lists its environment variables, which only its Container knows"),
   });
 };
@@ -58,6 +60,10 @@ export const enter = (cwd: string, variables: Record<string, string>): void => {
     Object.defineProperty(prototype, "constructor", { configurable: true, value: constructor });
     if (name) define(name, { writable: true, value: constructor });
   }
+  // Since the module loaded, as Node counts; a Worker's own starts in 1970.
+  const loaded = Date.now();
+  define("performance", { writable: true, value: only("performance", { timeOrigin: loaded, now: () => Date.now() - loaded }) });
+  define("crypto", { writable: true, value: viewOf("crypto", crypto, true) });
   define("process", { writable: true, value: only("process", {
     env: environment(variables), cwd: () => cwd, platform: "linux", stdout: output, stderr: output,
     nextTick: real.nextTick.bind(real), hrtime: real.hrtime, emitWarning: () => {},
@@ -76,10 +82,42 @@ export interface ProjectModule {
   /** What it exports by name: checked once it ran. */
   readonly exported: ReadonlyArray<string>;
 }
-/** A module as another one sees it: asking for an export it doesn't have fails in Node, so it's refused. */
-const viewOf = (name: string, exports: object) => new Proxy(exports, {
-  get: (target, key) => typeof key === "symbol" || key === "then" || key in target ? (target as Exports)[key as string] : refuse(`uses ${key} of ${name}, which doesn't export it`),
-});
+const views = new WeakMap<object, object>();
+/**
+ * A module as the project sees it. An export it doesn't have is refused: Node fails there, or has one
+ * this Worker lacks. So is a call of a Node module's that throws or rejects, since workerd has fewer
+ * hashes, curves and options than Node, and ci.ts may catch it. `deep` covers its functions and objects.
+ */
+const viewOf = <Value extends object>(name: string, value: Value, deep: boolean): Value => {
+  const seen = views.get(value);
+  if (seen) return seen as Value;
+  const failed = (error: unknown): never => refuse(`calls ${name}, which failed in the plan sandbox (${String((error as Error)?.message ?? error).slice(0, 80)})`);
+  const answered = <Result>(run: () => Result): Result => {
+    let result: Result;
+    try { result = run(); } catch (error) { return failed(error); }
+    return result instanceof Promise ? result.catch(failed) as Result : result;
+  };
+  const view = new Proxy(value, {
+    get: (target, key) => {
+      if (typeof key !== "symbol" && key !== "then" && key !== "toJSON" && !(key in target)) return refuse(`uses ${key} of ${name}, which doesn't have it`);
+      const found = Reflect.get(target, key) as unknown;
+      // A fixed property has to be itself: a function's prototype.
+      const fixed = Object.getOwnPropertyDescriptor(target, key);
+      return deep && typeof key !== "symbol" && key !== "prototype" && key !== "constructor" && !(fixed && !fixed.configurable && !fixed.writable) &&
+        (typeof found === "function" || (typeof found === "object" && found !== null)) ? viewOf(`${name}.${key}`, found, true) : found;
+    },
+    has: (target, key) => typeof key === "symbol" || key in target || key === "then" ? key in target : refuse(`looks for ${key} in ${name}, which doesn't have it`),
+    ...(deep ? {
+      ownKeys: () => refuse(`lists what ${name} has, which its Container's Node.js decides`),
+      apply: (target: object, self: unknown, args: ReadonlyArray<unknown>) => answered(() => Reflect.apply(target as () => unknown, originals.get(self as object) ?? self, args)),
+      construct: (target: object, args: ReadonlyArray<unknown>, by: object) => answered(() => Reflect.construct(target as new () => object, args, (originals.get(by) ?? by) as () => void) as object),
+    } : {}),
+  } as ProxyHandler<Value>);
+  views.set(value, view);
+  originals.set(view, value);
+  return view;
+};
+const originals = new WeakMap<object, object>();
 /** Evaluates `entry` and what it imports here, in the request: at a Worker module's own top level the
  * clock reads 1970, and timers and randomness throw, so ci.ts would take the wrong branch. */
 export const evaluate = async (project: Readonly<Record<string, ProjectModule>>, provided: Readonly<Record<string, object>>, entry: string): Promise<Exports> => {
@@ -92,7 +130,7 @@ export const evaluate = async (project: Readonly<Record<string, ProjectModule>>,
     modules.set(name, made);
     return made.done = (async () => {
       const own = provided[name];
-      if (own) return viewOf(name, Object.defineProperty({ ...own }, "__esModule", { value: true }));
+      if (own) return viewOf(name, Object.defineProperty({ ...own }, "__esModule", { value: true }), name.startsWith("node:"));
       const module = project[name]!;
       const ready = new Map<string, object>();
       for (const specifier of module.imports) ready.set(specifier, await load(module.names[specifier]!, [...from, name]));
@@ -102,7 +140,7 @@ export const evaluate = async (project: Readonly<Record<string, ProjectModule>>,
       // In name order, as an ES module lists its exports.
       const all = Object.entries(Object.getOwnPropertyDescriptors(made.exports)).filter(([key]) => key !== "__esModule").sort(([a], [b]) => a < b ? -1 : 1);
       for (const [key, value] of all) { delete made.exports[key]; Object.defineProperty(made.exports, key, value); }
-      return viewOf(name.replace("project/", ""), made.exports);
+      return viewOf(name.replace("project/", ""), made.exports, false);
     })();
   };
   await load(entry, []);

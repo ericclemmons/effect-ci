@@ -13,6 +13,7 @@ const entryPoints = {
   "effect/index": join(effect, "dist/index.js"),
   runtime: join(app, "src/plan-runtime.ts"),
   files: join(app, "src/plan-files.ts"),
+  "project-fs": join(app, "src/plan-project-fs.ts"),
   "fs-promises": join(app, "src/plan-fs-promises.ts"),
   commands: join(app, "src/plan-commands.ts"),
   path: join(app, "src/plan-path.ts"),

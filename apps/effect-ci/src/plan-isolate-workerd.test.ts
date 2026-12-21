@@ -186,7 +186,13 @@ for (const [name, top] of Object.entries({
   "node:os": `import { existsSync } from "node:fs"\nimport { EOL, tmpdir } from "node:os"\nconst more = EOL === "\\n" && tmpdir() === "/tmp" && existsSync("flag" + ".txt")`,
   "an unset variable": `const more = process.env.DEPLOY_ENV === undefined`,
   "GitHub's variables": `const more = process.env.GITHUB_ACTIONS === undefined && process.env.GITHUB_REF === "refs/heads/main"`,
-  globSync: `import { globSync } from "node:fs"\nconst more = globSync("**").includes("flag" + ".txt") && !globSync("*").some(name => name.startsWith("."))`,
+  globSync: `import { globSync } from "node:fs"\nconst more = globSync("**/fl?g" + ".txt").includes("flag" + ".txt") && globSync("*").join() === "flag" + ".txt"`,
+  "a folder's order": `import { readdirSync } from "node:fs"\nconst more = readdirSync(".").join() === ".agents,.git,flag" + ".txt"`,
+  "performance": `const more = performance.timeOrigin > 1.7e12 && performance.now() < 60_000`,
+  "a variable it sets": `process.env.X = 1 as never; process.env.Y = undefined\nconst more = process.env.X === "1" && process.env.Y === "undefined"`,
+  "node:crypto": `import crypto, { createHash } from "node:crypto"\nconst more = createHash("sha256").update("x").digest("hex").length === 64 && crypto.randomUUID().length === 36 && (await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(1))).byteLength === 32`,
+  "node:events": `import { EventEmitter } from "node:events"\nclass Own extends EventEmitter { own() { return true } }\nlet heard = 0; const own = new Own(); own.on("x", () => { heard++ }); own.emit("x")\nconst more = heard === 1 && own.own() && own instanceof EventEmitter`,
+  "node:assert and node:util": `import assert from "node:assert/strict"\nimport { inspect, promisify, types } from "node:util"\nassert(true); assert.equal(1, 1); assert.deepEqual({ a: [1] }, { a: [1] })\nconst more = inspect({ a: 1 }) === "{ a: 1 }" && types.isPromise(Promise.resolve()) && typeof promisify(() => {}) === "function"`,
   "the root's Git folder": `import { readdirSync } from "node:fs"\nconst more = readdirSync(".").includes(".git")`,
 })) test(`sandbox: ${name} answers as a Container would`, async () => {
   const result = await planned({ ...withTop(top), "flag.txt": "x" });
@@ -222,6 +228,12 @@ for (const [name, body, reason] of [
   ["navigator", `navigator.userAgent`, /reads navigator/],
   ["two exports in one declaration", `} catch {}\nexport const one = 1, name = 2; try {`, /exports name|name is not defined/],
   ["an export a module doesn't have", `(await import("node:path")).missing`, /uses missing of sdk\/path/],
+  ["a hash the Worker lacks", `(await import("node:crypto")).createHash("sha3-256")`, /calls node:crypto\.createHash, which failed/],
+  ["a hash the Worker lacks, from the default export", `(await import("node:crypto")).default.createHash("blake2b512")`, /createHash, which failed/],
+  ["a curve the Worker lacks", `(await import("node:crypto")).createECDH("secp256k1")`, /which/],
+  ["the process's arguments", `(await import("node:util")).parseArgs()`, /parseArgs, which failed/],
+  ["every hash", `Object.keys(await import("node:crypto"))`, /lists what node:crypto has/],
+  ["several files from globSync", `(await import("node:fs")).globSync("flag*")`, /lists files with globSync/],
   ["eval", `(0, eval)("1")`, /makes code from a string/],
   ["new Function", `new Function("return 1")()`, /makes code from a string/],
   ["a function's constructor", `(() => {}).constructor("return 1")()`, /makes code from a string/],
@@ -258,6 +270,17 @@ export default CI.workflow("x", function* () { yield* named; yield* inner; yield
   assert.equal(result.refused, undefined);
   assert.deepEqual(ids(result), ["named 2!", "inner late1234", "a0", "b"]);
   assert.deepEqual(Object.keys(result.planned!.targets), ["a", "b", "inner", "named"]);
+});
+
+test("a folder lists in Node's order, not a Git tree's", async () => {
+  const result = await planned({ ...withTop(`import { readdirSync } from "node:fs"\nconst more = readdirSync("packages").join() === "ci,ci-foo"`), "packages/ci/a": "", "packages/ci-foo/a": "" });
+  assert.deepEqual(ids(result), ["build", "test"]);
+});
+
+test("an import whose names ci.ts never uses still runs its module", async () => {
+  const files = (what: string) => ({ ...withTop(`import { unused } from "./effects.ts"\nconst more = (globalThis as any).effect === true`), ".agents/effects.ts": `${what}\nexport const unused = 1\n` });
+  assert.deepEqual(ids(await planned(files("(globalThis as any).effect = true"))), ["build", "test"]);
+  assert.match((await planned(files(`try { process.version } catch {}`))).refused ?? "planned", /reads process\.version/);
 });
 
 test("a step that uses the network as it plans is refused", async () => {

@@ -92,8 +92,8 @@ export const readdirSync = ((path: unknown, options?: any) => {
   const { path: own, entry } = lookup("readdirSync", path);
   if ("file" in entry) throw failed("ENOTDIR", "scandir", own);
   if (!("dir" in entry)) throw failed("ENOENT", "scandir", own);
-  // A checkout's root has its Git folder too.
-  return own === "" ? [".git", ...entry.dir] : [...entry.dir];
+  // A checkout's root has its Git folder too. In Node's order, by bytes: a Git tree sorts `ci` after `ci-foo`.
+  return (own === "" ? [".git", ...entry.dir] : [...entry.dir]).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
 }) as typeof real.readdirSync;
 /** What a commit knows of a file; its times, owner and mode are the checkout's. */
 const statsOf = (entry: CommitEntry) => {

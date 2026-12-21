@@ -52,7 +52,7 @@ const relative = (from: string, to: string) => {
 
 /** The SDK module a bare specifier names, the way sdk-loader.ts resolves it; undefined for anything else. */
 const sdkModule = (specifier: string): string | undefined => {
-  if (/^(node:)?fs$/.test(specifier)) return "sdk/files.js";
+  if (/^(node:)?fs$/.test(specifier)) return "sdk/project-fs.js";
   if (/^(node:)?fs\/promises$/.test(specifier)) return "sdk/fs-promises.js";
   if (/^(node:)?path(\/posix)?$/.test(specifier)) return "sdk/path.js";
   if (/^(node:)?url$/.test(specifier)) return "sdk/url.js";
@@ -65,9 +65,10 @@ const sdkModule = (specifier: string): string | undefined => {
   const match = /^effect\/([A-Za-z0-9]+)$/.exec(specifier);
   return match && planSdkModules[`sdk/effect/${match[1]}.js`] !== undefined ? `sdk/effect/${match[1]}.js` : undefined;
 };
-/** Node modules that answer the same in workerd as in a plan Container. node:fs is the pushed commit's
+/** Node modules that answer the same in workerd as in a plan Container, or fail and are refused
+ * (plan-machine.ts `viewOf`). node:fs is the pushed commit's
  * (plan-files.ts); one about the machine (node:module, node:net …) is refused. */
-const nodeModule = /^node:(assert|assert\/strict|buffer|crypto|events|querystring|stream|string_decoder|timers|timers\/promises|util|zlib)$/;
+const nodeModule = /^node:(assert|assert\/strict|buffer|crypto|events|querystring|string_decoder|timers|timers\/promises|util)$/;
 
 const sdkImport = /(?:\bimport|\bexport)\s*(?:[\w*{}\s,$]+?\s*from\s*)?["'](\.[^"']+)["']|\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
 const closures = new Map<string, ReadonlyArray<string>>();
@@ -208,9 +209,10 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
         const source = await text(path, from);
         bytes += source.length;
         let code: string;
+        // An import whose names aren't used still loads its module, as Node's type stripping has it.
         try {
           code = /\.[mc]?tsx?$/.test(path)
-            ? transform(source, { transforms: ["typescript"], disableESTransforms: true, keepUnusedImports: false }).code
+            ? transform(source, { transforms: ["typescript"], disableESTransforms: true, keepUnusedImports: true }).code
             : source;
         } catch (error) { throw new Refused(`${path} doesn't parse: ${error instanceof Error ? error.message : String(error)}`); }
         const folder = path.split("/").slice(0, -1).join("/");
