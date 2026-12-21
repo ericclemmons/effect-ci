@@ -260,9 +260,9 @@ test("a file a step removes stays removed: a tracked one ends its reuse, its own
   tracked.write("gone.txt", "x")
   assert.equal(tracked.run().reused, false)
   assert.equal(tracked.exists("gone.txt"), false)
-  using own = project(["cat in.txt > tmp.txt", "rm tmp.txt && cat in.txt"], { "in.txt": "in\n" })
-  own.run()
-  assert.equal(own.run().reused, true)
+  using own = project(["cat in.txt > tmp.txt", "cat tmp.txt && rm tmp.txt && cat in.txt"], { "in.txt": "in\n" })
+  const first = own.run().output
+  assert.equal(own.run().reused, true, first)
   assert.equal(own.exists("tmp.txt"), false)
   own.write("tmp.txt", "mine")
   assert.equal(own.run().reused, false)

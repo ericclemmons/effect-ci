@@ -635,8 +635,9 @@ export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "fil
     const stat = statSync(recordPath(root, path))
     return !stat.isDirectory() && stat.ctimeMs > before.at
   } catch {
-    // Gone. Outside the checkout nothing says whether it was there: a run's own temporary files come and go.
-    return before.files.has(path)
+    // Gone. The run may have removed it (the tracer doesn't say), so the record holds it as it was before;
+    // `uncacheable` refuses a tracked one. Outside the checkout, a run's own temporary files come and go.
+    return before.tracked.has(path) && before.files.has(path)
   }
 })
 
@@ -650,8 +651,8 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
-  // One the run rewrote is what it was before.
-  for (const path of inputs.files) files[path] = writes.has(path) && before.files.has(path) ? before.files.get(path)! : inputDigest(root, path)
+  // One the run rewrote or removed is what it was before.
+  for (const path of inputs.files) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
   for (const path of inputs.dirs) dirs[path] = listing(root, path)
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
   // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.
