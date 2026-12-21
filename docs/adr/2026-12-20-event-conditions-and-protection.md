@@ -158,3 +158,35 @@ A TLA-ts check (VERIFY-1) found four ways around §2. GATE-1 closes them. Models
 
 - A raw push of a commit whose MergeQueue run passed stays, and the host lands it as its own (a rollback to a landed commit too).
 - Model bounds: 3 commits in a chain, the queue's front entry, ≤ 6 events in flight. No rebase conflicts, no liveness.
+
+## 5. Events that are not pushes (EVENTS-1)
+
+Status: accepted (Eric, 2026-12-21). Options and trade-offs are in EVENTS-1's proposal. Eric chose A.
+
+```ts
+export default CI.on({
+  Push: function* ({ branch }) { yield* checks; if (branch === "main") yield* deploy },
+  MergeQueue: () => checks,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
+})
+```
+
+- Every workflow is `CI.on({ … })`, keyed by event tag, catchTags-style, with no name.
+  - A missing key means no run. On the host, `POST /events/<repo>` answers a silent `202 ignored`, with no run page entry.
+- Custom events use the generic `Webhook`; the handler decodes `body` with Schema.
+- A plain local `effect-ci run` is a `Push` of the local branch.
+
+### Trust model
+
+| | Push to main (landed) | MergeQueue | Event (`POST /events`) |
+|---|---|---|---|
+| Code that runs | the landed commit | the candidate's own | **the landed default-branch head**, re-checked before the token is minted |
+| `ref` | `refs/heads/main` | queue ref | none |
+| Deploy token | when a step declares `CLOUDFLARE_API_TOKEN` | never | **when a step declares `CLOUDFLARE_API_TOKEN`** (Eric: "ci.ts declares it") |
+| Other secrets | declared per step (#741) | declared per step | declared per step |
+| Writes receipts / task cache / snapshot | yes | queue namespace | **no**: payload-shaped steps never seed a skip |
+| Step replay key | tree | tree | tree **+ event payload** (each delivery runs once; a retry replays) |
+
+- Only landed code handles events, as with schedules. A branch can't add a handler that sees payloads, secrets or the deploy token.
+- Events are authenticated by signature: an HMAC with `EFFECT_CI_EVENTS_SECRET`, within 5 minutes. `/events` bypasses Access.
+- Known gap: whoever holds the events secret chooses the payload, so they can trigger a landed handler, including one that deploys. That's the same power as the handler's author intended.
