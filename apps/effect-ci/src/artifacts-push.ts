@@ -393,7 +393,8 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // A landing or a take-back by the host: it already started what that move needs. The first
   // landing creates the branch, so its event's `before` is all zeros.
   if (await index.takeHostMove(repo, defaultBranch, before, after)) return { skipped: "the host's own move" };
-  if (before === zero) return undefined;
+  // A raw push that creates the branch is gated like any other: taken back to no branch at all
+  // (`before` is all zeros), it lands when its MergeQueue run passes.
   const queued = await existingRun(workflow, repo, after, index, "queue");
   if (queued.state === "complete" || await index.landed?.(repo, defaultBranch, after)) {
     // Checked as a MergeQueue run already: the push is a landing, when the branch is still there.

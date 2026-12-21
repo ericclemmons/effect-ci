@@ -220,6 +220,26 @@ test("POST /runs: a main-ref run only for a commit the host landed on main", asy
   await noUncheckedTrust(h, C);
 });
 
+test("F1: a raw push that creates main is taken back and gated too: main never starts at an unchecked commit", async () => {
+  const h = host();
+  h.refs.delete(main);
+  h.refs.set(main, B);
+  await h.dispatch(h.event(main, zero, B));
+  assert.equal(h.refs.get(main), undefined, "main is taken back to nothing: no trusted commit yet");
+  const runs = h.runsOf(B);
+  assert.equal(runs.length, 1, "B has one run");
+  assert.deepEqual(runs[0]![1].params.queue, { base: "main" }, "B is checked as a MergeQueue run");
+  await noUncheckedTrust(h, B);
+  // The take-back's own event starts nothing.
+  await h.dispatch(h.event(main, B, zero));
+  assert.equal(h.runsOf(B).length, 1);
+  // Once B's MergeQueue run passes, the host creates main at B, and only then runs it as main.
+  await h.passed(runs[0]![0]);
+  assert.equal(h.refs.get(main), B);
+  assert.equal(await h.index.landed("demo", "main", B), true);
+  assert.equal((await trustOf(h, push.landedRunId("demo", "main", B))).token, "local-placeholder", "B's landed run deploys");
+});
+
 test("the first landing, which creates main, starts main's run once: its own move's event starts nothing more", async () => {
   const h = host();
   h.refs.delete(main);

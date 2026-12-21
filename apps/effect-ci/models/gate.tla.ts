@@ -4,6 +4,9 @@
 //   ../src/deploy-credentials.ts (runEnvironment: a token only for a landed commit's main run)
 //   ../src/repository-schedule.ts (startScheduledRun: only a landed head)
 // Commits are a linear chain A <- B <- C, so every raw push and queue entry is a fast-forward.
+// A also reads as no branch at all (all zeros, before main exists): since gateCreate, a push that
+// creates main is taken back (to nothing) and gated exactly like one from a commit, so one model
+// covers both. The create-ungated mutant reads A as all zeros and puts the old pass-through back.
 // Async functions are split where another handler can interleave (the CAS, the event delivery).
 // Every ref move (raw or the host's) delivers an event later, in any order.
 
@@ -12,6 +15,8 @@ type Run = "none" | "running" | "passed" | "failed";
 type Event = { readonly before: C; readonly after: C; readonly raw: boolean };
 
 let main: C = "A";
+/** The fix: a raw push that creates main (its event's `before` is all zeros) is gated like any other. */
+const gateCreate = true;
 /** Each commit's MergeQueue run (queueRunId), apart from its push runs (artifactsRunId). */
 let queueRun: { A: Run; B: Run; C: Run } = { A: "passed", B: "none", C: "none" };
 /** A feature branch's Push run of the commit: it checks another event and lands nothing. */
@@ -109,6 +114,8 @@ export const dispatch = (i: 0 | 1 | 2 | 3 | 4 | 5) => {
   // The host's own move: it already started what that move needs.
   if (moves.includes(move)) { moves = moves.filter(m => m !== move); return; }
   const c = e.after;
+  // Without the fix (A read as all zeros): a push that creates main passed through, and ran as main.
+  if (!gateCreate && e.before === "A") { mainRun(c); return; }
   // A commit its MergeQueue run passed (or the host landed): the push is a landing, if main is still there.
   if (queueRun[c] === "passed" || landed[c]) {
     if (main === c) { landed[c] = true; mainRun(c); }
