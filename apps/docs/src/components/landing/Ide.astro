@@ -23,22 +23,27 @@ const { title, effect, github, step } = Astro.props
 </Window>
 
 <style>
+  /* A light-theme IDE with a dark terminal: the frame, tabs and editors follow the site
+     theme (white in light mode); the terminal panel stays dark. */
+  :global(.window.ide) { background: var(--nb-background); border-color: var(--nb-border); color: var(--nb-foreground); }
+  :global(.window.ide > figcaption) { background: var(--nb-card, var(--nb-background)); border-bottom-color: var(--nb-border); color: var(--nb-muted-foreground); }
+  :global(.window.ide > figcaption .dots i) { background: var(--nb-border-strong, var(--nb-border)); }
+  :global(.window.ide > figcaption .replay:hover) { color: var(--nb-foreground); background: var(--nb-border); }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "et gt" "ee ge" "th th" "eo go"; }
   .grid > * { min-width: 0; }
-  .tab { padding: .45rem 1rem; background: #0a0c10; border-bottom: 1px solid #1f2630; font: 600 .74rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: #a3acb9; }
-  .tab.e { box-shadow: inset 0 2px 0 #f38020; color: #fff; }
-  .g { border-left: 1px solid #1f2630; }
-  .editor { background: #0d1015; }
-  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; }
+  .tab { padding: .45rem 1rem; background: var(--nb-card, var(--nb-background)); border-bottom: 1px solid var(--nb-border); font: 600 .74rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .tab.e { box-shadow: inset 0 2px 0 #f38020; background: var(--nb-background); color: var(--nb-foreground); }
+  .tab.g, .editor.g { border-left: 1px solid var(--nb-border); }
+  .editor { background: var(--nb-background); }
+  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
   .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; max-height: 24rem; overflow: auto; font-size: .76rem !important; }
-  .editor :global(pre span) { color: var(--shiki-dark) !important; }
-  .term-head { padding: .35rem 1rem; border-top: 1px solid #1f2630; border-bottom: 1px solid #1f2630; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: #5d6776; }
+  .term-head, .out { background: #0d1015; }
+  .out.g { border-left: 1px solid #1f2630; }
+  .term-head { padding: .35rem 1rem; border-bottom: 1px solid #1f2630; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: #5d6776; }
   @media (max-width: 760px) {
     .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "et" "ee" "eo" "gt" "ge" "go" "th"; }
-    .g { border-left: 0; }
-    .tab.g { border-top: 1px solid #1f2630; }
-    .out.e, .out:not(.g) { border-top: 1px solid #1f2630; }
-    .out.g { border-top: 1px solid #1f2630; }
+    .tab.g, .editor.g, .out.g { border-left: 0; }
+    .tab.g { border-top: 1px solid var(--nb-border); }
     .term-head { display: none; }
   }
 </style>
