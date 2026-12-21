@@ -1,10 +1,10 @@
 # Event conditions, the merge queue and branch protection
 
-Status: proposed (API-1). Eric picks.
+Status: accepted (API-1, 2026-12-20).
 
 - Event conditions (this PR, #663): `if (event.branch === "main") yield* deploy`.
 - Merge-queue fix (#666): queued commits run as a `MergeQueue` event, and deploy waits until the commit lands.
-- Protection: §3. The recommendation is to approve CI changes, not to read CI from `main`.
+- Protection: §3. CI-definition changes aren't gated: a known gap, by design.
 
 ## 1. `if (event…)`
 
@@ -96,30 +96,13 @@ Nobody approved the removal. The host checked only "did the commit's own CI pass
 
 ### PRs must still be able to fix their own CI
 
-Reading the gate from `main`'s tree (option B in the first draft) breaks this.
+Reading the gate from `main`'s tree instead would break this.
 
 - Example: a PR fixes a check whose command is wrong in `main`'s copy. It runs `main`'s broken check and can never land.
 - So the candidate's own CI must keep running. That is how a PR iterates on and fixes CI, on its branch and in the queue.
 
-### Options
+### Decision: a known gap, by design
 
-| | Who decides | A PR can fix CI | The agent scenario |
-|---|---|---|---|
-| **A. Host-owned + MergeQueue (today plus #666)** | the candidate | yes | lands silently |
-| **B. Gate read from main's tree** | `main` | **no**: deadlocks on its own fix | blocked |
-| **C. A + approval for changes to CI (recommended)** | the candidate, and a person for changes to CI | yes | waits for a person |
-
-**C, concretely:**
-
-1. A queued commit whose diff from `main` touches the CI definition (`.agents/**`, or `package.json` scripts when CI is inferred) gets a host gate before it can land.
-2. The host plans `main`'s CI and the candidate's CI for the `MergeQueue` event, and puts the difference in the approval request, for example `removed check: lint`.
-3. The existing approvals carry it: the push prompt and the phone link.
-
-Trust limits of C:
-
-- The approver must not be the pusher. An agent holding `EFFECT_CI_APPROVAL_*` could approve itself, so the answer must come through a link that goes to a human.
-- The plan diff is advice. The gate is "CI changed", because a plan can't see a check whose command changed inside a step body.
-
-Not recommended: `CI.protect("main", false)`, which turns protection off in code. It changes the always-on default, and Eric decides that.
-
-**Recommendation: C.** It keeps "host-owned + MergeQueue", which Eric leans toward. It keeps CI fixable in a PR, and it turns the silent removal into a question for a person. Build it after #666, on the approvals machinery from #531.
+- Effect CI is high-trust for agents. The host owns protection, the queue and deploy credentials. It doesn't judge what a commit's CI checks.
+- So a commit's own CI can weaken the checks that gate it, as in the scenario above. That is accepted.
+- Gating CI changes is process, not a goal of this project, and we won't reinvent it. #667 prototyped an approval gate and was closed.
