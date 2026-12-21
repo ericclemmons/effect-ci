@@ -97,6 +97,7 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:packages/app:\n    resolution: {directory: packages/app, type: directory}\n` }, /installed as a copy/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:vendor/dep:\n    resolution: {directory: vendor/dep, type: directory}\n` }, /isn't in the commit/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:../dep:\n    resolution: {directory: ../dep, type: directory}\n` }, /outside the repository/],
+    [{ ...project(), "pnpm-lock.yaml": lock().replace("link:../@scope/lib", "link:../../vendor/lib") }, /links a folder that is no workspace project/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
   // A dependency's install script may read a file the image build isn't given (Puppeteer's .puppeteerrc.cjs).

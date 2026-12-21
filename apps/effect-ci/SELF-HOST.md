@@ -274,7 +274,7 @@ start from it:
   - steps that run in their own `CI.image`, for now
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
-  - a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package
+  - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
   - a dependency with an install script the host doesn't know (Puppeteer, Cypress): it may read your
     own files. esbuild, sharp and others that don't are fine
   - pnpm before version 10
