@@ -87,7 +87,15 @@ jobs:
       # main's push deployed it with the previous release; deploy the release commit so
       # hosted runs use the CLI this push changed. A dispatch is the one event that
       # GITHUB_TOKEN may start.
+      # npm's registry serves a new version minutes after publish; a deploy before then keeps the
+      # previous release (published-cli.ts). Wait until npm has it, up to 10 minutes.
       - name: Redeploy the host with this release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run host.yml --ref main
+          VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          for attempt in $(seq 60); do
+            curl -fsS -o /dev/null "https://registry.npmjs.org/effect-ci/$VERSION" && break
+            sleep 10
+          done
+          gh workflow run host.yml --ref main
