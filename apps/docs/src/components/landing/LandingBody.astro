@@ -9,6 +9,7 @@ import RunReplay from "../RunReplay.astro"
 import week from "../../effect-week.json"
 import replay from "../../run-replay.json"
 import Section from "./Section.astro"
+import Bars from "./Bars.astro"
 import Terminal from "./Terminal.astro"
 import Timeline, { type Lane } from "./Timeline.astro"
 import Window from "./Window.astro"
@@ -402,7 +403,8 @@ const effectProofs = [
 // Sources: the effect-replay example's report; the last two from the pilot week (effect-week.json).
 // effect-ci on its own host (DOG-1): its first fully green run, host 0.1.133. A full push with
 // nothing reused, 460.9 s to green: checkout 14.8 s, plan done at 36.5 s, all 5 checks running
-// at 64–66 s (each fork: Container start + clone + install restore, about 18 s); then build
+// at 64–66 s (each fork about 28 s: ~2.5 s to launch, ~1 s Container start, ~7.4 s git fetch,
+// ~18 s pnpm install); then build
 // 1.7 s, tutorial 11.9 s, check 100.1 s, oracles 191.0 s, test 392.7 s (the critical path).
 // Cost $0.034: CPU $0.0248, memory $0.0083, disk $0.0006; 6 Containers at 4 GiB; ~17 fit in the
 // $5 plan (CPU binds first; COST-1 measured $0.0346 and $0.0370). Worker CPU for the whole run:
@@ -411,13 +413,27 @@ const effectProofs = [
 const dogfoodRun = "https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-effect-ci-9d1147c067cdb6853652281f85a1eae0de4e44f1"
 const dogfoodStats = [
   { big: "460.9s", share: 392.7 / 460.9, icon: "▸", text: "push to green, 5 checks at once", sub: "test is the critical path: 392.7s" },
-  { big: "~18s", share: 18 / 460.9, icon: "▸", text: "to fork each check: start, clone, restore install", sub: "all 5 running at 64–66s" },
+  { big: "~28s", share: 28 / 460.9, icon: "▸", text: "to fork each check, all 5 at once", sub: "1s container start, 7s clone, 18s install" },
   { big: "$0.034", share: 1 / 17, icon: "$", text: "a full push, nothing reused: ~17 fit in the $5 plan", sub: "CPU $0.0248 · memory $0.0083 · disk $0.0006" },
   { big: "1.96s", share: 1.96 / 522, icon: "✓", text: "of Worker CPU for the whole run: nothing polls", sub: "522s before #727 (220s DO + 302s Workflow)" },
 ]
+// Same tree, three shapes (DOG-1): fan-out (run 9d1147c), one 12 GiB Container with every
+// check at once (6e660c8), one Container with checks in sequence (18e95af).
+const dogfoodShapes = {
+  time: [
+    { label: "fan-out · 5 Containers", value: 461, text: "461s", tone: "effect" as const },
+    { label: "1 Container · all at once", value: 492, text: "492s", tone: "muted" as const },
+    { label: "1 Container · in sequence", value: 1059, text: "1,059s", tone: "muted" as const },
+  ],
+  cost: [
+    { label: "fan-out · 5 Containers", value: 0.034, text: "$0.034", tone: "effect" as const },
+    { label: "1 Container · all at once", value: 0.038, text: "$0.038", tone: "muted" as const },
+    { label: "1 Container · in sequence", value: 0.045, text: "$0.045", tone: "muted" as const },
+  ],
+}
 const dogRun = 65
 const dogCheck = (name: string, took: number, start = dogRun) => ({ name, tone: "effect" as const, total: { at: start + took, text: `${took}s` },
-  steps: [{ label: "starting", start: 36.5, end: start, tone: "github" as const }, { label: `▸ ${name}`, start, end: start + took }] })
+  steps: [{ label: "fork", start: 36.5, end: start, tone: "github" as const }, { label: `▸ ${name}`, start, end: start + took }] })
 const dogfoodLanes: Lane[] = [
   { name: "checkout", tone: "effect", total: { at: 14.8, text: "14.8s" }, steps: [{ label: "▸ checkout", start: 0, end: 14.8 }] },
   { name: "plan", tone: "effect", total: { at: 36.5, text: "at 36.5s" }, steps: [{ label: "▸ plan", start: 14.8, end: 36.5 }] },
@@ -869,6 +885,10 @@ const stats = [
   <Window title="effect-ci · one push to green" light class="timeline-window" source={{ kind: "recorded", note: "Host run 9d1147c, DOG-1", href: dogfoodRun }}>
     <Timeline lanes={dogfoodLanes} max={470} ms={12} tick={{ every: 100, unit: "s" }} marker={{ at: 460.9, label: "green 460.9s" }} label="7rem" />
   </Window>
+  <div class="shapes">
+    <figure><figcaption>Same tree, push to green</figcaption><Bars rows={dogfoodShapes.time} label="Push to green by shape" /></figure>
+    <figure><figcaption>Same tree, cost per push</figcaption><Bars rows={dogfoodShapes.cost} max={0.05} label="Cost per push by shape" /></figure>
+  </div>
   <p class="case-gap">Not measured yet: a typical push that reuses its unchanged checks.</p>
 </section>
 
@@ -946,6 +966,9 @@ const stats = [
   .stat { display: grid; gap: .35rem; align-content: start; padding: .8rem .9rem; border: 1px solid var(--nb-border); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; }
   .stat:hover { border-color: #f38020; }
   .stat > b { font-size: clamp(1.7rem, 3.2vw, 2.3rem); line-height: 1; letter-spacing: -.03em; font-weight: 750; color: #e0700f; }
+  .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: .9rem; margin: .9rem 0 0; }
+  .shapes figure { margin: 0; padding: .8rem .9rem; border: 1px solid var(--nb-border); border-radius: 10px; }
+  .shapes figcaption { margin: 0 0 .5rem; font-size: .8rem; color: var(--nb-muted-foreground); }
   .case-gap { margin: .6rem 0 0; font-size: .84rem; color: var(--nb-muted-foreground); }
   .stat .bars { display: block; height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--nb-foreground) 10%, transparent); overflow: hidden; }
   .stat .bars i { display: block; height: 100%; width: var(--w); background: #f38020; }
