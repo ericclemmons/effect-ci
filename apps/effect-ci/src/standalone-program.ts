@@ -158,20 +158,23 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
 /** The steps a run adds to build the CI.image it needs (host-images.ts):
  * check out the run's commit, `docker build` from it with no credentials, then
  * push with the short-lived registry credential only that step receives. */
-export function imageBuildProgram(required: RequiredImage) {
+export const imageBuildProgram = (required: RequiredImage) => buildAndPush(required.image, buildCommand(required));
+
+/** `command` builds `effect-ci/<image>` from the run's checkout; then the push. */
+export function buildAndPush(image: string, command: string) {
   const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
   });
-  const build = CI.step(`build ${required.image}`, function* () {
+  const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    return yield* repository.exec(buildCommand(required), { [CIInternal.uncached]: true });
+    return yield* repository.exec(command, { [CIInternal.uncached]: true });
   });
-  const push = CI.step(`push ${required.image}`, function* () {
+  const push = CI.step(`push ${image}`, function* () {
     const repository = yield* build;
-    return yield* repository.exec(pushCommand(required.image), { [CIInternal.uncached]: true });
+    return yield* repository.exec(pushCommand(image), { [CIInternal.uncached]: true });
   });
-  return CI.workflow(`build ${required.image}`, () => push);
+  return CI.workflow(`build ${image}`, () => push);
 }
 
 /** Marks the command that runs one planned check in its own Container. The host
@@ -239,6 +242,11 @@ export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
   return declaredSecrets(byId, byId.keys());
 };
 
+/** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
+ * commands that run the project's own install scripts from its checkout. */
+export const dependencyMarker = "/workspace/.effect-ci-dependencies";
+export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
+
 /** `install` in a container that may have started from an installed-workspace snapshot
  * (@effect-ci/cloudflare's installCommandMarker first line): its node_modules are used
  * only when this checkout's install key, from every manifest and lockfile, Node and the
@@ -247,6 +255,16 @@ export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
 export const installedSnapshotInstall = (install: string) => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
+  // The host computed this commit's key and started its image: nothing to install. The project's own
+  // scripts read its source, so they run on this checkout, never from the image.
+  `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
+  `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
+  `    s=$(date +%s%3N); sh ${dependencyScripts} >&2 || exit $?`,
+  "    echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; exit 0",
+  "  fi",
+  "  EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"",
+  "fi",
+  "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   `k=$({ echo '${install.replaceAll("'", "'\\''")}'; node -v; uname -m;`,
   "for f in pnpm-lock.yaml pnpm-workspace.yaml package-lock.json npm-shrinkwrap.json yarn.lock bun.lock bun.lockb .npmrc; do [ -f \"$f\" ] && { echo \"$f\"; cat \"$f\"; }; done;",
   "find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done; } | sha256sum | cut -c1-64)",

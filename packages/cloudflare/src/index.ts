@@ -238,6 +238,8 @@ const defaultInstance: ContainerInstance = "standard-4"
 export interface WorkspaceContainerOptions {
   readonly entrypoint?: ReadonlyArray<string>
   readonly image?: string
+  /** Started when `image` can't be (deleted, or not prepared): a project's dependency image is only a shortcut. */
+  readonly fallbackImage?: string
   readonly instance?: ContainerInstance
   /** Command that must succeed before a newly started or restored container is usable. */
   readonly readyCommand?: string
@@ -651,6 +653,18 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 
   private async ensureRunning(options: WorkspaceContainerOptions = {},
+    source?: { readonly repository: string; readonly revision: string }): Promise<void> {
+    const { fallbackImage, ...first } = options
+    if (!fallbackImage) return this.startWorkspace(first, source)
+    try { return await this.startWorkspace(first, source) }
+    catch (error) {
+      console.warn("[workspace] image didn't start: starting the default one", { image: first.image, error: String(error) })
+      if (this.container().running) await this.container().destroy("image didn't start")
+      return this.startWorkspace({ ...first, image: fallbackImage }, source)
+    }
+  }
+
+  private async startWorkspace(options: WorkspaceContainerOptions,
     source?: { readonly repository: string; readonly revision: string }): Promise<void> {
     const container = this.container()
 

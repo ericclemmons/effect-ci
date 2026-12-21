@@ -202,6 +202,25 @@ changes. If a container is lost mid-run, the run fails and you rerun it.
 Keep action bodies free of side effects outside `exec`: they also run during
 the plan.
 
+### Dependencies
+
+Checks don't install. When a commit lands on the default branch with a new lockfile, the host
+builds an image with its `node_modules` in the background, in a run named `dependencies-<image>`.
+Later runs with the same dependencies start from it; nothing waits for the build.
+
+- **What makes a new image:** the lockfile, a workspace manifest's dependencies or install scripts,
+  `.npmrc`, pnpm settings, patches, or the package manager's version.
+- **Your own `postinstall` and `prepare`** still run in each check, on its own checkout.
+- **Each check says which it did:** `dependencies: from the project's image, no install`, or
+  `dependencies: installing here:` and why.
+- **Only landed commits build images**, and the build gets no secrets. A branch that changes the
+  lockfile installs until it lands.
+- **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
+  workflows with their own `CI.image`, hosts with their own workspace image, and projects in a
+  subdirectory.
+
+`effect-ci teardown` deletes the images.
+
 ## Push a project
 
 ```sh
