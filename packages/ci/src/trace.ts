@@ -30,9 +30,10 @@ export interface RawTrace {
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 3: Git data, files outside the checkout and every listed folder are recorded. Older records may
+  /** 4: Git data, files outside the checkout and every listed folder are recorded,
+   * and it removed no tracked file. Older records may
    * hide an input, so they never match. */
-  readonly version: 3
+  readonly version: 4
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -295,7 +296,9 @@ export const traceKey = (root: string, cwd: string, command: string): string =>
 
 /** A path the cache can see: inside the root, outside its own and Git's state. */
 const inside = (root: string, path: string): string | undefined => {
-  const relativePath = relative(root, isAbsolute(path) ? resolve(path) : resolve(root, path))
+  const absolute = isAbsolute(path) ? resolve(path) : resolve(root, path)
+  // Most paths, and a big trace has tens of thousands.
+  const relativePath = absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : relative(root, absolute)
   if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath)) return undefined
   const [top, next] = relativePath.split("/")
   if (top === ".git" || (top === ".effect-ci" && next === "cache")) return undefined
@@ -358,7 +361,7 @@ const recordPath = (root: string, path: string) => path.startsWith(".git/") ? gi
 /** Digests of big files outside the checkout (a runtime's binary), kept while the file is untouched. */
 const outsideDigests = new Map<string, string>()
 
-const fileDigest = (root: string, path: string): string | null => {
+export const fileDigest = (root: string, path: string): string | null => {
   if (isIndex(path)) return indexDigest(root)
   const at = recordPath(root, path)
   try {
@@ -512,7 +515,7 @@ const hiddenProgram = (trace: RawTrace): string | undefined => {
 }
 
 /** Why a finished run can't be cached, or undefined when it can. */
-export const uncacheable = (root: string, trace: RawTrace): string | undefined => {
+export const uncacheable = (root: string, trace: RawTrace, before?: Before): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
   if (trace.incomplete) return trace.incomplete
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
@@ -523,6 +526,8 @@ export const uncacheable = (root: string, trace: RawTrace): string | undefined =
   if (hidden) return `it ran ${hidden}, whose reads macOS hides (one from Homebrew is traced)`
   const git = changedGit(root, trace)
   if (git) return `it changes Git's '${git}'`
+  // The tracer doesn't see a removal, and a replay wouldn't repeat it.
+  if (before) for (const path of before.files.keys()) if (before.tracked.has(path) && !isPresent(join(root, path))) return `it removes '${path}'`
   return undefined
 }
 
@@ -566,7 +571,7 @@ export const beforeRun = (root: string): Before => {
   for (const path of staged ? stagedPaths(staged) : found) {
     tracked.add(path)
     for (const folder of ancestors(path)) tracked.add(folder)
-    if (existsSync(join(root, path))) {
+    if (isPresent(join(root, path))) {
       found.add(path)
       for (const folder of ancestors(path)) folders.add(folder)
     }
@@ -582,6 +587,9 @@ export const beforeRun = (root: string): Before => {
   rmSync(clock)
   return { files, folders, tracked, index: staged && sha256(staged), at }
 }
+
+/** Whether a path is there, a dangling link too. */
+const isPresent = (path: string): boolean => { try { lstatSync(path); return true } catch { return false } }
 
 const sizeOf = (path: string): number => { try { return statSync(path).size } catch { return 0 } }
 
@@ -625,7 +633,7 @@ export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "fil
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
 export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before): TraceRecord | undefined => {
-  if (uncacheable(root, trace)) return undefined
+  if (uncacheable(root, trace, before)) return undefined
   const inputs = tracedInputs(root, cwd, trace, before)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
@@ -666,7 +674,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 3, command, files, dirs, outputs, folders, replaced }
+  return { version: 4, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -709,7 +717,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 3 ? record : undefined
+    return record.version === 4 ? record : undefined
   } catch {
     return undefined
   }

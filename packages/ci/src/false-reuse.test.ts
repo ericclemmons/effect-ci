@@ -14,17 +14,18 @@ const ci = fileURLToPath(new URL("index.ts", import.meta.url))
 const cli = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
 const skip = !traceBinary() && "no effect-ci-trace for this platform"
 
-/** A Git checkout whose one step runs `commands`. */
-const project = (commands: ReadonlyArray<string>, files: Readonly<Record<string, string>>) => {
+/** A Git checkout whose one step runs `commands`; `js` stands for someone's edit between two of them. */
+const project = (commands: ReadonlyArray<string | { readonly js: string }>, files: Readonly<Record<string, string>>) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-false-reuse-"))
   const write = (path: string, text: string) => writeFileSync(join(root, path), text)
   mkdirSync(join(root, ".agents"))
   write("package.json", '{"name":"false-reuse","type":"module"}')
   write(".gitignore", "dist/\n")
   write(".agents/ci.ts", `import * as CI from ${JSON.stringify(ci)}
+import { writeFileSync } from "node:fs"
 export const step = CI.step("step", function* () {
   const workspace = yield* (yield* CI.Source).checkout()
-  ${commands.map(command => `yield* workspace.exec(${JSON.stringify(command)})`).join("\n  ")}
+  ${commands.map(command => typeof command === "object" ? command.js : `yield* workspace.exec(${JSON.stringify(command)})`).join("\n  ")}
 })
 export default CI.on({ Push: () => step })
 `)
@@ -238,4 +239,31 @@ test("a program macOS hides from the tracer is never reused, and says why", { sk
   const second = at.run()
   assert.equal(second.reused, false)
   assert.match(second.output, /x2/)
+})
+
+test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {
+  // Two commands read different text, so no one checkout stands for the step.
+  using read = project(["cat in.txt > a.txt", { js: "writeFileSync('in.txt', 'two')" }, "cat in.txt > b.txt"], { "in.txt": "one" })
+  assert.match(read.run().output, /step: not cached: 'in\.txt' changed while it ran/)
+  read.write("in.txt", "one")
+  assert.equal(read.run().reused, false)
+  // An edit to what the first command wrote, seen by the second, or by none.
+  using written = project(["cat in.txt > a.txt", { js: "writeFileSync('a.txt', 'mine')" }, "cat a.txt"], { "in.txt": "one" })
+  assert.match(written.run().output, /step: not cached: 'a\.txt' changed while it ran/)
+  using last = project(["cat in.txt > a.txt", { js: "writeFileSync('a.txt', 'mine')" }], { "in.txt": "one" })
+  assert.match(last.run().output, /step: not cached: 'a\.txt' changed while it ran/)
+})
+
+test("a file a step removes stays removed: a tracked one ends its reuse, its own is not restored", { skip }, () => {
+  using tracked = project(["cat in.txt && rm gone.txt"], { "in.txt": "in\n", "gone.txt": "x" })
+  assert.match(tracked.run().output, /not cached: it removes 'gone\.txt'/)
+  tracked.write("gone.txt", "x")
+  assert.equal(tracked.run().reused, false)
+  assert.equal(tracked.exists("gone.txt"), false)
+  using own = project(["cat in.txt > tmp.txt", "rm tmp.txt && cat in.txt"], { "in.txt": "in\n" })
+  own.run()
+  assert.equal(own.run().reused, true)
+  assert.equal(own.exists("tmp.txt"), false)
+  own.write("tmp.txt", "mine")
+  assert.equal(own.run().reused, false)
 })

@@ -27,9 +27,10 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 5: Git data, files outside the checkout and every listed folder are recorded. Older records may
+  /** 6: Git data, files outside the checkout and every listed folder are recorded,
+   * and nothing else changed a file while it ran. Older records may
    * hide an input, so they never replay. */
-  readonly version: 5
+  readonly version: 6
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -98,7 +99,9 @@ export const moduleGraph = (entry: string, root: string): string => {
 
 /**
  * The inputs and outputs of a step's commands, or undefined when the step can't be replayed:
- * it ran no command, or one of them wasn't cached or ran under another root.
+ * it ran no command, or one of them wasn't cached or ran under another root. A string names a file that
+ * something else changed while the step ran: one command read or left it one way, and it was another
+ * way for a later command, or at the end.
  */
 export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   if (commands.length === 0) return undefined
@@ -111,12 +114,25 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
     if (!record || commandRoot !== root) return undefined
-    for (const [path, digest] of Object.entries(record.files)) if (!(path in files) && !written(path)) files[path] = digest
+    for (const [path, digest] of Object.entries(record.files)) {
+      const last = path in outputs ? outputs[path]! : path in files ? files[path]! : undefined
+      // Gone after a command wrote it: a later command removed it (the tracer doesn't see that).
+      if (last !== undefined && last !== digest && !(path in outputs && digest === null)) return path
+      if (!(path in files) && !written(path)) files[path] = digest
+    }
     for (const [path, digest] of Object.entries(record.dirs)) if (!(path in dirs) && !written(path)) dirs[path] = digest
     // The step's first write of a path says whether the path was there before the step.
     for (const path of record.replaced) if (!written(path)) replaced.add(path)
     Object.assign(outputs, record.outputs)
     for (const folder of record.folders ?? []) folders.add(folder)
+  }
+  for (const [path, digest] of Object.entries(outputs)) {
+    const now = Trace.fileDigest(root, path)
+    if (now === digest) continue
+    // The step made it and removed it again: nothing to restore, and it must be missing as it was before.
+    if (now !== null || replaced.has(path)) return path
+    delete outputs[path]
+    files[path] ??= null
   }
   return { files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
@@ -126,7 +142,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 5 ? record : undefined
+    return record.version === 6 ? record : undefined
   } catch {
     return undefined
   }

@@ -1255,7 +1255,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
-      const reason = changed !== undefined ? `'${changed}' changed while it ran` : Trace.uncacheable(root, trace) ?? "it read nothing in the checkout"
+      const reason = changed !== undefined ? `'${changed}' changed while it ran` : Trace.uncacheable(root, trace, before) ?? "it read nothing in the checkout"
       yield* Effect.logInfo(`${command}: not cached: ${reason}`)
     }
     return { result, record: reads }
@@ -2450,13 +2450,15 @@ const makeRuntime = (
           }
           return { replay, root, key: segmentKey }
         })
-        const recordStep = (attempt: { replay: StepAttemptReplay; root: string; key: () => string }, value: unknown) => {
+        /** Stores the step for a replay. Returns a file that something else changed while it ran, if any: not stored. */
+        const recordStep = (attempt: { replay: StepAttemptReplay; root: string; key: () => string }, value: unknown): string | undefined => {
           const { replay, root, key } = attempt
           const combined = replay.uncached ? undefined : StepReplay.combine(root, replay.commands)
+          if (typeof combined === "string") return combined
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 5, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 6, ...combined, value: stored })
           } catch {
             // The next run only loses the replay.
           }
@@ -2485,8 +2487,10 @@ const makeRuntime = (
               // A step that performed no own operation is reused while its key and the checkout match.
               const checkout = !attempt.replay.touched && node.executedCommands === 0 && node.approvals.length === 0
                 ? StepReplay.checkoutKey(attempt.root, attempt.key()) : undefined
-              if (checkout === undefined) recordStep(attempt, value)
-              else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
+              if (checkout === undefined) {
+                const changed = recordStep(attempt, value)
+                if (changed !== undefined) yield* Effect.logInfo(`${id}: not cached: '${changed}' changed while it ran`)
+              } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
               else StepReplay.rememberCheckout(attempt.root, checkout)
             }
             return value
