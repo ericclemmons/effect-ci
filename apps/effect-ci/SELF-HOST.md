@@ -448,9 +448,9 @@ branch: a branch's workflow that asks for one gets nothing. The step deploys
 with the same variables, so each of its deploys stores them again.
 
 A deploy restarts the host, and with it the run that deploys it. The run starts
-the step again, and that deploy finds nothing left to change. The step runs in
-the host's image, which has no Docker: a change to a `CI.image` Dockerfile still
-needs a workstation deploy.
+the step again, and that deploy finds nothing left to change. The step asks for
+an image with Docker Engine (`CI.image`), so a changed `CI.image` Dockerfile is
+built and deployed from the host too; an unchanged one is a ~1 s no-op.
 
 ## Secrets
 

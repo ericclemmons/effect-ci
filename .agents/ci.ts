@@ -83,11 +83,15 @@ export const deploy = CI.step<void>("deploy", function* () {
 // The Effect CI host this repository runs on deploys itself: on a commit it landed on main, this step
 // runs `alchemy deploy` for the host (apps/effect-ci). Its credentials are the host's own HOST_*
 // secrets (apps/effect-ci/infrastructure.ts selfDeploySecrets), which the host grants only to
-// landed main runs. Reused like any step when its inputs are unchanged; when a host deploy
-// restarts the run, the relaunched step's deploy finds nothing to change.
+// landed main runs. It runs in an image with Docker, so a changed CI.image deploys from the host too.
+// Reused like any step when its inputs are unchanged; when a host deploy restarts the run, the
+// relaunched step's deploy finds nothing to change.
 const hostSecrets = ["HOST_DEPLOY_TOKEN", "HOST_TOKEN_ISSUER", "HOST_OPERATOR_EMAILS", "HOST_NAME", "HOST_ACCOUNT_ID"];
 export const deployHost = CI.step("deploy host", function* () {
   yield* validate;
+  // Docker, so a deploy can build a changed CI.image. Only a landed main run reaches this step:
+  // the host runs that run again in this image (its checks replay from the queue run's receipts).
+  yield* CI.image(new URL("./ci/deploy-host.Dockerfile", import.meta.url));
   for (const name of hostSecrets) yield* CI.env(name);
   const workspace = (yield* install).directory("apps/effect-ci");
   return yield* workspace.exec([
