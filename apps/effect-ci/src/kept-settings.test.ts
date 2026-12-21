@@ -2,19 +2,22 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { refuseOlder } from "../live-settings.ts";
+import { refuseOlder, signIn } from "../live-settings.ts";
 
 /** `ci setup` with these variables (its flags set the same ones) on the host an earlier one left. */
 const setup = (env: Record<string, string>, live?: unknown) => {
   const { PATH, HOME } = process.env;
   const run = spawnSync(process.execPath, [fileURLToPath(new URL("./kept-settings.fixture.ts", import.meta.url))],
-    { env: { PATH, HOME, ...env }, input: live === undefined ? "" : JSON.stringify(live), encoding: "utf8", timeout: 180_000 });
+    { cwd: fileURLToPath(new URL("../../..", import.meta.url)), env: { PATH, HOME, ...env }, input: live === undefined ? "" : JSON.stringify(live), encoding: "utf8", timeout: 180_000 });
   return { ...run, ...(run.status === 0 ? JSON.parse(run.stdout.trim().split("\n").at(-1)!) as { settings: Record<string, any>; live: unknown } : { settings: {} as Record<string, any>, live: undefined }) };
 };
 
 const chosen = { EFFECT_CI_INSTANCE_TYPE: "standard-4", EFFECT_CI_MAX_RUNS: "5", EFFECT_CI_RUN_CONTAINERS: "7", EFFECT_CI_MAX_CONTAINERS: "40",
   EFFECT_CI_DEPLOY_REFS: "refs/heads/release", EFFECT_CI_PROJECT_ROOT: "examples/tutorial", EFFECT_CI_ARTIFACTS_NAMESPACE: "code", EFFECT_CI_OPERATOR_EMAILS: "a@example.invalid,b@example.invalid",
   EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/${"0".repeat(32)}/tools@sha256:${"a".repeat(64)}`, EFFECT_CI_DEPLOY_FROM_MAIN: "1" };
+/** The host an earlier setup left, then changed on Cloudflare. */
+const changed = (live: unknown, change: (host: any) => void) => { const host = structuredClone(live); change(host); return host; };
+const [a, b, c] = ["a@example.invalid", "b@example.invalid", "c@example.invalid"];
 
 test("setup again with no flags changes no setting; a flag changes only its own", () => {
   const first = setup(chosen);
@@ -82,4 +85,62 @@ test("a host that names only its CLI version, as one deployed before this did, i
   const host = { ...(setup({ SETUP_VERSION: "0.1.200" }).live as any) };
   host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => binding.name !== "EFFECT_CI_HOST_VERSION");
   assert.match(setup({ SETUP_VERSION: "0.1.95" }, host).stderr, /runs version 0\.1\.200/);
+});
+
+test("whoever was removed from the host on Cloudflare stays out, on its own next deploy and on a rerun of setup", () => {
+  const first = setup({ ...chosen, EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" });
+  const removed = changed(first.live, host => { host.applications[1].policies[0].include = [{ email: { email: a } }]; });
+  // `deploy host` holds the list the host was last deployed with, which still names b.
+  const landing = setup({ CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare", EFFECT_CI_TOKEN_ISSUER: "issuer",
+    EFFECT_CI_OPERATOR_EMAILS: `${a},${b}`, EFFECT_CI_WORKER_NAME: "effect-ci" }, removed);
+  assert.deepEqual(landing.settings.operators, [a], landing.stderr);
+  assert.match(landing.stderr, /changed on Cloudflare, and stays that way: a@example\.invalid; not let back in: b@example\.invalid/);
+  assert.deepEqual(setup({}, removed).settings.operators, [a]);
+  // Only --email changes it, and says how.
+  const asked = setup({ EFFECT_CI_OPERATOR_EMAILS: `${b},${c}`, EFFECT_CI_OPERATORS_CHOSEN: "1" }, removed);
+  assert.deepEqual(asked.settings.operators, [b, c]);
+  assert.match(asked.stderr, /becomes: b@example\.invalid, c@example\.invalid; added b@example\.invalid, c@example\.invalid; removed a@example\.invalid/);
+});
+
+test("access setup can't write the same again stops it; a renamed application or policy doesn't", () => {
+  const { live } = setup({ EFFECT_CI_OPERATOR_EMAILS: `${a},${b}` });
+  const renamed = changed(live, host => { host.applications[1].name = "My CI"; host.applications[1].policies[0].name = "team"; });
+  assert.deepEqual(setup({}, renamed).settings.operators, [a, b]);
+  const domain = changed(live, host => host.applications[1].policies[0].include.push({ email_domain: { domain: "example.invalid" } }));
+  const stopped = setup({}, domain);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /Can't keep who may sign in to effect-ci as it is: its Access policy "operators" has rules other than emails\. Nothing was changed\.[^]*ci setup --email <address>/);
+  assert.deepEqual(setup({ EFFECT_CI_OPERATOR_EMAILS: a, EFFECT_CI_OPERATORS_CHOSEN: "1" }, domain).settings.operators, [a]);
+
+  const access = (change: (policies: any[]) => void) => { const { applications } = structuredClone(live) as any; change(applications[1].policies); return signIn(applications[1]); };
+  assert.deepEqual(access(() => {}), { emails: [a, b] });
+  assert.deepEqual([
+    access(all => { all[0].require = [{ auth_method: { auth_method: "mfa" } }]; }),
+    access(all => { all[0].exclude = [{ email: { email: b } }]; }),
+    access(all => all.unshift({ name: "contractors", decision: "deny", include: [{ email: { email: b } }] })),
+    access(all => all.shift()), access(all => all.pop()), signIn(undefined),
+  ], [
+    { unkept: 'its Access policy "operators" has rules other than emails' },
+    { unkept: 'its Access policy "operators" has rules other than emails' },
+    { unkept: 'its Access policy "contractors" has rules other than emails' },
+    { unkept: "its Access application lets no one sign in" },
+    { unkept: "its Access application has 0 policies for service tokens, not one" },
+    { unkept: "its Access application wasn't found" },
+  ]);
+});
+
+test("a host whose Worker is gone isn't a new one; a first setup that failed halfway is", () => {
+  const { live } = setup(chosen);
+  const gone = changed(live, host => { delete host.worker; });
+  const stopped = setup({}, gone);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /Host effect-ci's Worker is gone, and its settings with it\. Nothing was changed\.\nWhat remains:\n {2}workflow effect-ci\n {2}Access application effect-ci-bypass\n {2}Access application effect-ci\n[^]*ci teardown --yes\n {2}ci setup\n/);
+  // Set up over what remains: new settings, but the same people.
+  const adopted = setup({ SETUP_ADOPT: "1" }, gone);
+  assert.deepEqual([adopted.settings.maxRuns, adopted.settings.operators], [20, [a, b]], adopted.stderr);
+  const damaged = setup({}, changed(live, host => { host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => binding.name !== "EFFECT_CI_HOST_NAME"); }));
+  assert.match(damaged.stderr, /Worker effect-ci has lost the settings that say it is an Effect CI host\. Nothing was changed\./);
+  // The Access application comes before the Worker, the rest after it.
+  const halfway = setup({}, changed(gone, host => { delete host.versions; host.applications.shift(); }));
+  assert.deepEqual([halfway.status, halfway.settings.operators], [0, [a, b]], halfway.stderr);
 });
