@@ -259,6 +259,8 @@ export type RuntimeEvent =
       readonly requestId: string
       readonly decision: ApprovalDecision
       readonly actor?: string
+      /** What answered it when no person did, such as an `EFFECT_CI_APPROVAL_*` variable. */
+      readonly via?: string
       /** An earlier matching approval answered it. */
       readonly replayed?: true
       readonly timestamp: string
@@ -521,6 +523,8 @@ export type ApprovalDecision = "approved" | "rejected"
 export interface ApprovalResult {
   readonly decision: ApprovalDecision
   readonly actor?: string
+  /** What answered it when no person did, such as the `EFFECT_CI_APPROVAL_SHIP_IT` variable. */
+  readonly via?: string
 }
 
 export interface ApprovalRuntimeRequest extends Omit<ApprovalRequest, "summary"> {
@@ -2977,6 +2981,7 @@ const makeRuntime = (
           requestId: id,
           decision: result.decision,
           ...(result.actor ? { actor: result.actor } : {}),
+          ...(result.via ? { via: result.via } : {}),
           timestamp: new Date().toISOString(),
         })
         if (result.decision !== "approved") {
@@ -3141,6 +3146,7 @@ const interpret = <A>(
       if (event.type === "approval.resolved" && !event.replayed) {
         const title = asked.get(`${event.stepId}\0${event.requestId}`)
         if (title) render?.approval(event.stepId, title, event.decision,
+          event.actor ? `by ${event.actor}` : event.via ? `via ${event.via}` : undefined,
           new RegExp(`^${event.workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} approval( \\d+)?$`).test(event.stepId))
       }
       if (event.type !== "step.status") return

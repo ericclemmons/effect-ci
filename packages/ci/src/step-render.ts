@@ -28,7 +28,7 @@ export interface StepRenderer {
    * An approval was answered: `✓ Ship it?  approved` or `× Ship it?  rejected`. A workflow-body
    * approval is its own step (`gate`): its line replaces that step's footer.
    */
-  readonly approval: (stepId: string, title: string, decision: "approved" | "rejected", gate: boolean) => void
+  readonly approval: (stepId: string, title: string, decision: "approved" | "rejected", how: string | undefined, gate: boolean) => void
 }
 
 export interface StepRenderOptions {
@@ -137,11 +137,13 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       if (grouped && focus !== stepId) done.add(stepId)
       release(stepId)
     },
-    approval: (stepId, title, decision, gate) => {
+    approval: (stepId, title, decision, how, gate) => {
       if (gate) gates.add(stepId)
+      // How it was answered: `via EFFECT_CI_APPROVAL_SHIP_IT`, or `by` the person who tapped.
+      const by = how ? ` ${how}` : ""
       options.write(decision === "approved"
-        ? `${paint.gray("✓")} ${title}  ${paint.gray("approved")}`
-        : `${paint.orange("×")} ${paint.bold(title)}  ${paint.orange("rejected")}`, "stdout")
+        ? `${paint.gray("✓")} ${title}  ${paint.gray(`approved${by}`)}`
+        : `${paint.orange("×")} ${paint.bold(title)}  ${paint.orange("rejected")}${paint.gray(by)}`, "stdout")
     },
   }
 }
