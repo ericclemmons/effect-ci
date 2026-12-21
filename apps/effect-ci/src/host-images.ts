@@ -225,3 +225,42 @@ export const buildCommand = ({ image, path }: RequiredImage) => {
   const context = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "."
   return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}'`
 }
+
+/** A host's own repositories in the account's registry (`<account>/<name>` from the catalog):
+ * the images its stack built (`effectci-image-<hash>-<host>-<id>`, older `effectci-workspace-…`
+ * and `effectci-docker-…`) and the ones its runs pushed (`<host>-ci-images`). The id is one
+ * segment, so `effect-ci` never matches `effect-ci-checks`'s repositories. */
+export const hostImageRepositories = (accountId: string, host: string, catalog: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const name = host.toLowerCase().replace(/[^a-z0-9._-]/g, "-")
+  const escaped = name.replace(/[.]/g, "\\.")
+  const own = new RegExp(`^${accountId}/(?:effectci-(?:image-[0-9a-f]{12}|workspace|docker)-${escaped}-[a-z0-9]{8,40}|${escaped}-ci-images)$`)
+  return catalog.filter(repository => own.test(repository))
+}
+
+/** Every repository in the account's registry (Docker Registry v2 `_catalog`, following its pages). */
+export const registryCatalog = async (credential: RegistryCredential, fetcher: typeof fetch = fetch): Promise<ReadonlyArray<string>> => {
+  const repositories: string[] = []
+  for (let path: string | undefined = "/v2/_catalog?n=1000"; path;) {
+    const response: Response = await fetcher(`https://${managedRegistry}${path}`, { signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) } })
+    if (!response.ok) throw Error(`Listing ${managedRegistry} failed (${response.status})`)
+    repositories.push(...((await response.json()) as { repositories?: string[] }).repositories ?? [])
+    path = response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1]
+  }
+  return repositories
+}
+
+/** Delete every tag of a registry repository (by digest); returns how many were deleted. */
+export const deleteRepositoryImages = async (repository: string, credential: RegistryCredential, fetcher: typeof fetch = fetch): Promise<number> => {
+  const listed = await fetcher(`https://${managedRegistry}/v2/${repository}/tags/list`, { signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) } })
+  if (listed.status === 404) return 0
+  if (!listed.ok) throw Error(`Listing ${repository} failed (${listed.status})`)
+  const digests = new Set<string>()
+  for (const tag of ((await listed.json()) as { tags?: string[] | null }).tags ?? []) {
+    const head = await fetcher(`https://${managedRegistry}/v2/${repository}/manifests/${tag}`, {
+      method: "HEAD", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential), accept: manifests } })
+    const digest = head.headers.get("docker-content-digest")
+    if (head.ok && digest && /^sha256:[a-f0-9]{64}$/.test(digest)) digests.add(digest)
+  }
+  for (const digest of digests) await deleteImage(`${managedRegistry}/${repository}@${digest}`, credential, fetcher)
+  return digests.size
+}
