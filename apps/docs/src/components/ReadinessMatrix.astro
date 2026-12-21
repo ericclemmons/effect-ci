@@ -66,7 +66,7 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
               {row.results.map((result, index) => (index === 0) === (product.id === "github") && result &&
                 <a href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
                   {result.passing ? "🟢" : result.failing ? "🔴" : "—"} {environmentLabels[index]}
-                  {environmentLabels[index] === "Hosted" && hosted && <> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt).slice(0, 10)}</time></>}
+                  {environmentLabels[index] === "Hosted" && result.reported && <> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt).slice(0, 10)}</time></>}
                 </a>)}
             </div>
             <Tabs class="source-tabs">

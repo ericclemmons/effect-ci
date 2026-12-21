@@ -79,10 +79,19 @@ export function cellResult(snapshot, names, app) {
   }
 }
 
+/** What a finished host run proves. A run that planned nothing, or skipped every step, proves nothing. */
+export function hostedConclusion({ status, output }) {
+  const nodes = (output?.nodes ?? []).filter(node => node.id !== "checkout")
+  const ran = node => ["complete", "reused", "verified"].includes(node.status)
+  if (status !== "complete" || nodes.some(node => !node.optional && node.status !== "skipped" && !ran(node))) return "failure"
+  return nodes.some(ran) ? "success" : "skipped"
+}
+
 // A Hosted cell: the recipe's run on the Effect CI host, or "not run" when the build collected none.
 export function hostedResult(hosted, recipe) {
   const run = hosted?.runs.find(run => run.recipe === recipe)
   if (!run) return { reported: false, passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)", href: hosted?.host ?? "https://effect-ci.ericclemmons.workers.dev" }
+  if (run.conclusion === "skipped") return { reported: false, passing: false, failing: false, state: "not run (its run had no step to run)", href: run.url ?? hosted.host }
   return {
     reported: true,
     passing: run.conclusion === "success",

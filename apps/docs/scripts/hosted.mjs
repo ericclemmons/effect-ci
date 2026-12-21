@@ -13,7 +13,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { compatibility, environments, exampleFiles } from "../src/compatibility.mjs"
-import { hostedPath, validateHosted } from "../src/readiness.mjs"
+import { hostedConclusion, hostedPath, validateHosted } from "../src/readiness.mjs"
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
 const repo = process.env.DOCS_HOSTED_REPO ?? "effect-ci-recipes"
@@ -33,12 +33,19 @@ async function write(snapshot) {
     Object.entries(counts).map(([key, runs]) => `${runs.length} ${key}`).join(", "))
 }
 
+// The results for 800c3f5 were collected before a run with no steps counted as not run.
+// Its stored runs show these recipes ran nothing. Delete once corrected results are published.
+const ranNothing = new Set(["conditional-deploy", "customize-container", "d1-migration", "deploy-hook",
+  "hitl-deploy", "ordered-deploy", "small-change", "workers-deploy"])
+const correct = snapshot => snapshot.sha !== "800c3f5a232900dba07f589bfb277c0323e1dd49" ? snapshot :
+  { ...snapshot, runs: snapshot.runs.map(run => ranNothing.has(run.recipe) ? { ...run, conclusion: "skipped" } : run) }
+
 async function reusePublished() {
   try {
     const response = await fetch(published, { redirect: "error", signal: AbortSignal.timeout(15_000) })
     // A build without credentials publishes `null`; that is no snapshot either.
     const snapshot = response.ok ? await response.json() : null
-    if (snapshot) return write(snapshot)
+    if (snapshot) return write(correct(snapshot))
     console.log(`Hosted: published snapshot unavailable (${response.ok ? "empty" : response.status}); no hosted evidence`)
   } catch (error) {
     console.log(`Hosted: published snapshot unavailable (${error.message}); no hosted evidence`)
@@ -146,10 +153,7 @@ async function collect() {
       const response = await host(`runs/${instanceId}`).catch(() => undefined)
       const body = response?.ok ? await response.json() : undefined
       if (body && ["complete", "errored", "terminated"].includes(body.status)) {
-        // A completed Workflow passes only when every required node completed (or was skipped).
-        const failed = body.status !== "complete" || (body.output?.nodes ?? [])
-          .some(node => !node.optional && !["complete", "skipped"].includes(node.status))
-        return { ...result, status: body.status, conclusion: failed ? "failure" : "success",
+        return { ...result, status: body.status, conclusion: hostedConclusion(body),
           ...(body.error?.message ? { detail: String(body.error.message).slice(-300) } : {}),
           seconds: Math.round((Date.now() - started) / 1000) }
       }
