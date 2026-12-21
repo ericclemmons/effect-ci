@@ -3,7 +3,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import * as CIInternal from "@effect-ci/ci/internal"
+import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, passedInRun, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -384,4 +385,38 @@ test("a branch idle past the snapshot sweep still reuses its pass, before any Co
       "the pass, found before any Container or snapshot")
   } finally { Date.now = now }
   assert.deepEqual(executed, ["c2"])
+})
+
+test("a pass is evidence for a dependent step only in its own run, on its own commit, by its own command, when it left no files", async () => {
+  const feature = newState()
+  const check = { stepId: "test", command: `${untracedCheckMarker} node --test`, cwd: root }
+  const pass = async (state: ReturnType<typeof newState>, run: string, commit: string, stdout: string, exitCode = 0, command = check.command) => {
+    await state.push(commit)
+    await runSuperseded(branch(state, "feature"), { ...check, command, root, run, commit,
+      execute: async () => ({ exitCode, stdout, stderr: "" }), readFile: async () => undefined, interrupt: async () => {} })
+  }
+  const passed = (run: string, commit: string, command = check.command) => passedInRun(branch(feature, "feature"), { ...check, command, run, commit })
+  await pass(feature, "run1", "c2", `tested\n${CIInternal.wroteNoFiles}\n`)
+  assert.equal(await passed("run1", "c2"), true)
+  assert.equal(await passed("run2", "c2"), false, "another run")
+  assert.equal(await passed("run1", "c3"), false, "another commit, even with the same tree")
+  assert.equal(await passed("run1", "c2", "node other.mjs"), false, "another command")
+  await pass(feature, "run3", "c1", `${CIInternal.wroteNoFiles}\neffect-ci: the check left files\n`)
+  assert.equal(await passed("run3", "c1"), false, "it left files, whatever it printed itself")
+  await pass(feature, "run4", "c0", `${CIInternal.wroteNoFiles}\n`, 1, "node failed.mjs")
+  assert.equal(await passed("run4", "c0", "node failed.mjs"), false, "it failed")
+})
+
+test("on a landing, the queue run's pass of exactly that commit is evidence in main's run", async () => {
+  const queue = newState(), main = newState()
+  const check = { stepId: "test", command: `${untracedCheckMarker} node --test`, cwd: root }
+  await queue.push("c2")
+  await runSuperseded(branch(queue, "queue/main/c2"), { ...check, root, run: "queue-run", commit: "c2",
+    execute: async () => ({ exitCode: 0, stdout: `${CIInternal.wroteNoFiles}\n`, stderr: "" }), readFile: async () => undefined, interrupt: async () => {} })
+  const landed = { ...branch(main, "main"), landedFrom: queue }
+  const own = { ...check, run: "main-run", commit: "c2" }
+  assert.equal(await passedInRun(landed, own), false, "not before main's run took it from the landed record")
+  assert.ok(await reusedResult(landed, own))
+  assert.equal(await passedInRun(landed, own), true)
+  assert.equal(await passedInRun(landed, { ...own, run: "later-main-run" }), false)
 })

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -6,7 +7,7 @@ import { join } from "node:path"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
-import { environmentCheckCache, trustedEvidenceCheckCache, trustedRunner } from "./check-evidence.ts"
+import { environmentCheckCache, passedSteps, passedStepsCheckCache, trustedEvidenceCheckCache, trustedRunner } from "./check-evidence.ts"
 
 test("signed input evidence is wired from the environment, with no project code", t => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-check-evidence-"))
@@ -91,4 +92,35 @@ test("a receipt for a pass that wrote files never skips the step: Vite+ restores
   assert.equal(await lookup(["dist/app.js"]), false)
   // A receipt from before writes were recorded: unknown, so the step runs once and is signed again.
   assert.equal(await lookup(), false)
+})
+
+test("a step that passed in this run is skipped only on that commit's unchanged tree, and leaves no receipt", async t => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-passed-steps-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, encoding: "utf8" }).trim()
+  writeFileSync(join(root, "app.ts"), "export {}\n")
+  git("init", "-q"); git("add", "-A"); git("commit", "-qm", "one")
+  const commit = git("rev-parse", "HEAD")
+  const request = (stepId: string) => ({ command: "node --test", event: { _tag: "Push" as const, raw: { provider: "cloudflare" as const } },
+    stepId, workflowId: "ci", workspace: CI.Workspace.local(root) })
+  const recorded: string[] = []
+  const lookup = (stepId: string, evidence = { commit, steps: ["test"] }) => Effect.runPromise(passedStepsCheckCache(evidence).lookup(request(stepId)))
+  assert.equal(await lookup("test"), true)
+  assert.equal(await lookup("lint"), false, "another step")
+  assert.equal(await lookup("test", { commit: "a".repeat(40), steps: ["test"] }), false, "another commit")
+  const next = { lookup: () => Effect.succeed(false), record: (request: { stepId: string }) => Effect.sync(() => { recorded.push(request.stepId) }) }
+  assert.equal(await Effect.runPromise(passedStepsCheckCache({ commit, steps: ["test"] }, next).lookup(request("test"))), true)
+  assert.deepEqual(recorded, [], "a skipped step is recorded nowhere")
+  // The CLI's own cache is no change; a file a step added or edited is another tree.
+  mkdirSync(join(root, ".effect-ci")); writeFileSync(join(root, ".effect-ci/x"), "")
+  assert.equal(await lookup("test"), true)
+  writeFileSync(join(root, "new.ts"), ""); assert.equal(await lookup("test"), false, "an added file")
+  rmSync(join(root, "new.ts")); writeFileSync(join(root, "app.ts"), "changed\n"); assert.equal(await lookup("test"), false, "an edited file")
+})
+
+test("malformed evidence is no evidence", () => {
+  const commit = "a".repeat(40)
+  assert.deepEqual(passedSteps(JSON.stringify({ commit, steps: ["test"] })), { commit, steps: ["test"] })
+  for (const value of [undefined, "", "1", "null", "{", "[]", JSON.stringify({ steps: ["test"] }), JSON.stringify({ commit: "main", steps: ["test"] }),
+    JSON.stringify({ commit, steps: "test" }), JSON.stringify({ commit, steps: [1] })]) assert.equal(passedSteps(value), undefined, String(value))
 })

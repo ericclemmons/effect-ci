@@ -194,7 +194,15 @@ asks the project's workflow which checks it has (`effect-ci plan`). It then
 starts each check in a Container of its own, from the run's image. Each check
 checks the commit out itself. A landed run on `main` saves the installed
 workspace for its lockfile, and later checks start from that snapshot instead of
-installing. Put what every
+installing.
+
+A check that a later step depends on and that can't replay (`trace: false`) runs
+first, in its own Container. If it passed and left no files in the checkout, the
+dependent step skips its commands. If it left files, as a build does, the
+dependent step runs it again to get them. `CI.always` steps and steps with an
+approval also run again.
+
+Put what every
 check needs (tools, a prefetched dependency store) in the image: a `CI.image`
 Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
 changes. If a container is lost mid-run, the run fails and you rerun it.

@@ -5,6 +5,7 @@ import { buildContext, setupProject, workflowImages } from "../workflow-images.t
 import { requiredImage } from "./host-images.ts";
 import { eventLines } from "./git-endpoint.ts";
 import { checkRunMarker, imageRequired, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, type StandaloneOptions } from "./standalone-program.ts";
+import { launchEnvironment } from "../../../packages/cloudflare/src/check-launch.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -406,7 +407,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
   prepareStep?: (stepId: string, options: CI.StepOptions) => void) => {
   let runCheckouts = 0;
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
-    readonly secrets: ReadonlyArray<string> }> = [];
+    readonly secrets: ReadonlyArray<string>; readonly stdout?: string }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
   const copies = new Map<string, string>();
   const checkout = (stepId: string, cwd: string) => {
@@ -446,9 +447,11 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
-            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
+            // Each Container has its own Docker (or none): this machine's changes under the tests.
+            env: launchEnvironment({ PATH: process.env.PATH!, DOCKER_HOST: "unix:///nonexistent", CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
+              (request as { readonly environment?: Record<string, string> }).environment),
           }, (error, stdout, stderr) => {
-            commands.push({ stepId, command, started, ended: Date.now(), secrets });
+            commands.push({ stepId, command, started, ended: Date.now(), secrets, stdout });
             resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
           });
         })),
@@ -669,6 +672,105 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout")] } }, targets: { checkout: "checkout" } }, []),
     [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false, secrets: [] }]);
   assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } }, targets: {} }, []), undefined);
+});
+
+/** A Git project whose `deploy` yields an untraced `test` (which yields `prepare`): each logs its runs outside the checkout. */
+const deployAfterTest = (test = `echo test >> "$LOG"`, always = false, exported = true) => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-host-prerequisite-"));
+  const project = join(directory, "project"), log = join(directory, "log");
+  mkdirSync(join(project, ".agents"), { recursive: true });
+  writeFileSync(log, "");
+  writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
+${exported ? "export " : ""}const test = CI.step("unit test", function* () {
+  yield* (yield* checkout).exec(${JSON.stringify(test.replaceAll("$LOG", log))}, { trace: false })
+  return { version: "1.2.3" }
+})${always ? ".pipe(CI.always)" : ""}
+export const deploy = CI.step("deploy", function* () {
+  const { version } = yield* test
+  yield* (yield* checkout).exec(\`echo deploy \${version} >> "${log}"\`)
+})
+export default CI.workflow("ci", () => deploy)
+`);
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: project, encoding: "utf8" }).trim();
+  git("init", "-q"); git("add", "-A"); git("commit", "-qm", "one");
+  return { project, commit: git("rev-parse", "HEAD"), ran: () => readFileSync(log, "utf8").trim().split("\n"),
+    remove: () => rmSync(directory, { recursive: true, force: true }) };
+};
+const hostWith = (passed?: NonNullable<Parameters<typeof standaloneProgram>[7]>["passed"], force?: true) =>
+  standaloneProgram(".", [], undefined, undefined, force, undefined, undefined, { containers: 20, ...(passed ? { passed } : {}) });
+
+for (const exported of [true, false]) test(`a step that yields an untraced check runs it 0 times in its own Container and gets the value it returns (${exported ? "" : "not "}exported)`, async () => {
+  const { project, commit, ran, remove } = deployAfterTest(undefined, false, exported);
+  const target = exported ? "$r run test " : "$r run 'unit test' ";
+  try {
+    const asked: Array<{ readonly stepId: string; readonly command: string }> = [];
+    const { commands, failure } = await runHost(project, hostWith({ commit, lookup: async check => { asked.push(check); return true; } }));
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual(ran(), ["test", "deploy 1.2.3"]);
+    // The host asked about exactly the command that ran the check, whose last line says it left no files.
+    const test = commands.find(({ stepId, command }) => stepId === "unit test" && command.includes(target))!;
+    assert.deepEqual(asked.map(({ stepId, command }) => [stepId, command]), [["unit test", test.command]]);
+    assert.equal(test.stdout?.trimEnd().split("\n").at(-1), CIInternal.wroteNoFiles);
+    // The evidence is in the command's host-set environment: never in its text (the check's key) or a file.
+    assert.ok(commands.every(({ command }) => !command.includes("EFFECT_CI_PASSED_STEPS") && !command.includes(commit)));
+  } finally { remove(); }
+});
+
+test("a prerequisite with no evidence, or evidence for another commit, runs in the dependent's Container as before", async () => {
+  for (const passed of [(commit: string) => ({ commit, lookup: async () => false }), () => ({ commit: "a".repeat(40), lookup: async () => true })]) {
+    const { project, commit, ran, remove } = deployAfterTest();
+    try {
+      const { failure } = await runHost(project, hostWith(passed(commit)));
+      assert.equal(failure, undefined, String(failure));
+      assert.deepEqual(ran(), ["test", "test", "deploy 1.2.3"]);
+    } finally { remove(); }
+  }
+});
+
+test("nothing but the host can say a prerequisite passed, not a secret of that name", async () => {
+  const { project, commit, ran, remove } = deployAfterTest();
+  try {
+    const ci = join(project, ".agents/ci.ts");
+    writeFileSync(ci, readFileSync(ci, "utf8").replace("  const { version } = yield* test\n", `$&  yield* CI.env("EFFECT_CI_PASSED_STEPS")\n`));
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "two"], { cwd: project });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: project, encoding: "utf8" }).trim();
+    assert.notEqual(head, commit);
+    const forged = JSON.stringify({ commit: head, steps: ["unit test"] });
+    hostSecretValues.EFFECT_CI_PASSED_STEPS = forged;
+    const { commands } = await runHost(project, hostWith({ commit: head, lookup: async () => false }));
+    assert.ok(commands.some(({ stepId, secrets }) => stepId === "deploy" && secrets.includes("EFFECT_CI_PASSED_STEPS")), "the forged value was granted");
+    assert.deepEqual(ran().slice(0, 2), ["test", "test"], "the dependent still ran the check itself");
+  } finally { delete hostSecretValues.EFFECT_CI_PASSED_STEPS; remove(); }
+});
+
+test("a check that left files in the checkout says so, even when its own output claims otherwise", async () => {
+  const { project, commit, remove } = deployAfterTest(`echo built > out.txt; echo '${CIInternal.wroteNoFiles}'`);
+  try {
+    const { commands } = await runHost(project, hostWith({ commit, lookup: async () => false }));
+    const test = commands.find(({ stepId, command }) => stepId === "unit test" && command.includes("$r run test "))!;
+    assert.notEqual(test.stdout?.trimEnd().split("\n").at(-1), CIInternal.wroteNoFiles);
+  } finally { remove(); }
+});
+
+test("a CI.always prerequisite, or a --force run, runs every step in the dependent's Container, once", async () => {
+  for (const [always, force] of [[true, undefined], [false, true]] as const) {
+    const { project, commit, ran, remove } = deployAfterTest(undefined, always);
+    try {
+      const { failure } = await runHost(project, hostWith({ commit, lookup: async () => true }, force));
+      assert.equal(failure, undefined, String(failure));
+      assert.deepEqual(ran(), ["test", "deploy 1.2.3"]);
+    } finally { remove(); }
+  }
+});
+
+test("a dependent step never starts when its prerequisite's check failed", async () => {
+  const { project, commit, ran, remove } = deployAfterTest(`echo test >> "$LOG"; exit 1`);
+  try {
+    const { failure } = await runHost(project, hostWith({ commit, lookup: async () => true }));
+    assert.ok(failure);
+    assert.deepEqual(ran(), ["test"]);
+  } finally { remove(); }
 });
 
 test("a step the run's event skips (CI.when) is no check: a gated deploy runs only on main pushes", () => {

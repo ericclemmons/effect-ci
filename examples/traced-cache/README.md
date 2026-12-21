@@ -91,7 +91,9 @@ its tracer:
 
 [`.agents/ci.ts`](../../.agents/ci.ts#symbol=tests "source")
 
-It runs once on every run, untraced, and its step never replays. `-v` says why:
+It runs on every run, untraced, and its step never replays from an earlier one.
+On an effect-ci host, a step that depends on it doesn't run it again if it
+passed in the same run and left no files behind. `-v` says why:
 
 ```console
 [test 1 of 6] node scripts/test.ts 1/6: not cached (untraceable): the workflow runs it with trace: false

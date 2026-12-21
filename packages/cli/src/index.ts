@@ -989,7 +989,8 @@ const selectedWorkflow = (
   const available = runTargets(program.steps)
   // Validate the entire selection before running any step.
   const selected = targets.map(target => {
-    const step = available[target]
+    // An Effect CI host runs an untraced prerequisite as its own check by its step id, exported or not.
+    const step = available[target] ?? (process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? CIInternal.moduleStep(target) as Target | undefined : undefined)
     if (!step) throw new CliFailure(
       "CI_UNKNOWN_TARGET", ExitCode.usage, `Unknown target: ${target}${Object.keys(available).length === 0
         ? ". No exported steps were found; export CI steps from your workflow to select them by name." : ""}`,

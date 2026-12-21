@@ -373,8 +373,8 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   // The event too: which checks a plan forks depends on its CI.when conditions (a main push
   // forks deploy; a queue candidate reading main's plans must not).
   const event = projectEvent(parameters).event;
-  // "checks-v2": a planned check carries its declared secrets (least privilege).
-  const key = (event: CI.Event | undefined) => JSON.stringify(["checks-v2", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
+  // "checks-v3": a planned check carries its declared secrets and its untraced prerequisites.
+  const key = (event: CI.Event | undefined) => JSON.stringify(["checks-v3", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
     ...(event ? [event._tag, event.ref ?? null] : [])]);
   return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}),
@@ -500,6 +500,11 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
             { ...check, run: instanceId, commit: parameters.revision });
         },
+        // Only this run's own passes of its commit, or the queue run's that landed it (passedInRun).
+        passed: { commit: parameters.revision, lookup: async check => {
+          const supersede = await runSupersede(environment, { exports, parameters });
+          return !!supersede && await Cloudflare.passedInRun(supersede, { ...check, run: instanceId, commit: parameters.revision });
+        } },
         ...(plans ? { plans } : {}),
         planInIsolate }).workflow;
   },

@@ -20,7 +20,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { grantedSecrets, uncached } from "./uncached.ts"
+export { grantedSecrets, hostEnvironment, uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -37,6 +37,20 @@ export { contextSources, imageInputs } from "./image-inputs.ts"
 
 /** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, string>()
+
+/** Steps created while the workflow's modules loaded, by id, exported or not; undefined when two
+ * share an id. A step a body creates as it runs isn't here: another process might not create it. */
+const moduleSteps = new Map<string, object | undefined>()
+let modulesLoaded = false
+/** Called as each step is created. `revised`: the same step again, with CI.always or CI.rollback. */
+export const registerStep = (id: string, step: object, revised = false): void => {
+  if (!modulesLoaded) moduleSteps.set(id, moduleSteps.has(id) && !revised ? undefined : step)
+}
+/** Called when a workflow starts: steps created from here on belong to a body. */
+export const stopRegisteringSteps = (): void => { modulesLoaded = true }
+/** The one step with this id that loading the workflow's modules creates, if there is exactly one. */
+export const moduleStep = (id: string): Effect.Effect<unknown, unknown, any> | undefined =>
+  moduleSteps.get(id) as Effect.Effect<unknown, unknown, any> | undefined
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -267,6 +281,10 @@ export const matchesCondition = (
 /** In a host check's command: a command it runs can't run under a tracer (`trace: false`), so the
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
 export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
+
+/** The last line the host's own wrapper prints after an untraced check that passed and left the
+ * checkout as it found it: skipping it later in the same run loses nothing. */
+export const wroteNoFiles = "effect-ci: the check left no files"
 
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()

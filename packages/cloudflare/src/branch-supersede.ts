@@ -481,6 +481,19 @@ const landedResult = async (options: SupersedeOptions,
   return proven.result
 }
 
+/**
+ * Whether this run holds a pass of exactly this check on exactly its commit that left the checkout
+ * as it found it: its own attempt, or the pass of the merge queue run that landed the commit, which
+ * `landedResult` recorded as this run's. No other run's or commit's pass is one, nor a check that
+ * wrote files (a later step may read them). Read from the branch's coordinator, which only the host writes.
+ */
+export const passedInRun = async (options: Pick<SupersedeOptions, "coordinator">,
+  check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<boolean> => {
+  const attempt = await options.coordinator.attempt(`${check.run}\n${checkKey(check)}`)
+  return attempt?.state === "passed" && attempt.run === check.run && attempt.commit === check.commit &&
+    attempt.result?.exitCode === 0 && attempt.result.stdout.trimEnd().split("\n").at(-1) === CIInternal.wroteNoFiles
+}
+
 export const reusedResult = async (options: SupersedeOptions,
   check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
   const landed = await landedResult(options, check)

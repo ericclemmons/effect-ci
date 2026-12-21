@@ -181,6 +181,23 @@ export function buildAndPush(image: string, command: string) {
  * supersedes that command, by inputs, on the run's branch; nothing else it runs. */
 export const checkRunMarker = "EFFECT_CI_HOST_CHECK=1";
 export const isCheckRun = (_stepId: string, command: string) => command.includes(checkRunMarker);
+// Every file and folder of the repository, but Git's and the caches a tool keeps for itself, and
+// the local Docker images: node (the CLI needs it) prints one digest.
+const checkoutDigest = `node -e 'const f=require("fs"),c=require("child_process"),h=require("crypto").createHash("sha256");` +
+  `const w=d=>{for(const e of f.readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:1)){` +
+  `if([".git",".effect-ci"].includes(e.name)||/[/]node_modules$/.test(d)&&[".cache",".vite",".vite-temp"].includes(e.name))continue;` +
+  `const p=d+"/"+e.name;if(e.isDirectory()){h.update(p+"/\\n");w(p)}else{const s=f.lstatSync(p);h.update([p,s.size,s.mtimeMs,s.ino,s.mode].join()+"\\n")}}};` +
+  `w(c.execSync("git rev-parse --show-toplevel").toString().trim());` +
+  `h.update(String(c.spawnSync("docker",["images","-aq","--no-trunc"],{timeout:1e4}).stdout));console.log(h.digest("hex"))' 2>/dev/null`;
+/** An untraced check's command, whose last line of output says whether it left files behind. No
+ * trace says what it wrote, and a dependent step skips it only when it wrote nothing. Every
+ * untraced check has it: a landed run finds the merge queue run's pass by the same command. */
+const leavesFiles = (command: string) => {
+  const line = command.indexOf("\n") + 1;
+  return `${command.slice(0, line)}before=$(${checkoutDigest}); (${command.slice(line)}); code=$?; [ $code = 0 ] || exit $code; ` +
+    `if [ -n "$before" ] && [ "$before" = "$(${checkoutDigest})" ]; then echo '${CIInternal.wroteNoFiles}'; else echo 'effect-ci: the check left files'; fi`;
+};
+
 /** Containers a run's checks use at once, unless the host is configured otherwise:
  * GitHub Free's concurrent-job limit, as for runs. */
 export const defaultRunContainers = 20;
@@ -201,6 +218,11 @@ export interface PlannedCheck {
   /** The secrets its steps declare, prerequisites included: the host grants its `effect-ci run`
    * these and no others, and nothing else in its Container any. */
   readonly secrets: ReadonlyArray<string>;
+  /** The untraced checks among its prerequisites: each runs first, as a check of its own, and its
+   * `effect-ci run` doesn't run one again that the host saw pass in this run. */
+  readonly prerequisites?: ReadonlyArray<string>;
+  /** Here only because another check depends on it: a --force run leaves it to that check. */
+  readonly prerequisite?: true;
   /** The most `memory` any of its steps asks for, prerequisites included: its Container's size. */
   readonly memory?: CI.StepOptions["memory"];
 }
@@ -211,6 +233,9 @@ interface PlanNodeShape {
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
   readonly rollbackFor?: string;
+  readonly always?: true;
+  readonly selectable?: true;
+  readonly approvals?: ReadonlyArray<unknown>;
   readonly condition?: CI.Condition;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
@@ -281,6 +306,8 @@ export const installedSnapshotInstall = (install: string) => ["# effect-ci insta
 /** The host's own steps: they run in the run's own Container, never a check's. */
 export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
+// A step id the host puts in a check's command (quoted) and its first comment line.
+const selectableId = /^[a-zA-Z0-9][a-zA-Z0-9 :.,/@()_-]{0,127}$/;
 
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`
  * the run's): the project's plan (`effect-ci plan --format=json`), and the action
@@ -300,9 +327,10 @@ process.stdout.write(JSON.stringify({ plan, targets: Object.fromEntries(targets.
 
 /** The checks to fork from a project's plan (`planScript`'s output): the requested
  * goals (every action, without goals) that no other requested one runs on its way.
- * Each runs its own prerequisites in its own Container, as a GitHub job does. A
+ * Each runs its own prerequisites in its own Container, as a GitHub job does, except the untraced
+ * checks among them: no receipt replays one, so each is a check of its own that runs first. A
  * rollback runs only inside its own action's run. Undefined when there is no plan,
- * or a check is no target `effect-ci run` can select (its action isn't exported). */
+ * or a check is no target `effect-ci run` can select (its action isn't exported, nor an untraced step of its own). */
 export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
   const { plan, targets = {} } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } }; readonly targets?: Record<string, unknown> };
   const nodes = plan?.plan?.nodes;
@@ -337,17 +365,33 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
   const requested = (goals.length ? goals.map(goal => byName.get(goal) ?? goal) : [...byId.keys()])
     .filter(id => byId.has(id) && !byId.get(id)!.rollbackFor && !skipped(id));
   const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id)));
-  if (!leaves.length || leaves.some(id => !names.has(id))) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
-  return leaves.map(id => {
+  // Its export name, or the id of a step that isn't exported (`const test = CI.step(…)`).
+  const target = (id: string) => names.get(id) ?? (byId.get(id)?.selectable && selectableId.test(id) && !byName.has(id) ? id : undefined);
+  if (!leaves.length || leaves.some(id => target(id) === undefined)) return undefined;
+  // A CI.always step runs every time and an approval is asked where its step runs: both stay in the
+  // dependent's Container, as does a step no `effect-ci run` can select (one a step's body creates).
+  const forked = (id: string) => {
+    const node = byId.get(id)!;
+    return target(id) !== undefined && !hostSteps.has(id) && !node.rollbackFor && !node.always && !node.approvals?.length && !skipped(id) &&
+      !!node.commands?.some(command => command?.trace === false);
+  };
+  const prerequisitesOf = (id: string) => [...closure(id)].filter(other => other !== id && byId.has(other) && forked(other));
+  const added = [...new Set(leaves.flatMap(prerequisitesOf))].filter(id => !leaves.includes(id));
+  const checks = [...added, ...leaves];
+  return checks.map(id => {
     const own = closure(id);
+    const prerequisites = prerequisitesOf(id);
     const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !own.has(node)));
-    const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
+    // Never one that depends on this check itself.
+    const after = checks.filter(other => other !== id && (prerequisites.includes(other) ||
+      !closure(other).has(id) && [...closure(other)].some(node => waits.has(node))));
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
-    return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
-      ...(untraced ? { untraced: true as const } : {}), secrets: declaredSecrets(byId, own),
+    return { target: target(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
+      ...(untraced ? { untraced: true as const } : {}), ...(prerequisites.length ? { prerequisites } : {}),
+      ...(added.includes(id) ? { prerequisite: true as const } : {}), secrets: declaredSecrets(byId, own),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
 };
@@ -386,6 +430,9 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  /** The run's commit, and whether the host saw exactly this check command pass on it in this run, or
+   * in the merge queue run that landed it, and leave no files: a dependent check doesn't run it again. */
+  readonly passed?: { readonly commit: string; readonly lookup: (check: CheckCommand) => Promise<boolean> };
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
@@ -494,30 +541,33 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
   // A check's first line names it: the branch coordinator labels its decisions with it.
   const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
-    untraced = false) =>
-    [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
+    untraced = false) => {
+    const command = [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       ...(check ? [checkRunMarker] : []),
       ...(untraced ? [CIInternal.untracedCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approvalVariables(approved),
-      "$r run", ...goals, ...flags,
+      "$r run", ...goals.map(goal => targetName.test(goal) ? goal : quote(goal)), ...flags,
       "--format=text"].join(" ");
+    return check && untraced ? leavesFiles(command) : command;
+  };
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, untraced = false) => {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, untraced = false,
+    passed?: ReadonlyArray<string>) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, untraced), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, untraced, passed), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, untraced: boolean) => Effect.gen(function* () {
+    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, untraced: boolean, passedSteps: ReadonlyArray<string> = []) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -538,7 +588,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // while it waits, and restored to run again with that one step approved.
     // Rejection fails the run.
     const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, any> =>
-      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets }).pipe(Effect.catchIf(
+      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets,
+        // Always the host's own answer, empty when nothing passed: no secret or event of that name is left to stand in for it.
+        [CIInternal.hostEnvironment]: { EFFECT_CI_PASSED_STEPS: passedSteps.length ? JSON.stringify({ commit: options.passed!.commit, steps: passedSteps }) : "" } }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
@@ -662,6 +714,19 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
   const checks = new Map<string, Effect.Effect<unknown, unknown, any>>();
+  /** A check's exact command and folder: how the host finds its pass. */
+  const checkCommand = (check: PlannedCheck): CheckCommand => ({ stepId: check.stepId,
+    command: goalsCommand([check.target], true, trusted !== undefined && !force, [], check.untraced),
+    cwd: root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}` });
+  /** The check's prerequisites the host saw pass in this run. Asked once they ran; no answer is no evidence. */
+  const passedPrerequisites = async (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>) => {
+    if (!options.passed || force) return [];
+    const passed = await Promise.all((check.prerequisites ?? []).map(async id => {
+      const prerequisite = all.get(id);
+      return prerequisite && await options.passed!.lookup(checkCommand(prerequisite)).catch(() => false) ? [id] : [];
+    }));
+    return passed.flat();
+  };
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
@@ -672,9 +737,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], check.untraced);
-        const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd }).catch(() => false))) {
+        if (yield* Effect.promise(() => options.reuse!(checkCommand(check)).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
           return { check: check.target };
         }
@@ -683,7 +746,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check.untraced);
+        const workspace = yield* install(repository);
+        const passed = yield* Effect.promise(() => passedPrerequisites(check, all));
+        yield* runGoals(workspace, [check.target], true, check.secrets, check.untraced, passed);
       }), release);
       return { check: check.target };
     }, check.memory ? { memory: check.memory } : {});
@@ -693,10 +758,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   };
   return {
     workflow: CI.workflow("hosted-ci", function* () {
-      const planned = yield* project;
+      const found = yield* project;
       // No checks: the plan's Container ran the whole workflow, and is done too.
-      if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
-      if (!planned.checks) return;
+      if (options.checkout && (found.checkedOut || !found.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
+      if (!found.checks) return;
+      // A --force run takes no evidence, so each check runs its own prerequisites, once.
+      const planned = { checks: force ? found.checks.filter(check => !check.prerequisite) : found.checks };
       const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { appendFileSync, readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import type { CheckCache } from "@effect-ci/ci"
@@ -91,6 +92,54 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
   }),
 })
 
+/** The steps the host says already passed in this run, on this commit (EFFECT_CI_PASSED_STEPS). */
+export interface PassedSteps {
+  readonly commit: string
+  readonly steps: ReadonlyArray<string>
+}
+let passed: PassedSteps | undefined
+
+/** Called by the container entrypoint only, before any project code runs. Anything malformed is no evidence. */
+export const passedSteps = (value: string | undefined): PassedSteps | undefined => {
+  try {
+    const { commit, steps } = JSON.parse(value ?? "") as { readonly commit?: unknown; readonly steps?: unknown }
+    return typeof commit === "string" && /^[a-f0-9]{40}$/.test(commit) && Array.isArray(steps) && steps.every(step => typeof step === "string")
+      ? { commit, steps } : undefined
+  } catch {
+    return undefined
+  }
+}
+export const loadPassedSteps = (value: string | undefined): void => { passed = passedSteps(value) }
+
+/** Whether `cwd`'s repository is `commit` with nothing changed or added: the tree the host's evidence is for. */
+const unchangedCheckout = (cwd: string, commit: string): boolean => {
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+  try {
+    return git("rev-parse", "HEAD") === commit &&
+      git("status", "--porcelain", "--untracked-files=all", "--", ":/", ":(top,exclude,glob)**/.effect-ci/**") === ""
+  } catch {
+    return false
+  }
+}
+
+/** A step that passed in this run is not run again on the same tree. It never becomes a receipt:
+ * the evidence is this process's alone, and `record` is `next`'s. */
+export const passedStepsCheckCache = (evidence: PassedSteps, next?: CheckCache): CheckCache => ({
+  lookup: request => Effect.gen(function* () {
+    if (evidence.steps.includes(request.stepId) && request.workspace.kind === "local") {
+      if (unchangedCheckout(request.workspace.cwd, evidence.commit)) {
+        yield* Effect.logInfo("passed in this run already, not run again")
+        return true
+      }
+      yield* Effect.logWarning(`${request.stepId}: passed in this run, but the checkout changed since: running it`)
+    }
+    return next ? yield* next.lookup(request) : false
+  }),
+  record: (request, result) => next ? next.record(request, result) : Effect.void,
+})
+
 /** The host's cache in its own container: reuse what it vouched for, and report new passes. */
-export const hostTrustedCheckCache = (): CheckCache | undefined =>
-  trusted.length || hostEvidence ? trustedEvidenceCheckCache(trusted, hostEvidence) : undefined
+export const hostTrustedCheckCache = (): CheckCache | undefined => {
+  const receipts = trusted.length || hostEvidence ? trustedEvidenceCheckCache(trusted, hostEvidence) : undefined
+  return passed ? passedStepsCheckCache(passed, receipts) : receipts
+}

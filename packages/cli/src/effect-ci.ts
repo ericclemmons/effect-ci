@@ -50,6 +50,13 @@ if (process.env.EFFECT_CI_TRUSTED_EVIDENCE) {
   loadTrustedEvidence(process.env.EFFECT_CI_TRUSTED_EVIDENCE)
   delete process.env.EFFECT_CI_TRUSTED_EVIDENCE
 }
+// The prerequisites that already passed in this run, on this commit, from the host that starts this
+// process: in its environment, not a file, so nothing that ran in the checkout before can write it.
+if (process.env.EFFECT_CI_PASSED_STEPS) {
+  const { loadPassedSteps } = await import("./check-evidence.ts")
+  if (process.env.EFFECT_CI_HOST_WORKSPACE === "1") loadPassedSteps(process.env.EFFECT_CI_PASSED_STEPS)
+  delete process.env.EFFECT_CI_PASSED_STEPS
+}
 // Where the host collects the evidence of this run's own passing checks.
 if (process.env.EFFECT_CI_HOST_EVIDENCE) {
   const { recordHostEvidence } = await import("./check-evidence.ts")

@@ -25,7 +25,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  moduleStep, registerStep, stopRegisteringSteps, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -36,7 +36,7 @@ import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { grantedSecrets, uncached } from "./uncached.ts"
+import { grantedSecrets, hostEnvironment, uncached } from "./uncached.ts"
 import { aliasTasks, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -104,6 +104,8 @@ export interface ExecOptions {
   readonly [uncached]?: true
   /** The host's secrets this command is granted, by name (a host program sets it). */
   readonly [grantedSecrets]?: ReadonlyArray<string>
+  /** What the host tells this command through its environment (a host program sets it). */
+  readonly [hostEnvironment]?: Readonly<Record<string, string>>
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
 }
@@ -202,6 +204,11 @@ export interface PlanNode {
     readonly paths: ReadonlyArray<string>
   }>
   readonly optional: boolean
+  /** A CI.always step: it runs every time, whatever passed before. */
+  readonly always?: true
+  /** A step with a `trace: false` command that a host can run as a check of its own by its id,
+   * exported or not: the workflow's modules create exactly this one step with it. */
+  readonly selectable?: true
   readonly options: InternalStepOptions
   /** Secret names required by the step. Values are never part of the plan. */
   readonly secrets: ReadonlyArray<string>
@@ -1486,6 +1493,8 @@ export interface CommandExecutionRequest {
   readonly bindings?: CommandBindings
   /** The host's secrets this command is granted, by name. An executor gives it no other. */
   readonly secrets?: ReadonlyArray<string>
+  /** What the host tells this command through its process environment. */
+  readonly environment?: Readonly<Record<string, string>>
   readonly command: string
   /** Position in the action, including commands reused by a check-cache layer. */
   readonly commandIndex?: number
@@ -2000,6 +2009,7 @@ export const step = <A>(
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
     ...(typeof body === "function" ? { source: body.toString() } : {}) })
   stepDefinitions.set(effect, id)
+  registerStep(id, effect)
   return effect
 }
 
@@ -2015,6 +2025,7 @@ export const rollback = (undo: Effect.Effect<unknown, unknown, any>) =>
     if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
     const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
     stepDefinitions.set(effect, definition.id)
+    registerStep(definition.id, effect, true)
     return effect
   }
 
@@ -2028,6 +2039,7 @@ export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>
   if (!definition || !stepDefinitions.has(self)) throw new Error("CI.always expects a CI step")
   const effect = runStep<A>({ ...definition, always: true })
   stepDefinitions.set(effect, definition.id)
+  registerStep(definition.id, effect, true)
   return effect
 }
 
@@ -2882,6 +2894,7 @@ const makeRuntime = (
             return commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
+              ...(execOptions?.[hostEnvironment] ? { environment: execOptions[hostEnvironment] } : {}),
               command,
               commandIndex,
               onOutput: (stream, text) => {
@@ -3176,6 +3189,9 @@ const toPlan = (
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),
       optional: runtime.optionalSteps.has(node.id),
+      ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
+      ...(node.commands.some(command => command.trace === false) && moduleStep(node.id) !== undefined &&
+        actionDefinitions.get(moduleStep(node.id)!) === runtime.definitions.get(node.id) ? { selectable: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       status: node.status,
@@ -3188,6 +3204,7 @@ const interpret = <A>(
   mode: WorkflowPlan["mode"],
   options: RunOptions,
 ) => Effect.suspend(() => {
+  stopRegisteringSteps()
   const local = options.workspacePersistence ? undefined : makeLocalWorkspacePersistence()
   return Effect.gen(function* () {
     const environment = options.env ?? "development"

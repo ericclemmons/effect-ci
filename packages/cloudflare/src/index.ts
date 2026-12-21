@@ -29,13 +29,13 @@ import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
 import { runSuperseded, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
-import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
+import { checkEventType, checkLaunchId, checkOutcome, launchEnvironment, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, artifactsChanges, artifactsReadsChanged, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker,
+  BranchState, artifactsChanges, artifactsReadsChanged, branchCoordinator, branchSupersede, checkReadsOf, passedInRun, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker,
   type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
@@ -2053,7 +2053,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
+      execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, secrets = [], environment: told, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2106,7 +2106,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
               const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
               await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
-                const environment = await options.commandEnvironment?.(stepId, secrets)
+                const environment = launchEnvironment(await options.commandEnvironment?.(stepId, secrets), told)
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
@@ -2154,7 +2154,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             if (result.stderr) onOutput("stderr", result.stderr)
             return result
           }
-          const environment = await options.commandEnvironment?.(stepId, secrets)
+          const environment = launchEnvironment(await options.commandEnvironment?.(stepId, secrets), told)
           const run = (text: string) => container.execute(
             text, workspace.cwd, stepId,
             input,

@@ -20,6 +20,11 @@ export interface CheckLaunch {
   readonly supersede?: { readonly run: string; readonly commit: string; readonly context: unknown }
 }
 
+/** A command's environment: what the host grants it (its secrets, the run's event), then what the
+ * host itself tells it, which no granted secret of the same name overrides. */
+export const launchEnvironment = (granted: Readonly<Record<string, string>> | undefined,
+  told: Readonly<Record<string, string>> | undefined): Record<string, string> => ({ ...granted, ...told })
+
 /** The completion event's payload: the command's result, or why there is none. */
 export type CheckOutcome =
   | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true }
