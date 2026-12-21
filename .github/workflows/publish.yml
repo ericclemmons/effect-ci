@@ -25,6 +25,8 @@ on:
 permissions:
   contents: write
   id-token: write
+  # Starts the release-time workflows (docs, the Actions baseline, recipe checks) below.
+  actions: write
 concurrency:
   group: publish
   cancel-in-progress: false
@@ -81,3 +83,12 @@ jobs:
           git tag "v$VERSION"
           git push origin HEAD:main "v$VERSION"
           gh release create "v$VERSION" --verify-tag --generate-notes --title "effect-ci $VERSION"
+      # A release made with GITHUB_TOKEN starts no `release` workflows; a dispatch does. These run
+      # at release, not on every main push, so the runner queue stays free for this one.
+      - name: Run the release-time workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in docs.yml transition-baseline.yml e2e.yml; do
+            gh workflow run "$workflow" --ref main
+          done

@@ -4,10 +4,12 @@
 # scripts/case-study-pairs.ts.
 name: GitHub Actions baseline (transition)
 
+# Pull requests, and main at release (publish.yml dispatches it) or by hand: not every main push.
 on:
   pull_request:
-  push:
-    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
