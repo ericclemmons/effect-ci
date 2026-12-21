@@ -1,6 +1,6 @@
 // What Effect CI says about each commit the repository browser shows: the run
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
-import { artifactsRunId, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, queueRunId, queueRunKey, type RunIndex } from "./artifacts-push.ts";
 
 export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped";
 
@@ -32,13 +32,16 @@ export const commitChecks = (run: string, instance: { readonly status: string; r
 /** Each commit's run, read together; commits without a run are left out. */
 export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: string, commits: ReadonlyArray<string>) => {
   const entries = await Promise.all(commits.map(async (commit): Promise<readonly [string, CommitChecks] | undefined> => {
-    const run = (await index.runFor(repo, commit).catch(() => undefined)) ?? artifactsRunId(repo, commit);
-    try {
-      const instance = await workflow.get(run);
-      return [commit, commitChecks(run, await instance.status())];
-    } catch {
-      return undefined;
+    // Its push run, else (a commit only ever pushed to the protected branch) its MergeQueue run.
+    const runs = [(await index.runFor(repo, commit).catch(() => undefined)) ?? artifactsRunId(repo, commit),
+      (await index.runFor(repo, queueRunKey(commit)).catch(() => undefined)) ?? queueRunId(repo, commit)];
+    for (const run of runs) {
+      try {
+        const instance = await workflow.get(run);
+        return [commit, commitChecks(run, await instance.status())];
+      } catch { /* the next */ }
     }
+    return undefined;
   }));
   return Object.fromEntries(entries.filter(entry => entry !== undefined));
 };

@@ -10,7 +10,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landPendingMerge, pushedBranch, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -91,19 +91,25 @@ const defaultRef = async (environment: Environment, parameters: GitHubCloudflare
   return name ? `refs/heads/${name}` : undefined;
 };
 
-const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> =>
-  !!parameters.ref && parameters.ref === await defaultRef(environment, parameters);
+/** Whether this run is its default branch's run of a commit the host landed there (artifacts-push.ts
+ * landedRun): only that run deploys, writes the default branch's receipts and its installed snapshot. */
+const hostLandedRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+  const main = await defaultRef(environment, parameters);
+  return landedRun(runIndex(exports), artifactsRepoName(environment, parameters.repository), main?.replace(/^refs\/heads\//, ""),
+    { ...(parameters.ref ? { ref: parameters.ref } : {}), revision: parameters.revision,
+      ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue } : {}) });
+};
 
 /** reuseNamespacesOf for this run: the default branch from its Artifacts repository. */
-export const reuseNamespaces = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) =>
-  reuseNamespacesOf(parameters, await defaultRef(environment, parameters));
+export const reuseNamespaces = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) =>
+  reuseNamespacesOf(parameters, await defaultRef(environment, parameters), await hostLandedRun(environment, exports, parameters));
 
 /** Vite+'s remote cache at cache.ci: every run reads its own namespace and the default
  * branch's, and writes its own, so a branch's tasks never seed what another replays
  * (TaskCacheOutbound). A queue candidate only reads: its run's tasks are not reused anywhere. */
-const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+const taskCacheEnvironment = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
   if (!environment.TASK_CACHE) return {};
-  const { own, reads } = await reuseNamespaces(environment, parameters);
+  const { own, reads } = await reuseNamespaces(environment, exports, parameters);
   const write = own && !own.startsWith("queue:") ? own : undefined;
   return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: write ? "read-write" : "read",
     ...(write ? { EFFECT_CI_CACHE_WRITE: write } : {}), EFFECT_CI_CACHE_READS: reads.join(" ") };
@@ -169,6 +175,15 @@ const sweepSnapshots = async (environment: Environment) => {
   }
 };
 
+/** POST /runs (artifacts-push.ts remoteRunAllowed). A body the run route can't read is its to refuse. */
+const mainRunAllowed = async (request: Request, environment: Environment, context: ExecutionContext): Promise<boolean> => {
+  let input: { repository?: unknown; ref?: unknown; revision?: unknown };
+  try { input = await request.clone().json(); } catch { return true; }
+  if (typeof input?.repository !== "string" || typeof input.revision !== "string") return true;
+  return remoteRunAllowed(environment, runIndex(context.exports),
+    { repository: input.repository, revision: input.revision, ...(typeof input.ref === "string" ? { ref: input.ref } : {}) });
+};
+
 async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
   {
     const path = new URL(request.url).pathname;
@@ -203,7 +218,13 @@ async function route(request: Request, environment: Environment, context: Execut
       return new Response("Cloudflare Access is required. Run the deploy script, which protects this Worker.", { status: 401 });
     const verify = async () => access;
     const forward = async (verified: Request, auth: OidcEnvironment) =>
-      projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+      // A run as an Artifacts repository's default branch only for a commit the host landed there.
+      // Asked only of a signed-in caller (ci.fetch refuses the rest), so it reveals nothing.
+      path === "/runs" && verified.method === "POST" && !!(auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN) &&
+      verified.headers.get("authorization") === `Bearer ${auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN}` &&
+      !await mainRunAllowed(verified, environment, context)
+        ? new Response("A run as the default branch is only for a commit the host landed there: push it to the host instead.\n", { status: 403 })
+        : projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
     if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
@@ -317,7 +338,7 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
     ...(event ? [event._tag, event.ref ?? null] : [])]);
   const changes = Cloudflare.artifactsChanges(artifacts, repo);
-  const namespaces = reuseNamespaces(environment, parameters);
+  const namespaces = reuseNamespaces(environment, exports, parameters);
   const keyed = (namespace: string) => JSON.stringify([namespace, key]);
   return {
     lookup: async () => {
@@ -354,7 +375,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const remote = parameters.trigger === "remote" ? parameters : undefined;
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
-        const namespaces = await reuseNamespaces(environment as unknown as Environment, parameters);
+        const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
         // The default branch's run of a commit the queue landed: what that queue run proved is now the default branch's.
         if (namespaces.promote && namespaces.own) {
           const promoted = await promoteHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, namespaces.promote, namespaces.own);
@@ -364,7 +385,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       },
       // The run's own passing checks become receipts in its own namespace: its branch's next run of the same files replays them.
       async lines => {
-        const { own } = await reuseNamespaces(environment as unknown as Environment, parameters);
+        const { own } = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
         const signed = await issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines, own);
         console.info("[host-receipts]", { instanceId, namespace: own, signed });
       },
@@ -420,11 +441,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       : run.stepId !== "checkout"
       ? { ...allowSecrets({ ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
+            landed: await hostLandedRun(environment as unknown as Environment, run.exports, parameters),
             ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
             ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) }) },
           [...Object.keys(hostSecrets(environment)), "CLOUDFLARE_API_TOKEN"]),
-        ...await taskCacheEnvironment(environment as unknown as Environment, parameters),
-        ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
+        ...await taskCacheEnvironment(environment as unknown as Environment, run.exports, parameters),
+        ...await hostLandedRun(environment as unknown as Environment, run.exports, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
@@ -521,8 +543,10 @@ export class EffectCIWorkflow extends RunWorkflow {
         (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
       // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
       const repo = artifactsRepoName(environment, event.payload.repository);
-      if (repo) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
-        effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4]));
+      // Only its MergeQueue run lands it: any other run of the commit checked another event.
+      const queue = event.payload.trigger === "remote" ? event.payload.queue : undefined;
+      if (repo && queue) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
+        effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], { queue }));
       return result;
     }
     finally {

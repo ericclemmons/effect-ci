@@ -2,7 +2,8 @@
 //
 // `effect-ci setup` creates these from the operator's `cf` login:
 // - `CLOUDFLARE_TOKEN_ISSUER`: a user API token that may create API tokens. A run
-//   on an allowed ref (default `refs/heads/main`) then gets a fresh 30-minute
+//   on an allowed ref (default `refs/heads/main`), for a commit the host itself landed
+//   there after its MergeQueue run passed, then gets a fresh 30-minute
 //   token scoped to Workers Scripts Write on the account. The run revokes every
 //   token it minted when it ends; expiry covers an interrupted run.
 // - Fallback, `CLOUDFLARE_DEPLOY_TOKEN`: a long-lived token scoped to Workers
@@ -73,7 +74,10 @@ export const runEventName = (run: RunEventSource): { readonly name: string; read
 export const runEnvironment = async (
   environment: DeployCredentialsEnvironment,
   run: { readonly instanceId: string; readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
-    readonly queue?: { readonly base: string }; readonly revision?: string },
+    readonly queue?: { readonly base: string }; readonly revision?: string;
+    /** The host landed this commit on this ref, its default branch, after its MergeQueue run passed
+     * (artifacts-push.ts landedRun). Nothing else deploys: not a raw push, not `POST /runs`. */
+    readonly landed?: boolean },
   fetcher: Fetch = fetch,
 ): Promise<Record<string, string>> => {
   // A commit waiting in a merge queue has not landed: a MergeQueue event (GitHub's
@@ -89,7 +93,7 @@ export const runEnvironment = async (
   const named = runEventName(run);
   const event: Record<string, string> = !named ? {}
     : { EFFECT_CI_EVENT: named.name, GITHUB_REF: named.ref, ...(run.schedule ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) } : {}) };
-  if (!accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
+  if (run.landed !== true || !accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
   const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
   if (!environment.CLOUDFLARE_TOKEN_ISSUER)
     return environment.CLOUDFLARE_DEPLOY_TOKEN

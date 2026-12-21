@@ -41,12 +41,14 @@ export const readWorkflowSource = async (repo: Reader, revision: string, root: s
 
 export interface ScheduleState { readonly repo: string; readonly cron: string }
 
-/** Starts the scheduled run of `repo`'s default branch head. Returns its instance ID, or why it did not start. */
+/** Starts the scheduled run of `repo`'s default branch head. Returns its instance ID, or why it did not start.
+ * Only a head the host landed (`landed`): a raw push the gate hasn't taken back yet never runs as the branch. */
 export const startScheduledRun = async (
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
   state: ScheduleState,
   scheduledTime: number,
+  landed: (repo: string, branch: string, revision: string) => Promise<boolean>,
 ): Promise<{ readonly instanceId: string } | { readonly skipped: string }> => {
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
   using artifacts = await environment.ARTIFACTS.get(state.repo);
@@ -55,6 +57,7 @@ export const startScheduledRun = async (
   const ref = `refs/heads/${defaultBranch}`;
   const [head] = await artifacts.log({ ref: defaultBranch, limit: 1 }).catch(() => []);
   if (!head) return { skipped: "no default branch" };
+  if (!await landed(state.repo, defaultBranch, head.hash)) return { skipped: `${defaultBranch} is at ${head.hash.slice(0, 7)}, which the host did not land` };
   const params: RemoteWorkflowParameters = {
     trigger: "remote", repository: remote, ref, revision: head.hash, schedule: { cron: state.cron, scheduledTime },
   };

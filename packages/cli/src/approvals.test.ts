@@ -49,10 +49,25 @@ test("without a decision the request fails unavailable, and a hosted run reports
   } finally { process.stderr.write = write }
   assert.equal(writes.length, 1)
   assert.ok(writes[0]!.startsWith(approvalRequestMarker))
-  assert.deepEqual(JSON.parse(writes[0]!.slice(approvalRequestMarker.length)), { stepId: "approve PR", title: "Approve?", summary: "Build passed" })
+  assert.deepEqual(JSON.parse(writes[0]!.slice(approvalRequestMarker.length)), { stepId: "approve PR", title: "Approve?", summary: "Build passed", key: "0123456789abcdef" })
   const approved = await Effect.runPromise(environmentApprovalHandler({ EFFECT_CI_APPROVAL_APPROVE_PR: "true" }).request(request))
   assert.deepEqual(approved, { decision: "approved" })
   assert.ok(CIInternal.approvalRequestMarker === approvalRequestMarker)
+})
+
+test("F4: a host's step decision answers only the request it showed; a different request on the rerun is reported again", async () => {
+  const writes: string[] = []
+  const write = process.stderr.write
+  process.stderr.write = ((chunk: string) => (writes.push(String(chunk)), true)) as typeof process.stderr.write
+  const hosted = (key: string) => environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_APPROVAL_APPROVE_PR: "true",
+    [CIInternal.approvedRequestEnvironmentName("approve PR")]: key })
+  try {
+    assert.deepEqual(await Effect.runPromise(hosted(request.key).request(request)), { decision: "approved" })
+    const changed = { ...request, summary: "Build passed, and 3 more packages", key: "fedcba9876543210" }
+    assert.ok(Exit.isFailure(await Effect.runPromiseExit(hosted(request.key).request(changed))), "the approver never saw this one")
+  } finally { process.stderr.write = write }
+  assert.equal(writes.length, 1)
+  assert.equal(JSON.parse(writes[0]!.slice(approvalRequestMarker.length)).key, "fedcba9876543210", "the host hears the new request")
 })
 
 test("a local terminal answers one request at a time; environment decisions and hosted runs never ask", async () => {

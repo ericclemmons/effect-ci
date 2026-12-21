@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit && tsc -p repo-browser/tsconfig.json",
+    "models": "zsh models/check.sh",
     "build": "cf build",
     "deploy": "alchemy deploy --stage effect-ci",
     "dev": "cf dev",
@@ -44,6 +45,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "tailwindcss": "^4.3.4",
+    "tla": "0.0.24",
     "typescript": "catalog:",
     "varlock": "1.23.0",
     "vite": "^7.1.12",

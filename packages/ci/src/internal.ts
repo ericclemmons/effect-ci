@@ -142,6 +142,13 @@ export const approvalId = (request: { readonly stepId: string; readonly title: s
 export const approvalEnvironmentNames = (request: { readonly stepId: string; readonly title: string }): ReadonlyArray<string> =>
   [...new Set([`EFFECT_CI_APPROVAL_${approvalId(request)}`, approvalEnvironmentName(request.stepId)])]
 
+/**
+ * What a host's step decision is bound to: the request key (`ApprovalRuntimeRequest.key`, a hash
+ * of every field) of the request it showed the approver. A rerun whose request differs is not
+ * answered by that decision: it asks again (`EFFECT_CI_APPROVED_REQUEST_DEPLOY=<key>`).
+ */
+export const approvedRequestEnvironmentName = (stepId: string): string => `EFFECT_CI_APPROVED_REQUEST_${approvalSuffix(stepId)}`
+
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"
 

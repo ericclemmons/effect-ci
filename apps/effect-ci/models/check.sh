@@ -1,0 +1,50 @@
+#!/bin/zsh
+# TLA-ts models of the protected default branch (see ../../../docs/adr/2026-12-20-event-conditions-and-protection.md §4).
+# Each model must hold; each mutant (a known hole put back) must be caught. `-workers 1` only:
+# TLA-ts 0.0.24 fails with more than one worker on these models.
+# Usage: zsh check.sh   (from apps/effect-ci/models; about 3 minutes)
+set -u
+cd ${0:A:h}
+mkdir -p out
+tla=(node ../node_modules/tla/dist/cli.js)
+[[ -e ../node_modules/tla/dist/cli.js ]] || tla=(npx --no-install tla)
+failed=0
+check() { # check <expect: ok|violated> <model file> [label]
+  local out=out/${3:-${2:r:r}}.out
+  $tla $2 -workers 1 > $out 2>&1
+  local verdict=ok
+  grep -q "is violated" $out && verdict=violated
+  grep -q "No error has been found" $out || [[ $verdict == violated ]] || verdict=error
+  local states=$(grep -oE "[0-9]+ distinct states found" $out | tail -1)
+  if [[ $verdict == $1 ]]; then print "✔ ${3:-$2}: $verdict ($states) $(grep -m1 -oE 'Invariant [A-Za-z]+ is violated' $out)"
+  else print "✖ ${3:-$2}: expected $1, got $verdict (see $out)"; failed=1; fi
+}
+mutant() { # mutant <model> <label> <perl substitution>: the model with one fix taken back
+  mkdir -p out/mutants
+  local file=out/mutants/${1:r:r}-$2.tla.ts
+  perl -0pe "$3" $1 | sed 's#"\.\./src/#"../../../src/#' > $file
+  cmp -s $1 $file && { print "✖ $2: the substitution changed nothing"; failed=1; return; }
+  check violated $file $2
+}
+check ok gate.tla.ts
+check ok queue.tla.ts
+check ok receipts.tla.ts
+check ok supersede.tla.ts
+check ok approval.tla.ts
+# F1: a refused take-back falls through to a main run (and main runs deploy whether landed or not).
+mutant gate.tla.ts F1-fallthrough 's/hostMove\(c, base\);[^\n]*\n  startQueueRun\(c\);/if (!hostMove(c, base)) { pending[c] = null; cred[c] = true; return; }\n  startQueueRun(c);/'
+# F1: the take-back returns to `before` even when `before` is itself a raw push the host holds.
+mutant gate.tla.ts F1-before 's/const base = trustedBase\(e.before\);/const base = e.before;/'
+# F1: host moves remembered by target commit, not by move.
+mutant gate.tla.ts F1-target 's/const move = e.before \+ e.after;/const move = moves.find(m => m[1] === e.after) ?? "";/'
+# F2: the queue (and a pending raw push) accept any passing run of the commit.
+mutant gate.tla.ts F2-any-run 's/if \(queueRun\[c\] === "passed" \|\| landed\[c\]\)/if (queueRun[c] === "passed" || featureRun[c] === "passed" || landed[c])/'
+# F3: the schedule runs whatever main's head is.
+mutant gate.tla.ts F3-schedule 's/if \(landed\[main\]\) scheduledCred\[main\] = true;/scheduledCred[main] = true;/'
+# POST /runs: a main run deploys whether the host landed the commit or not.
+mutant gate.tla.ts post-runs 's/const mainRun = \(c: C\) => \{ if \(landed\[c\]\) cred\[c\] = true; \};/const mainRun = (c: C) => { cred[c] = true; };/'
+# F4: the approval runs the rerun's request, whatever the approver saw.
+mutant approval.tla.ts F4-by-step 's/const bound = request === shown;/const bound = true;/'
+# A documented gap, not a fix: supersede may cancel with no trace yet or a stale prediction.
+mutant supersede.tla.ts supersede-gap 's#// export const cancelOnlyWhenInputsChanged#export const cancelOnlyWhenInputsChanged#'
+exit $failed

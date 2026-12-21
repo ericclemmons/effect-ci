@@ -31,10 +31,20 @@ export const environmentDecision = (environment: NodeJS.ProcessEnv,
 
 export const approvalRequestMarker = CIInternal.approvalRequestMarker
 
+/** A decision bound to another request (the host showed the approver a different one) answers
+ * nothing: the request is asked again. */
+const boundDecision = (environment: NodeJS.ProcessEnv,
+  request: { readonly stepId: string; readonly title: string; readonly key?: string }): CI.ApprovalDecision | undefined => {
+  const bound = environment[CIInternal.approvedRequestEnvironmentName(request.stepId)]
+  return bound !== undefined && bound !== request.key ? undefined : environmentDecision(environment, request)
+}
+
 export interface HostedApprovalRequest {
   readonly stepId: string
   readonly title: string
   readonly summary: string
+  /** The request's hash: the host binds its decision to it. */
+  readonly key?: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
 }
@@ -79,7 +89,7 @@ export const environmentApprovalHandler = (
     runsCommands: !hosted,
     ...(links && !hosted ? {
       links: (request: CI.ApprovalRuntimeRequest) => Effect.suspend(() => {
-        if (request.command || environmentDecision(environment, request)) return Effect.undefined
+        if (request.command || boundDecision(environment, request)) return Effect.undefined
         return Effect.tryPromise({
           try: async () => {
             const host = await links()
@@ -95,7 +105,7 @@ export const environmentApprovalHandler = (
       }),
     } : {}),
     request: (request) => Effect.suspend(() => {
-      const decision = environmentDecision(environment, request)
+      const decision = boundDecision(environment, request)
       if (request.command && (hosted || (!decision && !prompt))) {
         // The command belongs to the approver, not to a container or an agent.
         return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
@@ -138,7 +148,7 @@ export const environmentApprovalHandler = (
       }
       if (hosted) {
         const report: HostedApprovalRequest = {
-          stepId: request.stepId, title: request.title, summary: request.summary,
+          stepId: request.stepId, title: request.title, summary: request.summary, key: request.key,
           ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
         }
