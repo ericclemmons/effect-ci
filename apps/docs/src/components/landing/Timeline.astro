@@ -1,65 +1,69 @@
 ---
-// A light trace, like a devtools network panel or a Workers trace: one shared time axis,
-// one group of rows per CI (Effect CI orange, GitHub gray), each step a bar that grows
-// while it runs. A dashed marker (Effect CI done, or a second push) runs the full height.
-// Times are in units; `ms` is replay milliseconds per unit (play.client.ts).
-export type Row = { label: string; start: number; end: number; state?: "ok" | "cancelled" }
-export type Group = { name: string; tone: "effect" | "github"; rows: Row[]; total?: { at: number; text: string } }
-interface Props { groups: Group[]; max: number; ms?: number; marker?: { at: number; label: string }; tick?: { every: number; unit: string } }
-const { groups, max, ms = 1000, marker, tick } = Astro.props
+// Compact lanes under the terminal, one per CI, pinned: Effect CI orange, GitHub gray.
+// Every step is a segment on the shared axis, drawn as a ghost from the start, that fills
+// in while it runs (play.client.ts); overlapping steps take a second track. The label
+// shows the step running now and ends with the total. A dashed marker (Effect CI done, or
+// a second push) runs through both lanes. Times are in units; `ms` is replay ms per unit.
+export type Step = { label: string; start: number; end: number; state?: "ok" | "cancelled"; track?: 0 | 1 }
+export type Lane = { name: string; tone: "effect" | "github"; steps: Step[]; total: { at: number; text: string }; done?: string }
+interface Props { lanes: Lane[]; max: number; ms?: number; marker?: { at: number } }
+const { lanes, max, ms = 1000, marker } = Astro.props
 const pct = (n: number) => `${Math.min(100, (n / max) * 100)}%`
 const at = (n: number) => Math.round(n * ms)
-const ticks = tick ? Array.from({ length: Math.floor(max / tick.every) + 1 }, (_, i) => i * tick.every) : []
 ---
-<div class="timeline">
-  <div class="row axis"><span></span><span class="lane">
-    {ticks.map(t => <em class="t" style={`--x:${pct(t)}`}>{t}{tick!.unit}</em>)}
-    {marker && <b class="marker label" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}>{marker.label}</b>}
-  </span></div>
-  {groups.map(group => <>
-    <div class:list={["row group", group.tone]}>
-      <span class="name">{group.name}</span>
-      <span class="lane">
-        {marker && <b class="marker" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}></b>}
-        {group.total && <i class="span" style={`--l:0%;--w:${pct(group.total.at)};--d:${at(group.total.at)}ms`} data-at="30"></i>}
-        {group.total && <strong class="total" style={`--x:${pct(group.total.at)}`} data-at={at(group.total.at)}>{group.total.text}</strong>}
+<div class="lanes">
+  {lanes.map(lane => {
+    const tracks = lane.steps.some(step => step.track === 1)
+    return <div class:list={["lane", lane.tone, { tracks }]}>
+      <span class="label">
+        <b>{lane.name}</b>
+        <span class="now">
+          {lane.steps.map(step => <span data-at={at(step.start)}>{step.label}</span>)}
+          <span class="done" data-at={at(lane.total.at)}>{lane.done ?? "✓ done"}{lane.total.text && <em> · {lane.total.text}</em>}</span>
+        </span>
       </span>
+      <span class="track" role="img" aria-label={`${lane.name}: ${lane.steps.map(step => step.label).join(", ")}, ${lane.total.text}`}>
+        {marker && <b class="marker" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}></b>}
+        {lane.steps.map(step => <span class:list={["seg", step.state, `t${step.track ?? 0}`]} style={`--l:${pct(step.start)};--w:${pct(step.end - step.start)}`} title={step.label} tabindex="0">
+          <i style={`--d:${at(step.end - step.start)}ms`} data-at={at(step.start)}></i>
+        </span>)}
+      </span>
+      <span class="total" data-at={at(lane.total.at)}>{lane.total.text}</span>
     </div>
-    {group.rows.map(row => <div class:list={["row step", group.tone]} data-at={at(row.start)}>
-      <span class="label">{row.label}</span>
-      <span class="lane">
-        {marker && <b class="marker" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}></b>}
-        <i class:list={["bar", row.state]} style={`--l:${pct(row.start)};--w:${pct(row.end - row.start)};--d:${at(row.end - row.start)}ms`} data-at={at(row.start)}></i>
-      </span>
-    </div>)}
-  </>)}
+  })}
 </div>
 
 <style>
-  .timeline { display: grid; grid-template-columns: minmax(7rem, 15rem) minmax(0, 1fr); column-gap: 1rem; padding: .5rem 1rem .8rem; background: var(--nb-background); color: var(--nb-foreground); font: .74rem/1.5 var(--nb-font-mono, ui-monospace, monospace); }
-  .row { display: contents; }
-  .row > * { padding-block: .12rem; }
-  .lane { position: relative; min-height: 1.15rem; }
-  .axis .lane { min-height: 1.5rem; border-bottom: 1px solid var(--nb-border); }
-  .t { position: absolute; left: var(--x); top: .1rem; font-style: normal; color: var(--nb-muted-foreground); transform: translateX(-50%); font-size: .68rem; }
-  .t:first-child { transform: none; }
-  .name { margin-top: .45rem; font-weight: 700; }
-  .group .lane { margin-top: .45rem; }
-  .effect .name { color: #e0700f; }
-  .github .name { color: var(--nb-muted-foreground); }
-  .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--nb-foreground); transition: opacity .18s; }
-  .bar, .span { position: absolute; top: .32rem; bottom: .32rem; left: var(--l); width: var(--w); min-width: 2px; border-radius: 2px; transition: width var(--d) linear; }
-  .span { top: .55rem; bottom: .55rem; opacity: .45; }
-  .effect .bar, .effect .span { background: #f38020; }
-  .github .bar, .github .span { background: color-mix(in oklab, var(--nb-foreground) 38%, transparent); }
-  .bar.cancelled { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--nb-foreground) 30%, transparent) 0 3px, transparent 3px 6px) !important; border: 1px solid color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
-  .total { position: absolute; left: calc(var(--x) + .4rem); top: 0; font-weight: 700; white-space: nowrap; transition: opacity .2s; }
-  .effect .total { color: #e0700f; }
-  .marker { position: absolute; top: -.15rem; bottom: -.15rem; left: var(--x); border-left: 2px dashed #f38020; transition: opacity .2s; }
-  .marker.label { top: 0; bottom: -.15rem; padding-left: .35rem; color: #e0700f; font-weight: 600; white-space: nowrap; font-size: .7rem; background: var(--nb-background); }
-  :global(.playing) .step[data-pending] .label { opacity: 0; }
-  :global(.playing) .bar[data-pending], :global(.playing) .span[data-pending] { width: 0; min-width: 0; transition: none; }
-  :global(.playing) .total[data-pending], :global(.playing) .marker[data-pending] { opacity: 0; }
-  @media (max-width: 760px) { .timeline { grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); column-gap: .6rem; padding-inline: .7rem; } }
-  @media (prefers-reduced-motion: reduce) { .bar, .span { transition: none; } }
+  .lanes { display: grid; grid-template-columns: var(--lane-label) minmax(0, 1fr) var(--lane-tail); column-gap: .8rem; row-gap: 0; padding: .35rem .8rem .5rem; background: var(--nb-background); color: var(--nb-foreground); border-top: 1px solid var(--nb-border); font: .74rem/1.4 var(--nb-font-mono, ui-monospace, monospace); }
+  .lane { display: contents; }
+  .lane > * { padding-block: .3rem; }
+  .label { display: flex; gap: .5rem; min-width: 0; align-items: baseline; }
+  .label b { flex: none; }
+  .effect .label b, .effect .total { color: #e0700f; }
+  .github .label b, .github .total { color: var(--nb-muted-foreground); }
+  .now { position: relative; flex: 1; min-width: 0; height: 1.05rem; }
+  .now span { position: absolute; inset: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--nb-background); transition: opacity .15s; }
+  .track { position: relative; align-self: stretch; min-height: 1.1rem; }
+  .seg { position: absolute; top: .3rem; bottom: .3rem; left: var(--l); width: var(--w); min-width: 3px; border-radius: 2px; outline: none; }
+  .tracks .seg.t0 { bottom: 52%; } .tracks .seg.t1 { top: 52%; }
+  .seg::before { content: ""; position: absolute; inset: 0; border-radius: 2px; border: 1px solid color-mix(in oklab, var(--nb-foreground) 22%, transparent); background: color-mix(in oklab, var(--nb-foreground) 5%, transparent); }
+  .seg i { position: absolute; inset: 0 auto 0 0; width: 100%; border-radius: 2px; transition: width var(--d) linear; }
+  .effect .seg i { background: #f38020; }
+  .github .seg i { background: color-mix(in oklab, var(--nb-foreground) 40%, transparent); }
+  .seg.cancelled i { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--nb-foreground) 40%, transparent) 0 3px, transparent 3px 6px) !important; }
+  .seg:hover i, .seg:focus-visible i { filter: brightness(1.15); }
+  .seg:focus-visible { outline: 2px solid #f38020; outline-offset: 1px; }
+  .total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; transition: opacity .2s; }
+  .marker { position: absolute; top: -.35rem; bottom: -.35rem; left: var(--x); border-left: 2px dashed #f38020; transition: opacity .2s; z-index: 1; pointer-events: none; }
+  :global(.playing) .now span[data-pending], :global(.playing) .total[data-pending], :global(.playing) .marker[data-pending] { opacity: 0; }
+  :global(.playing) .seg i[data-pending] { width: 0; transition: none; }
+  .done em { display: none; font-style: normal; }
+  @media (max-width: 760px) {
+    .label b { font-size: 0; align-self: center; }
+    .label b::before { content: ""; display: block; width: .55rem; height: .55rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 40%, transparent); }
+    .effect .label b::before { background: #f38020; }
+    .total { visibility: hidden; }
+    .done em { display: inline; }
+  }
+  @media (prefers-reduced-motion: reduce) { .seg i { transition: none; } }
 </style>

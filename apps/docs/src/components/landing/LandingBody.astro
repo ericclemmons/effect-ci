@@ -13,7 +13,8 @@ import Terminal from "./Terminal.astro"
 import Graph from "./Graph.astro"
 import Bars from "./Bars.astro"
 import Ide from "./Ide.astro"
-import Timeline, { type Group } from "./Timeline.astro"
+import Timeline, { type Lane } from "./Timeline.astro"
+import Axis from "./Axis.astro"
 import TermSplit from "./TermSplit.astro"
 import Race from "./Race.astro"
 import Window from "./Window.astro"
@@ -34,17 +35,18 @@ const events = [
 // Effect CI restarts check-a and keeps check-b, whose pass counts for push 2; GitHub's
 // concurrency group cancels both and runs both again. Units: 40 ms of replay each.
 const supersede = { max: 115, ms: 40, push: 40 }
-const supersedeGroups: Group[] = [
-  { name: "Effect CI", tone: "effect", rows: [
-    { label: "✗ check-a · push 1", start: 0, end: 40, state: "cancelled" },
-    { label: "✓ check-b · counts for push 2", start: 0, end: 70 },
-    { label: "✓ check-a · push 2", start: 40, end: 85 },
+const supersedeLanes: Lane[] = [
+  { name: "Effect CI", tone: "effect", done: "✓ check-a, check-b", total: { at: 85, text: "" }, steps: [
+    { label: "▸ check-a", start: 0, end: 40, state: "cancelled", track: 0 },
+    { label: "▸ check-b", start: 0, end: 70, track: 1 },
+    { label: "✗ check-a superseded · ▸ check-b keeps running", start: 40, end: 85, track: 0 },
+    { label: "✓ check-b counts for push 2", start: 70, end: 70, track: 1 },
   ] },
-  { name: "GitHub Actions", tone: "github", rows: [
-    { label: "✗ check-a · push 1", start: 0, end: 40, state: "cancelled" },
-    { label: "✗ check-b · push 1", start: 0, end: 40, state: "cancelled" },
-    { label: "✓ check-a · push 2", start: 40, end: 85 },
-    { label: "✓ check-b · push 2", start: 40, end: 110 },
+  { name: "GitHub Actions", tone: "github", done: "✓ check-a, check-b", total: { at: 110, text: "" }, steps: [
+    { label: "▸ check-a", start: 0, end: 40, state: "cancelled", track: 0 },
+    { label: "▸ check-b", start: 0, end: 40, state: "cancelled", track: 1 },
+    { label: "✗ both cancelled · ▸ check-a", start: 40, end: 85, track: 0 },
+    { label: "▸ check-b", start: 40, end: 110, track: 1 },
   ] },
 ]
 const at = (unit: number) => unit * supersede.ms
@@ -217,8 +219,9 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 <Section id="supersede" wide kicker="Supersede by inputs" title="A new push restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
   <Window title="push 2 changes a/ while both checks run" light>
-    <Timeline groups={supersedeGroups} max={supersede.max} ms={supersede.ms} marker={{ at: supersede.push, label: "push 2" }} />
+    <Axis slot="header" max={supersede.max} ms={supersede.ms} marker={{ at: supersede.push, label: "push 2 changes a/" }} />
     <TermSplit effect={supersedeEffect} github={supersedeGithub} />
+    <Timeline lanes={supersedeLanes} max={supersede.max} ms={supersede.ms} marker={{ at: supersede.push }} />
   </Window>
 </Section>
 

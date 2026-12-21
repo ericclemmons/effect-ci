@@ -21,11 +21,12 @@ them, so HTML, search, and Markdown exports share the same content. The committe
 
 The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
 docs behind it. It shows rather than tells. Every Effect CI vs GitHub Actions comparison is
-one window (`Window.astro`): light on top (editors and timelines follow the site theme),
-dark terminals below, split 50/50 on the same line, Effect CI left, stacked on narrow
-screens. Recorded paired runs race on one light trace with both CIs' steps on a shared
-time axis and a full-height finish line when Effect CI is done (`Race.astro`,
-`Timeline.astro`, in the hero and the reuse tabs); supersede uses the same trace. Code
+one window (`Window.astro`): editors light on top, dark terminals split 50/50 on the same
+line, Effect CI left, stacked on narrow screens. Recorded paired runs (`Race.astro`, the hero
+and the reuse tabs) and supersede use a time axis as the title bar (`Axis.astro`), the dark
+terminal, then one compact light lane per CI (`Timeline.astro`): every step a ghost segment
+that fills in as it runs, the label showing the running step and ending with the total, and a
+dashed line through both lanes when Effect CI is done. Code
 examples are an IDE window, two editor tabs over the terminal (`Ide.astro`); the rest are
 two terminals (`SplitTerm.astro`). Effect CI alone where GitHub has no equivalent. Icons
 are the same everywhere: ▸ ran, ⚡ cached by Vite+, 🔏 verified by a host-signed receipt.

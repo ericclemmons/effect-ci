@@ -1,5 +1,5 @@
 ---
-// The dark terminal panel at the bottom of a light window, split 50/50 on the same line
+// The dark terminal panel of a light window, split 50/50 on the same line
 // as the panes above it: Effect CI's output left, GitHub's right. Stacks on narrow screens.
 import Lines from "./Lines.astro"
 import type { Line } from "./lines"
@@ -7,15 +7,13 @@ interface Props { effect: Line[]; github: Line[]; step?: number }
 const { effect, github, step } = Astro.props
 ---
 <div class="terminal">
-  <div class="head"><span>terminal</span></div>
   <div class="out e"><span class="who">Effect CI</span><Lines lines={effect} step={step} /></div>
   <div class="out g"><span class="who">GitHub Actions</span><Lines lines={github} step={step} /></div>
 </div>
 
 <style>
-  .terminal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: #0d1015; border-top: 1px solid var(--nb-border); }
+  .terminal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: #0d1015;  }
   .terminal > * { min-width: 0; }
-  .head { grid-column: 1 / -1; padding: .35rem 1rem; border-bottom: 1px solid #1f2630; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: #5d6776; }
   .g { border-left: 1px solid #1f2630; }
   .who { display: none; }
   @media (max-width: 760px) {

@@ -86,9 +86,10 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
   // The hero runs one merge commit on both CIs and names the checks.
   const hero = landing.slice(race, landing.indexOf('id="reuse"'))
-  assert.match(hero, /class="timeline"[^]*?Effect CI[^]*?GitHub Actions[^]*?class="terminal"/, "a light trace over a dark terminal")
+  assert.match(hero, /class="axis-lane"[^]*?class="terminal"[^]*?class="lanes"[^]*?Effect CI[^]*?GitHub Actions/, "a time-axis title bar, the dark terminal, then one compact lane per CI")
+  assert.equal([...hero.matchAll(/class="lane /g)].length, 2, "one lane per CI")
   assert.equal([...hero.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
-  assert.match(hero, /class="marker label"[^]*?Effect CI done/, "a finish line marks when Effect CI is done")
+  assert.match(hero, /class="marker"[^>]*>Effect CI done/, "a finish line marks when Effect CI is done")
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
   assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?4 of 4 ran again/)
   // Effect CI names each check it reused: 🔏 verified by a signed receipt, ⚡ cached.
