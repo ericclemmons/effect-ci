@@ -191,7 +191,7 @@ test("different actions with the same name still fail within one workflow", asyn
 
   await assert.rejects(
     CI.runPromise(workflow, { mode: "plan", output: "silent" }),
-    /Duplicate CI action id: duplicate/,
+    /Duplicate CI step id: duplicate/,
   )
 })
 

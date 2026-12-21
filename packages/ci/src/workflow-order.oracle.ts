@@ -59,8 +59,8 @@
  *
  * Duplicate ids (approved by Eric Clemmons, 2026-12-11): the id keys caches,
  * check reuse, durable steps and reruns, so for every workflow in which two
- * different actions share an id, planning fails with `Duplicate CI action id`
- * and a run fails with it before the second action starts; a run that another
+ * different steps share an id, planning fails with `Duplicate CI step id`
+ * and a run fails with it before the second step starts; a run that another
  * failure stops first reports that failure. Plan mode never runs a command (a
  * handler side effect behind the `CI.executionMode` check).
  */
@@ -321,7 +321,7 @@ const DUPLICATE = "a duplicate action id fails planning, and the run before the 
 
 const checkDuplicate = (p: Program, trace: ReadonlyArray<Observation>): Verdict => {
   const run = seen(trace, "run") as RunObservation, plan = seen(trace, "plan")
-  const error = "Duplicate CI action id: a1"
+  const error = "Duplicate CI step id: a1"
   const duplicated = p.duplicate !== "none"
   // A run that an earlier failure stopped reports that failure; any other run reaches the twin.
   const stopped = run.log.some(entry => entry.startsWith("fail "))
@@ -551,9 +551,9 @@ oracleProperty({
 oracleProperty({
   id: "workflow-order/duplicate-id",
   law: {
-    statement: "For every workflow in which two different actions share an id, planning fails with the `Duplicate CI action id` error, and a run fails with that same error before the second action starts, so two different actions never run under one id; a run that another failure stops first reports that failure. Plan mode never runs a command.",
-    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-11, on #554: the id keys the step result cache, check reuse, durable steps, workspace commits and reruns, so two different actions must never run under one id; a run stopped earlier by another failure reports that failure.",
-    limits: "The second action reuses the first action's id and is yielded at the start or end of the body, in a definition, or in a branch of a fan-out. A command is a handler side effect behind the `CI.executionMode` check that capability-backed actions use. " + LIMITS,
+    statement: "For every workflow in which two different steps share an id, planning fails with the `Duplicate CI step id` error, and a run fails with that same error before the second step starts, so two different steps never run under one id; a run that another failure stops first reports that failure. Plan mode never runs a command.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-11, on #554: the id keys the step result cache, check reuse, durable steps, workspace commits and reruns, so two different actions must never run under one id; a run stopped earlier by another failure reports that failure. Decision by Eric Clemmons, 2026-12-21: after CI.action was removed (#655), the error and this law say step, not action.",
+    limits: "The second step reuses the first step's id and is yielded at the start or end of the body, in a definition, or in a branch of a fan-out. A command is a handler side effect behind the `CI.executionMode` check that capability-backed actions use. " + LIMITS,
   },
   owns: ["src/demand-order.ts", "src/index.ts#runStep", "src/index.ts#registerDefinition", "src/index.ts#executionMode"],
   histories: duplicates, resolve, model, reached, driver, check: checkDuplicate,
