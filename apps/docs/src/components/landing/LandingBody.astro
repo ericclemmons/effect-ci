@@ -411,10 +411,19 @@ const effectProofs = [
 // 1.96 s (before #727: 220 s in the Durable Object + 302 s in the Workflow). The run page needs a
 // Cloudflare Access sign-in; the commit lives in the host's Artifacts repo.
 const dogfoodRun = "https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-effect-ci-9d1147c067cdb6853652281f85a1eae0de4e44f1"
+const dogfoodCommit = "d6dfbc5846067118581a4b740e56e4e6e1950492"
+const dogfoodFile = blob(dogfoodCommit, "apps/effect-ci/case-study/dogfood-9d1147c.json")
+const dogfoodProofs = [
+  { label: "Host run 9d1147c (sign-in)", href: dogfoodRun },
+  { label: `Commit ${dogfoodCommit.slice(0, 7)}`, href: `${repo}/commit/${dogfoodCommit}` },
+  { label: "Results file", href: dogfoodFile },
+  { label: "Host checks on GitHub Actions (PR #757)", href: "https://github.com/ericclemmons/effect-ci/actions/runs/50788098894" },
+]
 const dogfoodStats = [
-  { big: "460.9s", share: 392.7 / 460.9, icon: "▸", text: "push to green, 5 checks at once", sub: "test is the critical path: 392.7s" },
+  { big: "460.9s", share: 392.7 / 460.9, icon: "▸", text: "push to green, 5 checks at once", sub: "test 392.7s is the critical path · re-run of the same tree 461.4s" },
   { big: "~28s", share: 28 / 460.9, icon: "▸", text: "to fork each check, all 5 at once", sub: "1s container start, 7s clone, 18s install" },
-  { big: "$0.034", share: 1 / 17, icon: "$", text: "a full push, nothing reused: ~17 fit in the $5 plan", sub: "CPU $0.0248 · memory $0.0083 · disk $0.0006" },
+  { big: "$0.034", share: 1 / 17, icon: "$", text: "a full push, nothing reused: ~17 fit in the $5 plan", sub: "CPU $0.0248 · memory $0.0083 · disk $0.0006 · re-run $0.036" },
+  { big: "5s", share: 5 / 460.9, icon: "↺", text: "to re-push the same commit: the host returns its run", sub: "$0, no Container" },
   { big: "1.96s", share: 1.96 / 522, icon: "✓", text: "of Worker CPU for the whole run: nothing polls", sub: "522s before #727 (220s DO + 302s Workflow)" },
 ]
 // Same tree, three shapes (DOG-1): fan-out (run 9d1147c), one 12 GiB Container with every
@@ -872,17 +881,17 @@ const stats = [
 
 <section class="case" id="dogfood" aria-labelledby="dogfood-case">
   <h3 id="dogfood-case">effect-ci on its own host</h3>
-  <p>Its first fully green run on its own host (0.1.133): a full push, nothing reused. Each check gets a Container of its own.</p>
-  <p class="proofs"><a href={dogfoodRun}>Host run 9d1147c (sign-in) ↗</a><a href="https://github.com/ericclemmons/effect-ci/pull/727">Fix #727 ↗</a><a href="https://github.com/ericclemmons/effect-ci/pull/746">4 GiB Containers #746 ↗</a></p>
+  <p>Its first fully green run on its own host (0.1.133): a full push of main 2c4bae25 plus #677, nothing reused. Each check gets a Container of its own.</p>
+  <p class="proofs">{dogfoodProofs.map(proof => <a href={proof.href}>{proof.label} ↗</a>)}</p>
   <div class="stats">
-    {dogfoodStats.map(stat => <a class="stat" href={dogfoodRun}>
+    {dogfoodStats.map(stat => <a class="stat" href={dogfoodFile}>
       <b>{stat.big}</b>
       <span class="bars" aria-hidden="true"><i style={`--w:${(stat.share * 100).toFixed(1)}%`}></i></span>
       <span><i>{stat.icon}</i> {stat.text}</span>
       <small>{stat.sub} · <em class="measured">measured</em></small>
     </a>)}
   </div>
-  <Window title="effect-ci · one push to green" light class="timeline-window" source={{ kind: "recorded", note: "Host run 9d1147c, DOG-1", href: dogfoodRun }}>
+  <Window title="effect-ci · one push to green" light class="timeline-window" source={{ kind: "recorded", note: "Host run 9d1147c: the results file", href: dogfoodFile }}>
     <Timeline lanes={dogfoodLanes} max={470} ms={12} tick={{ every: 100, unit: "s" }} marker={{ at: 460.9, label: "green 460.9s" }} label="7rem" />
   </Window>
   <div class="shapes">
