@@ -125,6 +125,8 @@ export interface ReceiptSubject {
   readonly task: string
   readonly command: string
   readonly scope: "inputs"
+  /** A host's reuse namespace: the branch whose run signed it (see the host's check-receipts.ts). */
+  readonly namespace?: string
 }
 
 export const receiptSubject = (request: CheckCacheRequest, repo: string): ReceiptSubject | undefined =>

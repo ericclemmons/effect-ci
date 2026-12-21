@@ -14,7 +14,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
-import { taskCacheRequest } from "./task-cache.ts";
+import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 
@@ -52,16 +52,19 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 const installInputs = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package-lock.json", "npm-shrinkwrap.json",
   "yarn.lock", "bun.lock", "bun.lockb", ".npmrc"]);
 
-/** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket.
- * `write` is the host's per-command grant (WorkspaceContainer.configureOutbound). */
-export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: boolean }> {
+/** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
+ * prefix per reuse namespace (standalone-worker.ts reuseNamespaces). `write` and `reads` are the
+ * host's per-command grant (WorkspaceContainer.configureOutbound): a run stores into its own
+ * branch's namespace and reads its own, then the default branch's. */
+export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string> }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
-    return taskCacheRequest(request, new URL(request.url).pathname, {
+    const { write, reads = [] } = this.ctx.props;
+    return taskCacheRequest(request, new URL(request.url).pathname, namespacedStore({
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
       put: async (name, bytes) => { await bucket.put(name, bytes); },
-    }, this.ctx.props.write === true);
+    }, write, reads), write !== undefined);
   }
 }
 
@@ -124,7 +127,9 @@ export class WorkspaceContainer extends Base {
     await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
-      exports.TaskCacheOutbound({ props: { write: environment?.VP_REMOTE_CACHE === "read-write" } }));
+      exports.TaskCacheOutbound({ props: {
+        ...(environment?.VP_REMOTE_CACHE === "read-write" && environment.EFFECT_CI_CACHE_WRITE ? { write: environment.EFFECT_CI_CACHE_WRITE } : {}),
+        reads: environment?.EFFECT_CI_CACHE_READS?.split(" ").filter(Boolean) ?? [] } }));
     return this.withheldDeployCredentials(environment, exports.DeployOutbound!);
   }
 
