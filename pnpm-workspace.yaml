@@ -37,6 +37,8 @@ minimumReleaseAgeExclude:
 
 # One workerd (each version is ~280 MB of binaries) and the miniflare that pins it: six
 # copies made node_modules ~3.9 GB, over the host's installed-workspace snapshot limit.
+# @cloudflare/vite-plugin (2.0.0-rc.9, 2.0.0-beta) imports miniflare's getNodeCompat, which 5.20261201 dropped.
 overrides:
+  "@cloudflare/vite-plugin>miniflare": 5.20261023.1-beta
   miniflare: 5.20261201.0-beta
   workerd: 1.20261201.1
