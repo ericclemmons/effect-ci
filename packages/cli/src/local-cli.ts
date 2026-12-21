@@ -58,7 +58,7 @@ export const deferToLocalCli = (
     return { args: own }
   }
   // Opted out, or host management, which should use the global (latest) CLI.
-  if (environment[noLocalEnvironment] === "1" || own.length !== args.length || own[0] === "setup")
+  if (environment[noLocalEnvironment] === "1" || own.length !== args.length || own[0] === "setup" || own[0] === "teardown")
     return { args: own }
   const self = cliPackage()
   const local = localCli(cwd, self?.root)

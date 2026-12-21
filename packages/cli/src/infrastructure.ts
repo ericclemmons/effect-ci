@@ -61,10 +61,10 @@ session for it is still valid. Rerun pnpx effect-ci@latest setup to update the h
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
 
-Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are retained.`)
+Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardown.`)
     return
   }
-  if (values.remove) throw Error("setup --remove is no longer supported. See SELF-HOST.md for teardown.")
+  if (values.remove) throw Error("setup --remove is no longer supported: run ci teardown")
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
@@ -142,4 +142,58 @@ export const setupText = (result: SetupResult): string => {
       ...(changes.length && unchanged ? [`  (${unchanged} unchanged)`] : [])].join("\n")
   }
   return [...deployedText(result), "", ...nextText(result, false)].join("\n")
+}
+
+export interface TeardownDependencies {
+  readonly destroy?: (source: HostSource, options: { confirm: boolean }) => Promise<TeardownResult>
+  readonly log?: (line: string) => void
+}
+
+export interface TeardownResult {
+  readonly host: string
+  readonly removed: boolean
+  /** Where the host's pushed repositories live; teardown keeps them. */
+  readonly artifactsNamespace?: string
+  readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
+}
+
+/** `ci teardown`: list what setup created for the host; delete it only with --yes. */
+export const runTeardown = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }, deps: TeardownDependencies = {}) => {
+  const log = deps.log ?? console.log
+  const { values } = parseArgs({ args: [...args], options: {
+    name: { type: "string" }, yes: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+  } })
+  if (values.help) {
+    log(`ci teardown [--name <worker>] [--yes]
+List what ci setup created for the host on Cloudflare: the Worker, its Durable
+Objects and Containers, Workflows, Access applications, service token, API tokens
+and the task cache bucket. Nothing is deleted without --yes.
+
+--name <worker>          Host name (default effect-ci)
+--yes                    Delete them
+--format=text|json       Output format
+
+Kept: Artifacts repositories (your pushed code) and Workers your projects deployed.`)
+    return
+  }
+  if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
+  if (!options.source) throw Error("No packaged host bundle; run teardown from apps/effect-ci or install effect-ci from npm")
+  if (values.name !== undefined) process.env.EFFECT_CI_WORKER_NAME = values.name
+  const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
+  const result = await destroy(options.source, { confirm: values.yes ?? false })
+  if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
+  log(teardownText(result))
+}
+
+export const teardownText = (result: TeardownResult): string => {
+  if (!result.plan.length) return `Nothing recorded for host ${result.host}: setup state is in ~/.config/effect-ci.`
+  return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
+    ...result.plan.map(step => `  ${step.action} ${step.resource}`),
+    "",
+    ...(result.artifactsNamespace ? [`Kept: Artifacts repositories (your pushed code) in namespace ${result.artifactsNamespace}. To delete them too:`,
+      `  cf artifacts namespaces repos list --namespace ${result.artifactsNamespace}`,
+      `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
+      `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
+    "Kept: Workers your projects deployed.",
+    ...(result.removed ? [] : [`Delete them: ci teardown${result.host === "effect-ci" ? "" : ` --name ${result.host}`} --yes`])].join("\n")
 }

@@ -615,23 +615,26 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 
 ## Remove the host
 
-`effect-ci setup --remove` is no longer supported. The record setup keeps in
-`~/.config/effect-ci/` lists the Worker, Workflows, event subscriptions, container
-application, Access, service tokens, the `<worker>-cache` R2 bucket, generated receipt key and any token issuer.
-Artifacts repositories are retained.
-
-From `apps/effect-ci` in a clone, logged in with `cf auth login` to the same
-account, destroy the host by its Worker name:
-
 ```sh
-ALCHEMY_DIR=~/.config/effect-ci/alchemy pnpm exec alchemy destroy --stage effect-ci
+pnpx effect-ci@latest teardown                 # lists what setup created; deletes nothing
+pnpx effect-ci@latest teardown --yes           # deletes it
+pnpx effect-ci@latest teardown --name effect-ci-team --yes
 ```
 
-Keep `~/.config/effect-ci/` until destruction succeeds. Artifacts repositories contain your
-pushed code; delete them only when you intend to discard that remote copy.
-The private `~/.config/effect-ci/<worker>.env` file can then be removed.
+Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
+Worker, its Durable Objects and container application, both Workflows, the push
+event subscription, the three Access applications and the agents service token,
+the issuer and deploy API tokens, the `<worker>-cache` R2 bucket and the
+`<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
+keeps its record in the account: tear it down with the same variable set.
 
-Workers your projects deployed are yours; delete them with `cf workers delete <name> --force`.
+Kept: the account's Zero Trust organization, the GitHub environment setup wrote,
+Workers your projects deployed (`cf workers scripts delete <name>`), and the
+Artifacts repositories, which hold your pushed code. Teardown prints the commands
+that delete the repositories. Keep the namespace itself: Artifacts does not
+reactivate a deleted namespace, so a host set up again under the same name could
+not receive pushes.
+
 ## The complete demo host
 
 This repository's own host adds a GitHub App, Slack reviews, repair agents, a
