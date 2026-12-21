@@ -6,8 +6,9 @@
  * - changed: it is cancelled and reruns on the new commit.
  *
  * A running check has no trace for this commit yet, so its last record (same command, same
- * checkout) predicts its reads. A check with no record is treated as changed. Once a kept check
- * finishes, its real reads are checked against the same change; any overlap reruns it.
+ * checkout) predicts its reads. A check with no record is treated as changed, unless both commits
+ * have the same tree. Once a kept check finishes, its real reads are checked against the same
+ * change; any overlap reruns it.
  *
  * The protected default branch never cancels: every commit there gets a verdict.
  */
@@ -42,6 +43,8 @@ export interface CommitChanges {
   readonly to: string
   readonly files: ReadonlySet<string>
   readonly dirs: ReadonlySet<string>
+  /** The diff couldn't be read: anything may have changed. */
+  readonly unknown?: true
 }
 
 /** One changed path between two commits: added, deleted, or modified (Git's name-status letters). */
@@ -63,7 +66,9 @@ export const changesOf = (from: string, to: string, paths: Iterable<ChangedPath>
 }
 
 export const commitChanges = (root: string, from: string, to: string): CommitChanges => {
-  const fields = (git(root, "diff", "--name-status", "--no-renames", "-z", from, to) ?? "").split("\0").filter(Boolean)
+  const diff = git(root, "diff", "--name-status", "--no-renames", "-z", from, to)
+  if (diff === undefined) return { from, to, files: new Set(), dirs: new Set(), unknown: true }
+  const fields = diff.split("\0").filter(Boolean)
   const paths: Array<ChangedPath> = []
   for (let index = 0; index + 1 < fields.length; index += 2) paths.push([fields[index]!, fields[index + 1]!])
   return changesOf(from, to, paths)
@@ -77,10 +82,12 @@ export interface TracedPaths {
 
 /**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
- * No record means no trace yet: changed.
+ * No record (no trace yet, or an untraced check) could have read anything: changed, unless the two
+ * commits have the same tree.
  */
 export const changedInput = (record: TracedPaths | undefined, changes: CommitChanges): string | undefined => {
-  if (!record) return "no trace yet"
+  if (changes.unknown) return "an unreadable diff"
+  if (!record) return changes.files.size || changes.dirs.size ? "no trace yet" : undefined
   for (const path of Object.keys(record.files)) if (changes.files.has(path)) return path
   for (const path of Object.keys(record.dirs)) if (changes.dirs.has(path)) return `${path}/`
   return undefined
