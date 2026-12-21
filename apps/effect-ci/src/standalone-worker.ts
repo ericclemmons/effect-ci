@@ -17,6 +17,7 @@ import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { taskCacheGrant } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -153,11 +154,11 @@ export const reuseNamespaces = async (environment: Environment, exports: unknown
 
 /** Vite+'s remote cache at cache.ci: every run reads its own namespace and the default
  * branch's, and writes its own, so a branch's tasks never seed what another replays
- * (TaskCacheOutbound). A queue candidate only reads: its run's tasks are not reused anywhere. */
+ * (taskCacheGrant, TaskCacheOutbound). */
 const taskCacheEnvironment = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
-  if (!environment.TASK_CACHE) return {};
-  const { own, reads } = await reuseNamespaces(environment, exports, parameters);
-  const write = own && !own.startsWith("queue:") ? own : undefined;
+  const repo = artifactsRepoName(environment, parameters.repository);
+  if (!environment.TASK_CACHE || !repo) return {};
+  const { write, reads } = taskCacheGrant(repo, await reuseNamespaces(environment, exports, parameters));
   return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: write ? "read-write" : "read",
     ...(write ? { EFFECT_CI_CACHE_WRITE: write } : {}), EFFECT_CI_CACHE_READS: reads.join(" ") };
 };

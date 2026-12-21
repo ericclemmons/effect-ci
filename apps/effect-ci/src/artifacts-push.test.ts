@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dispatchArtifactsPush, startArtifactsBranchRun, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, dispatchArtifactsPush, startArtifactsBranchRun, type RunIndex } from "./artifacts-push.ts";
 
 const sha = "1dd88c0bdc41ff058d736bbeb104619ff7dcfbd5";
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -37,11 +37,11 @@ const fixture = () => {
 test("a push event starts its commit's run once; the Git endpoint's start and redelivery reuse it", async () => {
   const { created, workflow, environment } = fixture();
   assert.deepEqual(await dispatchArtifactsPush(event(), environment, workflow),
-    { instanceId: `artifacts-walkthrough-${sha}`, started: true });
-  assert.deepEqual(created.get(`artifacts-walkthrough-${sha}`),
+    { instanceId: artifactsRunId("walkthrough", sha), started: true });
+  assert.deepEqual(created.get(artifactsRunId("walkthrough", sha)),
     { trigger: "remote", repository: remote, ref: "refs/heads/main", revision: sha });
   assert.deepEqual(await dispatchArtifactsPush(event(), environment, workflow),
-    { instanceId: `artifacts-walkthrough-${sha}`, started: false });
+    { instanceId: artifactsRunId("walkthrough", sha), started: false });
   const again = await startArtifactsBranchRun(environment, workflow, undefined, "walkthrough", "refs/heads/main", sha);
   assert.equal(again?.started, false, "the run already exists");
   assert.equal(created.size, 1);
@@ -94,15 +94,15 @@ test("every new commit gets its own run, even with a passing run's files; failur
     return { http: run.started ? 201 : 200, instanceId: run.instanceId,
       ...("output" in run && run.output !== undefined ? { status: "complete", output: run.output } : {}) };
   };
-  const branchRun = `artifacts-walkthrough-${branch}`;
+  const branchRun = artifactsRunId("walkthrough", branch);
   assert.deepEqual(await start(branch), { http: 201, instanceId: branchRun });
   states.set(branchRun, "complete");
   // The passing run's result comes back with the answer: nothing left to stream.
   assert.deepEqual(await start(branch), { http: 200, instanceId: branchRun, status: "complete", output: { passed: branchRun } });
   // The squash has the same files and still runs.
-  assert.deepEqual(await start(squash), { http: 201, instanceId: `artifacts-walkthrough-${squash}` });
+  assert.deepEqual(await start(squash), { http: 201, instanceId: artifactsRunId("walkthrough", squash) });
   // When a run fails, pushing the commit again is a new attempt.
-  const otherRun = `artifacts-walkthrough-${other}`;
+  const otherRun = artifactsRunId("walkthrough", other);
   assert.deepEqual(await start(other), { http: 201, instanceId: otherRun });
   states.set(otherRun, "errored");
   const retry = await start(other);

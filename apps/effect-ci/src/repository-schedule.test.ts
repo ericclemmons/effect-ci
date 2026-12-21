@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hostRunId } from "./artifacts-push.ts";
 import { armRepositorySchedule, nextTick, scheduleExport, startScheduledRun, type ScheduleAlarm } from "./repository-schedule.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -88,7 +89,7 @@ test("a tick runs the default branch's head as a Schedule, once per tick", async
   } as unknown as Workflow<never>;
   const tick = Date.parse("2026-12-15T03:00:00Z");
   const state = { repo: "walkthrough", cron: "0 3 * * *" };
-  const id = `schedule-walkthrough-${tick}`;
+  const id = hostRunId("schedule", "walkthrough", String(tick));
   assert.deepEqual(await startScheduledRun(environment, workflow, state, tick, landedHead), { instanceId: id });
   // A retried alarm for the same tick finds the run it already started.
   assert.deepEqual(await startScheduledRun(environment, workflow, state, tick, landedHead), { instanceId: id });

@@ -4,11 +4,22 @@
 // "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
 // checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
 
+import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
+import type { ReuseNamespaces } from "./check-receipts.ts";
+
 /** The object store: R2's `get`/`put`, reduced to bytes. */
 export interface TaskCacheStore {
   readonly get: (name: string) => Promise<Uint8Array | undefined>
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
+
+/** What a run of `repo` may write and read, from its reuse namespaces (check-receipts.ts). The bucket
+ * is the whole host's, so the repository is part of each name: another repository's `main` is not
+ * this one's. A queue candidate only reads: nothing reuses its run's tasks. */
+export const taskCacheGrant = (repo: string, { own, reads }: ReuseNamespaces): { readonly write?: string; readonly reads: ReadonlyArray<string> } => {
+  const name = (namespace: string) => sharedDigest("task-cache", repo, namespace);
+  return { ...(own && !own.startsWith("queue:") ? { write: name(own) } : {}), reads: reads.map(name) };
+};
 
 /** A task cache store seen through namespaces: reads from the first of `reads` that has the
  * name, writes into `write` only. */

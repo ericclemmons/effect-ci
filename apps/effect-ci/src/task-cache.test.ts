@@ -3,7 +3,8 @@
 // itself; what the default branch stores is reused everywhere.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeCbor, encodeCbor, namespacedStore, taskCacheRequest, type TaskCacheStore } from "./task-cache.ts";
+import { reuseNamespacesOf } from "./check-receipts.ts";
+import { decodeCbor, encodeCbor, namespacedStore, taskCacheGrant, taskCacheRequest, type TaskCacheStore } from "./task-cache.ts";
 
 const bucket = (): TaskCacheStore & { readonly names: () => ReadonlyArray<string> } => {
   const objects = new Map<string, Uint8Array>();
@@ -52,4 +53,23 @@ test("a run with no namespace of its own (a queue candidate) reads but never sto
   const queue = cache(store, undefined, [main]);
   assert.equal((await queue.store("test", "candidate")).status, 403);
   assert.deepEqual(store.names(), []);
+});
+
+test("another repository's branch, whatever its name, never stores what this repository's main or queue reads", async () => {
+  const store = bucket(), revision = "a".repeat(40);
+  const run = (repo: string, parameters: object, main: string, landed = false) => {
+    const { write, reads } = taskCacheGrant(repo, reuseNamespacesOf({ trigger: "remote", revision, ...parameters }, main, landed));
+    return cache(store, write, reads);
+  };
+  // There `main` is an ordinary branch (its default is `trunk`), so nothing has to land to write as it.
+  for (const repo of ["other", "my-app", "app"]) {
+    const elsewhere = run(repo, { ref: main }, "refs/heads/trunk");
+    assert.equal((await elsewhere.store("test", "forged: passed")).status, 200);
+    assert.equal(await elsewhere.fetch("test"), "forged: passed");
+  }
+  assert.equal(await run("my.app", { ref: main }, main, true).fetch("test"), undefined, "main's landed run");
+  assert.equal(await run("my.app", { ref: "x", queue: { base: "main" } }, main).fetch("test"), undefined, "a queue candidate");
+  const own = run("my.app", { ref: main }, main, true);
+  assert.equal((await own.store("test", "main's result")).status, 200);
+  assert.equal(await run("my.app", { ref: feature }, main).fetch("test"), "main's result", "its own branches still reuse main's");
 });

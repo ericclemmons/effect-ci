@@ -1,6 +1,6 @@
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
-import type { ArtifactsEnvironment } from "./artifacts-push.ts";
+import { hostRunId, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 // Events that are not pushes: a flag going live, a Workers alert, a Slack reaction, any signed
 // webhook. `POST /events/<repo>` with a body `{ "type": "flag_changed", … }`, signed with the
@@ -146,8 +146,7 @@ export const ingestEvent = async (
   const params: RemoteWorkflowParameters = {
     trigger: "remote", repository: remote, revision: head.hash, event: { type: name, payload: { ...received.fields, delivery } },
   };
-  const key = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${repo}\n${name}\n${delivery}`))).slice(0, 24);
-  const instanceId = `event-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32)}-${key}`;
+  const instanceId = hostRunId("event", repo, name, delivery);
   try {
     await workflow.create({ id: instanceId, params });
   } catch (error) {
