@@ -147,7 +147,7 @@ lists them.
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
-| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | `standard-4` | Container size per run: `lite`, `standard-1` … `standard-4`. See [instance size](#instance-size) |
+| `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
@@ -159,20 +159,32 @@ lists them.
 
 ### Instance size
 
-Each check of a run gets its own container. The default, `standard-4` (4 vCPU, 12 GiB memory,
-20 GB disk), matches the CPU of a public GitHub `ubuntu-latest` runner (4 vCPU,
-16 GB), so a default host is not slower than GitHub by construction. The
-smallest size that runs the walkthrough starter's lint and build is
-`standard-2` (1 vCPU, 6 GiB). On `standard-1` (½ vCPU, 4 GiB), `vp lint` with the starter's
-`lint.jsPlugins` aborts (exit 134, `oxc_allocator … fixed_size.rs` panic).
-Oxlint's JS-plugin memory pool does not fit in 4 GiB without swap. Without
-`jsPlugins`, lint passes on `standard-1` too.
+Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
+That is the CPU of a public GitHub `ubuntu-latest` runner, so a default host is
+not slower than GitHub by construction. Memory and disk are billed on what a
+container is given, used or not. effect-ci's own heaviest check (its test suite)
+peaks near 2.8 GiB, so 4 GiB costs 29% less a push than `standard-4`'s 12 GiB,
+at the same speed.
 
-A container is billed per running second, by vCPU and memory size, so a smaller
-size trades speed for cost. See
+A check that needs more asks for it on its step:
+
+```ts
+export const test = CI.step("test", function* () {
+  const workspace = yield* install
+  return yield* workspace.exec("pnpm test")
+}, { memory: "8 GiB" })
+```
+
+A check's container gets the most `memory` any step it runs asks for, from
+1 to 12 GiB. A command killed for memory (exit 137), or a container that dies
+without a result, fails the check with a message to set `memory`. The host does
+not retry it.
+
+`EFFECT_CI_INSTANCE_TYPE` replaces the default with a named size for every check:
+`standard-4` (4 vCPU, 12 GiB, 20 GB) or smaller. The walkthrough starter's lint,
+with `lint.jsPlugins`, passes in the default. On `standard-1` (½ vCPU, 4 GiB) an
+older Vite+ aborted it (exit 134, `oxc_allocator … fixed_size.rs` panic). See
 [Containers pricing](https://developers.cloudflare.com/containers/pricing/).
-`EFFECT_CI_INSTANCE_TYPE=standard-2` is enough for the starter, and projects
-that lint without JS plugins also fit `standard-1`.
 
 ### Environment and snapshots
 

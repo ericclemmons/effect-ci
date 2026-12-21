@@ -112,8 +112,9 @@ export class CommandExecutionError extends Error {
   readonly stepId: string
   readonly command: string
   readonly cwd: string
-  constructor(stepId: string, command: string, cwd: string) {
-    super(`Container command result unavailable (stage=container-execution; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically`)
+  /** `hint`: what the host knows that may explain it, such as the Container running out of memory. */
+  constructor(stepId: string, command: string, cwd: string, hint?: string) {
+    super(`Container command result unavailable (stage=container-execution; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically${hint ? `. ${hint}` : ""}`)
     this.name = "CommandExecutionError"
     this.stepId = stepId
     this.command = command
@@ -445,4 +446,15 @@ export const formatPlan = (plan: WorkflowPlan): string => {
   }
 
   return lines.join("\n")
+}
+
+/** Smallest and largest `memory` a step may ask for, in MiB. */
+export const memoryLimits = { min: 1024, max: 12288 } as const
+
+/** A step's `memory` in MiB, within `memoryLimits`; undefined when it asks for none. */
+export const memoryMib = (memory: `${number} GiB` | undefined): number | undefined => {
+  if (memory === undefined) return undefined
+  const match = /^(\d+(?:\.\d+)?) GiB$/.exec(memory)
+  if (!match) throw new Error(`memory must look like "4 GiB", not ${JSON.stringify(memory)}`)
+  return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))
 }

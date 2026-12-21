@@ -189,6 +189,8 @@ export interface PlannedCheck {
   /** The secrets its steps declare, prerequisites included: the host grants its `effect-ci run`
    * these and no others, and nothing else in its Container any. */
   readonly secrets: ReadonlyArray<string>;
+  /** The most `memory` any of its steps asks for, prerequisites included: its Container's size. */
+  readonly memory?: CI.StepOptions["memory"];
 }
 
 interface PlanNodeShape {
@@ -201,7 +203,19 @@ interface PlanNodeShape {
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
+  readonly options?: { readonly memory?: unknown };
 }
+
+/** The most memory `ids` ask for: one Container runs them all. A malformed value asks for none. */
+const largestMemory = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): CI.StepOptions["memory"] | undefined => {
+  let largest: number | undefined;
+  for (const id of ids) {
+    const memory = nodes.get(id)?.options?.memory;
+    const mib = (() => { try { return CIInternal.memoryMib(memory as CI.StepOptions["memory"]); } catch { return undefined; } })();
+    if (mib !== undefined && (largest === undefined || mib > largest)) largest = mib;
+  }
+  return largest === undefined ? undefined : `${largest / 1024} GiB`;
+};
 
 const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The secrets `ids` declare, sorted: what a command running them is granted, and nothing more. */
@@ -305,7 +319,8 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
     return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
-      ...(untraced ? { untraced: true as const } : {}), secrets: declaredSecrets(byId, own) };
+      ...(untraced ? { untraced: true as const } : {}), secrets: declaredSecrets(byId, own),
+      ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
 };
 
@@ -574,7 +589,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check.untraced);
       }), release);
       return { check: check.target };
-    });
+    }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;
     checks.set(check.stepId, action);
     return action;

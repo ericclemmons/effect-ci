@@ -292,9 +292,11 @@ export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unkno
   }
 }
 
-const instance = (environment: Environment): InstanceType =>
+/** 4 vCPU (GitHub `ubuntu-latest` parity), 4 GiB, 10 GB; a step's `memory` raises it. */
+export const hostInstance: Cloudflare.ContainerInstance = { vcpu: 4, memoryMib: 4096, diskMb: 10_000 };
+const instance = (environment: Environment): Cloudflare.ContainerInstance =>
   instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
-    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : "standard-4";
+    ? environment.EFFECT_CI_INSTANCE_TYPE as InstanceType : hostInstance;
 
 /** The image build a run asked for (`build`, set only by the host, below). */
 const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): RequiredImage | undefined => {

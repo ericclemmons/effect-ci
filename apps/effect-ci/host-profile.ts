@@ -14,7 +14,7 @@ export interface StandaloneProfile {
    * `image`, runs use the Cloudflare-managed `cloudflare/debian-trixie` image. */
   readonly dockerfile?: string;
   /** Container size for each run. */
-  readonly instance: InstanceType;
+  readonly instance?: InstanceType;
   /** Maximum concurrently running Workflow runs. */
   readonly maxRuns: number;
   /** Containers one run's checks use at once: each check runs in its own. */
@@ -45,10 +45,12 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const artifactsNamespace = env.EFFECT_CI_ARTIFACTS_NAMESPACE || name;
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(artifactsNamespace))
     throw Error("Use a lowercase Artifacts namespace of 1–63 letters, numbers, hyphens or underscores");
-  // standard-4 (4 vCPU, 12 GiB): CPU parity with a public GitHub `ubuntu-latest`
-  // runner (4 vCPU, 16 GB), so a default host is never slower by construction.
-  const instance = (env.EFFECT_CI_INSTANCE_TYPE || "standard-4") as InstanceType;
-  if (!instanceTypes.includes(instance))
+  // Unset: a custom 4 vCPU / 4 GiB / 10 GB Container, CPU parity with a public GitHub
+  // `ubuntu-latest` runner. Memory is billed on what a Container is given, and effect-ci's
+  // own heaviest check peaks near 2.8 GiB, so 4 GiB costs 29% less a push than standard-4's
+  // 12 GiB. A step that needs more sets `memory`; a named type here overrides the default.
+  const instance = env.EFFECT_CI_INSTANCE_TYPE as InstanceType | undefined || undefined;
+  if (instance && !instanceTypes.includes(instance))
     throw Error(`EFFECT_CI_INSTANCE_TYPE must be one of ${instanceTypes.join(", ")}`);
   // GitHub Free's concurrent-job limit for standard hosted runners. Further pushes queue.
   const maxRuns = Number(env.EFFECT_CI_MAX_RUNS || "20");
@@ -64,6 +66,6 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const dockerfile = env.EFFECT_CI_DOCKERFILE;
   const image = env.EFFECT_CI_WORKSPACE_IMAGE;
   if (dockerfile && image) throw Error("Set EFFECT_CI_DOCKERFILE or EFFECT_CI_WORKSPACE_IMAGE, not both");
-  return { profile, name, root, artifactsNamespace, instance, maxRuns, runContainers, deployRefs,
+  return { profile, name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, deployRefs,
     ...(image ? { image } : {}), ...(dockerfile ? { dockerfile } : {}) };
 }
