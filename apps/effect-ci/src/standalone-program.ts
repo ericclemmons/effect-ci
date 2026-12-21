@@ -356,7 +356,9 @@ export interface StandaloneOptions {
    * Container is prepared; and where a fresh plan is saved, with the trace of what it read. */
   readonly plans?: {
     readonly lookup: () => Promise<ReadonlyArray<PlannedCheck> | undefined>;
-    readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => Promise<unknown>;
+    readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string, landing?: ReadonlyArray<PlannedCheck>) => Promise<unknown>;
+    /** A merge-queue run's: the default branch's push, which the commit's landed run will have. */
+    readonly landingEvent?: CI.Event | undefined;
   } | undefined;
 }
 
@@ -555,7 +557,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       declared = planSecrets(plan);
       if (checks?.length) {
         const trace = options.plans ? yield* repository.readFile(planTraceFile).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
-        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, workspace.cwd).catch(() => undefined));
+        // A merge-queue run: the checks the same plan gives the default branch's push, for the run of the commit it lands.
+        const landing = options.plans?.landingEvent ? plannedChecks(plan, goals, options.plans.landingEvent) : undefined;
+        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, workspace.cwd, landing).catch(() => undefined));
         return { checks };
       }
     }

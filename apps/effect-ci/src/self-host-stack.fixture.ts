@@ -22,7 +22,9 @@ const groups = ["API Tokens Write", "Workers Scripts Write", "Workers Containers
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write", "Workers R2 Storage Write", "Account Settings Read",
 ].map((name, index) => ({ id: String(index).padStart(32, "0"), name, scopes: ["com.cloudflare.api.user", "com.cloudflare.api.account"] }));
 globalThis.fetch = async (input: string | URL | Request) => {
-  const { pathname } = new URL(input instanceof Request ? input.url : input);
+  const { hostname, pathname } = new URL(input instanceof Request ? input.url : input);
+  // A source deploy asks npm whether its CLI version is published yet (published-cli.ts): it is.
+  if (hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: pathname.split("/").pop() });
   const result = pathname === "/client/v4/user" ? user : pathname === "/client/v4/user/tokens/permission_groups" ? groups
     : pathname === `/client/v4/accounts/${"0".repeat(32)}/r2/buckets` ? { buckets: [] } : undefined;
   if (!result) throw Error(`Stack compilation must not call Cloudflare (${pathname})`);
