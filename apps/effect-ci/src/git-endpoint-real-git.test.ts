@@ -237,7 +237,7 @@ test("effect-ci merge ends once main decides, even while the branch pushed with 
   commit("ship it");
   const { bin, env } = cli(context);
   let answered = false;
-  const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env, onOutput: output => {
+  const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env, timeout: 40_000, onOutput: output => {
     const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+artifacts-queue-\S+)/)?.[1];
     if (!url || answered) return;
     answered = true;
