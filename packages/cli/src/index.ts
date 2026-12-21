@@ -345,7 +345,9 @@ Show where a host run's time went: checkout, plan, and each check's preparation
 (its Container's start, clone and install) and its own command. A run is its id
 or its URL (ci push prints it). With two runs, compare them before → after.
 --budgets fails when the runs' median time in a phase is over its budget in
-.agents/budgets.json. Give three runs, so one cold Container fails nothing.`)
+.agents/budgets.json. Give three runs, so one slow Container fails nothing.
+Starts whose image wasn't on the machine (cold, when the host recorded it) are
+listed apart and don't count.`)
   const budgetsFlag = input.find(arg => arg === "--budgets" || arg.startsWith("--budgets="))
   if (runs.length < 1 || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile <run> [<after run>], or ci profile <run>... --budgets")
   const { profileOf, renderProfile, runIdOf } = await import("./profile.ts")

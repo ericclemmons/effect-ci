@@ -20,12 +20,20 @@ export interface Budgets {
   }>>
 }
 
+/** Whether the image was on the machine when a check's Container started. Only the host can say so,
+ * with a step named `image:"<check>":present` or `image:"<check>":pulled`: a slow start proves
+ * nothing. No such step: unknown, which counts against the budget like a warm one. */
+export type ImageStart = "warm" | "cold" | "unknown"
+
 export interface RunPhases {
   readonly runId: string
   readonly planContainer: boolean
   /** The check whose own command started last; undefined when the run had none to run. */
   readonly check?: string
+  /** "container start" is never a cold one: the slowest start that wasn't, when that check's was. */
   readonly seconds: Partial<Record<PhaseName, number>>
+  /** Every check's Container start. */
+  readonly starts?: ReadonlyArray<{ readonly check: string; readonly image: ImageStart; readonly seconds: number }>
 }
 
 /** The host's own steps, not the project's checks. */
@@ -39,7 +47,7 @@ export const phasesOf = (runId: string, events: ReadonlyArray<RunEvent>): RunPha
     t1 = Math.max(t1, timestamp)
     if (!stepName) continue
     // A run in a project's own image names its steps `<image>:command:[…`.
-    const name = stepName.replace(/^[^:["]+:(?=(?:command|file|slot|checkout|supersede)[:-])/, "")
+    const name = stepName.replace(/^[^:["]+:(?=(?:command|file|slot|checkout|supersede|image)[:-])/, "")
     const step = steps.get(name)
     if (step) { step.start = Math.min(step.start, timestamp); step.end = Math.max(step.end, timestamp) }
     else steps.set(name, { start: timestamp, end: timestamp })
@@ -75,14 +83,22 @@ export const phasesOf = (runId: string, events: ReadonlyArray<RunEvent>): RunPha
   // Not a step that waited for other checks to end (a deploy after them): that wait isn't overhead.
   const firstDone = Math.min(...checks.map(check => check.own.end))
   const slowest = checks.filter(check => check.first < firstDone).reduce((a, b) => b.own.start > a.own.start ? b : a)
+  const images = new Map([...steps.keys()].flatMap((name): Array<[string, ImageStart]> => {
+    const match = /^image:"((?:[^"\\]|\\.)*)":(present|pulled)/.exec(name)
+    return match ? [[match[1]!, match[2] === "pulled" ? "cold" : "warm"]] : []
+  }))
+  const starts = checks.map(({ name, first, prepare }) => ({ check: name, image: images.get(name) ?? "unknown", seconds: seconds(prepare - first) }))
+  const judged = starts.filter(start => start.image !== "cold")
+  // With the check's own checkout: one step starts the Container and checks out in it.
+  const start = (judged.find(({ check }) => check === slowest.name) ??
+    judged.reduce<typeof judged[number] | undefined>((a, b) => a && a.seconds >= b.seconds ? a : b, undefined))?.seconds
   const checkedOut = checkout ?? { start: slowest.first, end: slowest.first }
-  return { runId, planContainer, check: slowest.name, seconds: {
+  return { runId, planContainer, check: slowest.name, starts, seconds: {
     "run start": seconds(started - t0),
     // Its lookup before the checkout, and whatever it ran after it.
     plan: seconds(checkedOut.start - started + slowest.first - checkedOut.end),
     checkout: seconds(checkedOut.end - checkedOut.start),
-    // With the check's own checkout: one step starts the Container and checks out in it.
-    "container start": seconds(slowest.prepare - slowest.first),
+    ...(start === undefined ? {} : { "container start": start }),
     install: seconds(slowest.own.start - slowest.prepare),
     finish: seconds(t1 - Math.max(...checks.map(check => check.own.end))),
   } }
@@ -101,6 +117,10 @@ export interface BudgetReport {
   readonly ok: boolean
   readonly runs: ReadonlyArray<RunPhases>
   readonly rows: ReadonlyArray<BudgetRow>
+  /** How many checks' starts were warm, cold, or not known to be either. */
+  readonly starts: Readonly<Record<ImageStart, number>>
+  /** The cold starts, against no budget. */
+  readonly cold?: { readonly count: number; readonly medianS: number; readonly worstS: number }
   readonly failures: ReadonlyArray<string>
 }
 
@@ -127,18 +147,24 @@ export const checkBudgets = (budgets: Budgets, runs: ReadonlyArray<RunPhases>): 
     ...rows.filter(row => row.over).map(row => `${row.phase} took ${row.actualS.toFixed(1)}s, budget ${row.budgetS.toFixed(1)}s${
       row.holdS === undefined ? "" : `, held at ${row.holdS.toFixed(1)}s`}${row.owner ? ` (${row.owner})` : ""}`),
   ]
-  return { ok: !failures.length, runs, rows, failures }
+  const all = runs.flatMap(run => run.starts ?? [])
+  const count = (image: ImageStart) => all.filter(start => start.image === image).length
+  const cold = all.filter(start => start.image === "cold").map(start => start.seconds)
+  return { ok: !failures.length, runs, rows, starts: { warm: count("warm"), cold: cold.length, unknown: count("unknown") },
+    ...(cold.length ? { cold: { count: cold.length, medianS: median(cold), worstS: Math.max(...cold) } } : {}), failures }
 }
 
-export const renderBudgets = ({ runs, rows, failures }: BudgetReport): string => {
+export const renderBudgets = ({ runs, rows, starts, cold, failures }: BudgetReport): string => {
   const cell = (value: number | undefined) => (value === undefined ? "" : `${value.toFixed(1)}s`).padStart(8)
   const before = rows.filter(row => (beforeCheck as ReadonlyArray<string>).includes(row.phase))
   const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => total + value, 0)
   return [
     runs.length === 1 ? `run ${runs[0]!.runId}` : `median of ${runs.length} runs: ${runs.map(run => run.runId).join(", ")}`,
     `${"phase".padEnd(16)}   actual   budget     held`,
-    ...rows.map(row => `${row.phase.padEnd(16)} ${cell(row.actualS)} ${cell(row.budgetS)} ${cell(row.holdS)}${row.over ? "  ✗" : ""}`),
+    ...rows.map(row => `${row.phase.padEnd(16)} ${cell(row.actualS)} ${cell(row.budgetS)} ${cell(row.holdS)}${row.phase === "container start" ? `  ${starts.unknown ? starts.warm ? "warm + unknown" : "unknown" : "warm"}` : ""}${row.over ? "  ✗" : ""}`),
     ...(before.length === beforeCheck.length ? [`${"before a check".padEnd(16)} ${cell(sum(before.map(row => row.actualS)))} ${cell(sum(before.map(row => row.budgetS)))}`] : []),
+    ...(cold ? [`cold starts (the image wasn't on the machine; not in the budget): ${cold.count}, median ${cold.medianS.toFixed(1)}s, worst ${cold.worstS.toFixed(1)}s`] : []),
+    ...(starts.unknown ? [`${starts.unknown} of ${starts.warm + starts.cold + starts.unknown} starts have no evidence of warm or cold: unknown, counted in the budget`] : []),
     ...failures.map(failure => `✗ ${failure}`),
   ].join("\n")
 }
