@@ -206,6 +206,9 @@ export async function prefetchCheckout(
   upstream: (request: Request) => Promise<Response> = fetch,
 ): Promise<void> {
   if (!/^[0-9a-f]{40}$/.test(revision)) return
+  // Stored already (the push-time prefetch): reading it here would pull the 16 MB pack through
+  // the one GitPackStore a second time per check (live: 5 checks, fetch 0.6-1.0 s → ~3 s).
+  if (cache.has && await cache.has(await checkoutPackKey(repository, revision))) return
   const root = `http://${gitCheckoutHost}/${checkoutRepositoryPath(repository)}`
   const drain = (request: Request) => gitCheckoutRequest(request, repository, token, upstream, cache).then(response => response.arrayBuffer())
   await Promise.all([

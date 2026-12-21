@@ -201,3 +201,13 @@ test("a checkout's baseline is its nearest stored ancestor, only when its own pa
   stored.add(await checkoutPackKey(repository, revision!))
   assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), undefined, "its own pack: no delta")
 })
+
+test("a prefetch of a stored pack reads nothing: each check pulls the pack once, through its own fetch", async () => {
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const sha = "f".repeat(40)
+  const taken: string[] = []
+  const stored = await checkoutPackKey(repository, sha)
+  const cache = { take: async (key: string) => { taken.push(key); return new Uint8Array([1]) }, put: async () => {}, release: async () => {}, has: async (key: string) => key === stored }
+  await prefetchCheckout(repository, sha, token, cache, async () => { throw new Error("no upstream") })
+  assert.deepEqual(taken, [], "nothing taken: the pack isn't pulled through the store for nothing")
+})
