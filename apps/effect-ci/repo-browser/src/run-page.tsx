@@ -64,7 +64,9 @@ export function RunPage({ id }: { id: string }) {
     void load();
     return () => { current = false; clearTimeout(timer); };
   }, [id]);
-  const nodes = run && "status" in run ? (run.output?.nodes ?? []).filter(node => node.id !== "checkout") : [];
+  // The graph keeps checkout: every check starts from it, so without it a run has no edges.
+  const graphNodes = run && "status" in run ? (run.output?.nodes ?? []) : [];
+  const nodes = graphNodes.filter(node => node.id !== "checkout");
   // A finished run passes only when every required check passed or was skipped, as /api/checks reads it.
   const runStatus = run && "status" in run && run.status === "complete"
     && nodes.some(node => !node.optional && badge(node.status).label === "Failed") ? "failed" : run && "status" in run ? run.status : undefined;
@@ -92,7 +94,7 @@ export function RunPage({ id }: { id: string }) {
             ))}
           </div>
           <div data-effect-ci="run-graph" className="rounded border border-kumo-hairline">
-            <Mermaid source={runGraph(nodes)} />
+            <Mermaid source={runGraph(graphNodes)} />
           </div>
         </>
       )}
