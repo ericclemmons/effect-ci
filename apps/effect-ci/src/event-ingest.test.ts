@@ -107,3 +107,29 @@ test("an event run deploys only when its landed handler is granted the token; it
     { ...payload, CLOUDFLARE_API_TOKEN: "deploy-token", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) });
   assert.deepEqual(reuseNamespacesOf({ trigger: "remote", revision: head }, "refs/heads/main", false), { reads: ["refs/heads/main"] });
 });
+
+// Cloudflare Notifications' generic webhook schema (developers.cloudflare.com/notifications/reference/webhook-payload-schema).
+const cloudflareAlert = (data: object) => ({ name: "Workers alert", text: "Error rate above 5% for checkout-api", data, ts: 1797862954,
+  account_id: "a".repeat(32), policy_id: "p1", policy_name: "checkout errors", alert_type: "workers_alert", alert_correlation_id: "corr-1" });
+const fromCloudflare = (body: object, auth = secret) => new Request("https://host.example/events/app/cloudflare",
+  { method: "POST", body: JSON.stringify(body), headers: { "cf-webhook-auth": auth } });
+
+test("a Cloudflare Notifications webhook becomes a WorkersAlert; one alert is one run", async () => {
+  const { created, workflow } = runs();
+  const environment = repository(ciTs);
+  const alertRoutes = async () => ({ default: ["Push", "WorkersAlert"] });
+  const body = cloudflareAlert({ script_name: "checkout-api", dashboard_link: "https://dash.cloudflare.com/x" });
+  const first = await ingestEvent(fromCloudflare(body), environment, workflow, landed, alertRoutes);
+  const resent = await ingestEvent(fromCloudflare(body), environment, workflow, landed, alertRoutes);
+  assert.equal(first.status, "started");
+  assert.deepEqual(resent, first);
+  assert.equal(created.length, 1);
+  assert.deepEqual((created[0]!.params as { event: unknown }).event, { type: "workers_alert", payload: {
+    worker: "checkout-api", alert: "workers_alert", url: "https://dash.cloudflare.com/x", text: "Error rate above 5% for checkout-api", delivery: "corr-1" } });
+  // A wrong secret, and Cloudflare's "Test" button ({ text } only), start nothing.
+  assert.equal((await ingestEvent(fromCloudflare(body, "wrong"), environment, workflow, landed, alertRoutes)).status, "rejected");
+  assert.equal((await ingestEvent(fromCloudflare({ text: "Hello World!" }), environment, workflow, landed, alertRoutes)).status, "rejected");
+  // Without a WorkersAlert handler, the alert is ignored.
+  assert.equal((await ingestEvent(fromCloudflare(body), environment, workflow, landed, routes)).status, "ignored");
+  assert.equal(created.length, 1);
+});

@@ -32,6 +32,23 @@ curl -X POST "$HOST/events/<repo>" -H "x-effect-ci-signature: t=$t,v1=$sig" -H "
 {"status":"started","instanceId":"event-<repo>-…","tag":"FlagChanged","url":"…/runs/event-<repo>-…"}
 ```
 
+## Workers alerts from Cloudflare
+
+Add a Notifications **generic webhook** destination:
+
+- URL: `$HOST/events/<repo>/cloudflare`
+- Secret: the host's `EFFECT_CI_EVENTS_SECRET`
+
+Then send a Workers alert policy to that destination. Each alert becomes a
+`WorkersAlert` with `worker`, `alert` (the alert type), `url` and `text`. One
+alert is one run, so a resent alert doesn't run twice.
+
+## Your own events
+
+Any other signed POST with `"type": "webhook"` is a `Webhook`. Decode its body with Schema:
+
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=Rollback "source")
+
 The host reads the handler keys from the landed default branch's `.agents/ci.ts`
 without starting a Container. An event with no handler answers
 `{"status":"ignored"}`.
