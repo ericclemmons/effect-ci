@@ -66,6 +66,5 @@ export const deploy = CI.step<void>("deploy", function* () {
 
 // What every push runs, on the Effect CI host too (.github/workflows/monorepo.yml
 // pushes each PR and main there). Deploys aren't part of it: host.yml deploys the
-// host, and the GitHub App enrollment (apps/effect-ci/src/monorepo-workflow.ts)
-// adds `deploy` on main.
+// host, and the GitHub App enrollment adds `deploy` on main (ci/app-cd.ts).
 export default CI.workflow("monorepo", validate);

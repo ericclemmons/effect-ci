@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
-import workflow, { platformApps } from "../.agents/ci.ts";
+import { platformApps } from "../.agents/ci.ts";
+import workflow from "../.agents/ci/app-cd.ts";
 
 async function capture(definition: CI.Workflow<unknown>, failure?: string,
   event: CI.Event = { _tag: "PullRequest", raw: { provider: "github" }, ref: "refs/heads/main" }) {
