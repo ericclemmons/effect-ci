@@ -33,19 +33,12 @@ async function write(snapshot) {
     Object.entries(counts).map(([key, runs]) => `${runs.length} ${key}`).join(", "))
 }
 
-// The results for 800c3f5 were collected before a run with no steps counted as not run.
-// Its stored runs show these recipes ran nothing. Delete once corrected results are published.
-const ranNothing = new Set(["conditional-deploy", "customize-container", "d1-migration", "deploy-hook",
-  "hitl-deploy", "ordered-deploy", "small-change", "workers-deploy"])
-const correct = snapshot => snapshot.sha !== "800c3f5a232900dba07f589bfb277c0323e1dd49" ? snapshot :
-  { ...snapshot, runs: snapshot.runs.map(run => ranNothing.has(run.recipe) ? { ...run, conclusion: "skipped" } : run) }
-
 async function reusePublished() {
   try {
     const response = await fetch(published, { redirect: "error", signal: AbortSignal.timeout(15_000) })
     // A build without credentials publishes `null`; that is no snapshot either.
     const snapshot = response.ok ? await response.json() : null
-    if (snapshot) return write(correct(snapshot))
+    if (snapshot) return write(snapshot)
     console.log(`Hosted: published snapshot unavailable (${response.ok ? "empty" : response.status}); no hosted evidence`)
   } catch (error) {
     console.log(`Hosted: published snapshot unavailable (${error.message}); no hosted evidence`)
