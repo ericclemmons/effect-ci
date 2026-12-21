@@ -29,6 +29,7 @@ import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
 import { runSuperseded, type SupersedeOptions } from "./branch-supersede.ts"
+import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
@@ -121,6 +122,8 @@ interface WorkspaceContainerStub {
   readonly taskCachePaths: (cwd: string, root?: string, options?: WorkspaceContainerOptions) => Promise<ReadonlyArray<string>>
   readonly launchRecordedCommand: (id: string, args: RecordedCommandArgs, bindings?: Record<string, string>) => Promise<boolean>
   readonly recordedCommandResult: (id: string, args: RecordedCommandArgs) => Promise<RecordedCommandResult>
+  readonly launchCheck: (launch: CheckLaunch, revision?: ContainerSnapshotValue, cachePaths?: ReadonlyArray<string>,
+    options?: WorkspaceContainerOptions, environment?: Record<string, string>) => Promise<void>
   readonly inspectOutput: (snapshot: ContainerSnapshotValue, cwd: string, patterns: ReadonlyArray<string>, options?: WorkspaceContainerOptions) => Promise<OutputManifest>
   readonly sourceChanges: (comparison: CI.SourceComparison, cwd: string, options?: WorkspaceContainerOptions) => Promise<CI.SourceChanges>
   readonly getImageIdentity: (options?: WorkspaceContainerOptions) => Promise<string | undefined>
@@ -299,6 +302,55 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.ctx.storage.put(key, { ...descriptor, result })
     return { state: "complete", result }
   }
+  /** The branch's supersession for a check launched with `supersede` (check-launch.ts), from the
+   * host's run description. Default: none, so the check runs as is. */
+  protected async checkSupersede(_context: unknown): Promise<SupersedeOptions | undefined> { return undefined }
+
+  /** Sends a launched command's outcome to its run (`instance.sendEvent`). A host that launches
+   * checks binds its Workflow here. */
+  protected async notifyRun(_instance: string, _type: string, _payload: CheckOutcome): Promise<void> {
+    throw new Error("This host has no Workflow to send check results to")
+  }
+
+  /** Event-driven checks (check-launch.ts): runs one command once, after this call returns, and
+   * sends its outcome to the run. A launch seen again (a lost acknowledgement) never runs again. */
+  async launchCheck(launch: CheckLaunch, revision?: ContainerSnapshotValue, cachePaths?: ReadonlyArray<string>,
+    options?: WorkspaceContainerOptions, environment?: Record<string, string>): Promise<void> {
+    const key = `check-launch:${launch.id}`
+    const fresh = await this.ctx.blockConcurrencyWhile(async () => {
+      if (await this.ctx.storage.get(key)) return false
+      await this.ctx.storage.put(key, { started: Date.now() })
+      return true
+    })
+    if (!fresh) return
+    const { command, cwd, stepId, root } = launch
+    const execute = (text: string) => this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment)
+    const work = (async (): Promise<CheckOutcome> => {
+      try {
+        const supersede = launch.supersede && await this.checkSupersede(launch.supersede.context)
+        return checkOutcome(supersede ? await runSuperseded(supersede, {
+          stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, execute,
+          readFile: path => this.readFile(path, cwd, stepId, revision, options),
+          interrupt: reason => this.interrupt(reason),
+        }) : await execute(command))
+      } catch (error) {
+        // Never forward the cause: it may name host details. The run reports the command's identity.
+        console.warn("[check-launch] no result", { stepId, error: error instanceof Error ? error.name : typeof error })
+        return { error: "Container command result unavailable" }
+      }
+    })()
+    this.ctx.waitUntil(work.then(async outcome => {
+      await this.ctx.storage.put(key, { finished: Date.now(), ...("error" in outcome ? { error: outcome.error } : { exitCode: outcome.exitCode }) })
+      // Retried, never polled: a lost event leaves the run waiting until its command's timeout.
+      for (let attempt = 0; ; attempt++) {
+        try { return await this.notifyRun(launch.instance, checkEventType(launch.id), outcome) } catch (error) {
+          if (attempt === 4) { console.error("[check-launch] could not send the result", { stepId, error: String(error) }); return }
+          await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt))
+        }
+      }
+    }))
+  }
+
   private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
 
   /** Called by the host outbound Worker, never exported as a public HTTP route. */
@@ -1231,6 +1283,11 @@ export interface RunnerOptions {
   /** Supersede per check, by inputs, on this run's branch (branch-supersede.ts). Each check runs
    * traced in its Container; `planWorkspaceFanout` hands the run's commit to the branch. */
   readonly supersede?: SupersedeOptions
+  /** Event-driven commands (check-launch.ts): each command (without `CI.env` secrets) is launched in
+   * its Container's Durable Object, which sends the result to this Workflow instance; the run waits
+   * on `step.waitForEvent` instead of holding an RPC or polling. `context` describes the run to the
+   * Object's `checkSupersede`. */
+  readonly checkEvents?: { readonly instanceId: string; readonly context?: unknown }
 }
 
 export interface Runner {
@@ -1308,6 +1365,9 @@ export interface WorkflowEnvironment {
 export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironment = WorkflowEnvironment, Parameters extends WorkflowParameters = WorkflowParameters> {
   readonly scheduled?: WorkflowSchedule<Environment>
   readonly durableCommands?: boolean
+  /** Event-driven commands (`RunnerOptions.checkEvents`): the run's parameters are the context
+   * its Container's Durable Object builds the check's supersession from. */
+  readonly checkEvents?: boolean
   /** Host-only checkout credential (an Artifacts read token, say), as `RunnerOptions.withCheckoutToken`. */
   readonly checkout?: (environment: Environment, parameters: Parameters) => RunnerOptions["withCheckoutToken"]
   /** Supersede per check, by inputs, on the run's branch (`branchSupersede`). A run's branch is its
@@ -1344,6 +1404,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const fileSequences = new Map<string, number>()
   const commandSequences = new Map<string, number>()
   const recordedCommands = new Set<string>()
+  const launchSequences = new Map<string, number>()
   const bodyOperation = <A>(stepId: string, name: string, operation: () => Promise<A>): Promise<A> =>
     activeBodies.has(stepId) ? operation() : options.step.do(name, operation as () => Promise<any>) as Promise<A>
   const fileOperation = <A>(stepId: string, kind: "read" | "exists", operation: () => Promise<A>): Promise<A> => {
@@ -1602,6 +1663,35 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               if (recorded.stderr) onOutput("stderr", recorded.stderr)
               return recorded
             }
+          }
+          if (options.checkEvents && !bound && !activeBodies.has(stepId)) {
+            const events = options.checkEvents
+            const sequence = commandIndex ?? (launchSequences.get(stepId) ?? 0) + 1
+            launchSequences.set(stepId, sequence)
+            const name = `command:${JSON.stringify([stepId, sequence])}`
+            // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
+            const id = await options.step.do(`${name}:id`, async () => checkLaunchId())
+            await options.step.do(`${name}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
+              const environment = await options.commandEnvironment?.(stepId)
+              await forkFrom(stepId, container, input)
+              await container.launchCheck({ id, instance: events.instanceId, command, cwd: workspace.cwd, stepId, root: targetDirectory,
+                ...(supersede ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
+                input, cachePolicy?.paths, options.container, environment)
+            })
+            let outcome: CheckOutcome
+            try {
+              outcome = (await options.step.waitForEvent<CheckOutcome>(`${name}:result`,
+                { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })).payload
+            } catch {
+              await options.step.do(`${name}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
+              throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
+            }
+            if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
+            const result = { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr }
+            if (result.exitCode !== 0) throw commandFailure({ stepId, command, workspace }, result)
+            if (result.stdout) onOutput("stdout", result.stdout)
+            if (result.stderr) onOutput("stderr", result.stderr)
+            return result
           }
           const environment = await options.commandEnvironment?.(stepId)
           const run = (text: string) => container.execute(

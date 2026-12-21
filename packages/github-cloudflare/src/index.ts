@@ -295,6 +295,7 @@ export const workflowEntrypoint = <A>(
     const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
+      ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload } } : {}),
       binding,
       ...(options.commandEnvironment ? { commandEnvironment: (stepId: string) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId }) } : {}),
       cache: cache ?? { key: "task-cache", keyFiles: [] },

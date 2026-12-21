@@ -1,0 +1,79 @@
+import assert from "node:assert/strict"
+import { realpathSync } from "node:fs"
+import { createRequire } from "node:module"
+import test from "node:test"
+
+// A launched command runs in its Durable Object, which sends the result to the run: the Workflow
+// waits on an event (status "waiting", no RPC held, no polling) and gets the command's outcome.
+test("event-driven checks: the Workflow waits on an event the Durable Object sends", { timeout: 60_000 }, async () => {
+  const require = createRequire(import.meta.url)
+  const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
+  const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
+  const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
+  const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+    import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
+    import * as Effect from 'effect/Effect';
+    import * as CI from '@effect-ci/ci';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    // The real launchCheck, over a simulated process: the Workflow, RPCs, events and SQLite are real.
+    export class WorkspaceContainer extends DurableObject {
+      launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
+      async checkSupersede(){return undefined;}
+      async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
+      async execute(command){
+        const launches=(await this.ctx.storage.get('launches')??0)+1;await this.ctx.storage.put('launches',launches);
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        if(command==='lost')throw Error('Container exited');
+        return {exitCode:command==='nonzero'?7:0,stdout:'x'.repeat(command==='loud'?600000:3)+'end',stderr:command==='nonzero'?'original failure':''};
+      }
+      async interrupt(){await this.ctx.storage.put('interrupted',true);}
+      async inspect(){return Object.fromEntries(await this.ctx.storage.list());}
+    }
+    export class Native extends WorkflowEntrypoint {
+      async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
+        binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
+        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',options:{timeout:event.payload.mode==='lost'?'30 seconds':'1 minute'},
+          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
+        return {exitCode:result.exitCode,length:result.stdout.length,end:result.stdout.slice(-3)};}
+    }
+    export default{async fetch(request,env,ctx){const p=await request.json();
+      if(p.op==='start'){await ctx.exports.Native.create({id:p.mode,params:{mode:p.mode}});return Response.json({ok:true});}
+      if(p.op==='status')return Response.json(await(await ctx.exports.Native.get(p.mode)).status());
+      return Response.json(await ctx.exports.WorkspaceContainer.getByName(p.mode).inspect());}}
+  ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "check-events-runtime", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
+    exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Native: { type: "workflow", name: "check-events" } },
+  } }] })
+  const call = async (op: string, mode: string): Promise<any> => (await runtime.dispatchFetch("https://fixture.invalid", {
+    method: "POST", body: JSON.stringify({ op, mode }),
+  })).json()
+  try {
+    for (const mode of ["ok", "loud", "nonzero", "lost"]) {
+      await call("start", mode)
+      let status: any, waited = false
+      for (let poll = 0; poll < 3000; poll++) {
+        status = await call("status", mode)
+        // Both launch steps done (id, launch) while the run has no output yet: it sits in waitForEvent.
+        // (Deployed Workflows report this as "waiting"; local ones as "running".)
+        if (status.status === "waiting" || (status.status === "running" && status.__LOCAL_DEV_STEP_OUTPUTS?.length === 2)) waited = true
+        if (["complete", "errored"].includes(status.status)) break
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      assert.ok(waited, `${mode}: the Workflow waited on the event`)
+      if (mode === "ok") assert.deepEqual(status.output, { exitCode: 0, length: 6, end: "end" })
+      else if (mode === "loud") {
+        // An event carries at most 1 MiB: each stream keeps its last 256 KiB.
+        assert.equal(status.status, "complete", JSON.stringify(status))
+        assert.equal(status.output.end, "end")
+        assert.ok(status.output.length < 300_000, String(status.output.length))
+      } else {
+        assert.equal(status.status, "errored", JSON.stringify(status))
+        if (mode === "nonzero") assert.match(status.error.message, /7|original failure/)
+      }
+      const actual = await call("inspect", mode)
+      assert.equal(actual.launches, 1, `${mode}: the command ran once`)
+    }
+  } finally { await runtime.dispose() }
+})

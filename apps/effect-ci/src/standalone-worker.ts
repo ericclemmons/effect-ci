@@ -30,6 +30,7 @@ export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
 export { BranchCoordinator } from "@effect-ci/cloudflare";
 export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound, DeployOutbound, SecretOutbound } from "./host-secrets.ts";
+import { WorkspaceContainer as HostContainer } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
@@ -296,6 +297,8 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     workflow: effectCIWorkflow({ exports }),
   });
 };
+// A check's Container builds the same supersession for the checks it runs (check-launch.ts).
+HostContainer.supersedeWith = runSupersede as typeof HostContainer.supersedeWith;
 
 /** Plans this host made for a repository, keyed by everything outside the checkout that shapes
  * one (project, goals, CLI, image, event) and by namespace (reuseNamespaces): a plan's trace comes from
@@ -384,6 +387,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Supersede per check, by inputs, on the pushed branch (BranchCoordinator). The
     // protected default branch never cancels; its commits go through the merge queue.
     supersede: (environment, context) => runSupersede(environment, context),
+    // Each command runs in its Container's Durable Object, which sends the run its result
+    // (WorkspaceContainer.notifyRun): the run waits on an event, never on an RPC or a poll.
+    checkEvents: true,
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
