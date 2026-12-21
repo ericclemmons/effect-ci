@@ -27,4 +27,7 @@ jobs:
     uses: ./.github/workflows/effect-ci.yml
     with:
       workflow: .agents/ci.ts
+      # Every trigger runs all the checks and never deploys. .agents/ci.ts handles no dispatch or
+      # release, so those would run nothing and pass; its push to main also deploys the host.
+      event: pull_request
     secrets: inherit
