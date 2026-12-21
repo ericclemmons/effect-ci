@@ -10,6 +10,7 @@
 // Shards take the units heaviest first, each onto the shard it lengthens least, a shard's length
 // being the larger of its CPU over the Container's 4 vCPU and its wall time over the `concurrency`
 // slots; a shard runs its units heaviest first.
+import { acquire, machineSlots } from "./machine-slots.ts"
 import { spawn } from "node:child_process"
 import { globSync, readFileSync } from "node:fs"
 
@@ -20,9 +21,9 @@ export const patterns = [
 const weightsFile = "scripts/test-weights.json"
 const unknownWeight: Weight = [2, 1]
 const vcpus = 4
-// Most tests wait (on workerd, git, child processes), so run more than there are CPUs: 8 at once
-// for the 4 vCPU a check's Container has (which may report its host's CPUs instead).
-const concurrency = Number(process.env.TEST_CONCURRENCY ?? 8)
+// 4 at once, one per vCPU of a check's Container: at 8 a shard peaked at 1.9–3.4 GiB in the
+// Container's 4 GiB, and a flaky run costs more than a slower shard.
+const concurrency = Number(process.env.TEST_CONCURRENCY ?? 4)
 /** A file slower than this many seconds splits into parts of about this long. */
 const partSeconds = 8
 const maxParts = 6
@@ -73,8 +74,13 @@ const register = new URL("./test-part/register.ts", import.meta.url).pathname
 /** Failed units' output, printed after the shard's summary so a tail-truncated log still shows it. */
 const failures: Array<string> = []
 
-/** One unit's `node --test`; its output shows when it fails. */
-const run = (unit: Unit) => new Promise<boolean>(resolve => {
+/** One unit's `node --test`, in a machine slot; its output shows when it fails. */
+const run = async (unit: Unit) => {
+  const release = await acquire()
+  try { return await spawnUnit(unit) } finally { release() }
+}
+
+const spawnUnit = (unit: Unit) => new Promise<boolean>(resolve => {
   const started = Date.now()
   const child = spawn(process.execPath, [...(unit.part ? ["--import", register] : []), "--test", unit.file], {
     stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(unit.part ? { TEST_PART: unit.part } : {}) },
@@ -112,7 +118,7 @@ if (import.meta.main) {
   if (index < 1 || index > count) throw new Error(`no shard ${index} of ${count}`)
   const selected = shard(units(files(), readWeights()), count)[index - 1]!
   const started = Date.now()
-  console.log(`test shard ${index}/${count}: ${selected.length} units, ${concurrency} at once`)
+  console.log(`test shard ${index}/${count}: ${selected.length} units, ${concurrency} at once (${machineSlots} on this machine across shards)`)
   const ok = await pool(selected, concurrency, run)
   for (const failure of failures) console.log(failure)
   console.log(`test shard ${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
