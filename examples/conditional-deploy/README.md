@@ -84,6 +84,17 @@ CI plan: conditional-deploy-event
   $ echo deploy
 ```
 
+Ask before deploying with an approval and a command in the same branch. The
+command waits for the answer:
+
+[`.agents/ci/if-approval.ts`](./.agents/ci/if-approval.ts "source")
+
+```text
+⏸ Ship it? after build, lint
+○ echo deploy if approved
+  $ echo deploy
+```
+
 To print the condition in every plan, whatever the event, use `CI.when`. It
 also marks the step skipped in the run summary:
 
