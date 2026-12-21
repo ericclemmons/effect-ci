@@ -379,7 +379,8 @@ export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanc
 /** runOutcome, telling a run paused on `waitForEvent` (an approval) from one still working. */
 export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
   const state = await runState(workflow, instanceId);
-  return state === "waiting" ? "waiting" : state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
+  // No such run (retention, a deleted instance) never finishes: it failed.
+  return state === "waiting" ? "waiting" : state === "complete" ? "passed" : state === undefined || state === "errored" || state === "terminated" ? "failed" : "running";
 };
 
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap), then drop the candidate ref. */

@@ -65,6 +65,8 @@ export interface QueueDependencies {
   readonly depth?: number;
   /** Where a run's page is, for the pushers waiting behind it. */
   readonly runUrl?: (instanceId: string) => string;
+  /** How often a pusher's poll may also move the queue. Default 1 s (local hosts have nothing else). */
+  readonly pollTickMs?: number;
 }
 
 type Built = { readonly built: string } | { readonly error: string } | { readonly conflict: string };
@@ -115,7 +117,7 @@ export class BranchQueue implements MergeQueue {
   }
 
   async poll(id: string, seen: number): Promise<QueueStatus> {
-    await this.tick();
+    await this.tick(false, this.#dependencies.pollTickMs);
     return this.#exclusive(async state => {
       const entry = state.entries.find(entry => entry.id === id) ?? state.done.find(entry => entry.id === id);
       if (!entry) return { lines: [], seen, done: { error: "the merge queue lost this push; push again" } };
@@ -125,9 +127,9 @@ export class BranchQueue implements MergeQueue {
   }
 
   /** Land what passed at the front, in order; stack and start what is behind it. */
-  async tick(force = false) {
+  async tick(force = false, everyMs = 1000) {
     // Many pushers poll the same queue: one pass a second is enough.
-    if (!force && Date.now() - this.#ticked < 1000) return;
+    if (!force && Date.now() - this.#ticked < everyMs) return;
     this.#ticked = Date.now();
     await this.#exclusive(state => this.#advance(state));
   }
