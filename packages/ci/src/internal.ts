@@ -157,7 +157,9 @@ export const approvalEnvironmentNames = (request: { readonly stepId: string; rea
  * of every field) of the request it showed the approver. A rerun whose request differs is not
  * answered by that decision: it asks again (`EFFECT_CI_APPROVED_REQUEST_DEPLOY=<key>`).
  */
-export const approvedRequestEnvironmentName = (stepId: string): string => `EFFECT_CI_APPROVED_REQUEST_${approvalSuffix(stepId)}`
+export const approvedRequestEnvironmentName = (stepId: string): string => `${approvedRequestPrefix}${approvalSuffix(stepId)}`
+/** In a host check's command: a person just approved it. */
+export const approvedRequestPrefix = "EFFECT_CI_APPROVED_REQUEST_"
 
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"

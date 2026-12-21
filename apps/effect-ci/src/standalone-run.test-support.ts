@@ -45,15 +45,18 @@ export interface Platform {
   readonly store?: object;
   /** The Object of `exports[name]` called `id`, when it isn't `store`. */
   readonly object?: (name: string, id: string) => object | undefined;
-  /** What a check's Container does with the check it was handed, before its result. */
-  readonly onLaunch?: (launch: any) => Promise<void>;
+  /** What a check's Container does with the check it was handed; its result, unless it just passes. */
+  readonly onLaunch?: (launch: any) => Promise<object | void>;
+  /** Answers an approval the run asks for. */
+  readonly onApproval?: (name: string) => string;
   /** Every command, and the Container it runs in. */
   readonly onCommand?: (name: string, command: string) => void;
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, store = {}, report, onCommand, object: named, onLaunch }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
+  const results = new Map<string, object>();
   const images = new Map<string, string | undefined>();
   const container = (name: string) => new Proxy({}, { get: (_, method: string) => method === "then" ? undefined : async (...args: any[]) => {
     calls.push(`${name} ${method}`);
@@ -64,10 +67,11 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       if (options) images.set(name, options.image);
       const command = method === "launchCheck" ? args[0].command : method === "execute" ? args[0] : undefined;
       if (command) onCommand?.(name, command);
-      if (method === "launchCheck") await onLaunch?.(args[0]);
+      if (method === "launchCheck") { const result = await onLaunch?.(args[0]); if (result) results.set(`check-${args[0].id}`, result); }
     }
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
-    if (method === "claimLineage") return true;
+    if (method === "claimLineage" || method === "exists") return true;
+    if (method === "checkpoint") return { id: `snapshot:${args[0]}`, name: args[0], size: 0 };
     if (method === "execute") return { exitCode: 0, stdout: "", stderr: "" };
     if (method === "readFile") return String(args[0]).includes("effect-ci-plan") ? plan(name) : String(args[0]).includes("host-evidence") ? report : undefined;
     return undefined;
@@ -76,7 +80,8 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
   const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => name === "WorkspaceContainer" ? container(id) : named?.(name, id) ?? object, idFromName: (id: string) => id, create: (store as any).create }) });
   const ctx = { exports, waitUntil: (p: Promise<unknown>) => { background.push(p); } };
   const step = { do: async (_: string, a: any, b?: any) => (b ?? a)({ attempt: 1 }),
-    waitForEvent: async () => ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
+    waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
+      : results.has(type) ? { payload: results.get(type) } : ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
   let failure: unknown;
   try {
     await new EffectCIWorkflow(ctx, { WorkspaceContainer: { getByName: container, idFromName: (id: string) => id, get: container }, EFFECT_CI_CLI_VERSION: "1.2.3", ...environment })
