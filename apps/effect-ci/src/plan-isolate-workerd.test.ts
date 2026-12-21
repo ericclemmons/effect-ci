@@ -228,11 +228,15 @@ for (const [name, body, reason] of [
   ["navigator", `navigator.userAgent`, /reads navigator/],
   ["two exports in one declaration", `} catch {}\nexport const one = 1, name = 2; try {`, /exports name|name is not defined/],
   ["an export a module doesn't have", `(await import("node:path")).missing`, /uses missing of sdk\/path/],
-  ["a hash the Worker lacks", `(await import("node:crypto")).createHash("sha3-256")`, /calls node:crypto\.createHash, which failed/],
-  ["a hash the Worker lacks, from the default export", `(await import("node:crypto")).default.createHash("blake2b512")`, /createHash, which failed/],
-  ["a curve the Worker lacks", `(await import("node:crypto")).createECDH("secp256k1")`, /which/],
+  ["a hash the Worker lacks", `(await import("node:crypto")).createHash("sha3-256")`, /calls createHash with sha3-256/],
+  ["a hash the Worker lacks, from the default export", `(await import("node:crypto")).default.createHash("blake2b512")`, /calls createHash with blake2b512/],
+  ["a curve the Worker lacks", `(await import("node:crypto")).createECDH("secp256k1")`, /calls node:crypto createECDH/],
+  ["the list of hashes", `(await import("node:crypto")).getHashes()`, /calls node:crypto getHashes/],
+  ["an MD5 from Web Crypto", `await crypto.subtle.digest("MD5", new Uint8Array(1))`, /crypto\.subtle\.digest with MD5/],
+  ["another Web Crypto call", `await crypto.subtle.generateKey("Ed25519", true, ["sign"])`, /crypto\.subtle\.generateKey/],
+  ["a Request the Worker can't make", `new Request("https://example.com", { mode: "cors", cache: "force-cache" })`, /calls Request, which failed/],
   ["the process's arguments", `(await import("node:util")).parseArgs()`, /parseArgs, which failed/],
-  ["every hash", `Object.keys(await import("node:crypto"))`, /lists what node:crypto has/],
+  ["every hash", `Object.keys(await import("node:crypto"))`, /lists what sdk\/crypto\.js has/],
   ["several files from globSync", `(await import("node:fs")).globSync("flag*")`, /lists files with globSync/],
   ["eval", `(0, eval)("1")`, /makes code from a string/],
   ["new Function", `new Function("return 1")()`, /makes code from a string/],
@@ -275,6 +279,11 @@ export default CI.workflow("x", function* () { yield* named; yield* inner; yield
 test("a folder lists in Node's order, not a Git tree's", async () => {
   const result = await planned({ ...withTop(`import { readdirSync } from "node:fs"\nconst more = readdirSync("packages").join() === "ci,ci-foo"`), "packages/ci/a": "", "packages/ci-foo/a": "" });
   assert.deepEqual(ids(result), ["build", "test"]);
+});
+
+test("a commit whose .gitattributes changes files as they are checked out is refused", async () => {
+  assert.match((await planned({ ...withTop("const more = true"), ".gitattributes": "*.txt text eol=crlf\n" })).refused ?? "planned", /\.gitattributes changes files/);
+  assert.deepEqual(ids(await planned({ ...withTop("const more = true"), ".gitattributes": "* text=auto\n*.png binary\n" })), ["build", "test"]);
 });
 
 test("an import whose names ci.ts never uses still runs its module", async () => {

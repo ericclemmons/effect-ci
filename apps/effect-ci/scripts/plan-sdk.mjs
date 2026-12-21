@@ -19,6 +19,7 @@ const entryPoints = {
   path: join(app, "src/plan-path.ts"),
   url: join(app, "src/plan-url.ts"),
   os: join(app, "src/plan-os.ts"),
+  crypto: join(app, "src/plan-crypto.ts"),
   machine: join(app, "src/plan-machine.ts"),
 }
 // Every module a workflow can import from this repository's packages, by specifier: @effect-ci/ci/slack …

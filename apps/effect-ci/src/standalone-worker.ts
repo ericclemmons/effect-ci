@@ -369,9 +369,9 @@ HostContainer.supersedeWith = runSupersede as typeof HostContainer.supersedeWith
 /** The landed head's workflow manifest: which events its CI.on workflows handle (event-ingest.ts). */
 const eventRoutes = (environment: Environment): EventRoutes => async (repo, revision) => {
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
-  if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return undefined;
+  if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return { refused: "this host has no plan sandbox for it" };
   const manifest = await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [], cwd: checkoutDirectory });
-  return "refused" in manifest ? undefined : manifest.on;
+  return manifest;
 };
 
 /** Plans the run's commit with no Container (plan-manifest.ts). */

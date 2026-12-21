@@ -1,6 +1,7 @@
 // The plan sandbox's globals (plan-isolate.ts), set before the project loads. What differs between
 // this Worker and a plan Container is refused as it's used (plan-files.ts `refuse`), so the project
 // never takes a branch for the wrong machine: the network, the process, other environment variables.
+import { webcrypto } from "./plan-crypto.ts";
 import { refuse } from "./plan-files.ts";
 
 /** The globals of the plan Container's Node.js. */
@@ -41,7 +42,7 @@ const only = (what: string, known: Record<string, unknown>) => new Proxy(known, 
   has: (target, name) => typeof name === "symbol" || Object.hasOwn(target, name) || refuse(`reads ${what}.${name}, which only its Container knows`),
   ownKeys: () => refuse(`lists ${what}, which only its Container knows`),
 });
-const output = { isTTY: false, write: () => true };
+const output = { isTTY: undefined, write: () => true };
 
 export const enter = (cwd: string, variables: Record<string, string>): void => {
   const real = process;
@@ -63,7 +64,11 @@ export const enter = (cwd: string, variables: Record<string, string>): void => {
   // Since the module loaded, as Node counts; a Worker's own starts in 1970.
   const loaded = Date.now();
   define("performance", { writable: true, value: only("performance", { timeOrigin: loaded, now: () => Date.now() - loaded }) });
-  define("crypto", { writable: true, value: viewOf("crypto", crypto, true) });
+  define("crypto", { writable: true, value: viewOf("crypto", webcrypto, true) });
+  for (const name of ["Request", "Response"] as const) define(name, { writable: true, value: viewOf(name, globalThis[name], true) });
+  // Newer than the Container's Node.js 24.
+  for (const [of, names] of [[Math, ["sumPrecise"]], [(globalThis as unknown as { Iterator: object }).Iterator, ["zip", "zipKeyed", "concat"]], [Map.prototype, ["getOrInsert", "getOrInsertComputed"]], [WeakMap.prototype, ["getOrInsert", "getOrInsertComputed"]]] as const)
+    for (const name of names) delete (of as unknown as Record<string, unknown>)[name];
   define("process", { writable: true, value: only("process", {
     env: environment(variables), cwd: () => cwd, platform: "linux", stdout: output, stderr: output,
     nextTick: real.nextTick.bind(real), hrtime: real.hrtime, emitWarning: () => {},
@@ -130,7 +135,7 @@ export const evaluate = async (project: Readonly<Record<string, ProjectModule>>,
     modules.set(name, made);
     return made.done = (async () => {
       const own = provided[name];
-      if (own) return viewOf(name, Object.defineProperty({ ...own }, "__esModule", { value: true }), name.startsWith("node:"));
+      if (own) return viewOf(name, Object.defineProperty({ ...own }, "__esModule", { value: true }), name.startsWith("node:") || name === "sdk/crypto.js");
       const module = project[name]!;
       const ready = new Map<string, object>();
       for (const specifier of module.imports) ready.set(specifier, await load(module.names[specifier]!, [...from, name]));

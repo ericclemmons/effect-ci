@@ -57,6 +57,7 @@ const sdkModule = (specifier: string): string | undefined => {
   if (/^(node:)?path(\/posix)?$/.test(specifier)) return "sdk/path.js";
   if (/^(node:)?url$/.test(specifier)) return "sdk/url.js";
   if (/^(node:)?os$/.test(specifier)) return "sdk/os.js";
+  if (/^(node:)?crypto$/.test(specifier)) return "sdk/crypto.js";
   if (/^(node:)?child_process$/.test(specifier)) return "sdk/commands.js";
   if (specifier === "effect") return "sdk/effect/index.js";
   // The SDK is `@effect-ci/ci` in this workspace and `effect-ci` on npm.
@@ -68,7 +69,7 @@ const sdkModule = (specifier: string): string | undefined => {
 /** Node modules that answer the same in workerd as in a plan Container, or fail and are refused
  * (plan-machine.ts `viewOf`). node:fs is the pushed commit's
  * (plan-files.ts); one about the machine (node:module, node:net …) is refused. */
-const nodeModule = /^node:(assert|assert\/strict|buffer|crypto|events|querystring|string_decoder|timers|timers\/promises|util)$/;
+const nodeModule = /^node:(assert|assert\/strict|buffer|events|querystring|string_decoder|timers|timers\/promises|util)$/;
 
 const sdkImport = /(?:\bimport|\bexport)\s*(?:[\w*{}\s,$]+?\s*from\s*)?["'](\.[^"']+)["']|\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
 const closures = new Map<string, ReadonlyArray<string>>();
@@ -182,6 +183,10 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
     return new TextDecoder().decode(found.file);
   };
 
+  // These change a file as Git checks it out, and the sandbox reads the commit's own.
+  const attributes = await read(".gitattributes");
+  if ("file" in attributes && /^[^#\n]*\s(eol=crlf|ident|working-tree-encoding=\S+)(\s|$)/m.test(new TextDecoder().decode(attributes.file)))
+    throw new Refused(".gitattributes changes files as they are checked out (eol=crlf, ident or working-tree-encoding)");
   const modules: Record<string, { js: string }> = {};
   const sdkRoots = new Set(["sdk/runtime.js", "sdk/files.js", "sdk/machine.js"]);
   const nodeModules = new Set<string>();
