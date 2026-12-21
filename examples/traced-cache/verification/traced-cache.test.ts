@@ -2,19 +2,22 @@
 // from a fresh checkout that kept only effect-ci's cache. No host, no network.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { traceBinary } from "@effect-ci/ci/trace"
 
+const repository = fileURLToPath(new URL("../../..", import.meta.url))
 const example = fileURLToPath(new URL("..", import.meta.url))
 const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url))
 const noTracer = !traceBinary() && "no effect-ci-trace for this platform"
 
 const checkout = () => {
-  const directory = mkdtempSync(join(tmpdir(), "effect-ci-traced-cache-"))
+  // Bun lists every folder above the project, and the shared temporary folder changes all the time.
+  const quiet = join(repository, ".effect-ci/cache/tmp")
+  mkdirSync(quiet, { recursive: true })
+  const directory = mkdtempSync(join(quiet, "effect-ci-traced-cache-"))
   for (const path of [".agents", "src", "build.mjs", "bunfig.toml"]) cpSync(join(example, path), join(directory, path), { recursive: true })
   const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")

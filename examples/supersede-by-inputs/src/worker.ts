@@ -57,6 +57,8 @@ export const SupersedeWorkflow = Cloudflare.workflowEntrypoint<unknown, Environm
     repository: parameters.repository,
     ref: parameters.event?.ref,
     defaultBranch: "main",
+    // What a check runs in besides its checkout: change it with the image.
+    environment: "image-1",
     changes: Cloudflare.artifactsChanges(environment.ARTIFACTS, environment.REPOSITORY),
   }),
 })

@@ -1141,6 +1141,8 @@ const supersedeByInputs = <A, E, R>(options: {
   const { root, label: command } = options
   // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
   // the protected default branch.
+  // Inside a host's trace the host supersedes, and reading Git here would tie the check to its commit.
+  if (Trace.tracedEnvironment()) return (yield* options.attempt).result
   const branch = Supersede.currentBranch(root)
   let prediction = options.prediction
   for (let started = Supersede.headCommit(root); ;) {
@@ -2448,7 +2450,7 @@ const makeRuntime = (
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 4, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 5, ...combined, value: stored })
           } catch {
             // The next run only loses the replay.
           }

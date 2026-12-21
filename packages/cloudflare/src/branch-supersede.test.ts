@@ -77,7 +77,7 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
 const newState = () => new EventedState(storage())
 
 const branch = (state: EventedState, name: string, fallback?: EventedState): SupersedeRun => ({
-  coordinator: state, branch: name, protected: name === "main", changes, ...(fallback ? { fallback } : {}),
+  coordinator: state, branch: name, protected: name === "main", changes, environment: "image", ...(fallback ? { fallback } : {}),
   subscribe: async (listener: (event: BranchEvent) => void) => {
     state.listeners.add(listener)
     return async () => { state.listeners.delete(listener) }
@@ -233,7 +233,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
-  const attempt = (await feature.latest(JSON.stringify(["check-b", "node check.mjs b", root]), "run2"))!
+  const attempt = (await feature.latest(JSON.stringify(["reads-2", "image", "check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -321,7 +321,7 @@ test("only main's run of the exact commit its queue landed may borrow the queue 
   // Which coordinators a run gets (branchSupersede): a name per Durable Object.
   const namespace = { getByName: (name: string) => name } as unknown as DurableObjectNamespace
   const options = (ref: string, revision = "c".repeat(40)) =>
-    branchSupersede({ namespace, repository: "repo", ref, revision, defaultBranch: "main", changes })!
+    branchSupersede({ namespace, repository: "repo", ref, revision, defaultBranch: "main", environment: "image", changes })!
   const sha = "c".repeat(40)
   assert.equal(options("refs/heads/main").landedFrom as unknown, `repo\nqueue/main/${sha}`, "main's run of c borrows from c's candidate only")
   assert.equal(options("refs/heads/feature").landedFrom, undefined, "a branch run of the same commit borrows nothing")
@@ -357,7 +357,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
-  assert.equal((await main.latest(JSON.stringify([check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  assert.equal((await main.latest(JSON.stringify(["reads-2", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")

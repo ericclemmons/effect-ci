@@ -27,10 +27,11 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 4: `replaced` is recorded. Older records may hide a file the step rewrote, so they never replay. */
-  readonly version: 4
+  /** 5: Git data, files outside the checkout and every listed folder are recorded. Older records may
+   * hide an input, so they never replay. */
+  readonly version: 5
   readonly files: Readonly<Record<string, string | null>>
-  readonly dirs: Readonly<Record<string, string | null>>
+  readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
   /** The outputs that were there before the step ran (see `Trace.beforeRun`). */
   readonly replaced: ReadonlyArray<string>
@@ -102,7 +103,7 @@ export const moduleGraph = (entry: string, root: string): string => {
 export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   if (commands.length === 0) return undefined
   const files: Record<string, string | null> = {}
-  const dirs: Record<string, string | null> = {}
+  const dirs: Record<string, ReadonlyArray<string> | null> = {}
   const outputs: Record<string, string> = {}
   const folders = new Set<string>()
   const replaced = new Set<string>()
@@ -125,7 +126,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 4 ? record : undefined
+    return record.version === 5 ? record : undefined
   } catch {
     return undefined
   }
@@ -144,6 +145,8 @@ export const writeStep = (root: string, key: string, record: StepRecord): void =
  * it never matches forever. Undefined outside a Git checkout with a commit.
  */
 export const checkoutKey = (root: string, key: string): string | undefined => {
+  // The host decides for a check it traces, and reading Git here would tie the check to its commit.
+  if (Trace.tracedEnvironment()) return undefined
   const commit = Supersede.headCommit(root)
   if (!commit) return undefined
   // Git is there and the checkout has a commit, so these only fail on a broken checkout: say why.

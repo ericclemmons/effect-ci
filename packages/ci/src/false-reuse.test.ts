@@ -53,6 +53,10 @@ export default CI.on({ Push: () => step })
   }
 }
 
+/** macOS hides its own git from the tracer (see the last test): the Git cases need another one. */
+const git = process.platform !== "darwin" ? "git" : ["/opt/homebrew/bin/git", "/usr/local/bin/git"].find(existsSync)
+const skipGit = skip || (!git && "macOS hides /usr/bin/git from the tracer; brew install git")
+
 const node = (source: string) => `node -e "const f=require('fs');${source}"`
 const upper = node("f.writeFileSync('own.txt',f.readFileSync('own.txt','utf8').toUpperCase())")
 
@@ -107,4 +111,92 @@ test("an input edited while the step runs doesn't stand for the old result", { s
   const second = at.run()
   assert.equal(second.reused, false)
   assert.match(second.output, /saw two/)
+})
+
+test("a step that reads the commit runs again on a new one; one that only finds the repository doesn't", { skip: skipGit }, () => {
+  using at = project([`cat in.txt && ${git} log -1 --format=HEAD=%s`], { "in.txt": "in\n" })
+  at.run()
+  assert.equal(at.run().reused, true)
+  at.write("other.txt", "x")
+  at.git("add", "-A")
+  // `git ls-files` and `git log` read different data: staging alone doesn't move the commit.
+  at.git("commit", "-qm", "two")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /HEAD=two/)
+  using root = project([`cat in.txt && ${git} rev-parse --show-toplevel`], { "in.txt": "in\n" })
+  root.run()
+  root.git("commit", "-q", "--allow-empty", "-m", "two")
+  assert.equal(root.run().reused, true)
+})
+
+test("a step that lists Git's index runs again when a file is staged", { skip: skipGit }, () => {
+  using at = project([`cat in.txt && ${git} ls-files`], { "in.txt": "in\n" })
+  at.run()
+  assert.equal(at.run().reused, true)
+  at.write("new.txt", "x")
+  at.git("add", "new.txt")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /new\.txt/)
+})
+
+test("a step that changes Git's refs runs every time, and says why", { skip: skipGit }, () => {
+  using at = project([`cat in.txt && ${git} tag -f built`], { "in.txt": "in\n" })
+  assert.match(at.run().output, /not cached: it changes Git's '\.git\//)
+  at.git("tag", "-d", "built")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.git("tag"), "built")
+})
+
+test("a file outside the checkout is an input", { skip }, () => {
+  const outside = mkdtempSync(join(tmpdir(), "effect-ci-outside-"))
+  try {
+    writeFileSync(join(outside, "config"), "one\n")
+    using at = project([`cat in.txt ${join(outside, "config")}`], { "in.txt": "in\n" })
+    at.run()
+    assert.equal(at.run().reused, true)
+    writeFileSync(join(outside, "config"), "two\n")
+    const second = at.run()
+    assert.equal(second.reused, false)
+    assert.match(second.output, /config' changed/)
+  } finally { rmSync(outside, { recursive: true, force: true }) }
+})
+
+test("a folder the step lists is an input, even the root or one it writes into", { skip }, () => {
+  using at = project(["ls *.md > list.txt"], { "a.md": "" })
+  at.run()
+  assert.equal(at.read("list.txt"), "a.md\n")
+  assert.equal(at.run().reused, true)
+  at.write("b.md", "")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("list.txt"), "a.md\nb.md\n")
+  // Its own output there is not a change: a fresh checkout has no list.txt and reuses the step.
+  at.git("add", "*.md")
+  at.git("commit", "-qm", "b")
+  at.remove("list.txt")
+  at.run()
+  at.remove("list.txt")
+  assert.equal(at.run().reused, true)
+  assert.equal(at.read("list.txt"), "a.md\nb.md\n")
+})
+
+test("making a folder that is already there doesn't hide the files read in it", { skip }, () => {
+  using at = project(["mkdir -p src && cat src/in.txt"], { "x.txt": "" })
+  mkdirSync(join(at.root, "src"))
+  at.write("src/in.txt", "one\n")
+  at.run()
+  at.write("src/in.txt", "two\n")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /two/)
+})
+
+test("a program macOS hides from the tracer is never reused, and says why", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
+  using at = project(["cat in.txt && /usr/bin/grep x other.txt"], { "in.txt": "in\n", "other.txt": "x1\n" })
+  assert.match(at.run().output, /not cached: it ran \/usr\/bin\/grep, whose reads macOS hides/)
+  at.write("other.txt", "x2\n")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /x2/)
 })
