@@ -489,7 +489,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }))
   }
 
-  private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
+  private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string; fetchStarted?: number } | undefined
 
   /** Called by the host outbound Worker, never exported as a public HTTP route. */
   /** A run's checks fetch the same commit: one fetch from Artifacts serves them all (lever (c)). */
@@ -522,10 +522,20 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
     if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
+    // Where a fetch's time goes (PERF-FETCH): when each request arrives after git started, how
+    // long the host takes to answer, and when its body has streamed into the Container.
+    const arrived = Date.now()
+    const since = (at: number) => checkout.fetchStarted === undefined ? undefined : at - checkout.fetchStarted
     const response = await gitCheckoutRequest(request, checkout.repository, checkout.token, fetch, this.gitPackCache())
     const failure = response.headers.get("x-effect-ci-git-failure")
     if (failure && /^(upstream-http-[1-5][0-9]{2}|unexpected-content-type|upstream-transport)$/.test(failure)) checkout.failure = failure
-    return response
+    const answered = Date.now()
+    let bytes = 0
+    const timed = response.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform: (chunk, controller) => { bytes += chunk.byteLength; controller.enqueue(chunk) },
+      flush: () => console.info("[git-request]", { method: request.method, arrived: since(arrived), answer: answered - arrived, streamed: Date.now() - answered, bytes }),
+    }))
+    return timed ? new Response(timed, { status: response.status, headers: response.headers }) : response
   }
   private activeStepId: string | undefined
   private dirty = false
@@ -1074,7 +1084,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const origin = await this.run(["git", ...gitPolicy, "-C", targetDirectory, "remote", "set-url", "origin", repository])
       if (origin.exitCode !== 0) throw new Error("Git source identity update failed")
       // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
-      const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
+      const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => {
+        if (this.gitCheckout) this.gitCheckout.fetchStarted = Date.now()
+        return this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
+      }
       const baseline = existing.exitCode !== 0 ? await baselineChoice : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
