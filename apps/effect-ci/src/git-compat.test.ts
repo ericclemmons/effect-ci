@@ -11,16 +11,20 @@ const git = process.env.GIT_COMPAT_GIT;
 const report = (results: ReadonlyArray<Result>) =>
   results.filter(result => !result.ok).map(result => `✗ ${result.target}: ${result.case}\n${result.detail}`).join("\n\n");
 
-test("git compatibility: a plain Git server and the host answer every git command alike", { timeout: 180_000 }, async t => {
+// Four tests, each with a quarter of the cases and a host of its own, so a test run can split them.
+const parts = 4;
+for (let part = 0; part < parts; part++)
+test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host answer every git command alike`, { timeout: 180_000 }, async t => {
   const context = await setup();
   t.after(context.close);
   const plain = context.plainRemote("plain");
+  const select = (_: unknown, index: number) => index % parts === part;
   const [server, host] = await Promise.all([
     // A bare repository per case against plain Git: its http-backend races itself when one case deletes a ref
     // another case's push is reading ("remote: fatal: bad object refs/heads/…" on a loaded machine).
-    runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 8,
+    runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 8, select,
       perCase: slug => { const remote = context.plainRemote(`plain-${slug}`); return { name: "plain git", remote, seed: remote }; } }),
-    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8 }),
+    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8, select }),
   ]);
   t.diagnostic(`\n${matrixTable([{ title: "plain git", results: server }, { title: "host", results: host }])}`);
   assert.equal(report(server), "", "the cases hold against plain Git");

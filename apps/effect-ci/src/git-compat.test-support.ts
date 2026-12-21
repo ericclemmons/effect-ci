@@ -32,6 +32,8 @@ export interface MatrixOptions {
   readonly git?: string;
   /** Run only the cases whose name matches. */
   readonly only?: RegExp;
+  /** Run only the cases this picks (with `only`, those both pick). */
+  readonly select?: (entry: Case, index: number) => boolean;
   /** A target of its own for each case, so cases can run at once against a server that races on one repository. */
   readonly perCase?: (slug: string) => Target;
   /** Cases at once (main cases always run one at a time, last). */
@@ -444,7 +446,7 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
     };
     return self;
   };
-  const selected = cases.filter(entry => !options.only || options.only.test(entry.name));
+  const selected = cases.filter((entry, index) => (!options.only || options.only.test(entry.name)) && (!options.select || options.select(entry, index)));
   const results: Result[] = [];
   const runCase = async (entry: Case) => {
     const caseDir = mkdtempSync(join(dir, "case-"));
