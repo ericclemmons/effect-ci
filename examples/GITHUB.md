@@ -1,8 +1,7 @@
 # GitHub
 
-The [walkthrough](./demo) creates a GitHub repository, enrolls OIDC, opens a PR
-with a remote build check, and sends the result to Slack. For an existing project,
-choose the integration you need:
+The [walkthrough](./demo) uses your host as the Git remote, with no GitHub. To
+keep GitHub in the loop, choose the integration you need:
 
 | Problem | Use |
 | --- | --- |
@@ -24,17 +23,17 @@ effect-ci push
 ```
 
 Local users need an authorized Access session. The host runs the pushed commit,
-not uncommitted local edits. [Host setup](../apps/effect-ci/DEMO-HOST.md).
+not uncommitted local edits. [Host setup](../apps/effect-ci/SELF-HOST.md), or run `effect-ci setup`.
 
 ## Deployment credentials only
 
-The walkthrough includes a complete GitHub Actions deployment example using the
-authentication action and ordinary `cf deploy`. Enable the operator's deployment
-scopes first. From your app, using the source clone path set in the walkthrough:
+A complete GitHub Actions deployment example uses the authentication action and
+ordinary `cf deploy`. Enable the operator's deployment scopes first. From your app,
+with `EFFECT_CI_SOURCE` set to a clone of the effect-ci repository:
 
 ```sh
 mkdir -p .github/workflows
-pnpm add --save-dev cf@1.0.0-beta.12 @cloudflare/vite-plugin@2.0.0-beta.v.7
+pnpm add --save-dev cf@1.0.0-rc.7 @cloudflare/vite-plugin@2.0.0-rc.9
 cp "$EFFECT_CI_SOURCE/examples/demo/tutorial/cloudflare.config.ts" cloudflare.config.ts
 pnpm exec cf build
 cp "$EFFECT_CI_SOURCE/examples/demo/tutorial/oidc.example.yml" .github/workflows/deploy.yml

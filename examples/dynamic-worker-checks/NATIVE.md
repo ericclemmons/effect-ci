@@ -44,7 +44,7 @@ describes isolate flexibility, while its
 [Dynamic Worker limit API](https://developers.cloudflare.com/dynamic-workers/usage/limits/)
 documents the configured maximum. Neither source establishes why this particular
 run recorded 3,000 ms. Do not infer a universal three-second grace period or hide
-this discrepancy. Exact-limit enforcement remains an open finding in #137.
+this discrepancy. Exact-limit enforcement was not established (#137 was closed as not planned).
 
 Native import/file denial and fresh-state tests passed. Empty bindings and denied
 outbound fetch also have actual **local** WorkerLoader operation tests; this six-case

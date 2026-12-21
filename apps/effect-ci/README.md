@@ -1,7 +1,8 @@
 # Effect CI host
 
-Run GitHub CI as native Cloudflare Workflows. GitHub shows checks; Slack can show
-progress and review controls. Project commands run in containers, not in the host.
+Your Git remote on Cloudflare: a push runs its checks as Cloudflare Workflows, and
+`main` moves only when they pass. Project commands run in Containers, not in the host.
+No GitHub App and no Slack by default; the [demo host](./DEMO-HOST.md) adds both.
 
 - [Try the Vite walkthrough](../../examples/demo/README.md).
 - [Deploy your own host](./SELF-HOST.md): one command, Artifacts-only, behind Cloudflare Access.
@@ -50,11 +51,10 @@ A failed or uncertain publication is inspected, not blindly replayed.
 
 ## Container capacity
 
-Fresh and restored CI workspaces default to `standard-4`: 4 vCPU, 12 GiB RAM
-and 20 GB disk. Hosts can override `instance` with a smaller named size.
-This matches standard public GitHub Linux runner CPU capacity, with less RAM
-(GitHub provides 16 GB) and more disk (GitHub provides 14 GB).
-Hardware sizing does not imply the same preinstalled tools or performance.
+The `standalone` host gives each Container 4 vCPU, 4 GiB RAM and 10 GB disk
+([instance size](./SELF-HOST.md#instance-size)). That matches a public GitHub Linux
+runner's CPU, with less RAM (GitHub provides 16 GB) and less disk (GitHub provides
+14 GB). Hardware sizing does not imply the same preinstalled tools or performance.
 
 On the `standalone` host each check gets its own Container, like a GitHub job:
 up to 20 of a run's checks at once (`EFFECT_CI_RUN_CONTAINERS`, GitHub Free's
@@ -71,7 +71,8 @@ The `standalone` profile runs each check of a push in its own Container:
    for the action names). It discovers `.agents/ci.ts` or conventional
    package scripts at the repository root by default.
 2. Each check (an action nothing else runs on its way) starts its own Container from
-   the run's image, checks the commit out, installs, and runs `effect-ci run <check>`.
+   the run's image, checks the commit out, starts from the installed workspace a
+   landed run saved for the lockfile (or installs), and runs `effect-ci run <check>`.
    Checks the project ordered (`after`) wait for each other.
 
 The host Worker never imports repository workflow code: the plan
