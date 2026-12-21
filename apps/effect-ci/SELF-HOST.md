@@ -259,17 +259,21 @@ git push origin my-branch             # the helper trades the service token for 
 
 ### The host reuses its own passes
 
-The host can skip a check one of its own runs already passed for the same files.
-Every check qualifies when it runs a package.json script with
-`workspace.exec("pnpm lint")`. That runs through Vite+, which traces what it reads.
-A command that isn't a script, such as `workspace.exec("vp lint")`, is not traced
-and gets no receipt:
+The host reuses every step one of its own runs already passed for the same
+files, with no configuration: zero-config scripts (`ci run lint`, `ci run build`…)
+and every step that runs a package.json script with `workspace.exec("pnpm lint")`.
+That runs through Vite+, which traces what it reads and writes. A step that wrote
+nothing is skipped on its receipt; a step that wrote files is restored from the
+Vite+ task cache. Only default-branch runs write that cache, so a step that wrote
+files on a branch runs once more on main; later main runs restore it. Only
+`CI.always` steps run every time
+([CI.check and CI.always](../../packages/ci/CHECK.md)):
 
 ```ts
 export const lint = CI.step("lint", function* () {
   const workspace = yield* install;
   return yield* workspace.exec("pnpm lint"); // the package.json "lint" script
-}).pipe(CI.check);
+});
 ```
 
 1. A whole-project host run reports what Vite+ traced each passing check reading:
@@ -279,7 +283,7 @@ export const lint = CI.step("lint", function* () {
    the check, the evidence digest, and the run.
 3. When a later run has the same files, on any ref (main after a fast-forward or a
    squash), it prints `◆ lint … verified by the receipt for host-run:…` instead of
-   running lint. Any changed input makes the check run, and the run prints the
+   running lint. Any changed input makes the step run, and the run prints the
    first difference.
 
 Only the host's own runs produce receipts. `effect-ci run` on a developer's or

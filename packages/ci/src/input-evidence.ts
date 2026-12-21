@@ -7,7 +7,7 @@ import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
 import {
-  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles,
+  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, writesNothing,
   type EvidenceFileSystem, type InputEvidence, type LockfileEvidence, type PathEvidence, type SignedInputEvidence,
 } from "./input-evidence-match.ts"
 
@@ -139,6 +139,10 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
     if (Array.isArray(baseline?.outputs)) written.push(...baseline.outputs)
     else writtenKnown = false
   }
+  // What the run wrote: Vite+ leaves `outputs` out of a step that wrote nothing, and says
+  // "notDownloaded" when it doesn't know.
+  const writes = steps.every(step => step.cache?.baseline?.outputs === undefined || Array.isArray(step.cache.baseline.outputs))
+    ? [...new Set(steps.flatMap(step => step.cache?.baseline?.outputs ?? []))].sort() : undefined
   const inputs: Record<string, PathEvidence> = {}
   const env: Record<string, string | null> = {}
   let dependencies = false
@@ -166,7 +170,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   // Vite+ reports a resolved root, as macOS /private/var for /var.
   const directory = relative(realpathSync(plan.workspaceRoot), realpathSync(cwd))
   return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", ...(directory ? { directory } : {}),
-    inputs, env, ...(lockfile ? { lockfile } : {}) }
+    inputs, env, ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
 }
 
 /** A local checkout as the matcher sees it. */
@@ -232,9 +236,12 @@ export const writeInputEvidenceRecords = (
  * Commands without a Vite+ trace always run.
  */
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
+  reusesSteps: true,
   lookup: (request) => Effect.sync(() => {
     if (!request.trace || request.workspace.kind !== "local") return false
     return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>
+      // A pass that wrote files runs again: Vite+ restores what it wrote from its cache.
+      writesNothing(evidence) &&
       verify(null, Buffer.from(canonical(evidence)), options.publicKey, Buffer.from(signature, "base64url")) &&
       matchesInputEvidence(request.workspace.cwd, evidence))
   }),

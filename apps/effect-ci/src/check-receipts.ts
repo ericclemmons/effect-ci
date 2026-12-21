@@ -78,11 +78,11 @@ const isEvidence = (value: unknown): value is InputEvidence => {
 };
 
 /**
- * Receipts for a host run's own passing checks. The run's container
- * reports one `{ subject, evidence }` line per check that ran and passed (the CLI's
+ * Receipts for a host run's own passing steps. The run's container
+ * reports one `{ subject, evidence }` line per reusable step that ran and passed (the CLI's
  * EFFECT_CI_HOST_EVIDENCE); the host signs each as `host-run:<run>`. A later run of
- * the same files, on any ref, replays those checks instead of running them, and
- * steps that are not checks (a deploy on main) still run. Returns the receipts signed.
+ * the same files, on any ref, replays those steps instead of running them. Side effects
+ * (a deploy on main) report nothing and still run. Returns the receipts signed.
  */
 export const issueHostReceipts = async (environment: ReceiptEnvironment, exports: unknown,
   parameters: { readonly repository: string }, instanceId: string, report: string): Promise<number> => {

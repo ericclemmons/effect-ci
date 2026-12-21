@@ -41,8 +41,7 @@ A step yields its prerequisites and capabilities, then does the work.
 `build` yields `CI.workspace` in its body, so `effect-ci run build` checks
 out and installs first. `CI.workspace` runs the package manager's locked install
 (`npm ci`, `pnpm install --frozen-lockfile`, …) once per run, however many
-steps ask. A pure `CI.check` returns `void`; get a workspace from
-`CI.workspace` instead.
+steps ask.
 
 Putting lint before test only in the default workflow is not enough: a caller can
 request `effect-ci run test` directly. The test step must own its required validation.
@@ -60,7 +59,7 @@ toolchains. It expands a native graph during execution, not ordinary planning.
 - `CI.Source` supplies checkout. It may come from Git, a local directory, R2,
   Artifacts or a stored revision; steps do not choose provider credentials.
 - A step returns a `CI.Workspace` by default. Use `CI.step<void>` for an
-  intentional non-workspace result, or `.pipe(CI.check)` for a pure assertion.
+  intentional non-workspace result.
 - Workspace revisions carry dependency lineage. A checkpoint restores one exact
   revision; a cache restores only its owned paths into the current revision.
 - Retry and timeout policy belongs to the step. The runner applies it locally
@@ -77,9 +76,9 @@ restoration. Neither storage policy nor provider credentials belong in portable
 
 ## Checks, conditions and recovery
 
-A trusted runner may reuse a `CI.check` pass. Missing or invalid evidence means execute;
-an ordinary cache hit is not a signed attestation. Builds and deployments do not
-become reusable checks just because their prerequisites were verified.
+Every step is cached, signed and reused by default when its traced inputs are
+unchanged, outputs included; `CI.always` opts a step out ([how](./CHECK.md)).
+Missing or invalid evidence means execute.
 
 Optional check/result cache outages execute the work normally, including when an
 adapter throws. A failed cache write does not fail successful work. Cancellation

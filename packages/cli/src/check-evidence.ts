@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import type { CheckCache } from "@effect-ci/ci"
 import {
-  canonical, inputEvidenceCheckCache, inputEvidenceMismatchAt, receiptSubject, traceRun, type TrustedEvidence,
+  canonical, inputEvidenceCheckCache, inputEvidenceMismatchAt, receiptSubject, traceRun, writesNothing, type TrustedEvidence,
 } from "@effect-ci/ci/input-evidence"
 import * as Effect from "effect/Effect"
 
@@ -56,12 +56,17 @@ export const recordHostEvidence = (path: string | undefined): void => { hostEvid
  * for it, a check that ran and passed reports what it read, for the host to sign.
  */
 export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence>, evidencePath?: string): CheckCache => ({
+  reusesSteps: true,
   lookup: request => Effect.gen(function* () {
     const subject = receiptSubject(request, "")
     if (!subject || request.workspace.kind !== "local") return false
     const { repo: _, ...check } = subject
     for (const entry of entries) {
       if (canonical(entry.subject) !== canonical(check)) continue
+      if (!writesNothing(entry.evidence)) {
+        yield* Effect.logWarning(`${request.stepId}: the receipt for ${entry.agent} (${entry.issuedAt}) wrote files: Vite+ restores them from its cache`)
+        continue
+      }
       const mismatch = inputEvidenceMismatchAt(request.workspace.cwd, entry.evidence)
       if (mismatch === undefined) {
         yield* Effect.logWarning(`${request.stepId}: verified by the receipt for ${entry.agent} (${entry.issuedAt})`)
