@@ -5,8 +5,9 @@ name: Effect CI / Monorepo
 # which runs .agents/ci.ts (check, test, oracles, build, tutorial) and streams the
 # run back; `effect-ci push` exits 1 when a check failed. Keep the name: docs.yml
 # publishes after this workflow completes on main.
+# Pull requests don't bridge for now (cost, 2026-12-21: each run is a full ~$0.035 host run;
+# 51 PR runs in a day). Put `pull_request:` back under `on:` to bridge them again.
 on:
-  pull_request:
   push:
     branches: [main]
   workflow_dispatch:
