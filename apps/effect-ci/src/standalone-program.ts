@@ -115,6 +115,14 @@ export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker
   "rm -f /var/run/docker.pid /var/run/docker.sock /var/run/docker/containerd/containerd.pid; " +
   "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin setsid /usr/sbin/dockerd --group node >/var/log/dockerd.log 2>&1 </dev/null &";
 
+/** Each Container is its own VM. Its kernel's default heuristic overcommit refuses any one
+ * mapping larger than RAM + swap, and a 4 GiB Container has ~3–4 GiB and no swap: oxlint with
+ * JS plugins (Vite+ ≤ 1.9) maps 6 GiB per thread up front and panicked in oxc_allocator (#847).
+ * ubuntu-latest passes it (16 GiB + 4 GiB swap). Pages are still charged when touched: a step
+ * that really runs out is OOM-killed (137, the "set memory" hint), never refused an address. */
+export const overcommitPath = "/proc/sys/vm/overcommit_memory"
+export const startOvercommit = `[ "$(cat ${overcommitPath} 2>/dev/null)" = 1 ] || echo 1 2>/dev/null > ${overcommitPath} || true`
+
 /** Root installs and starts the step-users daemon (@effect-ci/ci step-users.ts) on every start,
  * fresh or restored (processes don't survive a snapshot). Host containers run with no_new_privs,
  * so it must start as root here: nothing later can gain root. A check's CLI (node) asks it to run
@@ -143,7 +151,7 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   image,
   user: "node",
   setupCommand: standaloneSetup(cliVersion),
-  startCommand: `${startStepUsers}\n${startDockerd}`,
+  startCommand: `${startOvercommit}\n${startStepUsers}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
     // fail every image without it (the retry only passed because the container was up).
