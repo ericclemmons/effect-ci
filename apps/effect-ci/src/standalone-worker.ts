@@ -22,7 +22,8 @@ import { hostHome } from "./host-home.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 
-import { allowSecrets, hostSecrets } from "./host-secrets.ts";
+import { hostSecrets } from "./host-secrets.ts";
+import { deployTokenName, grantedSecrets, grantsDeployToken } from "./secret-grants.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
   type ImageHost, type RequiredImage } from "./host-images.ts";
 
@@ -334,7 +335,8 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   // The event too: which checks a plan forks depends on its CI.when conditions (a main push
   // forks deploy; a queue candidate reading main's plans must not).
   const event = projectEvent(parameters).event;
-  const key = JSON.stringify([root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
+  // "checks-v2": a planned check carries its declared secrets (least privilege).
+  const key = JSON.stringify(["checks-v2", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
     ...(event ? [event._tag, event.ref ?? null] : [])]);
   const changes = Cloudflare.artifactsChanges(artifacts, repo);
@@ -442,12 +444,18 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       ? registryPushEnvironment(environment as unknown as Environment, run.instanceId)
       // The project's own steps: its plan (`project workflow`) and each check it forks.
       : run.stepId !== "checkout"
-      ? { ...allowSecrets({ ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
-          { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-            landed: await hostLandedRun(environment as unknown as Environment, run.exports, parameters),
-            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
-            ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) }) },
-          [...Object.keys(hostSecrets(environment)), "CLOUDFLARE_API_TOKEN"]),
+      ? { ...await (async () => {
+          // Least privilege: the command gets only the secrets it is granted (its check's steps
+          // declare them); an install, a plan or another check's command gets none, and no
+          // deploy token is minted for it.
+          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
+            { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
+              landed: grantsDeployToken(run.secrets) && await hostLandedRun(environment as unknown as Environment, run.exports, parameters),
+              ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
+              ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) });
+          return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
+            ...grantedSecrets({ ...hostSecrets(environment), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
+        })(),
         ...await taskCacheEnvironment(environment as unknown as Environment, run.exports, parameters),
         ...await hostLandedRun(environment as unknown as Environment, run.exports, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",

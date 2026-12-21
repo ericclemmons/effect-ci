@@ -344,9 +344,13 @@ test("standalone treats a committed empty .agents/ci.ts marker as the usual CI s
 /** The host program on this machine: each host step's commands, with when they ran. Each
  * step has its own copy of `project`, as each has its own Container and checkout on the host.
  * The CLI is this checkout's (the image's /opt/effect-ci), run for real. */
+/** The operator's secrets in these tests (EFFECT_CI_SECRET_<NAME> on a real host). */
+const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1c" };
+
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined) => {
-  const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number }> = [];
+  const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
+    readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
   const copies = new Map<string, string>();
   const checkout = (stepId: string, cwd: string) => {
@@ -370,17 +374,21 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
         exists: (workspace, path, stepId) => Effect.sync(() => existsSync(join(checkout(stepId, workspace.cwd), path))),
       },
       executor: {
-        execute: ({ command, stepId, workspace }) => Effect.promise(() => new Promise(resolve => {
+        execute: ({ command, stepId, workspace, ...request }) => Effect.promise(() => new Promise(resolve => {
           const started = Date.now();
+          // As the host does (standalone-worker.ts): a command gets only the secrets it is granted.
+          const secrets = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? [];
+          const granted = Object.fromEntries(secrets.flatMap(name => hostSecretValues[name] ? [[name, hostSecretValues[name]]] : []));
           const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
           if (code !== undefined) {
-            commands.push({ stepId, command, started, ended: started });
+            commands.push({ stepId, command, started, ended: started, secrets });
             return resolve({ exitCode: code, stdout: "", stderr: "effect-ci: superseded\n" });
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
-            cwd: checkout(stepId, workspace.cwd), env: { PATH: process.env.PATH, CHECK_SECONDS: "1" }, encoding: "utf8", timeout: 60_000,
+            cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
+            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
-            commands.push({ stepId, command, started, ended: Date.now() });
+            commands.push({ stepId, command, started, ended: Date.now(), secrets });
             resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
           });
         })),
@@ -416,6 +424,26 @@ test("the host plans a project in one Container, then runs each check in its own
     assert.ok(a.command.includes(checkRunMarker) && b.command.includes(checkRunMarker));
     assert.ok(a.started < b.ended && b.started < a.ended, "the two checks ran at the same time");
     assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 2, "nothing ran the whole workflow");
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+// Least privilege on the host: a secret reaches only the `effect-ci run` command of a check whose
+// steps declare it (CI.env / CI.secret, prerequisites included). No install, plan or other check
+// command gets it, so neither does any process they start.
+test("a host secret reaches only the check that declares it, and only its effect-ci run command", async () => {
+  const project = twoChecks();
+  try {
+    const ci = join(project, ".agents/ci.ts");
+    writeFileSync(ci, readFileSync(ci, "utf8").replace(`  const workspace = yield* checkout
+
+  return yield* workspace.exec("node check.mjs b")`, `  const workspace = yield* checkout
+  yield* CI.env("LP_TOKEN")
+
+  return yield* workspace.exec('test "$LP_TOKEN" = lp-host-canary-9b1c && node check.mjs b')`));
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined, String(failure));
+    const granted = commands.filter(({ secrets }) => secrets.length).map(({ stepId, command, secrets }) => [stepId, command.includes("$r run checkB "), secrets]);
+    assert.deepEqual(granted, [["check-b", true, ["LP_TOKEN"]]]);
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
@@ -468,17 +496,19 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
   const nodes = [
     node("checkout"), node("install", ["checkout"]), node("lint", ["install"]), node("unit tests", ["install"]),
-    node("build", ["install"]), node("deploy", ["build"], { after: ["unit tests"] }), node("restore", ["checkout"], { rollbackFor: "deploy" }),
+    node("build", ["install"], { secrets: ["NPM_TOKEN"] }), node("deploy", ["build"], { after: ["unit tests"], secrets: ["CLOUDFLARE_API_TOKEN"] }),
+    node("restore", ["checkout"], { rollbackFor: "deploy" }),
     node("e2e", ["build"], { optional: true }),
   ];
   // What `effect-ci run` selects: export names, each the action its own plan runs.
   const targets = { lint: "lint", test: "unit tests", build: "build", deploy: "deploy", e2e: "e2e" };
   const planned = (goals: ReadonlyArray<string> = [], exported: object = targets) => plannedChecks({ plan: { plan: { nodes } }, targets: exported }, goals);
   assert.deepEqual(planned(), [
-    { target: "lint", stepId: "lint", after: [], optional: false },
-    { target: "test", stepId: "unit tests", after: [], optional: false },
-    { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false },
-    { target: "e2e", stepId: "e2e", after: [], optional: true },
+    { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [] },
+    // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
+    { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
+    { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
   ]);
   // Goals: only those, and a goal another goal runs on its way is not run twice.
   assert.deepEqual(planned(["build", "deploy"])?.map(check => check.target), ["deploy"]);
@@ -486,7 +516,7 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   assert.equal(planned([], { lint: "lint", test: "unit tests", deploy: "deploy" }), undefined);
   // A project action named like a host step keeps its target, under another step name.
   assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout")] } }, targets: { checkout: "checkout" } }, []),
-    [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false }]);
+    [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false, secrets: [] }]);
   assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } }, targets: {} }, []), undefined);
 });
 
@@ -513,8 +543,8 @@ test("a check whose run has a trace: false command runs untraced on the host", (
     node("build", ["install"], [{ command: "pnpm build" }]), node("test", ["install"], [{ command: "node --test", trace: false }])];
   const checks = plannedChecks({ plan: { plan: { nodes } }, targets: { build: "build", test: "test" } }, []);
   assert.deepEqual(checks, [
-    { target: "build", stepId: "build", after: [], optional: false },
-    { target: "test", stepId: "test", after: [], optional: false, untraced: true },
+    { target: "build", stepId: "build", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "test", after: [], optional: false, untraced: true, secrets: [] },
   ]);
 });
 

@@ -1322,7 +1322,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 export type WorkspaceSnapshots = "every-action" | "when-needed"
 
 export interface RunnerOptions {
-  readonly commandEnvironment?: (stepId: string) => Promise<Record<string, string>>
+  /** The host's environment for one command of `stepId`: the host gives it only the secrets
+   * it is `secrets` (the names the command was granted, CommandExecutionRequest.secrets). */
+  readonly commandEnvironment?: (stepId: string, secrets: ReadonlyArray<string>) => Promise<Record<string, string>>
   /** Host-enrolled command-only compute: persist identity/results outside the
    * Workflow connection and poll using short read-only native checkpoints. */
   readonly durableCommands?: boolean
@@ -1701,7 +1703,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     executor: {
       handlesStepOptions: true,
       supportsEnv: true,
-      execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, stepId, workspace }) => Effect.tryPromise({
+      execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -1748,7 +1750,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
             const id = await options.step.do(`${name}:id`, async () => checkLaunchId())
             await options.step.do(`${name}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
-              const environment = await options.commandEnvironment?.(stepId)
+              const environment = await options.commandEnvironment?.(stepId, secrets)
               await forkFrom(stepId, container, input)
               await container.launchCheck({ id, instance: events.instanceId, command, cwd: workspace.cwd, stepId, root: targetDirectory,
                 ...(supersede ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
@@ -1769,7 +1771,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             if (result.stderr) onOutput("stderr", result.stderr)
             return result
           }
-          const environment = await options.commandEnvironment?.(stepId)
+          const environment = await options.commandEnvironment?.(stepId, secrets)
           const run = (text: string) => container.execute(
             text, workspace.cwd, stepId,
             input,

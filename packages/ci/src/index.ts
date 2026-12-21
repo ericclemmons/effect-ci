@@ -35,7 +35,7 @@ import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { uncached } from "./uncached.ts"
+import { grantedSecrets, uncached } from "./uncached.ts"
 import { aliasTasks, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -95,6 +95,8 @@ export interface ExecOptions {
    * It runs every time and never makes a reused check count as executed. */
   readonly diagnostic?: boolean
   readonly [uncached]?: true
+  /** The host's secrets this command is granted, by name (a host program sets it). */
+  readonly [grantedSecrets]?: ReadonlyArray<string>
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
 }
@@ -1467,6 +1469,8 @@ const localSource: SourceService = {
 
 export interface CommandExecutionRequest {
   readonly bindings?: CommandBindings
+  /** The host's secrets this command is granted, by name. An executor gives it no other. */
+  readonly secrets?: ReadonlyArray<string>
   readonly command: string
   /** Position in the action, including commands reused by a check-cache layer. */
   readonly commandIndex?: number
@@ -2801,6 +2805,7 @@ const makeRuntime = (
             const definitionOptions = definition?.options
             return commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
+              ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
               command,
               commandIndex,
               onOutput: (stream, text) => {

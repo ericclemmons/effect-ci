@@ -38,12 +38,6 @@ export const hostSecrets = (environment: object): Record<string, string> =>
       ? [[name, value]] : [];
   }));
 
-/** `environment` with each of `names` it sets listed in EFFECT_CI_ENV, the allowlist `CI.env` reads. */
-export const allowSecrets = (environment: Record<string, string>, names: ReadonlyArray<string>): Record<string, string> => {
-  const allowed = [...new Set(names)].filter(name => environment[name]);
-  return allowed.length ? { ...environment, EFFECT_CI_ENV: allowed.join(",") } : environment;
-};
-
 /** The host's credential.ci capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */
 export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment> {
