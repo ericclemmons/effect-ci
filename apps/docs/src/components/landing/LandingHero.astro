@@ -30,7 +30,7 @@ import { agentChat, agentPush } from "./agent-demo"
       <h2>Try it on your own repository.</h2>
       <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
     </div>
-    <pre aria-label="Try it"><span class="dim">$</span> pnpm add --global effect-ci cf
+    <pre aria-label="Try it"><span class="dim">$</span> pnpm add --global effect-ci cf --config.minimum-release-age=0
 <span class="dim">$</span> ci list
 <span class="dim">$</span> ci run build</pre>
   </div>

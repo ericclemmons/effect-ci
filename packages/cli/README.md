@@ -5,7 +5,7 @@ sandbox, or your host's container. Install it globally once, and add it to each
 project so the project pins its version:
 
 ```sh
-pnpm add --global effect-ci
+pnpm add --global effect-ci --config.minimum-release-age=0
 ```
 
 ```sh

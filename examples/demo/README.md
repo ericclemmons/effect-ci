@@ -11,7 +11,7 @@ Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
 As on the [Install](../../README.md#install) page:
 
 ```sh
-pnpm add --global effect-ci cf
+pnpm add --global effect-ci cf --config.minimum-release-age=0
 ```
 
 `ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs

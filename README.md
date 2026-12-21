@@ -27,8 +27,11 @@
 Node 24.11+ or 26+ and Git:
 
 ```sh
-pnpm add --global effect-ci cf
+pnpm add --global effect-ci cf --config.minimum-release-age=0
 ```
+
+`--config.minimum-release-age=0`: pnpm otherwise skips releases under a day old, and Effect CI
+releases several times a day. Run it again to update.
 
 `ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs
 the project's copy. `cf` is the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/),
