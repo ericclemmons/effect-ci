@@ -124,6 +124,8 @@ export interface ReceiptSubject {
   readonly scope: "inputs"
   /** A host's reuse namespace: the branch whose run signed it (see the host's check-receipts.ts). */
   readonly namespace?: string
+  /** What the check ran in: its image, by content (the host's run-image.ts). Set by the host, never by the run. */
+  readonly image?: string
 }
 
 export const receiptSubject = (request: CheckCacheRequest, repo: string): ReceiptSubject | undefined =>

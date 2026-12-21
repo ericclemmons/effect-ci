@@ -330,6 +330,13 @@ export const chooseDependencies = async (options: {
     : "no image has these dependencies yet; one is built when they land on the default branch", ...build };
 };
 
+/** The image of a landed commit's run: the one its merge queue run had, so the passes that landed it
+ * count. An image that became ready in between waits for the next commit. */
+export const landedDependencies = (chosen: DependencyChoice, queued: DependencyChoice | undefined): DependencyChoice =>
+  !queued || queued.imageRef === chosen.imageRef ? chosen
+    : queued.imageRef ? { ...queued, ...(chosen.build ? { build: chosen.build } : {}) }
+    : { reason: "its merge queue run started before the image was ready", ...(chosen.build ? { build: chosen.build } : {}) };
+
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */
 export const dependencyRunId = (name: string, now: number) => `${name}-${new Date(now).toISOString().slice(0, 10)}`;
 

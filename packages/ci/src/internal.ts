@@ -264,6 +264,10 @@ export const matchesCondition = (
   }
 }
 
+/** In a Container that started from its host's fallback image, not the one the host chose: nothing it
+ * runs may be reused as if it ran there. */
+export const otherImageFile = "/tmp/effect-ci-other-image"
+
 /** In a host check's command: a command it runs can't run under a tracer (`trace: false`), so the
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
 export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"

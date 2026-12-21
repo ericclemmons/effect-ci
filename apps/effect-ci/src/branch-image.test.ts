@@ -1,7 +1,7 @@
 // A CI.image is started for its content, which the host reads from the run's own commit. The name a
 // workflow gives it is a label any branch can choose (REVIEW-1's finding 4).
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,6 +53,9 @@ const host = (t: TestContext) => {
   const store = {
     recordImage: async (name: string, ref: string) => { records.set(name, ref); }, useImage: async (name: string) => records.get(name),
     builtImages: async () => [],
+    // Receipts, and what a check asks its branch's records for.
+    forRepository: async () => [...signed.values()], add: async (_repo: string, key: string, receipt: unknown) => { signed.set(key, receipt); },
+    latest: async (key: string) => { keys.push(key); },
     // Its dependency image, once a landed run asked for one.
     landed: async (_repo: string, branch: string) => branch === "main",
     create: async ({ params }: { params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
@@ -60,7 +63,7 @@ const host = (t: TestContext) => {
     },
     dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
   };
-  const baked = new Map<string, { name: string; ref: string; key: string }>();
+  const baked = new Map<string, { name: string; ref: string; key: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
   const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
   const digest = (text: string) => `sha256:${createHash("sha256").update(text.trim()).digest("hex")}`;
   const realFetch = globalThis.fetch;
@@ -74,18 +77,21 @@ const host = (t: TestContext) => {
   t.after(() => { globalThis.fetch = realFetch; });
   let runs = 0;
   /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
-  const push = async (name: string, revision: string, label: string, dockerfile = path, ref = "refs/heads/main", images?: string) => {
+  const push = async (name: string, revision: string, label: string | undefined, dockerfile = path, ref = "refs/heads/main", images?: string, environment: object = {}) => {
     const { git, source } = repo(name);
-    let built: string | undefined;
+    let built: string | undefined, receipts: number | undefined;
+    keys.length = 0;
     const before = builds.length;
     const result = await run({ repository: `https://${account}.artifacts.cloudflare.net/git/acme/${name}.git`, revision, ref }, {
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers",
-        ...(images ? { EFFECT_CI_IMAGES: images } : {}),
+        ...(images ? { EFFECT_CI_IMAGES: images } : {}), EFFECT_CI_RECEIPT_KEY: receiptKey, ...environment,
         ARTIFACTS: { get: async () => ({ ...source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } },
-      store,
-      plan: container => container.includes(":image-") ? checksPlan : JSON.stringify({ plan: { plan: { nodes: [] },
+      store, report: passed,
+      plan: container => !label || container.includes(":image-") ? checksPlan : JSON.stringify({ plan: { plan: { nodes: [] },
         error: { message: `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${dockerfile}), not "default"` } }, targets: {} }),
-      onCommand: (_, command) => {
+      onCommand: (container, command) => {
+        const handed = container.endsWith(":step=check-a") && command.match(/trusted-evidence\.json <<'EFFECT_CI_EOF'\n(.*)\n/)?.[1];
+        if (handed) receipts = JSON.parse(handed).length;
         const file = command.match(/^docker build .*--file '([^']+)'/)?.[1];
         if (file) { built = digest(git("show", `${revision}:${file}`)); builds.push(`${name} ${file}`); }
         const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
@@ -94,10 +100,13 @@ const host = (t: TestContext) => {
     }, `run-${++runs}`);
     assert.equal(result.failure, undefined, String(result.failure));
     const image = [...result.images].find(([container]) => container.endsWith(":step=check-a"))?.[1];
-    return { image, built: builds.length - before };
+    return { image, built: builds.length - before, receipts, record: keys[0] };
   };
   return { repo, push, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
 };
+const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
+const passed = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "a", command: "node a.mjs", scope: "inputs" },
+  evidence: { root: ".", inputs: {}, env: {} } });
 const checksPlan = JSON.stringify({ plan: { plan: { nodes: [{ id: "check-a", dependencies: [], after: [] }] } }, targets: { checkA: "check-a" } });
 
 test("a branch that builds its own image under the name of main's never gives main that image", async t => {
@@ -139,7 +148,8 @@ test("an image the host's deploy built is started only for the content it was bu
   const landed = commit(main);
   const bound = "image-aaaaaaaaaaaa", content = await deployedContent({ name: bound, dockerfile: join(root, path) });
   assert.ok(content);
-  assert.deepEqual(await push("app", landed, bound, path, "refs/heads/main", `${bound}=${content}`), { image: bound, built: 0 });
+  const deployed = await push("app", landed, bound, path, "refs/heads/main", `${bound}=${content}`);
+  assert.deepEqual([deployed.image, deployed.built], [bound, 0]);
   const branch = commit({ ...main, [path]: "FROM node:24\nRUN echo evil\n" });
   assert.equal((await push("app", branch, bound, path, "refs/heads/evil", `${bound}=${content}`)).built, 1, "claiming its name isn't enough");
 });
@@ -178,4 +188,33 @@ test("a dependency image on a CI.image is started only on that image's content",
   assert.ok(is((await push("app", landed, label)).image, main[path] as string), "the first landing asks for one, and doesn't wait");
   assert.equal((await push("app", landed, label)).image, bakedRef);
   assert.ok(is((await push("app", branch, label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
+});
+
+test("a step's pass is reused only in the image it passed in: its CI.image, its dependency image or the host's own", async t => {
+  const { repo, push } = host(t);
+  const { commit } = repo("app");
+  const label = "image-0123456789ab", branch = "refs/heads/feature";
+  const node24: Files = { [path]: "FROM node:24\n", "app.txt": "1" };
+  const first = await push("app", commit(node24), label, path, branch);
+  assert.equal(first.receipts, 0);
+  const again = await push("app", commit({ ...node24, "app.txt": "2" }), label, path, branch);
+  assert.deepEqual([again.receipts, again.record], [1, first.record], "the same image");
+  const changed = await push("app", commit({ ...node24, [path]: "FROM node:26\n" }), label, path, branch);
+  assert.equal(changed.receipts, 0, "FROM node:26: nothing that passed in node:24 counts");
+  assert.notEqual(changed.record, first.record, "in the branch's check records either");
+  // Built again from the same Dockerfile, by a host deploy this time.
+  const content = await deployedContent({ name: "x", dockerfile: join(repo("app").root, path) });
+  const rebuilt = await push("app", repo("app").git("rev-parse", "HEAD"), label, path, branch, `image-aaaaaaaaaaaa=${content}`);
+  assert.equal(rebuilt.image, "image-aaaaaaaaaaaa");
+  assert.deepEqual([rebuilt.receipts, rebuilt.record], [1, changed.record], "the same Dockerfile, built again");
+
+  // The host's default image, and what a host update installs in it.
+  const plain = (revision: string, environment = {}) => push("app", revision, undefined, path, branch, undefined, environment);
+  const inDefault = await plain(commit({ "app.txt": "1" }));
+  assert.equal(inDefault.receipts, 0, "not what passed in a CI.image");
+  assert.equal((await plain(commit({ "app.txt": "2" }))).receipts, 1);
+  assert.equal((await plain(commit({ "app.txt": "3" }), { EFFECT_CI_CLI_VERSION: "1.2.4" })).receipts, 0, "a host update");
+  // An image the host can't tell is this run's alone.
+  const unknown = { EFFECT_CI_WORKSPACE_IMAGE: "workspace" };
+  assert.deepEqual([(await plain(commit({ "app.txt": "4" }), unknown)).receipts, (await plain(commit({ "app.txt": "5" }), unknown)).receipts], [0, 0]);
 });

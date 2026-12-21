@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
-import type { DependencyImage } from "./dependency-image.ts";
+import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;
@@ -96,6 +96,14 @@ export class Host extends DurableObject<HostEnvironment> {
   /** A failed build is recorded, and changes nothing else: the image in use stays. */
   async failDependencyImage(repo: string, failed: NonNullable<DependencyImage["failed"]>): Promise<void> {
     await this.ctx.storage.put(`#dependencies/${repo}`, { ...await this.dependencyImage(repo), failed } satisfies DependencyImage);
+  }
+  /** What the merge queue's run of `revision` started from: the landed run starts from it too. */
+  async setQueuedDependencies(slot: string, revision: string, choice: DependencyChoice): Promise<void> {
+    const queued = await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`) ?? [];
+    await this.ctx.storage.put(`#dependencies-queued/${slot}`, [[revision, choice] as const, ...queued.filter(([other]) => other !== revision)].slice(0, 100));
+  }
+  async queuedDependencies(slot: string, revision: string): Promise<DependencyChoice | undefined> {
+    return (await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`))?.find(([queued]) => queued === revision)?.[1];
   }
   /** Replaced dependency images replaced before `before`. */
   async replacedDependencyImages(before: number): Promise<ReadonlyArray<string>> {

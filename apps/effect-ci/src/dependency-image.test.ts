@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, projectInstall } from "./standalone-program.ts";
@@ -128,6 +128,16 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
   assert.deepEqual(await upgraded(false), { key, imageRef: "ref-a" });
   assert.deepEqual(await upgraded(true), { key, imageRef: "ref-a", build: { name: await dependencyImageName("app", newer), dependencies: newer } });
+});
+
+test("a landed commit's run starts from what its queue run did, so the passes that landed it count", () => {
+  const ready = { key: "k", imageRef: "new" }, before = { key: "k", imageRef: "old" };
+  assert.deepEqual(landedDependencies(ready, undefined), ready, "it never queued");
+  assert.deepEqual(landedDependencies(ready, ready), ready);
+  assert.deepEqual(landedDependencies(ready, before), before);
+  assert.equal(landedDependencies(ready, { reason: "none yet" }).imageRef, undefined, "the image became ready in between");
+  const build = { name: "dependencies-new", dependencies: {} as Dependencies };
+  assert.deepEqual(landedDependencies({ reason: "building", build }, before), { ...before, build }, "and still builds the next one's");
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {

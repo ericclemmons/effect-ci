@@ -38,6 +38,8 @@ export interface Platform {
   /** What a planning command wrote, in Container `name`. */
   readonly plan?: (name: string) => string;
   readonly planFails?: boolean;
+  /** What each check's CLI reports as passed (EFFECT_CI_HOST_EVIDENCE). */
+  readonly report?: string;
   readonly environment?: object;
   /** The host's own Object. */
   readonly store?: object;
@@ -46,7 +48,7 @@ export interface Platform {
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, store = {}, onCommand }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, store = {}, report, onCommand }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
   const images = new Map<string, string | undefined>();
   const container = (name: string) => new Proxy({}, { get: (_, method: string) => method === "then" ? undefined : async (...args: any[]) => {
@@ -62,7 +64,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage") return true;
     if (method === "execute") return { exitCode: 0, stdout: "", stderr: "" };
-    if (method === "readFile") return String(args[0]).includes("effect-ci-plan") ? plan(name) : undefined;
+    if (method === "readFile") return String(args[0]).includes("effect-ci-plan") ? plan(name) : String(args[0]).includes("host-evidence") ? report : undefined;
     return undefined;
   } });
   const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => method === "acquire" ? true : undefined) });

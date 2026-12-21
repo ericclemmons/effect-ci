@@ -597,9 +597,12 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
   const tracePath = `.effect-ci/cache/supersede-${crypto.randomUUID()}.json`
   // A check that can't run under a tracer (it starts its own) runs as is: no reads, so it counts as changed.
-  const traced = check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
-    : `if [ -x ${quote(tracer)} ]; then mkdir -p .effect-ci/cache && EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
-    `else /bin/sh -c ${quote(check.command)}; fi`
+  // In another image than the host chose (`fallbackImage`): its pass counts for no other run.
+  const otherImage = "ran in another image"
+  const marked = `[ ! -e ${CIInternal.otherImageFile} ] || { mkdir -p .effect-ci/cache && echo ${quote(JSON.stringify({ incomplete: otherImage }))} > ${quote(tracePath)}; }; `
+  const traced = marked + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+    : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache && EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
+    `else /bin/sh -c ${quote(check.command)}; fi`)
   let current = check.commit
   let finished = false
   /** A new branch head: the check keeps running for it, or it is superseded. */
@@ -655,7 +658,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   } catch { trace = undefined }
   const reads = trace ? readsOf(check.root, check.cwd, trace) : undefined
   const passed = result.exitCode === 0
-  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), result })
+  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(trace?.incomplete === otherImage ? {} : { result }) })
   if (!reads) await say(`${passed ? "passed" : "failed"} untraced: ${trace ? trace.incomplete ?? "nothing read in the checkout" : "no trace"}`)
   if (passed && current !== check.commit) {
     // Commits landed while it ran: check its real reads against everything they changed.
