@@ -29,10 +29,9 @@ GitHub Actions (examples/github-actions-bridge), in your repository:
   EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev
   CF_ACCESS_CLIENT_ID      secret    from ~/.config/effect-ci/effect-ci.env
   CF_ACCESS_CLIENT_SECRET  secret    from ~/.config/effect-ci/effect-ci.env
-  set -a; . ~/.config/effect-ci/effect-ci.env; set +a
-  gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"
-  printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID
-  printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET
+  gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci.<subdomain>.workers.dev
+  (. ~/.config/effect-ci/effect-ci.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
+  (. ~/.config/effect-ci/effect-ci.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
 ```
 
 Without a terminal (`CI`, `--format=json`, `--plan`) setup never signs in; it

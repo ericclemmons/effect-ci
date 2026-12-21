@@ -10,10 +10,9 @@ const githubActions = [
   `  EFFECT_CI_REMOTE_URL     variable  ${url}`,
   `  CF_ACCESS_CLIENT_ID      secret    from ${credentialsFile}`,
   `  CF_ACCESS_CLIENT_SECRET  secret    from ${credentialsFile}`,
-  `  set -a; . ${credentialsFile}; set +a`,
-  `  gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"`,
-  `  printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID`,
-  `  printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET`,
+  `  gh variable set EFFECT_CI_REMOTE_URL --body ${url}`,
+  `  (. ${credentialsFile} && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID`,
+  `  (. ${credentialsFile} && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET`,
 ]
 const jwt = (exp: number) => `e30.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.sig`
 const now = () => Math.floor(Date.now() / 1000)
@@ -99,8 +98,8 @@ test("a failed sign-in after deploying says the host is up and how to finish", a
 
 test("GitHub Actions commands quote an unusual credentials path and never contain secret values", () => {
   const text = setupText({ ...deployed, credentialsFile: "/Users/me/My Config/effect-ci.env" })
-  assert.match(text, /set -a; \. '\/Users\/me\/My Config\/effect-ci\.env'; set \+a/)
-  assert.doesNotMatch(text, /CLIENT_SECRET=|--body "\$CF_ACCESS/)
+  assert.match(text, /\(\. '\/Users\/me\/My Config\/effect-ci\.env' && printf %s "\$CF_ACCESS_CLIENT_SECRET"\) \| gh secret set CF_ACCESS_CLIENT_SECRET/)
+  assert.doesNotMatch(text, /CLIENT_SECRET=|--body "\$CF_ACCESS|set -a/)
 })
 
 test("setup --plan lists only planned changes", () => {

@@ -114,7 +114,7 @@ $ EFFECT_CI_ENV=NPM_TOKEN ci run < /dev/null
 npm notice Staging to http://localhost:4874/ with tag latest and default access
 Error [CI_APPROVAL_UNAVAILABLE]: Publish to npm? npm staged @acme/greet@1.0.0. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.
   Approve: npm stage approve 75013543-2a8b-4900-b8c4-5cf4c6ef5bcc
-  Or run it here: EFFECT_CI_APPROVAL_APPROVE=true
+  Or run it here: EFFECT_CI_APPROVAL_PUBLISH_TO_NPM=true
 ```
 
 ## Run it again

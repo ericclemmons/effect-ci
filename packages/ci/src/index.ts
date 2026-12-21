@@ -2949,6 +2949,8 @@ export interface RunOptions {
   /** Skip check and step-result cache lookups. Results are still recorded. */
   readonly force?: boolean
   readonly workspaceChanges?: WorkspaceChangeProvider
+  /** The run's page, such as its GitHub Actions run. Notifiers link it. */
+  readonly detailsUrl?: string
 }
 
 export interface RunConfiguration extends RunOptions {
@@ -3042,7 +3044,11 @@ const interpret = <A>(
     const report = makeEventEmitter(options.onEvent, options.observers)
     // Notifiers are presentation: planning never posts, and delivery follows required reporting.
     const notifiers = mode === "execute"
-      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope)
+      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope, {
+        ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
+        ...(event.sha ? { revision: event.sha } : {}),
+        ...(options.detailsUrl ? { url: options.detailsUrl } : {}),
+      })
       : undefined
     const emitEvent = (event: RuntimeEvent) => notifiers ? Effect.andThen(report(event), notifiers.publish(event)) : report(event)
     const startedAt = new Date().toISOString()

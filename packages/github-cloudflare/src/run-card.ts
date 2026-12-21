@@ -1,8 +1,9 @@
-import type { ApprovalRequest, PlanNode, RuntimeEvent } from "@effect-ci/ci"
+import type { ApprovalRequest, RuntimeEvent } from "@effect-ci/ci"
+import { SlackCard } from "@effect-ci/ci/internal"
 import { copyHealthMetrics, type HealthMetrics } from "./health-metrics.ts"
 import { failedCommandOutput } from "./failed-command-output.ts"
 
-export type SlackBlock = Readonly<Record<string, unknown>>
+export type SlackBlock = SlackCard.SlackBlock
 export interface RunHealth {
   readonly phase: 10 | 25 | 75 | 100
   readonly decision: "uncertain" | "advance" | "rollback" | "regression"
@@ -32,33 +33,7 @@ export interface RunSnapshot {
   }>
 }
 
-const symbols: Record<PlanNode["status"] | "waiting" | "approved" | "rejected", string> = {
-  planned: "⏳", queued: "⏳", running: "▶️", complete: "✅",
-  reused: "♻️", verified: "✅", warning: "⚠️", failed: "❌", skipped: "➖",
-  waiting: "⏳", approved: "✅", rejected: "❌",
-}
-const plainSymbols = { planned: "∗", queued: "∗", running: "►", complete: "✓", reused: "✓", verified: "✓",
-  warning: "!", failed: "✗", skipped: "–", waiting: "∗", approved: "✓", rejected: "✗" } as const
-const finished = new Set(["complete", "reused", "verified", "warning", "failed", "skipped", "approved", "rejected"])
-const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-const safeUrl = (value: string | undefined): string | undefined => {
-  if (!value) return undefined
-  try {
-    const url = new URL(value)
-    return url.protocol === "https:" && !url.username && !url.password ? url.href.replaceAll("|", "%7C") : undefined
-  } catch { return undefined }
-}
-const link = (url: string | undefined, label: string): string => url ? `<${escape(url)}|${escape(label)}>` : escape(label)
-
-/** Only recognize canonical GitHub identities; arbitrary sources remain plain, escaped text. */
-const sourceLinks = (identity: RunIdentity): string => {
-  const repository = identity.repository.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")
-  const valid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)
-  const url = valid ? `https://github.com/${repository}` : undefined
-  const commit = /^[a-f0-9]{7,64}$/i.test(identity.revision)
-  const revision = commit ? identity.revision.slice(0, 7) : identity.revision
-  return `${link(url, repository.slice(0, 200))}@${link(url && commit ? `${url}/commit/${identity.revision}` : undefined, revision.slice(0, 100))}${safeUrl(identity.detailsUrl) ? ` • ${link(safeUrl(identity.detailsUrl), "Dashboard")}` : ""}`
-}
+const { symbols, plainSymbols, finished, escape, safeUrl, link, sourceLinks } = SlackCard
 
 /** Reconstructed on replay. Enrolled redacted failure presentation stays outside semantic snapshots. */
 export class RunCard {
@@ -280,13 +255,10 @@ export class RunCard {
       // A host-declared step total is a presentation contract, not a forecast.
       // If execution discovers another step, stop claiming that total.
       const total = this.progressSteps?.length && ordered.every(id => this.progressSteps!.includes(id)) ? this.progressSteps.length : undefined
-      const count = total ? `${"▰".repeat(done)}${"▱".repeat(total - done)} ${done}/${total}` :
-        done ? `${done} step${done === 1 ? "" : "s"} done` : undefined
-      const symbol = { running: "►", waiting: "∗", success: "✓", failure: "✗" }[this.phase]
-      const title = `${symbol} ${this.workflowId.slice(0, 70)}${current ? ` · ${current.slice(0, 100)}` : " · Preparing"}${this.phase === "waiting" ? " · Awaiting review" : ""}${restored ? " · Restored" : ""}${count ? ` · ${count}` : ""}`.replace(/[\r\n]/g, " ")
+      const title = SlackCard.statusTitle({ workflowId: this.workflowId, phase: this.phase, ...(current ? { current } : {}), done,
+        ...(total ? { total } : {}), restored })
       return { text: title, blocks: [
-        { type: "section", text: { type: "mrkdwn", text: `*${escape(title)}*`, verbatim: true } },
-        { type: "context", elements: [{ type: "mrkdwn", text: sourceLinks(this.identity) + (this.resultLink ? ` • ${link(this.resultLink.url, this.resultLink.label.replace(/^Open /, "").replace(/^preview$/, "Preview").replace(/^checked build$/, "Checked build"))}` : ""), verbatim: true }] },
+        ...SlackCard.summaryBlocks(title, sourceLinks(this.identity) + (this.resultLink ? ` • ${link(this.resultLink.url, this.resultLink.label.replace(/^Open /, "").replace(/^preview$/, "Preview").replace(/^checked build$/, "Checked build"))}` : "")),
         // Latest evidence remains visible without opening the thread, including
         // after terminal success/failure. Approval capabilities stay in replies.
         ...(this.lastHealthChart ? [{ type: "image", slack_file: { id: this.lastHealthChart.fileId }, alt_text: `Latest successfully rendered health confidence intervals: Release ${this.lastHealthChart.phase}%; not a forecast` }] : []),
@@ -328,17 +300,7 @@ export class RunCard {
       { type: "context", elements: [{ type: "mrkdwn", text: sourceLinks(this.identity), verbatim: true }] },
       { type: "divider" },
     ]
-    // One compact checklist, split into sections to respect Slack's text limit.
-    let section = ""
-    for (const line of lines.slice(0, 100)) {
-      const safe = escape(line).replaceAll("\n   &gt; ", "\n   > ").slice(0, 1100)
-      if (section.length + safe.length > 2800) {
-        blocks.push({ type: "section", text: { type: "mrkdwn", text: section, verbatim: true } })
-        section = ""
-      }
-      section += `${safe}\n`
-    }
-    blocks.push({ type: "section", text: { type: "mrkdwn", text: section || "Preparing checks…", verbatim: true } })
+    blocks.push(...SlackCard.checklistBlocks(lines))
     const output = options.onlyStep ? this.commandFailures.get(options.onlyStep) : undefined
     const commandFailure = output && options.onlyStep && this.attachedLogs.has(options.onlyStep) ? output.compact : output
     if (commandFailure) blocks.push(...commandFailure.blocks)
@@ -348,9 +310,6 @@ export class RunCard {
         this.health.evidenceSource === "native-wobs" ? "Native WOBS" : "HTTP cohort (not WOBS)"
       if (!this.health.fileId) blocks.push({ type: "section", text: { type: "plain_text", text: `Release ${this.health.phase}% · ${this.health.decision} · ${evidence} · chart unavailable` } })
       if (this.health.fileId) blocks.push({ type: "image", slack_file: { id: this.health.fileId }, alt_text: "Observed health confidence intervals; not a forecast" })
-    }
-    if (this.review) {
-      blocks.push({ type: "section", text: { type: "plain_text", text: `${this.review.request.title}\n${this.review.request.summary}`.slice(0, 3000) } })
     }
     const reviewUrl = this.review?.url ? new URL(this.review.url) : undefined
     const token = reviewUrl?.searchParams.get("token")
@@ -362,7 +321,8 @@ export class RunCard {
         { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", action_id: "reject_release", value },
       ] : []),
     ]
-    if (buttons.length) blocks.push({ type: "actions", elements: buttons })
+    if (this.review) blocks.push(...SlackCard.approvalBlocks(this.review.request, buttons))
+    else if (buttons.length) blocks.push({ type: "actions", elements: buttons })
 
     const review = this.review ? `\n${this.review.request.title}\n${this.review.request.summary}` : ""
     const health = this.health ? `\nRelease ${this.health.phase}% · ${this.health.decision} · ${this.health.evidenceSource}` : ""

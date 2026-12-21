@@ -6,6 +6,8 @@ import { createInterface } from "node:readline/promises"
 import type { LocalApprovalLinks } from "./approval-links.ts"
 
 export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
+export const approvalEnvironmentNames = CIInternal.approvalEnvironmentNames
+export const approvalId = CIInternal.approvalId
 
 const decisionOf = (value: string | undefined): CI.ApprovalDecision | undefined => {
   const normalized = value?.trim().toLowerCase()
@@ -14,9 +16,18 @@ const decisionOf = (value: string | undefined): CI.ApprovalDecision | undefined 
   return undefined
 }
 
-/** A step's own decision wins; `EFFECT_CI_APPROVAL` answers every request. */
-export const environmentDecision = (environment: NodeJS.ProcessEnv, stepId: string): CI.ApprovalDecision | undefined =>
-  decisionOf(environment[approvalEnvironmentName(stepId)]) ?? decisionOf(environment.EFFECT_CI_APPROVAL)
+/** The approval's own decision (`EFFECT_CI_APPROVAL_<TITLE>`) wins, then its step's
+ * (`EFFECT_CI_APPROVAL_<STEP>`); `EFFECT_CI_APPROVAL` answers every request. A bare
+ * step id answers as the step only, for callers that know no title. */
+export const environmentDecision = (environment: NodeJS.ProcessEnv,
+  request: string | { readonly stepId: string; readonly title: string }): CI.ApprovalDecision | undefined => {
+  const names = typeof request === "string" ? [approvalEnvironmentName(request)] : approvalEnvironmentNames(request)
+  for (const name of names) {
+    const decision = decisionOf(environment[name])
+    if (decision) return decision
+  }
+  return decisionOf(environment.EFFECT_CI_APPROVAL)
+}
 
 export const approvalRequestMarker = CIInternal.approvalRequestMarker
 
@@ -44,7 +55,8 @@ export type ApprovalPrompt = (approval: PromptableApproval, signal: AbortSignal)
  * `links` (a run with notifiers), the request also gets signed approval links, and
  * the first answer wins: the terminal or a link. A hosted run (the host sets
  * EFFECT_CI_HOSTED_APPROVALS=1) reports the request and stops; the host waits for
- * the decision without a container and runs again with EFFECT_CI_APPROVAL_<STEP>. */
+ * the decision without a container and runs again with EFFECT_CI_APPROVAL_<STEP>,
+ * which still answers every approval in that step. */
 export const environmentApprovalHandler = (
   environment: NodeJS.ProcessEnv = process.env,
   prompt?: ApprovalPrompt,
@@ -67,7 +79,7 @@ export const environmentApprovalHandler = (
     runsCommands: !hosted,
     ...(links && !hosted ? {
       links: (request: CI.ApprovalRuntimeRequest) => Effect.suspend(() => {
-        if (request.command || environmentDecision(environment, request.stepId)) return Effect.undefined
+        if (request.command || environmentDecision(environment, request)) return Effect.undefined
         return Effect.tryPromise({
           try: async () => {
             const host = await links()
@@ -83,12 +95,12 @@ export const environmentApprovalHandler = (
       }),
     } : {}),
     request: (request) => Effect.suspend(() => {
-      const decision = environmentDecision(environment, request.stepId)
+      const decision = environmentDecision(environment, request)
       if (request.command && (hosted || (!decision && !prompt))) {
         // The command belongs to the approver, not to a container or an agent.
         return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
           `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}` +
-          (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentName(request.stepId)}=true`)))
+          (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentNames(request)[0]}=true`)))
       }
       if (decision) return runApprovalCommand(request, decision, environment)
       const host = linked.get(request.requestId)
@@ -142,7 +154,7 @@ export const environmentApprovalHandler = (
 /** What an agent (or CI) without a terminal sees: the question, and how to answer it. */
 export const agentApprovalHint = (request: PromptableApproval & { readonly stepId: string }, rerun: string): string =>
   `${request.stepId} waits for approval: ${request.title}\n  ${request.summary.replace(/\n/g, "\n  ")}\n` +
-  `🤖 To approve, rerun with ${approvalEnvironmentName(request.stepId)}=approved ${rerun}, or EFFECT_CI_APPROVAL=approved for every step`
+  `🤖 To approve, rerun with ${approvalEnvironmentNames(request)[0]}=approved ${rerun}, or EFFECT_CI_APPROVAL=approved for every step`
 
 export const printApprovalRequest = (approval: PromptableApproval): void => {
   console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}` +

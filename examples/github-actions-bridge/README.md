@@ -28,10 +28,9 @@ App, no webhook.
    stdin, never the command line):
 
    ```sh
-   set -a; . ~/.config/effect-ci/<worker>.env; set +a
-   gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"
-   printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID
-   printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET
+   gh variable set EFFECT_CI_REMOTE_URL --body https://<worker>.<subdomain>.workers.dev
+   (. ~/.config/effect-ci/<worker>.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
+   (. ~/.config/effect-ci/<worker>.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
    ```
 
 3. Copy [`ci.yml`](./.github/workflows/ci.yml) to `.github/workflows/`.

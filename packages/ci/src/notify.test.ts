@@ -67,25 +67,41 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
   }
 })
 
-test("Slack gets one message per run, updated as steps finish", async () => {
+test("Slack gets the run card: a summary with progress and source, and a threaded step list with approval buttons", async () => {
   // A URL, not a literal path: the SDK's declaration build must not compile the example.
   const { default: workflow } = await import(new URL("../../../examples/notifications/.agents/ci.ts", import.meta.url).href) as { readonly default: CI.Workflow<unknown> }
-  const calls: Array<{ readonly method: string; readonly body: Record<string, unknown>; readonly auth: string | null }> = []
+  const calls: Array<{ readonly method: string; readonly body: Record<string, any>; readonly auth: string | null }> = []
   const original = globalThis.fetch
+  let replies = 0
   globalThis.fetch = async (input, init) => {
     const url = String(input)
     const body = JSON.parse(String(init?.body))
     if (url.startsWith("https://slack.com/api/")) {
       calls.push({ method: url.slice("https://slack.com/api/".length), body, auth: new Headers(init?.headers).get("authorization") })
-      return Response.json({ ok: true, channel: "C0DEPLOYS", ts: "1765900000.000100" })
+      // The root message, then its one thread reply.
+      const ts = body.ts ?? (body.thread_ts ? `1765900000.00020${replies++}` : "1765900000.000100")
+      return Response.json({ ok: true, channel: "C0DEPLOYS", ts })
     }
     return Response.json({ id: "1" })
   }
+  const sha = "0123456789abcdef0123456789abcdef01234567"
+  const text = (blocks: ReadonlyArray<any>) => blocks.map(block => block.text?.text ?? block.elements?.map((element: any) => element.text?.text ?? element.text).join(" ") ?? "").join("\n")
+  const updates: Array<string> = []
   try {
     await CI.runPromise(workflow.pipe(CI.provide()), {
       output: "silent",
+      event: CI.Event.Push({ ref: "refs/heads/main", sha, source: { kind: "git", repository: "https://github.com/acme/shop.git", revision: sha },
+        raw: { provider: "github" } }),
+      detailsUrl: "https://github.com/acme/shop/actions/runs/42",
       source: { checkout: Effect.sync(() => CI.Workspace.local(example)) },
-      approval: { request: () => Effect.succeed({ decision: "approved", actor: "eric" }) },
+      approval: {
+        links: () => Effect.succeed({ approve: "https://approve.example/approvals/yes", reject: "https://approve.example/approvals/no" }),
+        // What the thread shows while the question waits.
+        request: () => Effect.sync(() => {
+          updates.push(text([...calls].reverse().find(call => call.body.ts === "1765900000.000200")!.body.blocks))
+          return { decision: "approved" as const, actor: "eric" }
+        }),
+      },
       secrets: {
         resolve: (name) => name === "SLACK_BOT_TOKEN"
           ? Effect.succeed(Redacted.make("xoxb-test"))
@@ -96,11 +112,40 @@ test("Slack gets one message per run, updated as steps finish", async () => {
     globalThis.fetch = original
   }
 
-  assert.equal(calls[0]?.method, "chat.postMessage")
-  assert.deepEqual({ channel: calls[0]?.body.channel, text: calls[0]?.body.text }, { channel: "#deploys", text: "notifications: running" })
-  assert.ok(calls.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
   assert.ok(calls.every(({ auth }) => auth === "Bearer xoxb-test"))
-  assert.deepEqual(lines(calls.at(-1)?.body.text), lines(final.replace("✓ Ship it? approved", "✓ Ship it? approved by eric")))
+  // One summary message, posted once and then updated.
+  const root = calls.filter(({ body }) => !body.thread_ts && body.ts !== "1765900000.000200")
+  assert.deepEqual({ method: root[0]?.method, channel: root[0]?.body.channel, text: root[0]?.body.text },
+    { method: "chat.postMessage", channel: "#deploys", text: "► notifications · Preparing" })
+  assert.ok(root.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
+  assert.deepEqual(root.at(-1)?.body.blocks, [
+    { type: "section", text: { type: "mrkdwn", text: "*✓ notifications · deploy · 4 steps done*", verbatim: true } },
+    { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
+      `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] },
+  ])
+  assert.ok(root.some(({ body }) => body.text === "∗ notifications · Ship it? · Awaiting review · 2 steps done"))
+  // One thread reply under it, also updated in place.
+  const thread = calls.filter(({ body }) => body.thread_ts || body.ts === "1765900000.000200")
+  assert.equal(thread.filter(({ method }) => method === "chat.postMessage").length, 1)
+  assert.equal(thread[0]?.body.thread_ts, "1765900000.000100")
+  // While it waits: the step list, the question and its buttons.
+  assert.equal(updates.length, 1)
+  const shown = updates[0]!.split("\n")
+  for (const line of ["3. ⏳ Ship it? — waiting", "Ship it?", "Lint and build passed.", "Approve: Ship it? Reject"])
+    assert.ok(shown.includes(line), `${line} in\n${updates[0]}`)
+  assert.ok(shown.some(line => line.endsWith("✅ lint")) && shown.some(line => line.endsWith("✅ build")))
+  const waiting = calls.find(({ body }) => body.blocks?.some((block: any) => block.type === "actions"))!
+  assert.deepEqual(waiting.body.blocks.find((block: any) => block.type === "actions"), {
+    type: "actions", block_id: "approval:deploy", elements: [
+      { type: "button", text: { type: "plain_text", text: "Approve: Ship it?" }, style: "primary", url: "https://approve.example/approvals/yes?via=slack" },
+      { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: "https://approve.example/approvals/no?via=slack" },
+    ] })
+  const last = thread.at(-1)!.body
+  assert.deepEqual(lines(last.text), lines(final.replace("✓ Ship it? approved", "✓ Ship it? approved by eric")))
+  assert.deepEqual(last.blocks.map((block: any) => block.type), ["section"])
+  // Lint and build finish in either order.
+  assert.deepEqual(last.blocks[0].text.text.split("\n").filter(Boolean).map((line: string) => line.slice(3)).sort(),
+    ["✅ Ship it? by eric — approved", "✅ build", "✅ deploy", "✅ lint"])
 })
 
 test("a failing notifier warns once, gets no more events, and never fails the run", async () => {

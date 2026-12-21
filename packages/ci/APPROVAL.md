@@ -77,7 +77,7 @@ appear there, and a nonzero exit rejects.
 Only a host that sets `runsCommands` runs it: the local CLI does. Every other
 host, including hosted runs and `effect-ci push`, fails the request with the
 command to run, instead of approving without it. Without a terminal (agents,
-CI), `EFFECT_CI_APPROVAL_<STEP>=true` runs it.
+CI), `EFFECT_CI_APPROVAL_<TITLE>=true` runs it.
 
 A request with a command gets no one-tap links: a phone can't answer npm's 2FA in
 your terminal. A replayed approval (`⚡ previously approved`) never runs the
@@ -85,8 +85,11 @@ command again.
 
 ## Host wiring
 
-A host that approves through environment variables reads one per action:
-`EFFECT_CI_APPROVAL_DEPLOY=approved` answers only the `deploy` action's request.
+A host that approves through environment variables reads one per approval. Its
+id is its title in capitals, `Ship it?` is `SHIP_IT`, so
+`EFFECT_CI_APPROVAL_SHIP_IT=approved` answers it wherever it is asked. The step's
+`EFFECT_CI_APPROVAL_DEPLOY=approved` still answers every approval in `deploy`; a
+title without letters or digits uses the step's name.
 Without one, a local `effect-ci run` in a terminal asks there
 ([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
 signed one-tap links, so a phone, Slack or Google Chat can answer
