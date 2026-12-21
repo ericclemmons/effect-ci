@@ -32,6 +32,25 @@ test("a workflow may ask with a title alone; an agent sees the title and how to 
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test("a hosted run reports its request for the host to ask, with no CI_APPROVAL_UNAVAILABLE error line", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-approval-hosted-"))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      export default CI.workflow("ship", function* () {
+        const approval = yield* CI.Approval
+        yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
+      })`)
+    const hosted = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts"), "--format=text"],
+      { cwd: root, encoding: "utf8", timeout: 30000, env: { ...process.env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1",
+        EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_HOST_WORKSPACE: "1" } })
+    const output = hosted.stderr + hosted.stdout
+    // The approval exit (ExitCode.approval) and the request line are what the host asks from.
+    assert.equal(hosted.status, 4, output)
+    assert.match(hosted.stderr, new RegExp(`^${CIInternal.approvalRequestMarker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\{"stepId":"ship approval","title":"Ship it\\?"`, "m"))
+    assert.doesNotMatch(output, /CI_APPROVAL_UNAVAILABLE|No approval handler/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test("the agent hint, a pushed run's prompt and its answer line need no summary", () => {
   assert.equal(agentApprovalHint({ stepId: "deploy", title: "Ship it?", summary: "" }, "ci run").split("\n")[1]?.startsWith("🤖"), true)
   const line = `${CIInternal.pushApprovalMarker}${JSON.stringify({ requestId: "r1", stepId: "deploy", title: "Ship it?", summary: "",

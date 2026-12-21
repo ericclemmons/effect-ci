@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { approvalLines, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
 import { memoryQueues } from "./merge-queue.ts";
+import * as CIInternal from "@effect-ci/ci/internal";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
 const zero = "0".repeat(40);
@@ -419,6 +420,15 @@ test("a failed command streams its output to the pusher, not its JSON or npm's c
     output: { stdout: "✔ counter works\n✖ queue race: broken on purpose\nℹ fail 1\n", stderr: "npm warn peer effect\nnpm notice New major version\nError [CI_COMMAND_FAILED]: vp run test\n" } };
   const lines = eventLines({ type: "step_failed", error: { message: `[effect-ci-command-error-v1]${JSON.stringify(error)}\n    at run (worker.js:1)` } });
   assert.deepEqual(lines, ["project workflow failed (exit 1)", "Error [CI_COMMAND_FAILED]: vp run test", "✔ counter works", "✖ queue race: broken on purpose", "ℹ fail 1", "    at run (worker.js:1)"]);
+});
+
+test("a command that stopped to ask the host for approval prints nothing: the host's request follows", () => {
+  const stderr = `${CIInternal.approvalRequestMarker}{"stepId":"deploy","title":"Ship it?","summary":"Lint and build passed.","key":"b4ae37692372b243"}\n` +
+    "Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy\n";
+  const error = { version: 1, stepId: "project workflow", command: "effect-ci run", cwd: "/workspace", exitCode: 4,
+    output: { stdout: "✓ lint\n✓ build\n", stderr, truncated: false } };
+  const message = `Command failed (4): effect-ci run\n${stderr}\n[effect-ci-command-error-v1]${JSON.stringify(error)}`;
+  assert.deepEqual(eventLines({ type: "step_failed", error: { message } }), []);
 });
 
 test("git push of a run that already ended before the push followed it still prints its output", async t => {

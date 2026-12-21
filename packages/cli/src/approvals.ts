@@ -36,6 +36,9 @@ const environmentAnswer = (environment: NodeJS.ProcessEnv,
 
 export const approvalRequestMarker = CIInternal.approvalRequestMarker
 
+/** Requests a hosted run reported for the host to ask: the host asks them, so they are no error. */
+export const hostedApprovals = new WeakSet<CI.ApprovalError>()
+
 /** A decision bound to another request (the host showed the approver a different one) answers
  * nothing: the request is asked again. */
 const boundDecision = (environment: NodeJS.ProcessEnv,
@@ -159,10 +162,11 @@ export const environmentApprovalHandler = (
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
         }
         process.stderr.write(`${approvalRequestMarker}${JSON.stringify(report)}\n`)
+        const reported = new CI.ApprovalError(request.stepId, "unavailable", `${request.stepId} waits for the host's approval: ${request.title}`)
+        hostedApprovals.add(reported)
+        return Effect.fail(reported)
       }
-      return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable", hosted
-        ? `No approval handler is available for ${request.stepId}`
-        : agentApprovalHint(request, rerun)))
+      return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable", agentApprovalHint(request, rerun)))
     }),
   }
 }

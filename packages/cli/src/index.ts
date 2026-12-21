@@ -19,7 +19,7 @@ import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
-import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, terminalApprovalPrompt } from "./approvals.ts"
+import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -1115,7 +1115,7 @@ export const main = async (
         ...(failedPlan ? { workflow: failedPlan.workflowId, steps: stepOutcomes(failedPlan), plan: failedPlan } : {}),
         ...(logs.length ? { logs } : {}),
       })
-    } else {
+    } else if (!(error instanceof CI.ApprovalError && hostedApprovals.has(error))) {
       console.error(`Error [${failure.code}]: ${failure.message}`)
     }
 
