@@ -1950,9 +1950,16 @@ const defineWorkflow = <A>(
 export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
 
+// What a host tells the CLI running its check (apps/effect-ci standalone-program.ts, standalone-worker.ts):
+// which image the run is in, that it is a host workspace. A command the check runs is
+// not on the host: a nested `effect-ci run` in it (a test, a package script) runs as it
+// would on any machine, and must not demand the host's image or its check cache.
+const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_HOSTED_APPROVALS"] as const
+
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
   for (const name of markedSecrets.names) delete inherited[name]
+  for (const name of hostControl) delete inherited[name]
   return inherited
 }
 

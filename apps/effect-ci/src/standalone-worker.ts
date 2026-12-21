@@ -6,6 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as Supersede from "@effect-ci/ci/supersede";
+import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
@@ -14,7 +15,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArti
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots, deleteTree, listSnapshots } from "./snapshot-sweep.ts";
-import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
@@ -297,7 +298,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
 };
 
 /** Plans this host made for a repository, keyed by everything outside the checkout that shapes
- * one (project, goals, CLI, image) and by namespace (reuseNamespaces): a plan's trace comes from
+ * one (project, goals, CLI, image, event) and by namespace (reuseNamespaces): a plan's trace comes from
  * the run's own container, so a run reuses only its own branch's plans and the default branch's.
  * An entry counts for a commit that changed none of what the plan read. */
 const planCache = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters,
@@ -306,8 +307,12 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   const artifacts = environment.ARTIFACTS;
   if (!repo || !artifacts || GitHubCloudflare.runBuild(parameters)) return undefined;
   const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  // The event too: which checks a plan forks depends on its CI.when conditions (a main push
+  // forks deploy; a queue candidate reading main's plans must not).
+  const event = projectEvent(parameters).event;
   const key = JSON.stringify([root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
-    environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null]);
+    environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
+    ...(event ? [event._tag, event.ref ?? null] : [])]);
   const changes = Cloudflare.artifactsChanges(artifacts, repo);
   const namespaces = reuseNamespaces(environment, parameters);
   const keyed = (namespace: string) => JSON.stringify([namespace, key]);
@@ -324,6 +329,14 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
       if (reads && own) await store.addPlan(repo, keyed(own), { commit: parameters.revision, reads, checks });
     },
   };
+};
+
+/** The event the run's project sees (deploy-credentials.ts's runEnvironment), as a CI event. */
+const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readonly event?: CI.Event } => {
+  if (parameters.trigger !== "remote") return {};
+  const event = runEventName({ ...(parameters.ref ? { ref: parameters.ref } : {}), ...(parameters.queue ? { queue: parameters.queue } : {}),
+    ...(parameters.schedule ? { schedule: parameters.schedule } : {}) });
+  return event ? { event: CIInternal.eventFromName(event.name, { provider: "cloudflare", ref: event.ref }) } : {};
 };
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
@@ -355,6 +368,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged plan or check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
+        ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });

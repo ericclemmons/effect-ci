@@ -1,7 +1,16 @@
+import * as CI from "@effect-ci/ci";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
-import workflow, { platformApps } from "../../../.agents/ci.ts";
+import { deploy, platformApps, validate } from "../../../.agents/ci.ts";
 import { monorepoAllowed } from "./monorepo-policy.ts";
+
+// The root checks, then the platform apps' deploy on main.
+const workflow = CI.workflow("monorepo", function* () {
+  yield* validate();
+  yield* CI.when(CI.Condition.all(
+    CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"),
+  ), deploy);
+});
 
 // Run the root workflow directly, exactly like the consumer examples.
 // No second publication graph, HMD finalizer, version broker or demo release.
