@@ -481,7 +481,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         }) : await execute(command))
       } catch (error) {
         // Never forward the cause: it may name host details. The run reports the command's identity.
-        console.warn("[check-launch] no result", { stepId, error: error instanceof Error ? error.name : typeof error })
+        // The operator's log gets the message (the run never does): a lost result must say why.
+        console.warn("[check-launch] no result", { stepId, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : typeof error,
+          running: (() => { try { return this.container().running } catch { return false } })() })
         return { error: "Container command result unavailable" }
       }
     })()

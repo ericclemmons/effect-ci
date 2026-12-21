@@ -53,9 +53,15 @@ test -f "$d/boot" || exit 2
 test "$(cat "$boot")" = "$(cat "$d/boot")"
 test -f "$d/result" || exit 2
 cat "$d/result"`
+/** The most of each stream a readback brings into the Durable Object: its last bytes. A run keeps
+ * only each stream's last 256 KiB (check-launch.ts), and a step can print far more than an Object's
+ * 128 MB (the unsharded test suite's spec output): reading it whole blocked the Object and lost the
+ * result (`[check-launch] no result`). */
+export const readbackLimit = 1024 * 1024
 const read = `set -eu
-cat "$1/stdout"
-cat "$1/stderr" >&2`
+part() { s=$(wc -c <"$1"); if [ "$s" -gt ${readbackLimit} ]; then printf '… (%s bytes cut)\\n' $((s - ${readbackLimit})); tail -c ${readbackLimit} "$1"; else cat "$1"; fi; }
+part "$1/stdout"
+part "$1/stderr" >&2`
 const Result = Schema.Struct({ version: Schema.Literal(1),
   exitCode: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 255 })) })
 

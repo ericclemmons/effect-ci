@@ -104,3 +104,21 @@ test("missing or foreign-boot completion never becomes success or replays the co
     } finally { await rm(root, { recursive: true, force: true }) }
   }
 })
+
+test("a step that prints more than the readback limit comes back as its last bytes, marked cut, not whole", async () => {
+  const { readbackLimit } = await import("./captured-command.ts")
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-capture-test-"))
+  const bootIdentity = join(root, "boot")
+  await writeFile(bootIdentity, "fixture-boot")
+  try {
+    const result = await capturedCommand({ running: () => true, directory: join(root, "capture"), bootIdentity,
+      exec: async argv => ({ output: () => shell(argv) }),
+      argv: ["sh", "-c", `head -c ${readbackLimit * 3} /dev/zero | tr '\\0' a; printf END; printf small >&2; exit 1`] })
+    const stdout = new TextDecoder().decode(result.stdout)
+    assert.equal(result.exitCode, 1)
+    assert.ok(stdout.length < readbackLimit + 100, `bounded: ${stdout.length}`)
+    assert.match(stdout, new RegExp(`^… \\(${readbackLimit * 2 + 3} bytes cut\\)\\n`))
+    assert.ok(stdout.endsWith("aaaEND"))
+    assert.equal(new TextDecoder().decode(result.stderr), "small")
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
