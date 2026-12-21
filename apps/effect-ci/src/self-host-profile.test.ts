@@ -527,6 +527,60 @@ test("a zero-config project's scripts run as checks of their own on the host", a
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+// PERF-PLAN: the CLI resolves @effect-ci/ci and effect from its own copy, so most workflows plan
+// without the project's dependencies. The plan's Container installs only when planning needs it;
+// each check still installs in its own Container.
+const planCommands = (commands: ReadonlyArray<{ readonly stepId: string; readonly command: string }>) =>
+  commands.filter(({ stepId }) => stepId === "project workflow")
+    .map(({ command }) => command.startsWith("# effect-ci install") ? "install" : command.includes("EFFECT_CI_PLAN") ? "plan" : "other");
+
+test("the host plans a project before installing it: a plan that needs no dependencies installs nothing", async () => {
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-host-plan-first-"));
+  try {
+    const example = fileURLToPath(new URL("../../../examples/zero-config/", import.meta.url));
+    mkdirSync(join(project, ".git"));
+    mkdirSync(join(project, "app"));
+    for (const file of ["package.json", "package-lock.json", "app/index.js"]) writeFileSync(join(project, file), readFileSync(join(example, file)));
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined);
+    assert.deepEqual(planCommands(commands), ["plan"]);
+    // Each check still installs in its own Container.
+    for (const check of ["build", "lint", "test"])
+      assert.ok(commands.some(({ stepId, command }) => stepId === check && command.startsWith("# effect-ci install")), check);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("a workflow that imports the project's dependencies installs them, then plans again", async () => {
+  const project = twoChecks();
+  try {
+    // .agents/ci.ts names check-a's target through a dependency only `npm ci` provides.
+    mkdirSync(join(project, "dep"));
+    writeFileSync(join(project, "dep/package.json"), JSON.stringify({ name: "dep", version: "1.0.0", type: "module", exports: "./index.js" }));
+    writeFileSync(join(project, "dep/index.js"), `export const command = "node check.mjs a"\n`);
+    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "p", private: true, type: "module", dependencies: { dep: "file:dep" } }));
+    writeFileSync(join(project, "package-lock.json"), JSON.stringify({ name: "p", lockfileVersion: 3, requires: true, packages: {
+      "": { name: "p", dependencies: { dep: "file:dep" } }, dep: { version: "1.0.0" }, "node_modules/dep": { resolved: "dep", link: true } } }));
+    const ci = join(project, ".agents/ci.ts");
+    writeFileSync(ci, `import { command } from "dep"\n` + readFileSync(ci, "utf8").replace(`workspace.exec("node check.mjs a")`, "workspace.exec(command)"));
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual(planCommands(commands), ["plan", "install", "plan"]);
+    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+// The plan is the host's (provider cloudflare), as each check's `effect-ci run` is: not a local
+// run, whose `git status` reads every file and so made the traced plan depend on the whole tree.
+test("the host plans as the host workspace, as its checks run", async () => {
+  const project = twoChecks();
+  try {
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined);
+    const plan = commands.find(({ stepId, command }) => stepId === "project workflow" && command.includes("EFFECT_CI_PLAN"));
+    assert.ok(plan?.command.includes("EFFECT_CI_HOST_WORKSPACE=1"), String(plan?.command));
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("a project's checks are the actions nothing else runs on its way; ordering and rollbacks hold", () => {
   const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
   const nodes = [
