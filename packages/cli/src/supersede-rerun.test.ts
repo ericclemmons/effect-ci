@@ -8,10 +8,11 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { traceBinary } from "@effect-ci/ci/trace"
+import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
-const env = { ...process.env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", EFFECT_CI_TRACED: "", FSPY: "" }
+const env = { ...localRunEnv(), AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", EFFECT_CI_TRACED: "", FSPY: "" }
 
 const run = (root: string, during?: () => void) => new Promise<string>((resolve, reject) => {
   const child = spawn(process.execPath, [bin, "run", "--format=text", "-v"], { cwd: root, env: { ...env, CHECK_MS: during ? "2500" : "0" } })

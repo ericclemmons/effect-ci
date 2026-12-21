@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
+import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
 const bin = join(root, "packages/cli/src/effect-ci.ts")
@@ -13,7 +14,7 @@ const service = new URL("../../cloudflare-dynamic-worker/src/project-service.ts"
 const invoke = (workflow: string, command = "run") => {
   const result = spawnSync(process.execPath, [bin, command, "--workflow", workflow, "--format=json"], {
     cwd: root, encoding: "utf8", timeout: 25_000, maxBuffer: 1024 * 1024,
-    env: { ...process.env, AI_AGENT: "true", LOCAL_PROJECT_SECRET: "parent-only-canary" },
+    env: { ...localRunEnv(), AI_AGENT: "true", LOCAL_PROJECT_SECRET: "parent-only-canary" },
   })
   assert.equal(result.error, undefined, result.error?.message ?? "CLI subprocess must start")
   assert.doesNotMatch(result.stdout, /untrusted-console|untrusted-sensitive|parent-only-canary/)
