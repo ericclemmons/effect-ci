@@ -29,7 +29,7 @@ const wide = Astro.props.wide || compare
   </div>
   {compare ? <div class="vs">
     <div class="side effect"><p class="side-label"><i></i>Effect CI</p><slot /></div>
-    <div class="side typical"><p class="side-label"><i></i>GitHub Actions</p><slot name="typical" /></div>
+    <div class="side typical"><p class="side-label"><i></i>Today's CI</p><slot name="typical" /></div>
   </div> : <div class="proof"><slot /></div>}
 </section>
 

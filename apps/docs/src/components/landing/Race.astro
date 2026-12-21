@@ -18,14 +18,14 @@ const github = signalLines(scene.github.lines as never)
 const steps = (lines: { text: string; at: number }[]) => lines.slice(0, -1).map((line, i) =>
   ({ label: line.text, start: line.at / 1000, end: lines[i + 1]!.at / 1000 }))
 const lanes: Lane[] = [
-  { name: "Effect CI", tone: "effect", steps: steps(effect), total: { at: scene.effect.total, text: s(scene.effect.total) } },
-  { name: "GitHub Actions", tone: "github", steps: steps(github), total: { at: scene.github.total, text: s(scene.github.total) } },
+  { name: "After", tone: "effect", steps: steps(effect), total: { at: scene.effect.total, text: s(scene.effect.total) } },
+  { name: "Before", tone: "github", steps: steps(github), total: { at: scene.github.total, text: s(scene.github.total) } },
 ]
 ---
 <div class="race-wrap" data-tab-panel={panel} hidden={hidden}>
   <Terminal title={title} source={Astro.props.source} panes={[
-    { lines: effect, label: "Effect CI", done: Math.round(scene.effect.total * 1000) },
-    { lines: github, label: "GitHub Actions", done: Math.round(scene.github.total * 1000) },
+    { lines: effect, label: "After · Effect CI", done: Math.round(scene.effect.total * 1000) },
+    { lines: github, label: "Before · GitHub Actions, the same app", done: Math.round(scene.github.total * 1000) },
   ]}>
     <Timeline lanes={lanes} max={max} tick={{ every: max > 20 ? 5 : 2, unit: "s" }}
       marker={{ at: scene.effect.total }} />
