@@ -192,7 +192,8 @@ test(`native hosted HMD composition keeps one card: ${scenario}`, { timeout: 90_
       assert.equal(failed.status.error.name, "WorkflowFatalError")
       assert.match(failed.status.error.message, /NonRetryableError/)
       assert.equal(failed.posts, 1); assert.equal(failed.updates, 1)
-      assert.ok(Date.now() - started < 45_000 * timeScale, "wrong owned identity must fail before the two-minute review wait")
+      // Under 5 s scaled (100 s), still before the 120 s review wait (6 s): a busy Container missed 2.25 s by 80 ms.
+      assert.ok(Date.now() - started < 100_000 * timeScale, "wrong owned identity must fail before the two-minute review wait")
       return
     }
     if (scenario === "delivery-unavailable") {
