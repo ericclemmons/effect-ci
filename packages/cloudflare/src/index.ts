@@ -13,7 +13,7 @@ import {
 } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
-import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand } from "./source-checkout.ts"
+import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { capturedCommand, readCapturedCommand } from "./captured-command.ts"
 import { makeHostAttemptHandler, type HostAttemptHandler } from "./host-attempt.ts"
@@ -521,15 +521,6 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * overrides it): a stored one is a checkout's baseline. */
   protected async checkoutAncestors(_repository: string, _revision: string): Promise<ReadonlyArray<string>> {
     return []
-  }
-
-  /** The restored repository's commit, when it is `revision` or one of its first parents: pinned
-   * as refs/effect-ci/baseline, so an undeepened fetch offers it as `have` (a delta, not 16 MB). */
-  private async restoredBaseline(directory: string, revision: string, ancestors: ReadonlyArray<string>): Promise<string | undefined> {
-    const head = (await this.run(["git", "-C", directory, "rev-parse", "--verify", "-q", "HEAD"])).stdout.trim()
-    if (!/^[0-9a-f]{40}$/.test(head) || (head !== revision && !ancestors.includes(head))) return undefined
-    const pinned = await this.run(["git", "-C", directory, "update-ref", "refs/effect-ci/baseline", head])
-    return pinned.exitCode === 0 ? head : undefined
   }
 
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
@@ -1115,7 +1106,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
       // A restored workspace (the installed snapshot of landed main) already holds an ancestor:
       // pinned as the baseline ref, the fetch below brings only the commits after it.
-      const restored = existing.exitCode === 0 ? await this.restoredBaseline(targetDirectory, revision, await ancestors) : undefined
+      const restored = existing.exitCode === 0 ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
       const baseline = existing.exitCode !== 0 ? await baselineChoice : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
