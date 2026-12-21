@@ -229,6 +229,15 @@ export class GitCheckoutOutbound extends WorkerEntrypoint<unknown, { workspaceId
   }
 }
 
+/** A launch this Object took (check-launch:<id>): its outcome until it is sent to its run. */
+interface LaunchRecord {
+  readonly started?: number
+  readonly instance?: string
+  readonly finished?: number
+  readonly outcome?: CheckOutcome
+  readonly notified?: true
+}
+
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
 
@@ -315,9 +324,46 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   private readonly branchListeners = new Set<(event: BranchEvent) => void>()
 
-  /** The branch's coordinator pushes its events here while a check listens (push-driven supersession). */
-  async branchEvent(event: BranchEvent): Promise<void> {
+  /** The branch's coordinator pushes its events here while a check listens (push-driven supersession).
+   * Whether a check still listens: the coordinator drops a watcher that no longer does. */
+  async branchEvent(event: BranchEvent): Promise<boolean> {
     for (const listener of this.branchListeners) listener(event)
+    return this.branchListeners.size > 0
+  }
+
+  /** A new incarnation of this Object (a deploy, a reset) lost the last one's running commands and
+   * their reports: each launch it took and never reported is reported now, lost when it never
+   * finished. Its run fails now, not at its step's timeout (models/events.tla.ts). */
+  protected async resumeLaunches(): Promise<void> {
+    const lost = await this.ctx.blockConcurrencyWhile(async () => {
+      const lost: Array<{ key: string; instance: string; outcome: CheckOutcome }> = []
+      for (const [key, record] of await this.ctx.storage.list<LaunchRecord>({ prefix: "check-launch:" })) {
+        if (!record.instance || record.notified) continue
+        const outcome: CheckOutcome = record.outcome ?? { error: "Container command result unavailable" }
+        if (!record.outcome) await this.ctx.storage.put(key, { ...record, finished: Date.now(), outcome })
+        lost.push({ key, instance: record.instance, outcome })
+      }
+      return lost
+    })
+    for (const { key, instance, outcome } of lost) this.ctx.waitUntil(this.reportLaunch(key, instance, outcome))
+  }
+
+  /** Sends a launch's outcome to its run, retried, never polled; then forgets the outcome. */
+  private async reportLaunch(key: string, instance: string, outcome: CheckOutcome): Promise<void> {
+    const id = key.slice("check-launch:".length)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.notifyRun(instance, checkEventType(id), outcome)
+        const record = await this.ctx.storage.get<LaunchRecord>(key)
+        const { outcome: _sent, ...kept } = record ?? {}
+        await this.ctx.storage.put(key, { ...kept, notified: true, ...("error" in outcome ? { error: outcome.error } : { exitCode: outcome.exitCode }) })
+        return
+      } catch (error) {
+        // A lost event leaves the run waiting until its command's timeout.
+        if (attempt === 4) { console.error("[check-launch] could not send the result", { error: String(error) }); return }
+        await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt))
+      }
+    }
   }
 
   /** Event-driven checks (check-launch.ts): runs one command once, after this call returns, and
@@ -327,7 +373,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const key = `check-launch:${launch.id}`
     const fresh = await this.ctx.blockConcurrencyWhile(async () => {
       if (await this.ctx.storage.get(key)) return false
-      await this.ctx.storage.put(key, { started: Date.now() })
+      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance } satisfies LaunchRecord)
       return true
     })
     if (!fresh) return
@@ -359,14 +405,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       }
     })()
     this.ctx.waitUntil(work.then(async outcome => {
-      await this.ctx.storage.put(key, { finished: Date.now(), ...("error" in outcome ? { error: outcome.error } : { exitCode: outcome.exitCode }) })
-      // Retried, never polled: a lost event leaves the run waiting until its command's timeout.
-      for (let attempt = 0; ; attempt++) {
-        try { return await this.notifyRun(launch.instance, checkEventType(launch.id), outcome) } catch (error) {
-          if (attempt === 4) { console.error("[check-launch] could not send the result", { stepId, error: String(error) }); return }
-          await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt))
-        }
-      }
+      // Kept until it is sent, so a new incarnation of this Object can send it (resumeLaunches).
+      await this.ctx.storage.put(key, { instance: launch.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
+      await this.reportLaunch(key, launch.instance, outcome)
     }))
   }
 
@@ -411,7 +452,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!container) {
       throw new Error("No Container is configured for this Durable Object")
     }
-
+    void this.resumeLaunches()
   }
 
   private container() {

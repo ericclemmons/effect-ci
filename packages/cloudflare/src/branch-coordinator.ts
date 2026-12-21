@@ -1,7 +1,15 @@
 import { DurableObject } from "cloudflare:workers"
 import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAttempt } from "./branch-supersede.ts"
 
-interface Watcher { branchEvent(event: BranchEvent): Promise<void> }
+/** A watcher answers whether it still listens; one that predates the answer returns nothing. */
+interface Watcher { branchEvent(event: BranchEvent): Promise<boolean | void> }
+
+/** Each watcher with the generation of its last `watch`, so a "no longer listening" answer from
+ * before a watcher subscribed again never drops it. */
+type Watchers = Record<string, number>
+const watchersOf = (stored: ReadonlyArray<string> | Watchers | undefined): Watchers =>
+  Array.isArray(stored) ? Object.fromEntries(stored.map(id => [id, 0])) : { ...stored as Watchers | undefined }
+const sleep = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds))
 
 /** One per repository and branch (`branchCoordinator`): its `BranchState`, shared by the branch's runs.
  * It pushes each new head and each finished attempt to its watchers (the checks' Containers). */
@@ -31,12 +39,14 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
   timeline() { return this.#state.timeline() }
 
   async watch(watcher: string) {
-    const watchers = new Set(await this.ctx.storage.get<ReadonlyArray<string>>("watchers") ?? [])
-    watchers.add(watcher)
-    await this.ctx.storage.put("watchers", [...watchers])
+    const watchers = watchersOf(await this.ctx.storage.get("watchers"))
+    const generation = (await this.ctx.storage.get<number>("watchGeneration") ?? 0) + 1
+    await this.ctx.storage.put({ watchers: { ...watchers, [watcher]: generation }, watchGeneration: generation })
   }
-  async unwatch(watcher: string) {
-    const watchers = (await this.ctx.storage.get<ReadonlyArray<string>>("watchers") ?? []).filter(id => id !== watcher)
+  async unwatch(watcher: string, generation?: number) {
+    const watchers = watchersOf(await this.ctx.storage.get("watchers"))
+    if (!(watcher in watchers) || (generation !== undefined && watchers[watcher] !== generation)) return
+    delete watchers[watcher]
     await this.ctx.storage.put("watchers", watchers)
   }
 
@@ -44,11 +54,22 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
     const namespace = (this.ctx.exports as unknown as { WorkspaceContainer?: DurableObjectNamespace }).WorkspaceContainer
     if (!namespace) return
     this.ctx.waitUntil((async () => {
-      for (const watcher of await this.ctx.storage.get<ReadonlyArray<string>>("watchers") ?? []) {
+      const watchers = watchersOf(await this.ctx.storage.get("watchers"))
+      await Promise.all(Object.entries(watchers).map(async ([watcher, generation]) => {
         const stub = namespace.get(namespace.idFromString(watcher)) as unknown as Watcher
-        // A watcher that can't be reached is gone: its check ended with its Container.
-        await stub.branchEvent(event).catch(() => this.unwatch(watcher))
-      }
+        for (let attempt = 0; ; attempt++) {
+          try {
+            // A watcher that no longer listens (its check ended, or its Object restarted) is dropped.
+            if (await stub.branchEvent(event) === false) await this.unwatch(watcher, generation)
+            return
+          } catch (error) {
+            // A Durable Object can always be reached: a failure is transient. Retried, and the
+            // watcher kept: a dropped event or watcher leaves a waiting check deaf, with no poll.
+            if (attempt === 4) { console.error("[branch-coordinator] could not send an event", { error: String(error) }); return }
+            await sleep(500 * 2 ** attempt)
+          }
+        }
+      }))
     })())
   }
 }
