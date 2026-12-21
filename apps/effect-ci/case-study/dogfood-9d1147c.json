@@ -3114,5 +3114,245 @@
     }
    }
   ]
+ },
+ "landing": {
+  "about": "What landing a pushed commit on main costs after the merge queue passed it. The queue runs every check on the candidate commit; landing then starts main's run for that same commit. Before #767 main's run re-ran every check; after, it borrows the queue's passes for that exact commit (a commit the queue didn't land can't). Container numbers count only containers that did work in the landed run's window (the queue run's idle containers are left out).",
+  "runs": [
+   {
+    "run": "artifacts-effect-ci-a8debb7db3c13297bec0a55098ec3b0fd7b41841-main",
+    "commit": "a8debb7db3c13297bec0a55098ec3b0fd7b41841",
+    "host": {
+     "version": "25048792"
+    },
+    "before": "#767",
+    "result": "passed",
+    "reused": [],
+    "reran": [
+     "plan",
+     "check",
+     "build",
+     "test and build tutorial",
+     "test",
+     "oracles"
+    ],
+    "profile": {
+     "runId": "artifacts-effect-ci-a8debb7db3c13297bec0a55098ec3b0fd7b41841-main",
+     "totalS": 483.4,
+     "phases": [
+      {
+       "name": "checkout",
+       "startS": 1.9,
+       "prepareS": 0,
+       "runS": 6.7,
+       "endS": 8.6
+      },
+      {
+       "name": "plan",
+       "startS": 8.8,
+       "prepareS": 0,
+       "runS": 34.5,
+       "endS": 43.3
+      },
+      {
+       "name": "test and build tutorial",
+       "startS": 52.4,
+       "prepareS": 2.2,
+       "runS": 13.3,
+       "endS": 67.9
+      },
+      {
+       "name": "check",
+       "startS": 52.4,
+       "prepareS": 2.2,
+       "runS": 101.4,
+       "endS": 156
+      },
+      {
+       "name": "test",
+       "startS": 78.1,
+       "prepareS": 2.1,
+       "runS": 401.4,
+       "endS": 481.5
+      },
+      {
+       "name": "build",
+       "startS": 78.2,
+       "prepareS": 2.1,
+       "runS": 2.7,
+       "endS": 83
+      },
+      {
+       "name": "oracles",
+       "startS": 84.4,
+       "prepareS": 2.2,
+       "runS": 274.5,
+       "endS": 361.2
+      }
+     ]
+    },
+    "containers": [
+     {
+      "wallS": 110.0,
+      "cpuS": 238.0,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 60.0,
+      "cpuS": 35.7,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 50.0,
+      "cpuS": 39.4,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 20.0,
+      "cpuS": 17.8,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 280.0,
+      "cpuS": 405.8,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 410.0,
+      "cpuS": 607.6,
+      "memoryGiB": 4.0
+     }
+    ],
+    "cost": {
+     "containerSeconds": 930.0,
+     "vcpuSeconds": 1344.3,
+     "usd": {
+      "memory": 0.0093,
+      "disk": 0.0007,
+      "cpu": 0.0269,
+      "total": 0.0369
+     }
+    }
+   },
+   {
+    "run": "artifacts-effect-ci-bfe891be748aa1a1aa59f8e55da95d9dabb540d9-main",
+    "commit": "bfe891be748aa1a1aa59f8e55da95d9dabb540d9",
+    "queueRun": "artifacts-queue-effect-ci-bfe891be748aa1a1aa59f8e55da95d9dabb540d9",
+    "queueProfile": {
+     "totalS": 553.9
+    },
+    "host": {
+     "version": "ba06cccb"
+    },
+    "after": "#767",
+    "result": "passed",
+    "reused": [
+     "check",
+     "build",
+     "test and build tutorial",
+     "test",
+     "oracles"
+    ],
+    "reran": [
+     "plan"
+    ],
+    "profile": {
+     "runId": "artifacts-effect-ci-bfe891be748aa1a1aa59f8e55da95d9dabb540d9-main",
+     "totalS": 65.2,
+     "phases": [
+      {
+       "name": "checkout",
+       "startS": 1.7,
+       "prepareS": 0,
+       "runS": 6.6,
+       "endS": 8.3
+      },
+      {
+       "name": "plan",
+       "startS": 8.6,
+       "prepareS": 0,
+       "runS": 21,
+       "endS": 29.6
+      },
+      {
+       "name": "test and build tutorial",
+       "startS": 39.5,
+       "prepareS": 19.6,
+       "runS": 1,
+       "endS": 60
+      },
+      {
+       "name": "oracles",
+       "startS": 41.8,
+       "prepareS": 19.7,
+       "runS": 0.9,
+       "endS": 62.4
+      },
+      {
+       "name": "check",
+       "startS": 41.9,
+       "prepareS": 18.8,
+       "runS": 0.9,
+       "endS": 61.6
+      },
+      {
+       "name": "build",
+       "startS": 41.9,
+       "prepareS": 18.8,
+       "runS": 0.9,
+       "endS": 61.6
+      },
+      {
+       "name": "test",
+       "startS": 41.9,
+       "prepareS": 19.3,
+       "runS": 0.9,
+       "endS": 62.1
+      }
+     ]
+    },
+    "containers": [
+     {
+      "wallS": 20,
+      "cpuS": 24.7,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 40.0,
+      "cpuS": 34.8,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 20.0,
+      "cpuS": 28.2,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 20,
+      "cpuS": 23.7,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 20,
+      "cpuS": 23.6,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 20.0,
+      "cpuS": 23.9,
+      "memoryGiB": 4.0
+     }
+    ],
+    "cost": {
+     "containerSeconds": 140.0,
+     "vcpuSeconds": 158.9,
+     "usd": {
+      "memory": 0.0014,
+      "disk": 0.0001,
+      "cpu": 0.0032,
+      "total": 0.0047
+     }
+    }
+   }
+  ]
  }
 }
