@@ -1,0 +1,24 @@
+# TEMPORARY (case study): the same checks the host runs, on GitHub Actions, so each
+# commit has a GitHub time next to its Effect CI host time. Not required.
+# Delete after ~20 paired runs (branch pushes, queue landings, main); see
+# scripts/case-study-pairs.ts.
+name: GitHub Actions baseline (transition)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/effect-ci.yml
+    with:
+      workflow: .agents/ci.ts
+    secrets: inherit
