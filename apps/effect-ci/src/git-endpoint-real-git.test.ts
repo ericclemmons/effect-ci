@@ -233,16 +233,19 @@ test("effect-ci merge ends once main decides, even while the branch pushed with 
   assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
   git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
   git(work, "switch", "--quiet", "-c", "retitle");
-  // Both runs ask "Ship it?": main's merged commit, and the branch's own run.
+  // Every run asks "Ship it?": main's queue run, main's own run once it landed, and the branch's own run.
   commit("ship it");
   const { bin, env } = cli(context);
-  let answered = false;
+  const answered = new Set<string>();
   const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env, timeout: 40_000, onOutput: output => {
-    const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+artifacts-queue-\S+)/)?.[1];
-    if (!url || answered) return;
-    answered = true;
-    void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
+    // main's: the queue run, then main's own run of the landed commit, which the push follows after landing.
+    for (const [, url] of output.matchAll(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+(?:artifacts-queue-\S+|-main\/approvals\/\S+))/g)) {
+      if (answered.has(url!)) continue;
+      answered.add(url!);
+      void fetch(url!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
+    }
   } });
+  assert.equal(answered.size, 2, merged.output);
   assert.equal(merged.status, 0, merged.output);
   assert.match(merged.output, /remote: effect-ci: ✓ main \w{7}: checks passed/, merged.output);
   assert.match(merged.output, /remote: effect-ci: ✓ main → \w{7}/, merged.output);
