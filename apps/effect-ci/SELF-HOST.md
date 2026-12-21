@@ -426,7 +426,8 @@ EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<
   EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
 ```
 
-That deploy:
+`EFFECT_CI_SELF_DEPLOY=1` implies `EFFECT_CI_DEPLOY_FROM_MAIN=1` (`setup --deploy-from-main`):
+a deploy without either deletes the issuer and the deploy token the step needs. That deploy:
 
 - keeps the deployment state in the account's Cloudflare State Store (Worker
   `alchemy-state-store`), so the host and workstations share it;
