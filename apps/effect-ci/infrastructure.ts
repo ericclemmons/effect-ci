@@ -24,12 +24,12 @@ import { execFileSync } from "node:child_process"
 import { createPrivateKey, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
 import type { HostSource } from "./host-source.ts"
-import { buildContext, workflowImages } from "./workflow-images.ts"
+import { buildContext, setupProject, workflowImages } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
@@ -230,11 +230,11 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(token)), Effect.orDie))
   const workspace = Cloudflare.Container("workspace", {
     schedulingPolicy: "durable_object",
-    ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: source.app } : {}),
+    ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: relative(process.cwd(), source.app) || "." } : {}),
   })
   // The project's workflows choose their images (CI.image): each Dockerfile is
   // one more image of the workspace Durable Object, named after its content.
-  const project = join(source.kind === "source" ? join(source.app, "../..") : process.cwd(), profile.root)
+  const project = source.kind === "source" ? join(source.app, "../..", profile.root) : setupProject(process.cwd(), profile.root)
   // A Dockerfile no deploy has built yet (a pull request's) is built by its run.
   const found = workflowImages(project)
   const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
