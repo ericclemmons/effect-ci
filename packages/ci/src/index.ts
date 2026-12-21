@@ -156,6 +156,8 @@ interface StepDefinition<A = unknown> {
 export interface PlannedCommand {
   readonly command: string
   readonly cwd: string
+  /** `false`: the command can't run under a tracer (`trace: false`), so neither can its step. */
+  readonly trace?: false
 }
 
 /** An approval a step asked for, and where it falls among the step's commands. */
@@ -779,7 +781,7 @@ export class Workspace {
       if (own?.replay) yield* own.replay.gate
       const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
       const { trace, ...rest } = options ?? {}
-      const direct = { ...rest, ...(trace ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
+      const direct = { ...rest, ...(trace !== undefined ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
       // A CI.always step's commands run every time: no Vite+ cache, trace or replay.
       const always = runtime.definitions.get(stepId)?.always === true
       if (always && own?.replay) own.replay.uncached = true
@@ -1954,7 +1956,7 @@ export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
 // which image the run is in, that it is a host workspace. A command the check runs is
 // not on the host: a nested `effect-ci run` in it (a test, a package script) runs as it
 // would on any machine, and must not demand the host's image or its check cache.
-const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_HOSTED_APPROVALS"] as const
+const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_UNTRACED_CHECK", "EFFECT_CI_HOSTED_APPROVALS"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
@@ -2663,7 +2665,8 @@ const makeRuntime = (
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
-        node.commands.push({ command: execOptions?.[displayedCommand] ?? command, cwd: workspace.cwd })
+        node.commands.push({ command: execOptions?.[displayedCommand] ?? command, cwd: workspace.cwd,
+          ...(execOptions?.trace === false ? { trace: false as const } : {}) })
         const commandIndex = node.commands.length
 
         if (mode === "plan") {

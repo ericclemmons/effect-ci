@@ -462,6 +462,18 @@ test("a step the run's event skips (CI.when) is no check: a gated deploy runs on
   assert.deepEqual(checks(), ["deploy"]);
 });
 
+test("a check whose run has a trace: false command runs untraced on the host", () => {
+  const node = (id: string, dependencies: ReadonlyArray<string> = [], commands: ReadonlyArray<object> = []) => ({ id, dependencies, after: [], commands });
+  // .agents/ci.ts's shape: install feeds both; test's suite starts effect-ci and its tracer itself.
+  const nodes = [node("checkout"), node("install", ["checkout"], [{ command: "pnpm install" }]),
+    node("build", ["install"], [{ command: "pnpm build" }]), node("test", ["install"], [{ command: "node --test", trace: false }])];
+  const checks = plannedChecks({ plan: { plan: { nodes } }, targets: { build: "build", test: "test" } }, []);
+  assert.deepEqual(checks, [
+    { target: "build", stepId: "build", after: [], optional: false },
+    { target: "test", stepId: "test", after: [], optional: false, untraced: true },
+  ]);
+});
+
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {
   for (const targets of [["--help"], ["notes; echo unsafe"], ["notes", "notes"], Array(17).fill("notes")]) {
     assert.throws(() => standaloneProgram(".", targets), /Invalid project goals/);

@@ -168,6 +168,8 @@ export interface PlannedCheck {
   /** Checks that run before this one: the project ordered them (`after`). */
   readonly after: ReadonlyArray<string>;
   readonly optional: boolean;
+  /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
+  readonly untraced?: true;
 }
 
 interface PlanNodeShape {
@@ -177,6 +179,7 @@ interface PlanNodeShape {
   readonly optional?: boolean;
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
+  readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
 }
 
 /** `install` in a container that may have started from an installed-workspace snapshot
@@ -264,7 +267,11 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
     const own = closure(id);
     const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !own.has(node)));
     const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
-    return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true };
+    // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
+    // trace inside a trace: one `trace: false` command makes the check untraced.
+    const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
+    return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
+      ...(untraced ? { untraced: true as const } : {}) };
   });
 };
 
@@ -378,11 +385,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true).
   // A CLI that predates per-step decisions gets the run-wide EFFECT_CI_APPROVAL.
   // A check's first line names it: the branch coordinator labels its decisions with it.
-  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<string>, legacy: boolean) =>
+  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<string>, legacy: boolean,
+    untraced = false) =>
     [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       ...(check ? [checkRunMarker] : []),
+      ...(untraced ? [CIInternal.untracedCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approved.map(step => `${CIInternal.approvalEnvironmentName(step)}=true`),
       ...(legacy ? ["EFFECT_CI_APPROVAL=approved"] : []),
@@ -390,17 +399,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       "--format=text"].join(" ");
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean) => {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, untraced = false) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, untraced), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>) => Effect.gen(function* () {
+    held: Array<CI.WorkspaceCheckpointHandle>, untraced: boolean) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -413,7 +422,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
       : Effect.succeed(target);
     yield* writeEvidence(workspace);
-    const command = (approved: ReadonlyArray<string>, legacy: boolean) => goalsCommand(goals, check, named, approved, legacy);
+    const command = (approved: ReadonlyArray<string>, legacy: boolean) => goalsCommand(goals, check, named, approved, legacy, untraced);
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
@@ -510,7 +519,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], false);
+        const command = goalsCommand([check.target], true, trusted !== undefined, [], false, check.untraced);
         const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
         if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
@@ -519,7 +528,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       const repository = yield* checkout;
       if ((yield* CI.executionMode) === "plan") return { check: check.target };
-      yield* runGoals(yield* install(repository), [check.target], true);
+      yield* runGoals(yield* install(repository), [check.target], true, check.untraced);
       return { check: check.target };
     });
     action = check.optional ? CI.optional(step) : step;
