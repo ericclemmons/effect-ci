@@ -1,5 +1,10 @@
 name: Effect CI / Monorepo
 
+# Dogfood: this repository's checks run on our own Effect CI host, not on this
+# runner. The job pushes the commit to the host (examples/github-actions-bridge),
+# which runs .agents/ci.ts (check, test, oracles, build, tutorial) and streams the
+# run back; `effect-ci push` exits 1 when a check failed. Keep the name: docs.yml
+# publishes after this workflow completes on main.
 on:
   pull_request:
   push:
@@ -16,8 +21,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    uses: ./.github/workflows/effect-ci.yml
-    with:
-      workflow: .agents/ci/checks.ts
-    secrets: inherit
+  host:
+    name: checks on the Effect CI host
+    # Fork PRs get no secrets; they can't reach the host.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the host's repository needs the history, not a shallow tip
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # A PR checks out GitHub's merge commit: gh/pr-<number>, which reuses main's
+      # receipts. main stays main: the host's merge queue lands it only once it passed.
+      - run: git checkout -B "${{ github.event_name == 'pull_request' && format('gh/pr-{0}', github.event.pull_request.number) || github.ref_name }}"
+      # A PR's merge commit is new on every update: GitHub owns gh/pr-<number>, so --force replaces it.
+      - run: npx --yes effect-ci@latest push --format=text ${{ github.event_name == 'pull_request' && '--force' || '' }}
+        env:
+          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
