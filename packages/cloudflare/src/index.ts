@@ -1007,6 +1007,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // Disable credential helpers, inherited headers, redirects and repository hooks.
     // These are non-secret switches: only the host proxy has authentication.
     const gitPolicy = ["-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "http.followRedirects=false", "-c", "core.hooksPath=/dev/null"]
+    // Where a check's checkout spends its time (lever (c), docs: dog-1-fork-time).
+    const ms: Record<string, number> = {}
+    let mark = Date.now()
+    const lap = (name: string) => { const now = Date.now(); ms[name] = now - mark; mark = now }
     try {
       const existing = await this.run(["test", "-d", `${targetDirectory}/.git`])
 
@@ -1020,6 +1024,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         }
       }
 
+      lap("init")
       // Persist the canonical, token-free source identity, not the ephemeral proxy.
       const origin = await this.run(["git", ...gitPolicy, "-C", targetDirectory, "remote", "set-url", "origin", repository])
       if (origin.exitCode !== 0) throw new Error("Git source identity update failed")
@@ -1038,6 +1043,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         throw token ? new Error(this.gitCheckout?.failure ? `Authenticated git fetch failed (${this.gitCheckout.failure})` : authenticatedGitFailure("fetch", fetch.stderr).message) : new Error(fetch.stderr || fetch.stdout || "git fetch failed")
       }
 
+      lap("fetch")
       // Revoke before checking out project-controlled files or running any hooks.
       this.gitCheckout = undefined
       const checkout = await this.run([
@@ -1054,17 +1060,19 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         throw new Error(checkout.stderr || checkout.stdout || "git checkout failed")
       }
 
+      lap("checkout")
       // A cache snapshot is transport, not the next run's source workspace. Keep
       // only the declared cache directories; stale outputs and dependencies go away.
       const clean = await this.run(cleanCheckoutCommand(targetDirectory, this.installedRestored ? [...cachePaths, "node_modules"] : cachePaths))
       if (clean.exitCode !== 0) {
         throw new Error(clean.stderr || clean.stdout || "git clean failed")
       }
+      lap("clean")
     } finally {
       // Failure, timeout/restart, and cache re-checkout all fail closed. State is
       // deliberately memory-only: snapshots and durable storage contain no token.
       this.gitCheckout = undefined
-      console.info("[phase] checkout", { container: running - started, git: Date.now() - running, installed: this.installedRestored })
+      console.info("[phase] checkout", { container: running - started, git: Date.now() - running, ...ms, installed: this.installedRestored })
     }
   }
 
