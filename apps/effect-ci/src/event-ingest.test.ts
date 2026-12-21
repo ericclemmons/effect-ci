@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eventRoutes, ingestEvent, signature, verifySignature } from "./event-ingest.ts";
+import { handles, ingestEvent, signature, verifySignature } from "./event-ingest.ts";
 import { runEnvironment } from "./deploy-credentials.ts";
 import { reuseNamespacesOf } from "./check-receipts.ts";
 
@@ -54,10 +54,13 @@ const post = async (body: object, sign = secret, headers: Record<string, string>
     headers: { "x-effect-ci-signature": await signature(sign, text), ...headers } });
 };
 const landed = async () => true;
+// The landed head's manifest (plan-manifest.ts), as the isolate reports it for ciTs.
+const routes = async (repo: string, revision: string) => repo === "app" && revision === head ? { default: ["Push", "FlagChanged"] } : undefined;
 
-test("the host reads CI.on's handler keys as text", () => {
-  assert.deepEqual([...eventRoutes(ciTs)].sort(), ["FlagChanged", "Push"]);
-  assert.deepEqual([...eventRoutes(`export default CI.workflow("ci", function* () {})`)], []);
+test("an event goes only to a CI.on handler written for it, never to a catch-all CI.workflow", () => {
+  assert.equal(handles({ default: ["Push", "FlagChanged"] }, "FlagChanged"), true);
+  assert.equal(handles({ default: ["Push", "FlagChanged"] }, "WorkersAlert"), false);
+  assert.equal(handles({ default: "all" }, "FlagChanged"), false);
 });
 
 test("a signature is HMAC-SHA256 of '<t>.<body>' and expires after 5 minutes", async () => {
@@ -73,9 +76,9 @@ test("a handled event starts one run of the landed head, with the event and no r
   const { created, workflow } = runs();
   const environment = repository(ciTs);
   const body = { type: "flag_changed", flag: "new-checkout", enabled: true };
-  const first = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d1" }), environment, workflow, landed);
-  const retry = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d1" }), environment, workflow, landed);
-  const next = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d2" }), environment, workflow, landed);
+  const first = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d1" }), environment, workflow, landed, routes);
+  const retry = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d1" }), environment, workflow, landed, routes);
+  const next = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d2" }), environment, workflow, landed, routes);
   assert.equal(first.status, "started");
   assert.deepEqual(retry, first);
   assert.notDeepEqual(next, first);
@@ -87,11 +90,11 @@ test("a handled event starts one run of the landed head, with the event and no r
 test("an event with no handler, a bad signature, or an unlanded head starts nothing", async () => {
   const { created, workflow } = runs();
   const environment = repository(ciTs);
-  assert.deepEqual(await ingestEvent(await post({ type: "workers_alert", worker: "app", alert: "errors" }), environment, workflow, landed),
+  assert.deepEqual(await ingestEvent(await post({ type: "workers_alert", worker: "app", alert: "errors" }), environment, workflow, landed, routes),
     { status: "ignored", reason: "no WorkersAlert handler in main's .agents/ci.ts" });
-  assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }, "wrong"), environment, workflow, landed)).status, "rejected");
-  assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }), environment, workflow, async () => false)).status, "ignored");
-  assert.equal((await ingestEvent(await post({ type: "push" }), environment, workflow, landed)).status, "rejected");
+  assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }, "wrong"), environment, workflow, landed, routes)).status, "rejected");
+  assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }), environment, workflow, async () => false, routes)).status, "ignored");
+  assert.equal((await ingestEvent(await post({ type: "push" }), environment, workflow, landed, routes)).status, "rejected");
   assert.equal(created.length, 0);
 });
 
