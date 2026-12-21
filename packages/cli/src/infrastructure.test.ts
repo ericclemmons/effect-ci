@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { runInfrastructure, runTeardown, setupText, teardownText, type SetupDependencies } from "./infrastructure.ts"
+import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, type SetupDependencies } from "./infrastructure.ts"
 
 const url = "https://effect-ci.example.workers.dev"
 const credentialsFile = "/home/me/.config/effect-ci/effect-ci.env"
@@ -23,7 +23,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   const lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = []
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
-    interactive: true, accessToken: () => undefined, configured: () => undefined,
+    interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
     login: async (url, existingSession) => { logins.push({ url, existingSession }) },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
@@ -138,4 +138,12 @@ test("teardown names the Artifacts commands for the repositories it keeps", () =
     "  cf artifacts namespaces repos delete <repo> --namespace scratch --force    # each repo",
     "Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.",
   ])
+})
+
+test("setup waits until the new host answers Git instead of workers.dev's 404", async () => {
+  const statuses = [404, 404, 401], seen: string[] = []
+  await waitForGit(url, (async (input: URL) => { seen.push(String(input)); return new Response(null, { status: statuses.shift()! }) }) as typeof fetch, 1000, 1)
+  assert.equal(seen.length, 3)
+  assert.equal(seen[0], `${url}/git/setup-probe.git/info/refs?service=git-upload-pack`)
+  await assert.rejects(waitForGit(url, (async () => new Response(null, { status: 404 })) as typeof fetch, 20, 1), /Git route is not answering yet/)
 })
