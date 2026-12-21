@@ -78,7 +78,8 @@ export async function capturedCommand(input: Capture): Promise<Output & { readon
   if (!input.running()) throw failure ?? Error("Command container stopped before result readback")
   try {
     const result = await readCapturedCommand(input)
-    if (!result) throw Error("Command completion record is unavailable")
+    // No record while the process returned: the capture shell itself was killed (often the memory limit).
+    if (!result) throw Error(`Command completion record is unavailable (process exit ${observed?.exitCode ?? "unknown"})`)
     if (observed && observed.exitCode !== result.exitCode) throw Error("Command result disagrees with its process exit")
     if (!input.retain) {
       const cleanup = await (await input.exec(["rm", "-r", "--", input.directory])).output()

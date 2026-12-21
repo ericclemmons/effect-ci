@@ -25,7 +25,7 @@ import { checksRoute } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
-import { deployTokenName, grantedSecrets, grantsDeployToken } from "./secret-grants.ts";
+import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages,
   type ImageHost, type RequiredImage } from "./host-images.ts";
 
@@ -508,16 +508,17 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           // Least privilege: the command gets only the secrets it is granted (its check's steps
           // declare them); an install, a plan or another check's command gets none, and no
           // deploy token is minted for it.
+          const landed = needsLanded(run.secrets) && (parameters.trigger === "remote" && parameters.event
+            ? await landedEventRun(environment as unknown as Environment, run.exports, parameters)
+            : await hostLandedRun(environment as unknown as Environment, run.exports, parameters));
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
             { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-              landed: grantsDeployToken(run.secrets) && (parameters.trigger === "remote" && parameters.event
-                ? await landedEventRun(environment as unknown as Environment, run.exports, parameters)
-                : await hostLandedRun(environment as unknown as Environment, run.exports, parameters)),
+              landed: grantsDeployToken(run.secrets) && landed,
               ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
               ...(parameters.trigger === "remote" && parameters.event ? { event: parameters.event } : {}),
               ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) });
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
-            ...grantedSecrets({ ...hostSecrets(environment), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
+            ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
         ...await taskCacheEnvironment(environment as unknown as Environment, run.exports, parameters),
         ...await hostLandedRun(environment as unknown as Environment, run.exports, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},

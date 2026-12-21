@@ -12,3 +12,15 @@ export const grantedSecrets = (secrets: Record<string, string>, granted: Readonl
 
 /** Whether the command may get the run's deploy token, so whether the host mints one for it. */
 export const grantsDeployToken = (granted: ReadonlyArray<string>): boolean => granted.includes(deployTokenName);
+
+/** The host's own deploy credentials (`HOST_*`, infrastructure.ts selfDeploySecrets): only a run of a
+ * commit the host landed on its default branch gets them, like the deploy token. A branch's
+ * workflow that asks for one gets nothing. */
+export const landedOnly = (name: string): boolean => name.startsWith("HOST_");
+
+/** Whether the host must look up if the run is landed before it grants these. */
+export const needsLanded = (granted: ReadonlyArray<string>): boolean => grantsDeployToken(granted) || granted.some(landedOnly);
+
+/** The operator's secrets a run may get: without `HOST_*` unless it is landed. */
+export const runSecrets = (secrets: Record<string, string>, landed: boolean): Record<string, string> =>
+  landed ? secrets : Object.fromEntries(Object.entries(secrets).filter(([name]) => !landedOnly(name)));

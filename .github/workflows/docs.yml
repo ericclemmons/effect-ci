@@ -3,7 +3,7 @@ name: Documentation
 on:
   pull_request:
   workflow_run:
-    workflows: ["GitHub Actions / Recipe checks", "Effect CI / Monorepo", "Parallel recipes", "Effect CI host"]
+    workflows: ["GitHub Actions / Recipe checks", "Effect CI / Monorepo", "Parallel recipes"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -36,8 +36,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.event == 'push' ||
-      (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.name == 'Effect CI host')))
+      github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
