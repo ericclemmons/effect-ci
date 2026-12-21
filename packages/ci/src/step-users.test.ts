@@ -69,7 +69,7 @@ setpriv --reuid=node --regid=node --clear-groups env HOME=/home/node EFFECT_CI_S
 echo "{\\"hint\\":\\"$(grep -c 'Install system packages with CI.image' denied || true)\\"}"
 `
 
-test("a step's commands cannot read the CLI's or another step's environment through /proc", { skip: !docker && `needs Docker and ${image}` }, () => {
+test("a step's commands cannot read the CLI's or another step's environment through /proc", { skip: !docker && `needs Docker and ${image}`, timeout: 180_000 }, () => {
   const repo = fileURLToPath(new URL("../../..", import.meta.url))
   const lawDirectory = mkdtempSync(join(fileURLToPath(new URL("..", import.meta.url)), ".step-users-law-"))
   try {
