@@ -1,5 +1,6 @@
 import type { ApprovalRequest, RuntimeEvent } from "@effect-ci/ci"
-import { SlackCard } from "@effect-ci/ci/internal"
+// The card module alone: @effect-ci/ci/internal pulls in node: modules a Worker bundle can't resolve.
+import * as SlackCard from "@effect-ci/ci/slack-card"
 import { copyHealthMetrics, type HealthMetrics } from "./health-metrics.ts"
 import { failedCommandOutput } from "./failed-command-output.ts"
 
