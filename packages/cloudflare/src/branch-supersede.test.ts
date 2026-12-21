@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, BranchState, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, BranchState, branchSupersede, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -281,4 +281,31 @@ test("main's own run of a commit the merge queue landed reuses the queue run's p
   await main.push("c3")
   await run({ ...branch(newState(), "main"), landedFrom: queue }, "main-run-2", "c3")
   assert.deepEqual(executed, ["queue-run@c2", "main-run-2@c3"])
+})
+
+test("only main's run of the exact commit its queue landed may borrow the queue run's pass: never a branch, another commit, or a failed candidate", async () => {
+  // Which coordinators a run gets (branchSupersede): a name per Durable Object.
+  const namespace = { getByName: (name: string) => name } as unknown as DurableObjectNamespace
+  const options = (ref: string, revision = "c".repeat(40)) =>
+    branchSupersede({ namespace, repository: "repo", ref, revision, defaultBranch: "main", changes })!
+  const sha = "c".repeat(40)
+  assert.equal(options("refs/heads/main").landedFrom as unknown, `repo\nqueue/main/${sha}`, "main's run of c borrows from c's candidate only")
+  assert.equal(options("refs/heads/feature").landedFrom, undefined, "a branch run of the same commit borrows nothing")
+  assert.equal(options(`refs/effect-ci/queue/main/${sha}`).landedFrom, undefined, "a candidate borrows nothing")
+  assert.equal(options(`refs/effect-ci/queue/main/${sha}`).coordinator as unknown, `repo\nqueue/main/${sha}`)
+  assert.equal(options(`refs/effect-ci/queue/main/${sha}`).protected, true, "nothing supersedes a candidate")
+
+  // A candidate's attempt that did not pass is not borrowed.
+  const queue = newState(), main = newState()
+  const executed: Array<string> = []
+  const run = (o: SupersedeRun, name: string, exitCode: number) => runSuperseded(o, {
+    stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit: "c2",
+    execute: async () => { executed.push(name); return { exitCode, stdout: "", stderr: "" } },
+    readFile: async () => undefined, interrupt: async () => {},
+  })
+  await queue.push("c2")
+  await run({ ...branch(queue, "queue/main/c2"), protected: true }, "queue-run", 1)
+  await main.push("c2")
+  await run({ ...branch(main, "main"), landedFrom: queue }, "main-run", 0)
+  assert.deepEqual(executed, ["queue-run", "main-run"], "a failed candidate's attempt counts for nothing")
 })
