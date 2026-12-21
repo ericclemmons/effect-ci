@@ -694,8 +694,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   return {
     workflow: CI.workflow("hosted-ci", function* () {
       const planned = yield* project;
+      // No checks: the plan's Container ran the whole workflow, and is done too.
+      if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       if (!planned.checks) return;
-      if (options.checkout && planned.checkedOut) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
