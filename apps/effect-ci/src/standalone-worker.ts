@@ -396,6 +396,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     ...(queue ? { queue } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
+    landed: async () => await runIndex(exports).landings?.(repo, defaultBranch || "main") ?? [],
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
   });
