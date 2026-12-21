@@ -449,7 +449,7 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
   return moved;
 };
 
-/** `ci setup` pushes the project's default-branch commit to a ref under this one, so its image is built before its first push. */
+/** `ci setup` pushes an empty commit to a ref under this one: the host builds the project's image from the commit it landed. */
 export const setupRefs = "refs/effect-ci/setup/";
 
 /** A queue ref has done its job, landed or not. */

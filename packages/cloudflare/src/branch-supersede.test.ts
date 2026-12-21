@@ -343,14 +343,19 @@ test("main's own run of a commit the merge queue landed reuses the queue run's p
 test("only main's run of the exact commit its queue landed may borrow the queue run's pass: never a branch, another commit, or a failed candidate", async () => {
   // Which coordinators a run gets (branchSupersede): a name per Durable Object.
   const namespace = { getByName: (name: string) => name } as unknown as DurableObjectNamespace
-  const options = (ref: string, revision = "c".repeat(40)) =>
-    branchSupersede({ namespace, repository: "repo", ref, revision, defaultBranch: "main", environment: "image", changes })!
+  const options = (ref: string, queue = false, revision = "c".repeat(40)) =>
+    branchSupersede({ namespace, repository: "repo", ref, revision, ...(queue ? { queue: { base: "main" } } : {}), defaultBranch: "main", environment: "image", changes })!
   const sha = "c".repeat(40)
-  assert.equal(options("refs/heads/main").landedFrom as unknown, `repo\nqueue/main/${sha}`, "main's run of c borrows from c's candidate only")
+  const candidate = JSON.stringify(["queue", "repo", "main", sha])
+  assert.equal(options("refs/heads/main").landedFrom as unknown, candidate, "main's run of c borrows from c's candidate only")
   assert.equal(options("refs/heads/feature").landedFrom, undefined, "a branch run of the same commit borrows nothing")
-  assert.equal(options(`refs/effect-ci/queue/main/${sha}`).landedFrom, undefined, "a candidate borrows nothing")
-  assert.equal(options(`refs/effect-ci/queue/main/${sha}`).coordinator as unknown, `repo\nqueue/main/${sha}`)
-  assert.equal(options(`refs/effect-ci/queue/main/${sha}`).protected, true, "nothing supersedes a candidate")
+  assert.equal(options(`refs/effect-ci/queue/main/${sha}`, true).landedFrom, undefined, "a candidate borrows nothing")
+  assert.equal(options(`refs/effect-ci/queue/main/${sha}`, true).coordinator as unknown, candidate)
+  // Only the host queues a commit. No branch's name, and no ref a run was started with, reaches a candidate's records.
+  for (const name of [`queue/main/${sha}`, `main/${sha}`, `effect-ci/queue/main/${sha}`, candidate, `","${sha}`])
+    assert.equal(options(`refs/heads/${name}`).coordinator as unknown, JSON.stringify(["branch", "repo", name]))
+  assert.equal(branchSupersede({ namespace, repository: "repo", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, defaultBranch: "main", environment: "image", changes }), undefined)
+  assert.equal(options(`refs/effect-ci/queue/main/${sha}`, true).protected, true, "nothing supersedes a candidate")
 
   // A candidate's attempt that did not pass is not borrowed.
   const queue = newState(), main = newState()

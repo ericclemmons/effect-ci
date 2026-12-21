@@ -88,10 +88,18 @@ export const runImage = (parameters: WorkflowParameters): string | undefined => 
   return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
 }
 
-/** The host image a run builds first, when its workflow asked for one the host lacks. */
+/** The host image a run builds: the CI.image its workflow asked for and the host lacks, or its project's dependencies. */
 export const runBuild = (parameters: WorkflowParameters): string | undefined => {
   const image = (parameters as { readonly build?: { readonly image?: unknown } }).build?.image
-  return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
+  return typeof image === "string" && /^(?:image|dependencies)-[0-9a-f]{12}$/.test(image) ? image : undefined
+}
+
+/** The run's workspace, and its own Container's name; its checks' Containers are forks of it
+ * (`Cloudflare.forkedWorkspaceName`). A run again in another host image (CI.image), and a run's
+ * image build, get workspaces of their own. */
+export const runWorkspaceId = (parameters: WorkflowParameters, instanceId: string): string => {
+  const build = runBuild(parameters), image = runImage(parameters)
+  return build ? `${instanceId}:build-${build}` : image ? `${instanceId}:${image}` : instanceId
 }
 
 export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache" | "container"> {
@@ -295,10 +303,7 @@ export const workflowEntrypoint = <A>(
     const cache = typeof options.cache === "function" ? options.cache(event.payload) : options.cache
     // Supersede per check, by inputs, on the run's branch (Cloudflare.branchSupersede).
     const supersede = await options.supersede?.(this.env, { exports: this.ctx.exports, parameters: event.payload })
-    // A run again in another host image (CI.image) gets workspaces of its own.
-    // A run's image build (CI.image) too.
-    const workspaceId = runBuild(event.payload) ? `${event.instanceId}:build-${runBuild(event.payload)}`
-      : runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId
+    const workspaceId = runWorkspaceId(event.payload, event.instanceId)
     // A host-wide Container cap: a check past it waits for a slot (Cloudflare.RunnerOptions.containerSlots).
     const slots = options.containerSlots?.(this.env, { exports: this.ctx.exports, instanceId: event.instanceId, parameters: event.payload })
     const runner = Cloudflare.makeRunner({

@@ -67,8 +67,8 @@ container and Access applications. No API tokens unless --deploy-from-main.
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
-session for it is still valid. Run it in your project: the host then builds the
-project's image (tools and dependencies), so your checks install nothing. Rerun pnpx effect-ci@latest setup to update the host.
+session for it is still valid. Run it in a project that has landed a commit:
+the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun pnpx effect-ci@latest setup to update the host.
 
 --name <worker>          Host name (default effect-ci)
 --email <address>        Who may sign in (repeatable; default: your cf login email)

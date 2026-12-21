@@ -122,8 +122,6 @@ export class Host extends DurableObject<HostEnvironment> {
   /** `image` is the repository's now. The one it replaces is deleted by a later build: running checks may still start from it. */
   async setDependencyImage(repo: string, image: NonNullable<DependencyImage["image"]>, now: number): Promise<void> {
     const previous = (await this.dependencyImage(repo))?.image;
-    // Setup's build finished after main's own: main's stays.
-    if (image.temporary && previous && !previous.temporary) { await this.ctx.storage.put(`#dependencies-replaced/${image.ref}`, now); return; }
     if (previous && previous.ref !== image.ref) await this.ctx.storage.put(`#dependencies-replaced/${previous.ref}`, now);
     await this.ctx.storage.delete(`#dependencies-replaced/${image.ref}`);
     await this.ctx.storage.put(`#dependencies/${repo}`, { image } satisfies DependencyImage);

@@ -56,7 +56,10 @@ export interface StorageOptions {
   readonly artifacts?: boolean;
   /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
   readonly holdMs?: number;
+  /** Runs a run's checks for real: whether they passed. Default: red when a text file says "broken". */
+  readonly checks?: (run: { readonly id: string; readonly params: RunParameters; readonly storage: string }) => Promise<boolean>;
 }
+export interface RunParameters { readonly repository: string; readonly ref?: string; readonly revision: string; readonly queue?: { readonly base: string } }
 
 /** Storage: bare repositories served by git http-backend. */
 export const storage = async (root: string, options: StorageOptions = {}) => {
@@ -124,9 +127,16 @@ export const setup = async (options: StorageOptions = {}) => {
   // A run fails when any text file of its commit says "broken"; one that says "ship" waits
   // for approval of its deploy step, and passes when approved.
   const workflow = {
-    create: async ({ id, params }: { id: string; params: { revision: string } }) => {
+    create: async ({ id, params }: { id: string; params: RunParameters }) => {
       if (states.has(id)) throw Error("exists");
       started.push(id);
+      if (options.checks) {
+        states.set(id, "running");
+        const storage = repoPath(new URL(params.repository).pathname.slice(1, -".git".length));
+        void options.checks({ id, params, storage }).then(passed => { states.set(id, passed ? "complete" : "errored"); },
+          error => { console.error(error); states.set(id, "errored"); });
+        return;
+      }
       states.set(id, has(params.revision, "broken") ? "errored" : has(params.revision, "ship") ? "waiting" : "complete");
     },
     get: async (id: string) => {
@@ -176,10 +186,12 @@ export const setup = async (options: StorageOptions = {}) => {
     const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
       environment, workflow, queue, pollMs: 20,
-      // The build of a project's image is a run like any other here: red when the commit says "broken".
-      setupImage: async (_repo, revision) => {
-        const instanceId = `dependencies-${revision}`;
-        await workflow.create({ id: instanceId, params: { revision } as never });
+      // The build of a project's image is a run of main's commit, red when it says "broken".
+      setupImage: async repo => {
+        const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();
+        if (!main) return { message: "nothing has landed yet" };
+        const instanceId = `dependencies-${main}`;
+        await workflow.create({ id: instanceId, params: { revision: main } as never });
         return { message: "building the project's image", instanceId };
       },
       runUrl: id => `http://127.0.0.1:${port}/runs/${id}`, events,
@@ -206,7 +218,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
   /** A plain Git server over the same storage: what `git` does without the host. */
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
-  return { dir, work, remote, port, commit, push, run, storageHead, storageGit, started, decisions, plainRemote, seen: artifactsStorage.seen,
+  return { dir, work, remote, port, repository: `http://127.0.0.1:${artifactsStorage.port}/app.git`, storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, decisions, plainRemote, seen: artifactsStorage.seen,
     // Everything ends: a push still following a waiting run would keep this process alive after its tests.
     close: () => {
       for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");

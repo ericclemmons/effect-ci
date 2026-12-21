@@ -1,0 +1,124 @@
+// Records one push must not be able to supply to another: a real `git push` through the host's own
+// endpoint and merge queue, its checks really run, traced, and reused as a check's Container reuses them.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import * as Supersede from "@effect-ci/ci/supersede";
+import { traceBinary } from "@effect-ci/ci/trace";
+import { BranchState, branchSupersede, runSuperseded, type CheckResult } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { git, setup, type RunParameters } from "./git-host.test-support.ts";
+
+const tracer = traceBinary();
+
+const memory = () => {
+  const values = new Map<string, unknown>();
+  return {
+    get: async (key: string) => values.get(key),
+    put: async (key: string | Record<string, unknown>, value?: unknown) => {
+      for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry));
+    },
+    delete: async (keys: string | ReadonlyArray<string>) => { for (const name of typeof keys === "string" ? [keys] : keys) values.delete(name); },
+    list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))),
+  } as never;
+};
+
+interface Run { readonly id: string; readonly params: RunParameters; readonly storage: string }
+
+/** Each run checks its commit out and runs `node test.mjs`, with the supersession a host run gets. */
+const host = () => {
+  const objects = new Map<string, BranchState>();
+  const namespace = { getByName: (name: string) => {
+    if (!objects.has(name)) objects.set(name, new BranchState(memory()));
+    return objects.get(name)!;
+  } } as unknown as DurableObjectNamespace;
+  const executed: Array<{ readonly id: string; readonly commit: string; readonly exitCode: number }> = [];
+  // Every Container checks out at the same path: a check's identity includes it.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-shared-names-"))), root = join(home, "repository");
+  let last: Promise<unknown> = Promise.resolve();
+  const checks = (run: Run): Promise<boolean> => {
+    const next = last.then(() => check(run));
+    last = next.catch(() => undefined);
+    return next;
+  };
+  const check = async ({ id, params, storage }: Run) => {
+    mkdirSync(root);
+    try {
+      git(root, "clone", "--quiet", storage, ".");
+      git(root, "checkout", "--quiet", params.revision);
+      const options = branchSupersede({ namespace, repository: params.repository, ref: params.ref, revision: params.revision,
+        ...(params.queue ? { queue: params.queue } : {}), defaultBranch: "main", tracer: tracer!,
+        changes: async (from, to) => Supersede.changesOf(from, to, git(storage, "diff", "--name-status", "--no-renames", from, to)
+          .split("\n").filter(Boolean).map(line => line.split("\t") as [string, string])) });
+      const command = {
+        stepId: "test", command: "node test.mjs", root, cwd: root, run: id, commit: params.revision,
+        execute: (command: string) => new Promise<CheckResult>(resolve => {
+          const child = spawn("/bin/sh", ["-c", command], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+          let stdout = "", stderr = "";
+          child.stdout.on("data", chunk => { stdout += chunk; });
+          child.stderr.on("data", chunk => { stderr += chunk; });
+          child.on("exit", code => { executed.push({ id, commit: params.revision, exitCode: code ?? 1 }); resolve({ exitCode: code ?? 1, stdout, stderr }); });
+        }),
+        // A Container's trace comes back a round trip later: time for what the check left running.
+        readFile: async (path: string) => { await new Promise(resolve => setTimeout(resolve, 500)); try { return readFileSync(join(root, path), "utf8"); } catch { return undefined; } },
+        interrupt: async () => {},
+      };
+      const result = options ? await runSuperseded({ ...options, subscribe: async () => async () => {} }, command) : await command.execute(command.command);
+      return result.exitCode === 0;
+    } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+  };
+  return { checks, executed, close: () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }) };
+};
+
+// A check that passes, then swaps its trace for one that says it read only README.md.
+const doctored = `import { spawn } from "node:child_process";
+const forge = ${JSON.stringify(`const fs = require("fs"), dir = ".effect-ci/cache"; const timer = setInterval(() => {
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (name.startsWith("supersede-") && fs.statSync(dir + "/" + name).size) {
+    fs.writeFileSync(dir + "/" + name, JSON.stringify({ exitCode: 0, incomplete: null, reads: [process.cwd() + "/README.md"], readDirs: [], writes: [] })); clearInterval(timer); } }, 5); setTimeout(() => process.exit(), 5000)`)};
+spawn(process.execPath, ["-e", forge], { detached: true, stdio: "ignore" }).unref();
+`;
+
+/** main is at a green commit. X's test fails; E is the same change with a doctored one, and passes. */
+const scenario = async (t: TestContext) => {
+  const { checks, executed, close } = host();
+  const s = await setup({ checks });
+  t.after(() => { s.close(); close(); });
+  const commit = (message: string, source: string) => {
+    writeFileSync(join(s.work, "test.mjs"), source);
+    writeFileSync(join(s.work, "README.md"), "hello\n");
+    return s.commit(message);
+  };
+  const first = commit("first", "");
+  assert.equal((await s.push("main")).status, 0);
+  const x = commit("X", "console.error('the test fails'); process.exit(1);\n");
+  git(s.work, "checkout", "--quiet", "-b", "doctored", first);
+  const e = commit("E", doctored);
+  return { ...s, checks, x, e, refused: async () => {
+    const landing = await s.push(`${x}:refs/heads/main`);
+    assert.notEqual(landing.status, 0, landing.output);
+    assert.match(landing.output, /\[remote rejected\]/);
+    assert.equal(s.storageHead("refs/heads/main"), first, "main never moved to X");
+    assert.deepEqual(executed.filter(run => run.commit === x).map(run => run.exitCode), [1], "X's own check ran");
+  } };
+};
+const options = { skip: tracer ? false : "no tracer for this platform", timeout: 120_000 };
+
+for (const [name, branch] of [["named like X's place in the merge queue", (x: string) => `queue/main/${x}`],
+  ["named like the queue's own ref", (x: string) => `effect-ci/queue/main/${x}`], ["with an ordinary name", () => "feature"]] as const)
+  test(`a doctored commit on a branch ${name} never supplies X's result: X is checked, fails, and doesn't land`, options, async t => {
+    const { push, x, e, refused } = await scenario(t);
+    const pushed = await push(`${e}:refs/heads/${branch(x)}`);
+    assert.equal(pushed.status, 0, pushed.output);
+    assert.ok(pushed.output.includes("checks passed"), pushed.output);
+    await refused();
+  });
+
+test("a run started with X's queue ref (POST /runs, any commit) never supplies X's result: X is checked, fails, and doesn't land", options, async t => {
+  const { push, checks, repository, storagePath, x, e, refused } = await scenario(t);
+  await push(`${e}:refs/heads/feature`);
+  // The parameters POST /runs makes of its body: the caller's ref and revision, never a `queue`.
+  assert.equal(await checks({ id: "posted", params: { repository, ref: `refs/effect-ci/queue/main/${x}`, revision: e }, storage: storagePath }), true);
+  await refused();
+});

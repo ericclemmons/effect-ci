@@ -4,11 +4,11 @@
  *   fields, .npmrc, pnpm settings, pnpmfile, patches, and the image and tools it installs with.
  *   The host computes it from the commit (Artifacts) before a run's Containers start.
  * - Only a commit the host landed on the default branch builds an image: install scripts run a
- *   branch's code. Any run of that repository with the same key starts in it. The one exception is
- *   setup, before anything landed (setupDependencies): its image is temporary, never main's.
+ *   branch's code. Any run of that repository with the same key starts in it.
  * - The build is a run of its own (`dependencies-<name>`): no push or landing waits for it.
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
+import type { RequiredImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -22,6 +22,8 @@ export interface Dependencies {
   readonly lockfile: string;
   /** The project's own install scripts, in order: what a check runs instead of an install. */
   readonly scripts: ReadonlyArray<{ readonly directory: string; readonly script: string }>;
+  /** The project's CI.image they are installed on; the host's own image otherwise. */
+  readonly base?: RequiredImage;
 }
 export type DependencyKey = Dependencies | { readonly reason: string };
 
@@ -134,8 +136,14 @@ export const dependencyKey = async (source: DependencySource, revision: string):
     scripts: orderedScripts(manifests) };
 };
 
-/** The image's name, one per repository and key: repositories never share an image. */
-export const dependencyImageName = async (repo: string, key: string) => `image-${(await hex(JSON.stringify(["dependencies", repo, key]))).slice(0, 12)}`;
+/** The image's name and registry tag, one per repository and key: repositories never share an image.
+ * Never `image-…`: those are CI.image names, which any branch's build may push. */
+export const dependencyImageName = async (repo: string, key: string, base?: RequiredImage) =>
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, ...(base ? [base.image, base.path] : [])]))).slice(0, 12)}`;
+
+/** Where a repository's image is recorded: one for its default Containers, one for each CI.image
+ * Dockerfile. A changed Dockerfile's image replaces the one before it. */
+export const dependencySlot = (repo: string, base?: RequiredImage) => base ? `${repo}#${base.path}` : repo;
 
 /** @effect-ci/cloudflare's bakedNodeModulesMarker: its checkout keeps this lockfile's node_modules. */
 const nodeModulesMarker = "/workspace/.effect-ci-node-modules";
@@ -153,7 +161,8 @@ const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm inst
  * stay hard-linked to one file. */
 export const dependencyDockerfile = (options: Dependencies & { readonly cliVersion: string }): string => {
   const install = installs[options.manager];
-  return `FROM ${dependencyBase}
+  return `FROM ${options.base ? `effect-ci/${options.base.image}
+USER root` : dependencyBase}
 RUN <<'DEPENDENCIES_SETUP'
 ${standaloneSetup(options.cliVersion)}
 rm -rf /root/.npm /tmp/*
@@ -199,9 +208,7 @@ DEPENDENCIES_INSTALL
 /** What a repository's dependency image is now (Host object, `#dependencies/<repo>`). */
 export interface DependencyImage {
   /** The image in use: its name and digest-pinned reference. */
-  readonly image?: { readonly name: string; readonly ref: string;
-    /** Setup built it before anything landed. Main's landed runs don't use it: the first one builds its own. */
-    readonly temporary?: true };
+  readonly image?: { readonly name: string; readonly ref: string };
   /** The last build that failed: the image it was for, and its run. The image in use stays. */
   readonly failed?: { readonly name: string; readonly run: string };
 }
@@ -211,6 +218,8 @@ export interface DependencyChoice {
   readonly key?: string;
   readonly imageRef?: string;
   readonly reason?: string;
+  /** The CI.image the run needs: what a check starts from when its dependency image doesn't start. */
+  readonly fallback?: string;
   /** The image a landed run asks for: built in the background. */
   readonly build?: { readonly name: string; readonly dependencies: Dependencies };
 }
@@ -218,14 +227,18 @@ export interface DependencyChoice {
 /** Choose a run's image. Only `landed` (a commit the host landed on the default branch) builds one. */
 export const chooseDependencies = async (options: {
   readonly repo: string;
+  /** The run's own CI.image. */
+  readonly base?: RequiredImage;
   readonly landed: () => Promise<boolean>;
   readonly key: () => Promise<DependencyKey>;
   readonly current: () => Promise<DependencyImage | undefined>;
 }): Promise<DependencyChoice> => {
-  const dependencies = await options.key();
-  if ("reason" in dependencies) return { reason: dependencies.reason };
-  const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies.key), options.current(), options.landed()]);
-  if (current?.image?.name === name && !(landed && current.image.temporary)) return { key: dependencies.key, imageRef: current.image.ref };
+  const { base } = options;
+  const keyed = await options.key();
+  if ("reason" in keyed) return { reason: keyed.reason };
+  const dependencies: Dependencies = base ? { ...keyed, base } : keyed;
+  const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies.key, base), options.current(), options.landed()]);
+  if (current?.image?.name === name) return { key: dependencies.key, imageRef: current.image.ref };
   const build = landed ? { build: { name, dependencies } } : {};
   if (current?.failed?.name === name) return { reason: `the image build failed (run ${current.failed.run})`, ...build };
   return { reason: landed ? "no image has these dependencies yet; this run started its build"
@@ -233,24 +246,22 @@ export const chooseDependencies = async (options: {
 };
 
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */
-export const dependencyRunId = (name: string, now: number) => `dependencies-${name}-${new Date(now).toISOString().slice(0, 10)}`;
+export const dependencyRunId = (name: string, now: number) => `${name}-${new Date(now).toISOString().slice(0, 10)}`;
 
-/** The image setup builds: from the commit the host landed as its default branch, or, only while the
- * branch doesn't exist, from the commit setup pushed (temporary). */
+/** The image setup builds: from the commit the host landed as its default branch, never from what setup pushed. */
 export const setupDependencies = async (options: {
   readonly repo: string;
-  readonly pushed: string;
   /** The default branch's commit, and whether the host landed it. */
   readonly head: () => Promise<{ readonly revision: string; readonly landed: boolean } | undefined>;
   readonly key: (revision: string) => Promise<DependencyKey>;
   readonly current: () => Promise<DependencyImage | undefined>;
-}): Promise<{ readonly message: string; readonly build?: { readonly name: string; readonly dependencies: Dependencies; readonly revision: string; readonly temporary: boolean } }> => {
+}): Promise<{ readonly message: string; readonly build?: { readonly name: string; readonly dependencies: Dependencies; readonly revision: string } }> => {
   const head = await options.head();
-  if (head && !head.landed) return { message: "the default branch has a commit this host didn't check; the next one that lands builds the project's image" };
-  const revision = head?.revision ?? options.pushed;
-  const dependencies = await options.key(revision);
+  if (!head) return { message: "nothing has landed yet: the first push installs, and the commit it lands builds the project's image" };
+  if (!head.landed) return { message: "the default branch has a commit this host didn't check; the next one that lands builds the project's image" };
+  const dependencies = await options.key(head.revision);
   if ("reason" in dependencies) return { message: `no project image, each check installs: ${dependencies.reason}` };
   const [name, current] = await Promise.all([dependencyImageName(options.repo, dependencies.key), options.current()]);
-  if (current?.image?.name === name && !(head && current.image.temporary)) return { message: "the project's image is ready: checks install nothing" };
-  return { message: `building the project's image from ${revision.slice(0, 7)}: its tools and dependencies`, build: { name, dependencies, revision, temporary: !head } };
+  if (current?.image?.name === name) return { message: "the project's image is ready: checks install nothing" };
+  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed`, build: { name, dependencies, revision: head.revision } };
 };
