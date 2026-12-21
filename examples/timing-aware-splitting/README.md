@@ -18,7 +18,7 @@ flowchart LR
 ---
 
 This extends [deterministic splitting](../test-splitting) with a small, local
-feedback loop inspired by [Depot’s timing-based example](https://x.com/depotdev/status/2113673932054421800).
+feedback loop that splits by measured file timings.
 It owns a copy of the fixture and scripts so it remains independently runnable.
 
 1. Discover all six test files.
@@ -46,7 +46,7 @@ heaviest file to the lightest shard:
 The runner reads the recorded history, if any, and runs the files for one shard.
 It measures wall time for a separate Node test process per file, including
 startup. It runs files serially within each shard and writes a compact JSON
-report, rather than parsing JUnit or integrating Depot.
+report, rather than parsing JUnit or calling a hosted timing service.
 
 [`app/scripts/run-shard.mjs`](./app/scripts/run-shard.mjs "source {12-13}")
 

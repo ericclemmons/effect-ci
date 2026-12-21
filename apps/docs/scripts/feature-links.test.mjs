@@ -20,7 +20,7 @@ test("feature links reach the relevant guides and sections", () => {
   assert.ok(bucket("Examples").some(item => item.link === "/walkthrough/"))
   assert.ok(bucket("Why Effect CI").some(item => item.link === "/examples/dependency-aware-reruns/"))
   assert.ok(bucket("Reference").some(item => item.items?.some(child => child.link === "/examples/workspace/")))
-  assert.doesNotMatch(features, /data-recipe="(demo|runner-selection|blacksmith|dynamic-worker-checks|gitlab-source)"/)
+  assert.doesNotMatch(features, /data-recipe="(demo|runner-selection|dynamic-worker-checks|gitlab-source)"/)
 })
 
 test("Features offers a sidebar toggle before the navigation filter; the landing page has no sidebar", () => {

@@ -1,7 +1,7 @@
 # Compare Turborepo build times with one or many containers
 
 Should Effect CI split a Turbo task graph across Containers by default, only for
-tasks a project tags `ci` (as [Vercel CI](https://vercel.com/docs/ci.md) does),
+tasks a project tags `ci`,
 or not at all?
 
 This example measures it. It generates a Turbo monorepo shaped like a product repo,

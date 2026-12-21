@@ -29,7 +29,7 @@ node scripts/analyze-github.ts data/github-check-runs.jsonl /tmp/effect.git > da
 | jobs | 37,441: 23 per green PR run |
 | PR branches / authors | 286 / 56; median 4 pushes per branch (p90 8) |
 | agent PRs | 672 of 1,434 PR runs come from `agent/*` branches; 133 of 197 merged PRs are `effect-bot` |
-| runner time | 108,000 minutes (1,800 hours): 63k Namespace `linux-default`, 24k Namespace `linux-small`, 21k `ubuntu-latest` |
+| runner time | 108,000 minutes (1,800 hours): 63k on 4x8 larger runners, 24k on 2x8 larger runners, 21k `ubuntu-latest` |
 | per green PR run | 64 runner minutes |
 
 Wall time of green runs, from the first job queued to the last job finished:
@@ -291,24 +291,24 @@ The `docker load` runs during the install, so the two compete. A test job's inst
 takes 21–26s, where other jobs take 10–15s.
 
 The `ubuntu-latest` jobs are as fast or faster on `standard-4`: Static, Browser, dprint,
-Types (Alchemy). The test steps of the `namespace-profile-linux-default` jobs are slower
+Types (Alchemy). The test steps of the 4x8 larger-runner jobs are slower
 there: Test (Node) 298–304s vs. 284s, Test (Deno) 299s (run 1) vs. 235s, and Test (Bun)
 271–284s vs. 222s. GitHub's job logs show the hardware:
 
 | runner | jobs | machine |
 |---|---|---|
-| Namespace `linux-default` | Test (Node), Test (Deno), Test (Bun) | 4 vCPU, 8 GB (`Machine Type: 4x8`) |
-| Namespace `linux-small` | Test (Documentation) | 2 vCPU, 8 GB (`2x8`) |
+| Effect's 4x8 larger runner | Test (Node), Test (Deno), Test (Bun) | 4 vCPU, 8 GB (`Machine Type: 4x8`) |
+| Effect's 2x8 larger runner | Test (Documentation) | 2 vCPU, 8 GB (`2x8`) |
 | Cloudflare `standard-4` | every job | 4 vCPU, 12 GiB (AMD EPYC 9684X) |
 
 The vCPU count is the same, so it doesn't explain the gap. The logs don't name
-Namespace's CPU model. The difference is per-core speed or contention, not cores, so
+the larger runners' CPU model. The difference is per-core speed or contention, not cores, so
 the jobs aren't sharded.
 
 ### On warm hosts
 
 A Container on a host that doesn't have the 12.3 GB image yet takes 49–76s to start;
-on a host that has it, about 1s. Namespace runners already have Effect's images
+on a host that has it, about 1s. Effect's larger runners already have its images
 (GitHub's pre-pull step takes 1s), so three runs of `0029d511` back to back
 warm the hosts. All were measured on Cloudflare; records are in
 [`data/replay/warm/`](./data/replay/warm):
@@ -349,7 +349,7 @@ the critical path is worth 50–70s, which is why run 2 is slower than run 1.
   there is 4 GB. On `standard-4` (12 GiB) it is 2.1 GB, and `pnpm jsdocs --check`
   runs out of memory.
 - **Every job runs on `standard-4`.** GitHub mixes `ubuntu-latest` (4 vCPU, 16 GB) with
-  Namespace `linux-small` and `linux-default`.
+  4x8 and 2x8 larger runners.
 - **Jobs run as `runner`** (uid 1001, passwordless sudo, `CI=true`), with no
   `GITHUB_*` variables. Deno and Bun keep the `tee` to `tests.log`, but not the
   PostgreSQL lifecycle capture (`docker events`, the journal), which only feeds a
