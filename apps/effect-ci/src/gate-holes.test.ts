@@ -219,3 +219,20 @@ test("POST /runs: a main-ref run only for a commit the host landed on main", asy
   h.runs.set("forged", { params: { ref: main, revision: C }, status: "running" });
   await noUncheckedTrust(h, C);
 });
+
+test("the first landing, which creates main, starts main's run once: its own move's event starts nothing more", async () => {
+  const h = host();
+  h.refs.delete(main);
+  let saved: any;
+  const queue = new BranchQueue({ environment: h.environment as never, workflow: h.workflow, index: h.index, repo: "demo", branch: "main" },
+    { load: async () => saved, save: async (state: any) => { saved = state; } });
+  const { id } = await queue.enqueue({ before: zero, after: A });
+  await queue.tick(true);
+  h.finish(h.runsOf(A).find(([, run]) => run.params.queue)![0]);
+  await queue.tick(true);
+  assert.deepEqual((await queue.poll(id, 0)).done, { landed: A });
+  assert.equal(h.refs.get(main), A);
+  const before = [...h.runs.keys()];
+  await h.dispatch(h.event(main, zero, A));
+  assert.deepEqual([...h.runs.keys()], before, "main's landed run is its only run of A");
+});

@@ -389,9 +389,11 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
 ): Promise<GateResult | undefined> => {
   const repo = event.source.repoName, { ref, after } = event.payload, before = event.payload.before;
   if (!index?.recordHostMove || !index.takeHostMove || !index.setPendingMerge || !defaultBranch ||
-      ref !== `refs/heads/${defaultBranch}` || !before || !sha.test(before) || before === zero) return undefined;
-  // A landing or a take-back by the host: it already started what that move needs.
+      ref !== `refs/heads/${defaultBranch}` || !before || !sha.test(before)) return undefined;
+  // A landing or a take-back by the host: it already started what that move needs. The first
+  // landing creates the branch, so its event's `before` is all zeros.
   if (await index.takeHostMove(repo, defaultBranch, before, after)) return { skipped: "the host's own move" };
+  if (before === zero) return undefined;
   const queued = await existingRun(workflow, repo, after, index, "queue");
   if (queued.state === "complete" || await index.landed?.(repo, defaultBranch, after)) {
     // Checked as a MergeQueue run already: the push is a landing, when the branch is still there.
