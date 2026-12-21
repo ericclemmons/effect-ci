@@ -35,6 +35,11 @@ test("the snapshot ledger arms an alarm only for its next due snapshot, and swee
         await ledger.recordSnapshot('main1',{slot:'provisioned:demo',keepMs:Infinity});log.push(['main kept',at()]);
         await ledger.recordSnapshot('main2',{slot:'provisioned:demo',keepMs:Infinity});log.push(['main replaced',at()]);
         alarm=null;deleted.length=0;await ledger.alarm();log.push(['main swept',at(),[...deleted],[...data.keys()].filter(k=>k.startsWith('snapshot:'))]);
+        // What a host kept before it stopped saving installed workspaces.
+        for(const repo of ['one','two'])await ledger.recordSnapshot('installed-'+repo,{slot:'installed:'+repo,keepMs:Infinity});
+        await ledger.retireSlots('installed:');log.push(['retired',at()]);
+        alarm=null;deleted.length=0;await ledger.alarm();log.push(['retired swept',at(),[...deleted],[...data.keys()]]);
+        await ledger.retireSlots('installed:');log.push(['nothing to retire',at()]);
         return Response.json(log);
       }};` },
     bundle: true, write: false, format: "esm", target: "esnext",
@@ -61,6 +66,9 @@ test("the snapshot ledger arms an alarm only for its next due snapshot, and swee
       ["main kept", null], // main's latest is kept until replaced: nothing to wake for
       ["main replaced", 1], // main's previous one is due now
       ["main swept", null, ["main1"], ["snapshot:main2"]], // main's latest stays, with no alarm
+      ["retired", 1], // every installed workspace is due now
+      ["retired swept", null, ["installed-one", "installed-two"], ["slot:s", "slot:provisioned:demo", "snapshot:main2"]],
+      ["nothing to retire", null],
     ])
     // Storage refused `a` (409): kept, and retried in 10 minutes, not every minute.
     const refused = await call({ canDelete: true, refuse: "a" })
