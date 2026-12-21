@@ -19,7 +19,7 @@
 import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
-import { tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
 
 export interface CheckResult {
   readonly exitCode: number
@@ -317,8 +317,10 @@ export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
       return left?.hash === right?.hash && left?.mode === right?.mode && left?.type === right?.type ? undefined : path
     }))
     const dirs = await Promise.all(Object.keys(reads.dirs).map(async path => {
-      const found = await entries(from, to, path)
+      const below = path.endsWith("/**")
+      const found = await entries(from, to, below ? path.slice(0, -3) : path)
       if (found === "same") return undefined
+      if (below) return found[0]?.hash === found[1]?.hash ? undefined : path
       const names = await Promise.all(found.map(async entry => entry?.type === "tree"
         ? JSON.stringify([...await tree(entry.hash)].map(([name, { type }]) => [name, type]).sort()) : undefined))
       return names[0] === names[1] ? undefined : `${path}/`
@@ -431,17 +433,38 @@ const short = Supersede.short
 /** The checkout paths a finished, complete trace read, relative to `root`; undefined when it can't be reused. */
 export const checkReadsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => readsOf(root, cwd, trace)
 
+/** Written files by path, or, when they are too many to list, `<folder>/**` for each of their folders
+ * (then those folders' parents): any commit that changes a file below one counts as a change. */
+const writtenPaths = (paths: ReadonlyArray<string>): { readonly files: ReadonlyArray<string>; readonly below: ReadonlyArray<string> } => {
+  const tooMany = (list: ReadonlyArray<string>) => JSON.stringify(list).length > readsLimit / 4
+  if (!tooMany(paths)) return { files: paths, below: [] }
+  const parent = (path: string) => path.slice(0, path.lastIndexOf("/"))
+  let folders = [...new Set(paths.filter(path => path.includes("/")).map(parent))]
+  while (tooMany(folders) && folders.some(path => path.includes("/")))
+    folders = [...new Set(folders.map(path => path.includes("/") ? parent(path) : path))]
+  return { files: paths.filter(path => !path.includes("/")), below: folders }
+}
+
 const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => {
   if (trace.exitCode !== 0 || trace.incomplete) return undefined
   const inputs = tracedInputs(root, cwd, trace)
+  // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
+  // change below one the check read or wrote in is an input. What was installed there is in no commit;
+  // its lockfile stands for it.
+  const packages = new Set(inputs.packages)
+  const written = [...inputs.writes].filter(path => {
+    if (!isInstalledDependency(path)) return true
+    packages.add(packagesFolder(path))
+    return false
+  })
+  const { files: writes, below } = writtenPaths(written)
   const reads: CheckReads = {
     // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have
     // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
     // the Container's, which the check's key covers (`SupersedeOptions.environment`).
-    // Installed files don't count: their lockfile stands in for them.
-    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...[...inputs.writes].filter(path => !isInstalledDependency(path))]
+    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
       .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
-    dirs: Object.fromEntries(inputs.dirs.map(path => [path, true] as const)),
+    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? undefined : reads
 }

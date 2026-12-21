@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -178,6 +178,29 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   // A folder the plan looked up that appeared: changed (the full diff lists only its files).
   assert.equal(await readsChanged({ files: { d: true }, dirs: {} }, from, to), "d")
   assert.equal(await readsChanged({ files: { "b/input.txt": true }, dirs: {} }, from, from), undefined)
+  // Every file below a folder.
+  assert.equal(await readsChanged({ files: {}, dirs: { "d/**": true } }, from, to), "d/**")
+  assert.equal(await readsChanged({ files: {}, dirs: { "node_modules/**": true } }, from, to), undefined)
+})
+
+test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
+  const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
+  const after = (trace: object, path: string, status = "M") => Supersede.changedInput(of(trace)!, Supersede.changesOf("c0", "c1", [[status, path]]))
+  // Git may track a fixture there; an install is in no commit.
+  const fixture = "test/fixtures/node_modules/dep/index.js"
+  assert.equal(after({ reads: [`${root}/${fixture}`] }, fixture), "test/fixtures/node_modules/**")
+  assert.equal(after({ writes: [`${root}/${fixture}`] }, fixture), "test/fixtures/node_modules/**")
+  // A build that writes too many files to list keeps its reads, and still sees a commit to one of them.
+  const built = Array.from({ length: 20_000 }, (_, i) => `${root}/packages/app/dist/assets/generated/module-${i % 90}/chunk-${i}.js`)
+  assert.equal(after({ writes: built }, "README.md"), undefined)
+  assert.equal(after({ writes: built }, "package.json"), "package.json")
+  assert.equal(after({ writes: built }, "packages/app/dist/assets/generated/module-1/chunk-1.js"), "packages/app/dist/assets/generated/module-1/**")
+  // A folder of its own for each file: their parents stand in.
+  const spread = Array.from({ length: 20_000 }, (_, i) => `${root}/${i % 2 ? "out" : "dist"}/${"generated-".repeat(4)}${i}/index.js`)
+  assert.equal(after({ writes: spread }, "README.md"), undefined)
+  assert.equal(after({ writes: spread }, "out/new.js", "A"), "out/**")
+  // A listed folder counts even when the check writes into it.
+  assert.equal(after({ readDirs: [`${root}/src`], writes: [`${root}/src/gen.txt`] }, "src/new.test.ts", "A"), "src/")
 })
 
 // COST-GUARD: each check builds its own diff, so trees (content-addressed) are read once per isolate, not once per check.

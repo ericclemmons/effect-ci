@@ -8,7 +8,7 @@ export type PathEvidence =
   | { readonly type: "dir"; readonly entries?: ReadonlyArray<string>; readonly mayBeMissing?: true }
   | { readonly type: "missing" }
 
-/** `node_modules` stands for what a frozen-lockfile install of this lockfile produces. */
+/** What a frozen-lockfile install of this lockfile puts in `node_modules`. A file there that Git tracks is an input of its own. */
 export interface LockfileEvidence {
   /** Relative to the evidence root, such as `pnpm-lock.yaml`. */
   readonly path: string
@@ -67,7 +67,6 @@ export const isInstalledDependency = (path: string): boolean => path.split("/").
 /** Why the workspace no longer has every input exactly as the passing run read it, or
  * undefined when it does. */
 export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileSystem): string | undefined {
-  const covered = evidence.lockfile !== undefined
   if (evidence.lockfile) {
     const { path, sha256, packageManager } = evidence.lockfile
     if (fs.kind(path) !== "file" || fs.sha256(path) !== sha256) return `lockfile ${path} changed`
@@ -76,8 +75,6 @@ export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileS
   }
   for (const [path, input] of Object.entries(evidence.inputs)) {
     if (path === ".." || path.startsWith("../") || path.startsWith("/")) return `outside the root: ${path}`
-    // A frozen-lockfile install reproduces node_modules; native packages differ per platform.
-    if (covered && path.split("/").includes("node_modules")) continue
     const kind = fs.kind(path)
     switch (input.type) {
       case "missing":

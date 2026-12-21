@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -28,7 +28,7 @@ export const step = CI.step("step", function* () {
 })
 export default CI.on({ Push: () => step })
 `)
-  for (const [path, text] of Object.entries(files)) write(path, text)
+  for (const [path, text] of Object.entries(files)) { mkdirSync(join(root, path, ".."), { recursive: true }); write(path, text) }
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")
   git("config", "user.email", "ci@example.com")
@@ -64,8 +64,11 @@ test("a file the step rewrites is its input: an edit runs the step again and is 
   using at = project([upper], { "own.txt": "one\n" })
   assert.equal(at.run().reused, false)
   assert.equal(at.read("own.txt"), "ONE\n")
-  // What the step left is what a reuse would restore: nothing changed.
+  // The step never ran on what it left, so it runs once more. That changed nothing: now it's reused.
+  assert.equal(at.run().reused, false)
   assert.equal(at.run().reused, true)
+  at.write("own.txt", "one\n")
+  assert.equal(at.run().reused, false)
   at.write("own.txt", "two\n")
   assert.equal(at.run().reused, false)
   assert.equal(at.read("own.txt"), "TWO\n", "the edit was formatted, not replaced by the old output")
@@ -75,6 +78,8 @@ test("a file the step appends to is its input", { skip }, () => {
   using at = project(["cat in.txt >> log.txt"], { "in.txt": "in\n", "log.txt": "" })
   at.run()
   assert.equal(at.read("log.txt"), "in\n")
+  assert.equal(at.run().reused, false, "running it again appends again")
+  assert.equal(at.read("log.txt"), "in\nin\n")
   at.write("log.txt", "mine\n")
   assert.equal(at.run().reused, false)
   assert.equal(at.read("log.txt"), "mine\nin\n")
@@ -179,6 +184,26 @@ test("a folder the step lists is an input, even the root or one it writes into",
   at.remove("list.txt")
   assert.equal(at.run().reused, true)
   assert.equal(at.read("list.txt"), "a.md\nb.md\n")
+})
+
+test("a file Git tracks is an input even under node_modules", { skip }, () => {
+  const fixture = "test/fixtures/node_modules/dep/index.js"
+  using at = project([`cat in.txt ${fixture} > out.txt`], { "in.txt": "in\n", "package-lock.json": "{}", [fixture]: "one\n" })
+  at.run()
+  assert.equal(at.run().reused, true)
+  at.write(fixture, "two\n")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("out.txt"), "in\ntwo\n")
+})
+
+test("whether a file can be executed is an input", { skip }, () => {
+  using at = project(["cat tool.sh && if [ -x tool.sh ]; then echo yes; else echo no; fi"], { "tool.sh": "x\n" })
+  assert.match(at.run().output, /\bno\b/)
+  assert.equal(at.run().reused, true)
+  chmodSync(join(at.root, "tool.sh"), 0o755)
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /\byes\b/)
 })
 
 test("making a folder that is already there doesn't hide the files read in it", { skip }, () => {

@@ -77,7 +77,8 @@ export const commitChanges = (root: string, from: string, to: string): CommitCha
   return changesOf(from, to, paths)
 }
 
-/** What a check read: files and listed folders, by path. A `TraceRecord`, or just its paths. */
+/** What a check read: files and listed folders, by path; `<folder>/**` is every file below one.
+ * A `TraceRecord`, or just its paths. */
 export interface TracedPaths {
   readonly files: Readonly<Record<string, unknown>>
   readonly dirs: Readonly<Record<string, unknown>>
@@ -97,8 +98,11 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
   for (const path of Object.keys(record.files))
     if (changes.files.has(path) || (path === ".git/index" && tree) || (namesCommit(path) && changes.from !== changes.to)) return path
   for (const path of Object.keys(record.outputs ?? {})) if (changes.files.has(path)) return path
-  for (const path of Object.keys(record.dirs))
-    if (changes.dirs.has(path) || (namesCommit(path) && changes.from !== changes.to)) return `${path}/`
+  for (const path of Object.keys(record.dirs)) {
+    if (path.endsWith("/**")) {
+      if ([...changes.files].some(file => file.startsWith(path.slice(0, -2)))) return path
+    } else if (changes.dirs.has(path) || (namesCommit(path) && changes.from !== changes.to)) return `${path}/`
+  }
   return undefined
 }
 

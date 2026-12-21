@@ -139,7 +139,9 @@ const owed = (h: ApprovalHistory): Owed => {
   const files = { version: 0, unrelated: 0 }
   // Every record is keyed by the workflow key too: the module graph, keyed variables, platform.
   const stageRecords = new Map<string, { readonly version: number; readonly id: string; readonly replaced: boolean }>()
-  // What stage.json holds before a run. The file a run wrote must hold what it left, or be missing as before it.
+  // What stage.json holds before a run. Git doesn't track it and stage never reads it first, so it may
+  // hold what the run left, or be missing as before it. A tracked or read file must be as the run found
+  // it (step-replay.oracle.ts).
   let stageFile: string | undefined
   let staged = 0
   // Approved requests: the request, the source of the step that asks, and its upstream stage ID.
