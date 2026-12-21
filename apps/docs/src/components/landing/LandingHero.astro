@@ -63,7 +63,7 @@ const githubLines = signalLines(merge.github.lines)
       { label: "Effect CI", value: merge.effect.total, text: `${s(merge.effect.total)} · reused the pass` },
       { label: "GitHub", value: merge.github.total, text: `${s(merge.github.total)} · ran all four again` },
     ]} />
-    <p>The host had signed a pass for each check on these exact files on the branch, so Effect CI reused all four. GitHub Actions queued a runner, installed, and ran <code>lint</code>, <code>typecheck</code>, <code>test</code> and <code>build</code> again. <a href="#run-replay">Paired run {merge.sample} and every scene →</a></p>
+    <p>The host had signed a pass for each check on these exact files on the branch, so Effect CI reused all four, and the Vite+ cache restored build's files. GitHub Actions queued a runner, installed, and ran <code>lint</code>, <code>typecheck</code>, <code>test</code> and <code>build</code> again. <a href="#run-replay">Paired run {merge.sample} and every scene →</a></p>
   </div>
 
   <ul class="stats" aria-label="By the numbers">

@@ -128,8 +128,8 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
-    <p>Every step is cached, signed and reused by default when its inputs are unchanged, <code>package.json</code> scripts included, on any branch, outputs included: a reused build restores its files. The only opt-out is <code>CI.always</code>, for work that must run every time, like a deploy.</p>
-    <p class="note">Reuse by default is being reworked in draft <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>. On main today, fewer steps are reused across branches.</p>
+    <p>Every step is cached, signed and reused by default when its traced inputs are unchanged, <code>package.json</code> scripts included, on any branch. A pass that wrote nothing is skipped on its host-signed receipt. A pass that wrote files, like a build, runs through the Vite+ task cache, which restores its outputs without running it. The only opt-out is <code>CI.always</code>, for a step that must run every time.</p>
+    <p class="note">Merged in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, release pending. In the released CLI, only steps marked <code>CI.check</code> are reused across branches; zero-config scripts run again on main.</p>
   </Fragment>
   <div class="matrix">
     <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
@@ -147,7 +147,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         <figure class="flow" data-play>
           <figcaption>
             <span>{reused
-              ? "A new commit with the same files. Effect CI reuses each result; GitHub Actions runs every check again."
+              ? "A new commit with the same files. Effect CI reuses each result, build's files restored; GitHub Actions runs every check again."
               : "New code. Both run all four checks; Effect CI starts from a warm workspace."} Recorded paired run {scene.sample}{reused ? ", at its recorded timing; Effect CI lines in today's per-check format." : ", real time."}</span>
             <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
           </figcaption>
@@ -158,7 +158,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         </figure>
       </details>
     })}
-    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree and printed one "These files already passed" line. Today each check reuses its own host-signed receipt, so the Effect CI side shows each check in today's output format.</p>
+    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree and printed one "These files already passed" line. Today each step is reused on its own (a host-signed receipt, or the Vite+ cache restoring build's files), so the Effect CI side shows each check in that format.</p>
   </div>
 </Section>
 
@@ -229,8 +229,8 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 <Section id="typescript" kicker="TypeScript when you need more" title="Deploy only from main, after a human says yes: in TypeScript, not YAML."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
-    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time.</p>
-    <p class="note"><code>CI.always</code> is proposed in draft <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>; <code>event.branch</code> is merged (<a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>), release pending. In the released CLI, the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
+    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time, since its target account isn't one of its traced inputs.</p>
+    <p class="note"><code>CI.always</code> (<a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>) and <code>event.branch</code> (<a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>) are merged, release pending. In the released CLI, the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />

@@ -39,13 +39,20 @@ export const signalLines = (lines: ReadonlyArray<ReadonlyArray<unknown>>) =>
     .filter((line, index, all) => index === 0 || line.text !== all[index - 1]!.text)
 
 // The recorded paired runs predate per-check receipts (#542): the host then reused a
-// whole run by tree and printed one "These files already passed" line. Today each check
-// runs in its own host container and prints, when a host-signed receipt matches its
-// inputs, `<check>: verified by the receipt for host-run:<run>`. Captured 2026-12-20 from
-// #664's end-to-end run (real CLI, real Vite+, the host's receipt code). Each check is
-// shown in that format, at the time the recorded run reused them.
+// whole run by tree and printed one "These files already passed" line. Since #664, each
+// step is reused on its own: a pass that wrote nothing is skipped on its host-signed
+// receipt (`<check>: verified by the receipt for host-run:<run>`, captured 2026-12-20
+// from #664's end-to-end run); a pass that wrote files (build's dist/) runs through
+// Vite+, whose task cache restores its outputs (`$ vite build ⚡ cached`). Shown in that
+// format, at the time the recorded run reused them.
 export const checks = ["lint", "typecheck", "test", "build"] as const
+const reusedLine: Record<(typeof checks)[number], string> = {
+  lint: "◆ lint: verified by the receipt for host-run:<branch run>",
+  typecheck: "◆ typecheck: verified by the receipt for host-run:<branch run>",
+  test: "◆ test: verified by the receipt for host-run:<branch run>",
+  build: "$ vite build ⚡ cached",
+}
 export const withReceipts = (lines: ReadonlyArray<{ text: string; at: number }>) =>
   lines.flatMap(line => /^✓ These files already passed in /.test(line.text)
-    ? checks.map(check => ({ text: `◆ ${check}: verified by the receipt for host-run:<branch run>`, at: line.at }))
+    ? checks.map(check => ({ text: reusedLine[check], at: line.at }))
     : [line])
