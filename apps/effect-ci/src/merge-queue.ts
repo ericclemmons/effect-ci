@@ -246,6 +246,22 @@ export class BranchQueue implements MergeQueue {
   }
 }
 
+/** The end of a run: its deploy credentials are revoked, and only then does its queue hear that it
+ * passed. One whose revocation fails does not land: it says nothing, and its instance reads errored. */
+export const settleRun = async ({ passed, revoke, nudge }: {
+  readonly passed: boolean;
+  readonly revoke: () => Promise<unknown>;
+  readonly nudge: (passed: boolean) => Promise<unknown>;
+}) => {
+  try { await revoke(); }
+  catch (error) {
+    await nudge(false);
+    if (passed) throw Error(`Its checks passed, but its deploy credentials could not be revoked, so it does not land: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw error;
+  }
+  await nudge(passed);
+};
+
 /** Queues in this process, one per repository and branch: tests and local hosts. */
 export const memoryQueues = (dependencies: Omit<QueueDependencies, "repo" | "branch">) => {
   const queues = new Map<string, BranchQueue>();

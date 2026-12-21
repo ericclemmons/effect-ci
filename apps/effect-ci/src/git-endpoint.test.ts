@@ -4,7 +4,7 @@ import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPus
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { approvalLines, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
-import { memoryQueues } from "./merge-queue.ts";
+import { memoryQueues, settleRun, type BranchQueue } from "./merge-queue.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -189,7 +189,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, params, workflow, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { refs, states, created, params, workflow, queue, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -226,6 +226,38 @@ test("git push of an unchecked commit to main: the run decides, and Git hears wh
   const green = await push("refs/heads/main", base, fresh);
   assert.deepEqual(green.report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
+});
+
+test("a run whose checks passed but whose deploy credentials are not revoked does not land, and Git hears why", async t => {
+  const { refs, states, created, workflow, queue, push, holdRuns, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const get = workflow.get.bind(workflow);
+  let failure: Error | undefined;
+  // The instance reads errored, with what its run threw, once the run returns.
+  workflow.get = async id => failure ? { status: async () => ({ status: "errored", error: { name: "Error", message: failure!.message } }) } as never : get(id);
+  const pushing = push("refs/heads/main", base, fresh);
+  while (!created.length) await new Promise(resolve => setTimeout(resolve, 1));
+  const main = queue("walkthrough", "main") as BranchQueue;
+  const nudge = async (passed: boolean) => { if (passed) main.passed(created[0]!); await main.tick(true); };
+  await settleRun({ passed: true, nudge, revoke: async () => { throw Error("Cloudflare API 500"); } }).catch(error => { failure = error; });
+  assert.ok(failure, "the run fails");
+  const { report, progress } = await pushing;
+  assert.equal(refs.get("refs/heads/main"), base, "main does not move");
+  assert.match(report[1]!, /^ng refs\/heads\/main checks failed/);
+  assert.ok(progress.some(line => line.includes("deploy credentials could not be revoked") && line.includes("Cloudflare API 500")), progress.join("\n"));
+
+  // Revoked: the run says it passed only then, and lands without its instance reading complete.
+  failure = undefined;
+  const again = push("refs/heads/main", base, other);
+  while (created.length < 2) await new Promise(resolve => setTimeout(resolve, 1));
+  let atRevoke: string | undefined;
+  await settleRun({ passed: true, revoke: async () => { atRevoke = refs.get("refs/heads/main"); },
+    nudge: async passed => { if (passed) main.passed(created[1]!); await main.tick(true); } });
+  assert.equal(atRevoke, base, "nothing lands before its credentials are revoked");
+  assert.equal(states.get(created[1]!), "running:complete");
+  assert.equal(refs.get("refs/heads/main"), other);
+  assert.deepEqual((await again).report, ["unpack ok", "ok refs/heads/main"]);
 });
 
 test("two pushes race for main: both land, in line; the second is rebased onto the first and told its new sha", async t => {
