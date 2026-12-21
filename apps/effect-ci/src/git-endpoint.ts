@@ -226,6 +226,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
+  const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
   // Git probes a large push with an empty request first; receive-pack answers that with nothing.
   if (!updates.length) { await context.revoke(); return new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } }); }
@@ -258,10 +259,13 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       else results.set(update.ref, error);
     }
   }
-  await context.revoke();
+  const stored = Date.now();
 
   const finish = async (progress: (line: string) => void) => {
-    const tasks: Promise<void>[] = [];
+    // Beside the run's start, not before it: the pusher's checks don't wait on it.
+    const tasks: Promise<void>[] = [context.revoke().then(() => undefined, error => console.warn("[git] token not revoked", String(error)))];
+    // From the whole upload to a queued run: no Workflow step covers it.
+    const queued = () => console.info("[phase] push", { bytes: body.byteLength, store: stored - received, queue: Date.now() - stored });
     // A push that also moves the default branch ends once it decided (ci merge): a branch run
     // pushed with it, which may wait days for an approval, is no longer followed then.
     const decided = new AbortController();
@@ -270,6 +274,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
       tasks.push((async () => {
         const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after);
+        queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
         const signal = gated.length ? decided.signal : undefined;
@@ -280,7 +285,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     updates.filter(update => !held.includes(update)).forEach(runBranch);
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress));
+      results.set(update.ref, await gate(context, update, progress, queued));
     })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -357,7 +362,7 @@ export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, att
 }
 
 async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
-  progress: (line: string) => void): Promise<string | undefined> {
+  progress: (line: string) => void, queued: () => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
@@ -369,6 +374,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   }
   const queue = context.queue(repo, branch);
   const { id } = await retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs);
+  queued();
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {
