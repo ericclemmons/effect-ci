@@ -412,8 +412,11 @@ const effectProofs = [
 // Cloudflare Access sign-in; the commit lives in the host's Artifacts repo. Same tree, new
 // commit on the same branch after #762 (host 25048792, run 1cf85bc): green in 9 s, $0, nothing
 // re-ran; before #762 (02a6881) 439 s, $0.0261. Reuse is per branch: a new branch re-runs ($0.0358).
+// Landing (#767): main's run after the queue lands a commit borrows the queue's passes, 65.2 s,
+// $0.0047 (bfe891b, host ba06cccb: checkout, plan, Container start; checks 0.9 s each); before,
+// 483.4 s, $0.0369 (a8debb7).
 const dogfoodRun = "https://effect-ci-checks.ericclemmons.workers.dev/runs/artifacts-effect-ci-9d1147c067cdb6853652281f85a1eae0de4e44f1"
-const dogfoodCommit = "0f1b3834e833b9232844ae5e05bf1418fbe79eff"
+const dogfoodCommit = "5270d7a09dcd83b8afca79916ca4743c5831c73e"
 const dogfoodFile = blob(dogfoodCommit, "apps/effect-ci/case-study/dogfood-9d1147c.json")
 const dogfoodProofs = [
   { label: "Host run 9d1147c (sign-in)", href: dogfoodRun },
@@ -426,6 +429,7 @@ const dogfoodStats = [
   { big: "~28s", share: 28 / 460.9, icon: "▸", text: "to fork each check, all 5 at once", sub: "1s container start, 7s clone, 18s install" },
   { big: "$0.034", share: 1 / 17, icon: "$", text: "a full push, nothing reused: ~17 fit in the $5 plan", sub: "CPU $0.0248 · memory $0.0083 · disk $0.0006 · a new branch with the same tree re-runs: $0.036" },
   { big: "9s", share: 9 / 460.9, icon: "↺", text: "to green for a push that changes nothing, on a branch that already passed: $0", sub: "nothing re-ran, no Container · 439s and $0.026 before #762" },
+  { big: "65s", share: 65.2 / 483.4, icon: "↺", text: "to land a PR: main reuses the queue's passes and re-runs nothing", sub: "$0.005 · 483s and $0.037 before #767" },
   { big: "5s", share: 5 / 460.9, icon: "↺", text: "to re-push the same commit: the host returns its run", sub: "$0, no Container" },
   { big: "1.96s", share: 1.96 / 522, icon: "✓", text: "of Worker CPU for the whole run: nothing polls", sub: "522s before #727 (220s DO + 302s Workflow)" },
 ]
@@ -886,7 +890,7 @@ const stats = [
   <h3 id="dogfood-case">effect-ci on its own host</h3>
   <p>Its first fully green run on its own host (0.1.133): a full push of main 2c4bae25 plus #677, nothing reused. Each check gets a Container of its own.</p>
   <p class="proofs">{dogfoodProofs.map(proof => <a href={proof.href}>{proof.label} ↗</a>)}</p>
-  <div class="stats">
+  <div class="stats four">
     {dogfoodStats.map(stat => <a class="stat" href={dogfoodFile}>
       <b>{stat.big}</b>
       <span class="bars" aria-hidden="true"><i style={`--w:${(stat.share * 100).toFixed(1)}%`}></i></span>
@@ -981,6 +985,7 @@ const stats = [
   .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: .9rem; margin: .9rem 0 0; }
   .shapes figure { margin: 0; padding: .8rem .9rem; border: 1px solid var(--nb-border); border-radius: 10px; }
   .shapes figcaption { margin: 0 0 .5rem; font-size: .8rem; color: var(--nb-muted-foreground); }
+  .stats.four { grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
   .case-gap { margin: .6rem 0 0; font-size: .84rem; color: var(--nb-muted-foreground); }
   .stat .bars { display: block; height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--nb-foreground) 10%, transparent); overflow: hidden; }
   .stat .bars i { display: block; height: 100%; width: var(--w); background: #f38020; }
