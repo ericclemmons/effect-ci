@@ -9,11 +9,7 @@ function* checks() {
   return yield* actions.verifyPython
 }
 
-const workflow = CI.on({
-  Push: checks,
-  PullRequest: checks,
-  MergeQueue: checks,
-})
+const workflow = CI.on(["Push", "PullRequest", "MergeQueue"], checks)
 
 export const local = ({ root }: { readonly root: string }) => LocalContainer.makeRunner({
   image: "ghcr.io/jdx/mise:2026.9.11-debian",

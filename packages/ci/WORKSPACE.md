@@ -152,6 +152,14 @@ need a host-local path. Absolute paths and `..` are rejected.
 
 [Read project input](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
 
+## readJson
+
+`workspace.readJson(path, schema)` reads a JSON file and decodes it. A missing
+file or a wrong shape fails the step and names the file. A plan doesn't run the
+command that writes the file, so give it a value with `CI.whenPlanning`:
+
+[Read what a command wrote](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {3-5}")
+
 ## restore
 
 `checkpoint.restore()` returns the saved workspace revision. It does not undo

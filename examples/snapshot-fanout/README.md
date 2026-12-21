@@ -38,7 +38,7 @@ at once. `prepare()` runs once. Exporting `left` and `right` lets an Effect CI
 host run each check in its own Container; each Container checks out and runs
 `prepare()` itself, as a GitHub job does:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {5-6,9-11}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {5-6,8}")
 
 The workflow also exports a [local adapter](./.agents/ci/local.ts) for
 `effect-ci run`. It copies the example's `app/` directory per action. It

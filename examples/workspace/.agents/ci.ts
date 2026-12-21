@@ -13,7 +13,4 @@ function* checks() {
   return yield* actions.restore
 }
 
-export default CI.on({
-  Push: checks,
-  MergeQueue: checks,
-})
+export default CI.on(["Push", "MergeQueue"], checks)

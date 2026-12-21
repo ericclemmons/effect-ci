@@ -91,4 +91,9 @@ retry policy, `yield* CI.executionMode` is `"plan"` or `"execute"`, and
 fails after the original failure, the step fails with `RollbackError`, which
 keeps both causes.
 
+A plan records `workspace.exec` without running it. For anything else a plan can't
+do, `effect.pipe(CI.whenPlanning(() => value))` gives the plan `value` instead:
+
+[Publish through a service](../../examples/containerless-site/.agents/ci.ts "source 'CI.whenPlanning'")
+
 [Execution mode and force](./src/index.ts#symbol=executionMode "source")

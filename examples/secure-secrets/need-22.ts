@@ -7,7 +7,4 @@ const test = CI.step("test", function* () {
   yield* w.exec("node check.mjs")
 })
 
-export default CI.on({
-  Push: () => test,
-  MergeQueue: () => test,
-})
+export default CI.on(["Push", "MergeQueue"], test)

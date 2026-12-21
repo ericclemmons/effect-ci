@@ -30,6 +30,6 @@ function* hosted({ raw }: CI.Event) {
 
 export default CI.on({
   Push: hosted,
-  MergeQueue: () => build,
+  MergeQueue: build,
   Dispatch: hosted,
 })

@@ -3,11 +3,7 @@ import { inputEvidenceCheckCache } from "@effect-ci/github"
 
 import * as actions from "./ci/actions.ts"
 
-const workflow = CI.on({
-  Push: () => actions.lint,
-  PullRequest: () => actions.lint,
-  MergeQueue: () => actions.lint,
-})
+const workflow = CI.on(["Push", "PullRequest", "MergeQueue"], actions.lint)
 
 
 export const local = ({ root }: { readonly root: string }): CI.RunConfiguration => {

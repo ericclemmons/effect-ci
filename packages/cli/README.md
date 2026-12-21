@@ -386,7 +386,7 @@ Ask only on main, or every branch push asks too:
 ```ts
 Push: function* () {
   yield* CI.all([lint, build])
-  yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+  yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
 },
 ```
 

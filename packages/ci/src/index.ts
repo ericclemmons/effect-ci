@@ -9,12 +9,14 @@ import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import { dual } from "effect/Function"
 import * as Result from "effect/Result"
 import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
+import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
@@ -474,6 +476,17 @@ export const executionMode = Effect.gen(function* () {
   return (yield* Runtime).mode
 })
 
+/**
+ * In a plan, succeeds with `value` instead of running the effect:
+ * `site.publish(source).pipe(CI.whenPlanning(() => emptySite))`. For what a plan can't do, such as
+ * reading a file a command writes. `workspace.exec` needs none: a plan records commands without running them.
+ */
+export const whenPlanning: {
+  <A2>(value: () => A2): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A | A2, E, R | Runtime>
+  <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime>
+} = dual(2, <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime> =>
+  Effect.flatMap(executionMode, (mode): Effect.Effect<A | A2, E, R> => mode === "plan" ? Effect.sync(value) : self))
+
 /** Whether this run skips cache reuse, so toolchains can bypass their own caches too. */
 export const forced = Effect.gen(function* () {
   return (yield* Runtime).force
@@ -865,7 +878,7 @@ export class Workspace {
       }
       // A command the tracer doesn't see: its step can't be replayed.
       if (own?.replay) own.replay.uncached = true
-      if (bindings) Trace.unseenWrites(yield* SecretWrites, Trace.cacheRoot(workspace.cwd))
+      if (bindings && runtime.mode === "execute") Trace.unseenWrites(yield* SecretWrites, Trace.cacheRoot(workspace.cwd))
       return yield* runtime.execute(stepId, workspace, command, direct)
     })
   }
@@ -883,6 +896,18 @@ export class Workspace {
 
       return yield* runtime.readFile(stepId, workspace, path)
     })
+  }
+
+  /** Reads a JSON file through a schema: `workspace.readJson("package.json", Schema.Struct({ version: Schema.String }))`. */
+  readJson<S extends Schema.Constraint>(
+    path: string,
+    schema: S,
+  ): Effect.Effect<S["Type"], unknown, Runtime | CurrentStep | S["DecodingServices"]> {
+    return Effect.flatMap(this.readFile(path), (text) => text === undefined
+      ? Effect.fail(new WorkflowOperationError(`${path} doesn't exist`))
+      : Schema.decodeEffect(Schema.fromJsonString(schema))(text).pipe(
+        Effect.mapError((error) => new WorkflowOperationError(`${path}: ${error.message}`, { cause: error })),
+      ))
   }
 
   exists(path: string): Effect.Effect<boolean, unknown, Runtime | CurrentStep> {
@@ -1936,13 +1961,17 @@ export const optional = <A, E, R>(
 }
 
 /**
- * Conditionally executes an action while preserving the predicate in the plan.
+ * Runs a step only when the event matches, and shows the condition in the plan:
+ * `deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))`.
  * Use ordinary Effect control flow for runtime-only decisions; use `when` when
  * operators and remote runners need to inspect the branch before execution.
  */
-export const when = <A, E, R>(
-  condition: Condition,
+export const when: {
+  (condition: Condition): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A | undefined, E, R | Runtime | CurrentStep | WorkflowEvent>
+  <A, E, R>(self: Effect.Effect<A, E, R>, condition: Condition): Effect.Effect<A | undefined, E, R | Runtime | CurrentStep | WorkflowEvent>
+} = dual(2, <A, E, R>(
   effect: Effect.Effect<A, E, R>,
+  condition: Condition,
 ): Effect.Effect<A | undefined, E, R | Runtime | CurrentStep | WorkflowEvent> => {
   const stepId = actionIds.get(effect as object)
   if (!stepId) throw new Error("CI.when expects a CI action or step")
@@ -1979,7 +2008,7 @@ export const when = <A, E, R>(
   const definition = actionDefinitions.get(effect as object)
   if (definition) actionDefinitions.set(conditional as object, definition)
   return conditional
-}
+})
 
 export interface AllOptions {
   /** How many actions run at once. Default: all of them. `1` runs them in order. */
@@ -2086,16 +2115,18 @@ export const step = <A>(
  * Gives a step a step that reverses it: `CI.step("deploy", …).pipe(CI.rollback(undo))`.
  * The undo step runs once if the step fails after its retries, or a later step fails.
  */
-export const rollback = (undo: Effect.Effect<unknown, unknown, any>) =>
-  <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-    const definition = actionDefinitions.get(self as object)
-    if (!definition || !stepDefinitions.has(self)) throw new Error("CI.rollback expects a CI step")
-    const undoId = actionIds.get(undo as object)
-    if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
-    const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
-    stepDefinitions.set(effect, definition.id)
-    return effect
-  }
+export const rollback: {
+  (undo: Effect.Effect<unknown, unknown, any>): <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>) => Effect.Effect<A, unknown, Runtime | CurrentStep>
+  <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep>
+} = dual(2, <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
+  const definition = actionDefinitions.get(self as object)
+  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.rollback expects a CI step")
+  const undoId = actionIds.get(undo as object)
+  if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
+  const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
+  stepDefinitions.set(effect, definition.id)
+  return effect
+})
 
 /**
  * Runs a step every time: `CI.step("smoke test production", …).pipe(CI.always)`. Every other
@@ -2120,38 +2151,45 @@ export const workflow = <A>(
   return defineWorkflow(id, effect, [])
 }
 
-/** One handler per event tag: each gets its own event, narrowed by `_tag`. */
-export type EventHandlers = {
-  readonly [K in EventTag]?: (event: Extract<Event, { readonly _tag: K }>) =>
+/** What a `CI.on` handler does: a step or any effect, a workflow, or a function of the event. */
+export type EventHandler<Tag extends EventTag> =
+  | Effect.Effect<any, any, any>
+  | Workflow<any>
+  | ((event: Extract<Event, { readonly _tag: Tag }>) =>
     | void
     | Generator<any, any, any>
     | Effect.Effect<any, any, any>
     | Workflow<any>
-    | Promise<unknown>
+    | Promise<unknown>)
+
+/** One handler per event tag: each gets its own event, narrowed by `_tag`. */
+export type EventHandlers = {
+  readonly [K in EventTag]?: EventHandler<K>
 }
 
-
-/** Does nothing: what a `CI.on` handler returns for an event it chooses to skip. */
-export const ignore: Effect.Effect<void> = Effect.void
-
 /**
- * Routes each event to its own handler, like `Effect.catchTags`:
- * `export default CI.on({ Push: () => checks, FlagChanged: ({ flag }) => announce(flag) })`.
+ * Routes each event to its handler. Several events can share one, as with `Effect.catchTag`:
+ * `export default CI.on(["Push", "MergeQueue"], checks)`. Or give each its own, as with `Effect.catchTags`:
+ * `export default CI.on({ Push: checks, FlagChanged: ({ flag }) => announce(flag) })`.
  * An event with no handler runs nothing. On a host it starts no run at all, so
  * push-only work (checkout, install, checks) never runs for an alert or a flag.
  * It has no name: the CLI names a default export after the project, and a named
  * export after its export name (`export const nightly = CI.on({ Schedule })` is "nightly").
  */
-export const on = (handlers: EventHandlers): Workflow<void> => {
+export const on: {
+  <const Tags extends readonly [EventTag, ...ReadonlyArray<EventTag>]>(tags: Tags, handler: EventHandler<Tags[number]>): Workflow<void>
+  (handlers: EventHandlers): Workflow<void>
+} = (first: ReadonlyArray<EventTag> | EventHandlers, shared?: EventHandler<any>): Workflow<void> => {
+  const handlers: EventHandlers = Array.isArray(first) ? Object.fromEntries(first.map(tag => [tag, shared])) : first as EventHandlers
   const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, event => {
     // Which handler runs, not what its steps do: only a host's pass of the whole workflow depends on it.
     const { _tag: tag } = EventInputs.unwatched(event)
     EventInputs.reportField("_tag")
-    const handler = handlers[tag] as ((event: Event) => unknown) | undefined
+    const handler = handlers[tag] as EventHandler<any> | undefined
     if (!handler) return Effect.void
-    // A handler may return another workflow (`Push: () => checks`): run it, as `yield*` would.
+    // A handler may be or return another workflow (`Push: checks`): run it, as `yield*` would.
     return Effect.asVoid(bodyToEffect(() => {
-      const result = handler(event)
+      const result = typeof handler === "function" ? handler(event as never) : handler
       return workflowDefinitions.has(result as never) ? (result as Workflow<unknown>).effect : result as never
     }))
   })
@@ -3466,7 +3504,8 @@ const interpret = <A>(
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
       Effect.provideService(SecretWrites, secretWrites),
-      Effect.ensuring(Effect.sync(() => Trace.endWrites(secretWrites))),
+      // A plan runs no command, and its sandbox refuses the read of `.git` this starts with.
+      Effect.ensuring(Effect.sync(() => { if (mode === "execute") Trace.endWrites(secretWrites) })),
       Effect.exit,
       Effect.ensuring(Effect.sync(() => { runningWorkflows-- })),
     )

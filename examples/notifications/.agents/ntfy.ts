@@ -20,6 +20,6 @@ const ntfy = CI.notifier("ntfy", async (event) => {
 export default CI.on({
   Push: function* () {
     yield* CI.all([lint, build])
-    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+    yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
 }).pipe(CI.provide(ntfy))

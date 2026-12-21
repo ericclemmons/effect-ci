@@ -25,12 +25,12 @@ const rollback = (body: unknown) => CI.step("rollback", function* () {
 })
 
 export default CI.on({
-  Push: () => test,
-  MergeQueue: () => test,
+  Push: test,
+  MergeQueue: test,
   WorkersAlert: ({ worker }) => CI.step("page", function* () {
     const workspace = yield* (yield* CI.Source).checkout()
     yield* workspace.exec(`echo paging for ${worker}`)
   }),
-  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
-  Webhook: ({ name, body }) => name === "rollback" ? rollback(body) : CI.ignore,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
+  Webhook: ({ name, body }) => name === "rollback" ? rollback(body) : Effect.void,
 })

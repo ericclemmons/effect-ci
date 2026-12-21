@@ -106,8 +106,9 @@ test("a run whose event no workflow handles passes and says nothing ran", () => 
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nothing-ran-"))
   try {
     writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      import * as Effect from "effect/Effect"
       const hello = CI.step("hello", function* () {})
-      export default CI.on({ Push: () => hello, PullRequest: () => CI.ignore })`)
+      export default CI.on({ Push: () => hello, PullRequest: Effect.void })`)
     const run = (event: string, command: string, format: string) => {
       const result = spawnSync(process.execPath, [bin, command, "--workflow", join(root, "workflow.ts"), `--format=${format}`],
         { cwd: root, env: { ...env, EFFECT_CI_EVENT: event }, encoding: "utf8" })

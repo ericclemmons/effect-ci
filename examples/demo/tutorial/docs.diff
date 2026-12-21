@@ -1,9 +1,10 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -5,7 +5,19 @@
+@@ -5,4 +5,16 @@
    return yield* workspace.exec("pnpm build");
  });
  
+-export default CI.on(["Push", "MergeQueue"], build);
 +function* checks() {
 +  const source = yield* CI.Source;
 +  const changes = yield* source.changes();
@@ -16,9 +17,4 @@
 +  return yield* build;
 +}
 +
- export default CI.on({
--  Push: () => build,
--  MergeQueue: () => build,
-+  Push: checks,
-+  MergeQueue: checks,
- });
++export default CI.on(["Push", "MergeQueue"], checks);

@@ -5,7 +5,4 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm exec tsc -b && pnpm exec vp build");
 });
 
-export default CI.on({
-  Push: () => build,
-  MergeQueue: () => build,
-});
+export default CI.on(["Push", "MergeQueue"], build);

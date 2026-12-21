@@ -9,11 +9,11 @@ const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("
 const cicd = function* () {
   yield* validate;
   // In the plan (and the Slack bar) on every branch; runs on a main push only.
-  yield* CI.when(mainPush, deploy);
+  yield* deploy.pipe(CI.when(mainPush));
 };
 
 export default CI.on({
   Push: cicd,
   Dispatch: cicd,
-  PullRequest: () => validate,
+  PullRequest: validate,
 });

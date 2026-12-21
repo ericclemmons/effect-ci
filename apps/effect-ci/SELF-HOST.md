@@ -484,10 +484,10 @@ the run ends. Runs on other branches get no token. You never copy a token.
 
    export default CI.on({
      Push: function* ({ branch }) {
-       yield* lint();
+       yield* lint;
        if (branch === "main") return yield* deploy;
      },
-     MergeQueue: () => lint(),
+     MergeQueue: lint,
    });
    ```
 
@@ -664,7 +664,7 @@ function* runImage() {
   return yield* actions.runImage
 }
 
-export default CI.on({ Push: runImage, MergeQueue: runImage })
+export default CI.on(["Push", "MergeQueue"], runImage)
 ```
 
 The path resolves from the workflow file; a missing Dockerfile fails the plan,

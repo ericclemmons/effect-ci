@@ -9,11 +9,7 @@ function* checks() {
   return yield* actions.test
 }
 
-const workflow = CI.on({
-  Push: checks,
-  PullRequest: checks,
-  MergeQueue: checks,
-})
+const workflow = CI.on(["Push", "PullRequest", "MergeQueue"], checks)
 
 export const local = ({ root }: { readonly root: string }) =>
   LocalContainer.makeRunner({ image: "node:24-bookworm", root })

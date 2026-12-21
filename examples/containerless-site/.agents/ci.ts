@@ -11,40 +11,22 @@ export class SiteHost extends Context.Service<
     verify: (site: Site) => Effect.Effect<string, Error>;
   }
 >()("containerless-site/SiteHost") {}
-const checkout = CI.step<Files>(
-  "checkout from GitHub",
-  function* () {
-      if ((yield* CI.executionMode) === "plan") return {};
-      return yield* (yield* SiteHost).checkout;
-    },
-);
-const build = CI.step<Files>(
-  "build in Dynamic Worker",
-  function* () {
-      const source = yield* checkout;
-      if ((yield* CI.executionMode) === "plan") return {};
-      return yield* (yield* SiteHost).build(source);
-    },
-);
-const publish = CI.step<Site>(
-  "publish immutable site",
-  function* () {
-      const source = yield* checkout;
-      const assets = yield* build;
-      if ((yield* CI.executionMode) === "plan")
-        return { revision: "", sourceDigest: "", assetDigest: "", assets: {} };
-      return yield* (yield* SiteHost).publish(source, assets);
-    },
-);
-const verify = CI.step<string>(
-  "verify served site",
-  function* () {
-      const site = yield* publish;
-      if ((yield* CI.executionMode) === "plan") return "";
-      return yield* (yield* SiteHost).verify(site);
-    },
-);
-export default CI.on({
-  Push: () => verify,
-  MergeQueue: () => verify,
+const checkout = CI.step<Files>("checkout from GitHub", SiteHost.use((host) => host.checkout).pipe(
+  CI.whenPlanning(() => ({})),
+));
+const build = CI.step<Files>("build in Dynamic Worker", function* () {
+  const source = yield* checkout;
+  return yield* SiteHost.use((host) => host.build(source)).pipe(CI.whenPlanning(() => ({})));
 });
+const publish = CI.step<Site>("publish immutable site", function* () {
+  const source = yield* checkout;
+  const assets = yield* build;
+  return yield* SiteHost.use((host) => host.publish(source, assets)).pipe(
+    CI.whenPlanning(() => ({ revision: "", sourceDigest: "", assetDigest: "", assets: {} })),
+  );
+});
+const verify = CI.step<string>("verify served site", function* () {
+  const site = yield* publish;
+  return yield* SiteHost.use((host) => host.verify(site)).pipe(CI.whenPlanning(() => ""));
+});
+export default CI.on(["Push", "MergeQueue"], verify);

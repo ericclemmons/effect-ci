@@ -613,7 +613,7 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
       "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" }, "check-b": { result: "failed" } });
     // check-b comes after check-a.
     const ci = join(project, ".agents/ci.ts");
-    writeFileSync(ci, readFileSync(ci, "utf8").replaceAll("() => CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
+    writeFileSync(ci, readFileSync(ci, "utf8").replace("CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
     assert.deepEqual(await ends({ "check-a": [1, "broken"] }), { "check-a": { result: "failed" }, "check-b": { result: "cancelled", why: "check-a failed" } });
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
@@ -795,7 +795,7 @@ test("a step the run's event skips (CI.when) is no check: a gated deploy runs on
 test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", () => {
   const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
   const onMain = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
-  // .agents/ci.ts's Push handler: `yield* validate; yield* CI.when(mainPush, deployHost)`, and deploy host
+  // .agents/ci.ts's Push handler: `yield* validate; yield* deployHost.pipe(CI.when(mainPush))`, and deploy host
   // depends on install only. Its checks are their own (reused from the queue run's receipts); were they
   // its dependencies, its one Container would run every untraced test again.
   const nodes = [node("checkout"), node("install", ["checkout"]), node("build", ["install"]),

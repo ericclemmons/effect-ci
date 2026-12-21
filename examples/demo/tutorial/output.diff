@@ -1,19 +1,19 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -1,23 +1,39 @@
+@@ -1,20 +1,39 @@
  import * as CI from "effect-ci";
 +import {
 +  directoryDeployment,
 +  type DirectoryDeploymentReceipt,
 +} from "effect-ci/directory-deployment";
 +import { fileURLToPath, URL } from "node:url";
- 
++
 +const site = directoryDeployment({
 +  directory: fileURLToPath(new URL("../.effect-ci/deployed-site", import.meta.url)),
 +  paths: [".cloudflare/output/**"],
 +});
 +export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
-+
+ 
  export const build = CI.step("build", function* () {
    const workspace = yield* CI.workspace;
    return yield* workspace.exec("pnpm build");
@@ -35,9 +35,8 @@
 +  return yield* site.publish(workspace);
 +});
  
- export default CI.on({
--  Push: checks,
--  MergeQueue: checks,
+-export default CI.on(["Push", "MergeQueue"], checks);
++export default CI.on({
 +  Push: function* () {
 +    const source = yield* CI.Source;
 +    const changes = yield* source.changes();
@@ -51,5 +50,5 @@
 +    if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
 +    return yield* deploy;
 +  },
-+  MergeQueue: () => build,
- });
++  MergeQueue: build,
++});

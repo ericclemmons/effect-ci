@@ -21,9 +21,9 @@ export const deploy = CI.step("deploy", function* () {
 export default CI.on({
   Push: function* () {
     yield* build
-    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+    yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
-  MergeQueue: () => build,
+  MergeQueue: build,
 }).pipe(CI.provide(
   // On ntfy.sh, anyone who knows the topic can read it and tap Approve: make it hard to guess.
   Ntfy.layer({ topic: "deploys-5f3a9c1e7b2d" }),

@@ -20,7 +20,7 @@ Create `.agents/ci.ts`. `CI.image` runs the workflow in that image on an Effect
 CI host. The `local` export builds the same Dockerfile for `effect-ci run`'s
 local container:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {8,20}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {8,16}")
 
 The `import.meta.url` check keeps the workflow loadable in a Cloudflare Worker
 runner, which has no `import.meta.url` and names its container image itself.

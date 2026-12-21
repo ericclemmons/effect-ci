@@ -7,7 +7,4 @@ function* inOrder() {
   yield* build
 }
 
-export default CI.on({
-  Push: inOrder,
-  MergeQueue: inOrder,
-})
+export default CI.on(["Push", "MergeQueue"], inOrder)

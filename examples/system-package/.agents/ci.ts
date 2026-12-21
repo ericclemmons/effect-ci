@@ -10,11 +10,7 @@ function* verifyImageMagick() {
   return yield* actions.verifyImageMagick
 }
 
-const workflow = CI.on({
-  Push: verifyImageMagick,
-  PullRequest: verifyImageMagick,
-  MergeQueue: verifyImageMagick,
-})
+const workflow = CI.on(["Push", "PullRequest", "MergeQueue"], verifyImageMagick)
 
 export const local = ({ root }: { readonly root: string }) =>
   LocalContainer.makeRunner({ dockerfile: new URL("./Dockerfile", import.meta.url), root })

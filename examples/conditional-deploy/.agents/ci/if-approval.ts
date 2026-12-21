@@ -21,5 +21,5 @@ export default CI.on({
       yield* workspace.exec("echo deploy")
     }
   },
-  MergeQueue: () => CI.all([lint, build]),
+  MergeQueue: CI.all([lint, build]),
 })

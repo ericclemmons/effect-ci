@@ -2,11 +2,7 @@ import * as CI from "@effect-ci/ci"
 
 import { install } from "./ci/actions.ts"
 
-export default CI.on({
-  Push: run,
-  PullRequest: run,
-  MergeQueue: run,
-})
+export default CI.on(["Push", "PullRequest", "MergeQueue"], run)
 
 function* run() {
   const workspace = yield* install()
