@@ -172,7 +172,8 @@ catalogs:
       version: 1.11.1
 
 overrides:
-  '@cloudflare/vite-plugin>miniflare': 5.20261023.1-beta
+  '@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9>miniflare': 5.20261023.1-beta
+  cf@1.0.0-beta.12>miniflare: 5.20261023.1-beta
   miniflare: 5.20261201.0-beta
   workerd: 1.20261201.1
 
@@ -447,8 +448,8 @@ importers:
         version: 6.2.12
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -456,8 +457,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -508,8 +509,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -517,8 +518,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -536,8 +537,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -545,8 +546,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -567,8 +568,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -576,8 +577,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -595,8 +596,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -604,8 +605,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -626,8 +627,8 @@ importers:
         version: link:../../packages/local-container
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -635,8 +636,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -654,8 +655,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -666,8 +667,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       e2e:
         specifier: 0.19.0
         version: 0.19.0
@@ -688,8 +689,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -697,8 +698,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -711,14 +712,14 @@ importers:
   examples/d1-migration:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
       cf:
-        specifier: 1.0.0-beta.24
-        version: 1.0.0-beta.24(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       vite:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -751,14 +752,14 @@ importers:
   examples/deploy-hook:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       vite:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -773,8 +774,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -782,8 +783,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -804,8 +805,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -813,8 +814,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -835,8 +836,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -844,8 +845,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -872,8 +873,8 @@ importers:
         version: 3.6.2
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -884,8 +885,8 @@ importers:
         specifier: 5.0.3
         version: 5.0.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -980,8 +981,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -989,8 +990,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1046,8 +1047,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1061,8 +1062,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1111,8 +1112,8 @@ importers:
   examples/oidc-cf:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1120,8 +1121,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1136,14 +1137,14 @@ importers:
   examples/ordered-deploy/apps/backend:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       vite:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -1151,14 +1152,14 @@ importers:
   examples/ordered-deploy/apps/frontend:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       vite:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -1173,8 +1174,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1182,8 +1183,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1204,8 +1205,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1213,8 +1214,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1232,8 +1233,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1241,8 +1242,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1260,8 +1261,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1269,8 +1270,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1337,8 +1338,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1352,8 +1353,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1368,8 +1369,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1383,8 +1384,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1431,8 +1432,8 @@ importers:
         version: link:../../packages/local-container
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1440,8 +1441,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1496,8 +1497,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1505,8 +1506,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1546,8 +1547,8 @@ importers:
         version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1555,8 +1556,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1573,14 +1574,14 @@ importers:
   examples/workers-deploy:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       vite:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -1971,8 +1972,8 @@ importers:
         version: link:../../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -1980,8 +1981,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2005,8 +2006,8 @@ importers:
         version: link:../../../packages/source-tools
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2014,8 +2015,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2026,8 +2027,8 @@ importers:
   test/apps/hmd-demo:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2035,8 +2036,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2057,8 +2058,8 @@ importers:
         version: 4.2.1
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2066,8 +2067,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2082,8 +2083,8 @@ importers:
         version: link:../../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2091,8 +2092,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2150,8 +2151,8 @@ importers:
         version: 2.2.2(@modelcontextprotocol/sdk@1.30.0(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.1))(supports-color@10.2.2)(typescript@7.1.1-rc)(ws@8.22.0)(zod@4.6.1)
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2162,8 +2163,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2174,8 +2175,8 @@ importers:
   test/apps/repair-events:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2183,8 +2184,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2195,8 +2196,8 @@ importers:
   test/apps/repair-incident:
     devDependencies:
       '@cloudflare/vite-plugin':
-        specifier: 2.0.0-beta.sha-52b0dc0e9
-        version: 2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
+        specifier: 2.0.0-rc.9
+        version: 2.0.0-rc.9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
@@ -2204,8 +2205,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       cf:
-        specifier: 1.0.0-beta.12
-        version: 1.0.0-beta.12(@types/node@26.6.3)
+        specifier: 1.0.0-rc.7
+        version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -2873,9 +2874,6 @@ packages:
   '@cloudflare/build-output-utils@0.8.5':
     resolution: {integrity: sha512-xnwcDCyBSErZeOj5eUy1gTrmVjwIY51TZ0Pz9W7mZqLGA3IkIckud7dNtFdGhKSXL2szfxBRbGM4R4qFE4SoPA==}
 
-  '@cloudflare/build-output-utils@0.9.5':
-    resolution: {integrity: sha512-/OYHkTHFTqvImsY68psI+mhjNRE4Xcsm/oUqZzFY81KufBVfeYWZGYrhsDnwarKw7cEJO/htFF/dOZtoMgWajg==}
-
   '@cloudflare/build-output-utils@1.0.0-rc.6':
     resolution: {integrity: sha512-76HLkywpc/bIuWhY8nmNzy1pcLHCeK3p8SC6wdAtB1MYcbJK9fp+E2O+vwh4TcqWUJZJ9mNnMOxulF1zbHL5LA==}
 
@@ -2891,9 +2889,6 @@ packages:
 
   '@cloudflare/config@0.23.0':
     resolution: {integrity: sha512-oE0S7X54esZmJHr9hhCoqODR+yTxxkSYWCLtRiItQdPs0gQuqYw9a13zChhK+8DmdCUJIFBsMAR6t+mfu8g+9w==}
-
-  '@cloudflare/config@0.28.1':
-    resolution: {integrity: sha512-pQS0jJmk2grEK2XdkvJxyk8y8W607D4daOrEdv+iyqSslSLTvH7lChF/3fpCQIy//3rBLUnzanZ8rgyekbh0/g==}
 
   '@cloudflare/config@1.0.0-rc.5':
     resolution: {integrity: sha512-EJGL1OqAj4NZpAscupy8i+tOcYpjJI0WPCg3rAytBHKoV+DtrrOVgZZIq52fDj7k99AAdrw+J5KjPJYVfluKMg==}
@@ -2962,9 +2957,6 @@ packages:
         optional: true
       satori:
         optional: true
-
-  '@cloudflare/runtime-types@0.1.16':
-    resolution: {integrity: sha512-znHsvvjWm7Q0uydqdZqZAFfoLj9CTYjRyeUVF3j8gf2SVAkZvb56rOXiLVinueCcCcimdzDleudJ43svdLLzqg==}
 
   '@cloudflare/runtime-types@0.1.36':
     resolution: {integrity: sha512-I3HSTmvL5T1ZLKTdCH6+T4qnOCMWHeS4C6DZbUd2daNEBgrn+R9ivvHHIuBCMdfebv4ymIfsDoeg0EzNWZeZvQ==}
@@ -5990,11 +5982,6 @@ packages:
   cf@1.0.0-beta.12:
     resolution: {integrity: sha512-tyQ+Jpnw+4NDwDtl7ZNteXBm7N0TeJ6gYww79kkabpcYoCEXkUUpmt9BlDUKH8ub17tjAeiuyqa9NQzH0vp2Aw==}
     engines: {node: '>=22'}
-    hasBin: true
-
-  cf@1.0.0-beta.24:
-    resolution: {integrity: sha512-33uVpEZTtHjEQEpBKP6Y38hq/kCG0eNdVS5H7ojY8JVX8BwWo3ywKcif4lWc6K9IgognY1AhsEWpDAeL6RadRQ==}
-    engines: {node: ^22.23.0 || ^24.22.0 || ^26.12.0}
     hasBin: true
 
   cf@1.0.0-rc.7:
@@ -9462,10 +9449,6 @@ snapshots:
     dependencies:
       '@cloudflare/config': 0.23.0
 
-  '@cloudflare/build-output-utils@0.9.5':
-    dependencies:
-      '@cloudflare/config': 0.28.1
-
   '@cloudflare/build-output-utils@1.0.0-rc.6':
     dependencies:
       '@cloudflare/config': 1.0.0-rc.5
@@ -9483,10 +9466,6 @@ snapshots:
   '@cloudflare/config@0.23.0':
     dependencies:
       zod: 4.4.3
-
-  '@cloudflare/config@0.28.1':
-    dependencies:
-      zod: 4.6.6
 
   '@cloudflare/config@1.0.0-rc.5':
     dependencies:
@@ -9608,16 +9587,6 @@ snapshots:
       - terser
       - tsx
 
-  '@cloudflare/runtime-types@0.1.16(@types/node@26.6.3)':
-    dependencies:
-      miniflare: 5.20261201.0-beta(@types/node@26.6.3)
-      workerd: 1.20261201.1
-    transitivePeerDependencies:
-      - '@types/node'
-      - bufferutil
-      - kerberos
-      - utf-8-validate
-
   '@cloudflare/runtime-types@0.1.36(@types/node@26.6.3)':
     dependencies:
       miniflare: 5.20261201.0-beta(@types/node@26.6.3)
@@ -9664,23 +9633,6 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261201.1
 
-  '@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)':
-    dependencies:
-      '@cloudflare/build-output-utils': 0.8.4
-      '@cloudflare/config': 0.22.0
-      '@cloudflare/runtime-types': 0.1.6(@types/node@26.6.3)
-      '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261201.1)
-      miniflare: 5.20261023.1-beta(@types/node@26.6.3)
-      unenv: 2.0.0-rc.24
-      vite: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
-      ws: 8.21.0
-    transitivePeerDependencies:
-      - '@types/node'
-      - bufferutil
-      - kerberos
-      - utf-8-validate
-      - workerd
-
   '@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.3)(vite@8.1.2(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261201.1)':
     dependencies:
       '@cloudflare/build-output-utils': 0.8.4
@@ -9704,7 +9656,7 @@ snapshots:
       '@cloudflare/config': 1.0.0-rc.7
       '@cloudflare/runtime-types': 0.1.38(@types/node@26.6.3)
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261201.1)
-      miniflare: 5.20261023.1-beta(@types/node@26.6.3)
+      miniflare: 5.20261201.0-beta(@types/node@26.6.3)
       unenv: 2.0.0-rc.24
       vite: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
       ws: 8.23.1
@@ -12301,21 +12253,8 @@ snapshots:
       '@cloudflare/config': 0.23.0
       '@cloudflare/runtime-types': 0.1.7(@types/node@26.6.3)
       blake3-wasm: 2.1.5
-      miniflare: 5.20261201.0-beta(@types/node@26.6.3)
+      miniflare: 5.20261023.1-beta(@types/node@26.6.3)
       minisearch: 7.2.0
-    transitivePeerDependencies:
-      - '@types/node'
-      - bufferutil
-      - kerberos
-      - utf-8-validate
-
-  cf@1.0.0-beta.24(@types/node@26.6.3):
-    dependencies:
-      '@cloudflare/build-output-utils': 0.9.5
-      '@cloudflare/config': 0.28.1
-      '@cloudflare/runtime-types': 0.1.16(@types/node@26.6.3)
-      blake3-wasm: 2.1.5
-      miniflare: 5.20261201.0-beta(@types/node@26.6.3)
     transitivePeerDependencies:
       - '@types/node'
       - bufferutil

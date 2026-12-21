@@ -27,6 +27,9 @@ concurrency:
 # anonymously. A step that logs in to a registry writes its own config.
 env:
   DOCKER_CONFIG: /tmp/effect-ci-docker-anon
+  # Every recipe handles a push; about 30 handle no pull request or dispatch, and would run
+  # nothing and pass. A step can still name another event.
+  EFFECT_CI_EVENT: push
 
 jobs:
   tutorial:
@@ -260,7 +263,9 @@ jobs:
           bun-version: 1.3.5
       - name: Run examples/${{ matrix.example }} (${{ matrix.mode }})
         env:
-          EFFECT_CI_EVENT: ${{ matrix.example == 'deploy-hook' && 'deploy_hook' || 'pull_request' }}
+          EFFECT_CI_EVENT: ${{ matrix.example == 'deploy-hook' && 'deploy_hook' || 'push' }}
+          # small-change has a step only when a diff is small enough to approve.
+          RECIPE_MAY_SKIP: ${{ matrix.example == 'small-change' && '1' || '' }}
           # Only the secrets recipe resolves a host secret; other recipes get none.
           GITHUB_TOKEN: ${{ matrix.example == 'secure-secrets' && github.token || '' }}
         run: |
@@ -272,7 +277,7 @@ jobs:
             workflow="test/fixtures/demo"
             actions=(lint check typecheck test build)
           fi
-          pnpm effect-ci --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}" --format=text
+          scripts/recipe.sh --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}"
 
   traced-cache:
     name: traced-cache / ${{ matrix.runner }}
@@ -445,7 +450,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install
-      - run: node --test examples/${{ matrix.example }}/.agents/ci/tests/${{ matrix.example }}.test.ts
+      # verification-evidence's tests have another name; its own step below runs them.
+      - if: matrix.example != 'verification-evidence'
+        run: node --test examples/${{ matrix.example }}/.agents/ci/tests/${{ matrix.example }}.test.ts
       - name: Verify persisted output-change decisions through the CLI
         if: matrix.example == 'conditional-deploy'
         run: node --test examples/conditional-deploy/verification/output-changes.test.ts examples/deploy-changed-output/workflow.test.ts
@@ -650,6 +657,8 @@ jobs:
           - example: workers-deploy
             workflow: examples/workers-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
+            # Its push deploys only on main; a pull request runs the same steps from any branch.
+            event: pull_request
           - example: workspace
             workflow: examples/workspace/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
@@ -680,7 +689,9 @@ jobs:
       workflow: ${{ matrix.workflow }}
       actions: ${{ matrix.actions || '[]' }}
       runs-on: ${{ matrix.runs-on }}
-      event: ${{ matrix.event || '' }}
+      # A called workflow doesn't get this file's `env`.
+      event: ${{ matrix.event || 'push' }}
+      require-steps: true
       cache-key: ${{ matrix.cache-key || '' }}
       cache-key-files: ${{ matrix.cache-key-files || '' }}
       cache-path: ${{ matrix.cache-path || '' }}
@@ -778,10 +789,8 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - name: Verify portable plan and Worker bundle
-        env:
-          EFFECT_CI_EVENT: workflow_dispatch
         run: |
-          pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
+          scripts/recipe.sh --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
           pnpm --filter ${{ matrix.package }} exec cf deploy \
             --dry-run \
             --containers-rollout=none
@@ -837,10 +846,8 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - name: Verify portable plan and Worker bundle
-        env:
-          EFFECT_CI_EVENT: workflow_dispatch
         run: |
-          pnpm effect-ci --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
+          scripts/recipe.sh --workflow examples/${{ matrix.example }}/.agents/ci.ts plan
           pnpm --filter ${{ matrix.package }} exec cf deploy \
             --dry-run \
             --containers-rollout=none
