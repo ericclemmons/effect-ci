@@ -45,6 +45,27 @@ for (const tabs of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
     }
   })
 }
+// Hover a timeline to scrub its window: the pointer's x is the time shown everywhere in it.
+for (const timeline of document.querySelectorAll<HTMLElement>(".timeline[data-span]:not(.axis-only)")) {
+  const root = timeline.closest<HTMLElement>("[data-play]")
+  const tracks = [...timeline.querySelectorAll<HTMLElement>(".track")]
+  if (!root || !tracks.length) continue
+  const span = Number(timeline.dataset.span)
+  timeline.addEventListener("pointermove", (event) => {
+    const box = tracks[0]!.getBoundingClientRect()
+    if (event.clientX < box.left || event.clientX > box.right) return
+    cancelAnimationFrame(frames.get(root) ?? 0)
+    frames.delete(root)
+    root.classList.remove("playing")
+    timeline.classList.add("scrubbing")
+    timeline.style.setProperty("--scrub-x", `${event.clientX - timeline.getBoundingClientRect().left}px`)
+    paint(root, ((event.clientX - box.left) / box.width) * span)
+  })
+  timeline.addEventListener("pointerleave", () => {
+    timeline.classList.remove("scrubbing")
+    paint(root, Infinity)
+  })
+}
 if (!reduced && "IntersectionObserver" in window) {
   // Every entry replays; leaving settles it finished.
   const seen = new IntersectionObserver((entries) => {

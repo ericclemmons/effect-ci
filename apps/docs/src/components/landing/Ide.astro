@@ -9,15 +9,16 @@ import { Code } from "../ui/code"
 import Window from "./Window.astro"
 import Term from "./Term.astro"
 import type { Line } from "./lines"
+import type { Source } from "./Window.astro"
 type Side = { file: string; code: string; lang: string; lines: Line[] }
-interface Props { title: string; effect: Side; github: Side; step?: number }
+interface Props { title: string; effect: Side; github: Side; step?: number; source?: Source }
 const { title, effect, github, step } = Astro.props
 // The taller file sizes nothing (height 0, then stretched to the row), so the row is the
 // shorter file's height and the taller one scrolls.
 const rows = (code: string) => code.split("\n").length
 const taller = rows(effect.code) > rows(github.code) ? "e" : rows(github.code) > rows(effect.code) ? "g" : undefined
 ---
-<Window title={title} class="ide" light>
+<Window title={title} class="ide" light source={Astro.props.source}>
   <div class="grid">
     <div class="tab e" style="grid-area: et">{effect.file}</div>
     <div class="tab g" style="grid-area: gt">{github.file}</div>

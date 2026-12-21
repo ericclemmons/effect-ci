@@ -1,10 +1,8 @@
 ---
-// The landing page's first screen: the prototype banner, the payoff, and one merge
-// commit on main run by both CIs, replayed at the recorded timing.
-import replay from "../../run-replay.json"
-import Race from "./Race.astro"
-
-const merge = replay.scenes.find(scene => scene.id === "merge")!
+// The landing page's first screen: the prototype banner, the payoff, then the lead demo
+// (an agent pushes, reads the failure, fixes it and lands it), then trying it locally.
+import AgentLoop from "./AgentLoop.astro"
+import { agentChat, agentPush } from "./agent-demo"
 ---
 <header class="hero">
   <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
@@ -14,17 +12,27 @@ const merge = replay.scenes.find(scene => scene.id === "merge")!
   </a>
 
   <div class="copy">
-    <h1>A better way to do CI: reduce the work, reuse every result.</h1>
-    <p class="lead">Every step is signed, cached and reused until its inputs change. Write it in TypeScript; run it on your laptop or your own Cloudflare account.</p>
+    <h1>CI for agents: <code>git push</code> is the feedback loop.</h1>
+    <p class="lead">Your agent pushes; the push runs the checks and answers with the failure. <code>main</code> only moves when they pass, and every pass is reused until its inputs change.</p>
     <div class="cta">
       <a class="primary" href="/install/">Install Effect CI</a>
       <a href="/walkthrough/">Start the walkthrough</a>
-      <pre class="install" aria-label="Install"><span class="dim">$</span> pnpm add --global effect-ci cf</pre>
     </div>
   </div>
+  <div class="demo" id="push-errors">
+    <AgentLoop title="your agent pushes a type error" chat={agentChat as never} lines={agentPush}
+      source={{ kind: "illustration", note: "Scripted chat and timing; the push lines are the host's real messages" }} />
+  </div>
 
-  <div class="race">
-    <Race title="" scene={merge} />
+  <!-- Try it: runs locally, no server, no account; works in a repository with no CI yet. -->
+  <div class="try" id="try-it">
+    <div>
+      <h2>Try it on your own repository.</h2>
+      <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
+    </div>
+    <pre aria-label="Try it"><span class="dim">$</span> pnpm add --global effect-ci cf
+<span class="dim">$</span> ci list
+<span class="dim">$</span> ci run build</pre>
   </div>
 </header>
 
@@ -34,18 +42,24 @@ const merge = replay.scenes.find(scene => scene.id === "merge")!
   .banner:hover { border-color: #f38020; }
   .pill { flex: none; font: 700 .68rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; padding: .35rem .5rem; border-radius: 999px; background: #f38020; color: #1a0e02; }
   .arrow { margin-left: auto; color: var(--nb-muted-foreground); }
-  .copy { padding-block: 3rem 2rem; max-width: 50rem; }
+  .copy { max-width: 50rem; padding-block: 2.5rem 1.6rem; }
+  h1 code { font-size: .86em; padding: 0 .15em; border-radius: 8px; background: color-mix(in oklab, #f38020 12%, transparent); }
+  .lead code { font-size: .9em; }
+  .demo { margin: 0 0 1.5rem; }
+  .try { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.5rem; align-items: center; margin: 0 0 2.5rem; padding: 1.3rem 1.4rem; border-radius: 14px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: var(--nb-card, var(--nb-background)); }
+  .try h2 { margin: 0 0 .35rem; font-size: 1.15rem; letter-spacing: -.01em; font-weight: 700; color: var(--nb-foreground); }
+  .try p { margin: 0 0 .9rem; font-size: .9rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .try pre { margin: 0; padding: .8rem 1rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .84rem/1.7 var(--nb-font-mono, ui-monospace, monospace); overflow-x: auto; }
+  .try .dim { color: #5d6776; }
+  @media (max-width: 760px) { .try { grid-template-columns: minmax(0, 1fr); } .copy { padding-block: 2rem 1.25rem; } }
   .copy .lead a { color: var(--nb-foreground); }
   .cta { align-items: center; }
-  .race { margin: 0 0 2.5rem; }
   h1 { margin: 0 0 1.1rem; font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; color: var(--nb-foreground); }
   .lead { margin: 0 0 1.6rem; font-size: 1.15rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; max-width: 34rem; }
   .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.1rem; }
   .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
   .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
   .cta a:hover { border-color: var(--nb-foreground); }
-  .install { margin: 0; display: inline-block; padding: .5rem .8rem; border-radius: 8px; border: 1px dashed var(--nb-border-strong, var(--nb-border)); font: .82rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); background: transparent; }
-  .install .dim { color: var(--nb-muted-foreground); }
-  @media (max-width: 960px) { .copy { padding-block: 2.25rem 1.5rem; } }
+
   @media (max-width: 520px) { .banner { font-size: .85rem; } }
 </style>
