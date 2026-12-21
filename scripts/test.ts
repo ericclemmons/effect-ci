@@ -70,6 +70,9 @@ const readWeights = (): Record<string, Weight> => {
 
 const register = new URL("./test-part/register.ts", import.meta.url).pathname
 
+/** Failed units' output, printed after the shard's summary so a tail-truncated log still shows it. */
+const failures: Array<string> = []
+
 /** One unit's `node --test`; its output shows when it fails. */
 const run = (unit: Unit) => new Promise<boolean>(resolve => {
   const started = Date.now()
@@ -85,7 +88,8 @@ const run = (unit: Unit) => new Promise<boolean>(resolve => {
     clearTimeout(deadline)
     const seconds = ((Date.now() - started) / 1000).toFixed(1)
     const name = `${unit.file}${unit.part ? ` (part ${unit.part})` : ""}`
-    process.stdout.write(status === 0 ? `✔ ${name} ${seconds} s\n` : `✖ ${name} failed (${status}) in ${seconds} s\n${output}\n`)
+    process.stdout.write(status === 0 ? `✔ ${name} ${seconds} s\n` : `✖ ${name} failed (${status}) in ${seconds} s\n`)
+    if (status !== 0) failures.push(`── ${name}\n${output.slice(-6000)}`)
     resolve(status === 0)
   })
 })
@@ -110,6 +114,7 @@ if (import.meta.main) {
   const started = Date.now()
   console.log(`test shard ${index}/${count}: ${selected.length} units, ${concurrency} at once`)
   const ok = await pool(selected, concurrency, run)
+  for (const failure of failures) console.log(failure)
   console.log(`test shard ${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
   if (!ok) process.exitCode = 1
 }
