@@ -20,8 +20,12 @@ test(
         contents: `
     import{WorkspaceContainer}from'./index.ts';
     export default{async fetch(request){const commands=[],input=await request.json();
-      const receiver={ensureRunning:async()=>{},markMutation:async()=>{},run:async(argv)=>{
-        commands.push([...argv]);return{exitCode:input.missingGit&&argv.at(-1)==='command -v git'?1:0,stdout:'',stderr:''};}};
+      let gitInstalled=false;
+      const receiver={ensureRunning:async()=>{},markMutation:async()=>{},checkoutAncestors:async()=>[],run:async(argv)=>{
+        commands.push([...argv]);
+        if(argv.some(part=>String(part).startsWith('apt-get update')))gitInstalled=true;
+        const prepare=argv[0]==='sh'&&String(argv[2]).includes('command -v git');
+        return{exitCode:prepare&&input.missingGit&&!gitInstalled?3:0,stdout:'',stderr:''};}};
       if(input.checkout)await WorkspaceContainer.prototype.checkout.call(receiver,'https://github.com/acme/private.git','a'.repeat(40),'/workspace/repository',input);
       else await WorkspaceContainer.prototype.waitUntilReady.call(receiver,input);
       return Response.json(commands);
@@ -67,9 +71,14 @@ test(
       assert.deepEqual(await call({ loginShell: false }), []);
       for (const missingGit of [false, true]) {
         const commands = await call({ checkout: true, missingGit, loginShell: false });
-        assert.deepEqual(commands[0], ["/bin/sh", "-c", "command -v git"]);
+        // One exec prepares the repository (git present, init, source identity): never a login shell.
+        assert.deepEqual(commands[0].slice(0, 2), ["sh", "-c"]);
+        assert.match(commands[0][2], /command -v git[\s\S]*git init[\s\S]*remote set-url origin/);
         assert.ok(commands.every((argv: string[]) => !argv.includes("-lc")));
-        if (missingGit) assert.match(commands[1][2], /^apt-get update/);
+        if (missingGit) {
+          assert.match(commands[1][2], /^apt-get update/);
+          assert.deepEqual(commands[2], commands[0]);
+        }
       }
     } finally {
       await runtime.dispose();

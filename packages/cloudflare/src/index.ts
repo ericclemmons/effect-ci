@@ -624,7 +624,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         enableInternet: true,
       })
       await this.waitUntilReady(options)
-      await this.restoredSnapshot(activeCheckpoint)
+      // Bookkeeping (when it was last used), not on the start's path.
+      this.ctx.waitUntil(this.restoredSnapshot(activeCheckpoint))
       this.workingCheckpointId = activeCheckpoint.id
       this.dirty = false
 
@@ -653,7 +654,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         await this.waitUntilReady(options)
         this.installedRestored = snapshot === installed
         console.info("[workspace] started from snapshot", { kind, installedKey })
-        await this.restoredSnapshot(snapshot)
+        // Bookkeeping (when it was last used), not on the start's path.
+        this.ctx.waitUntil(this.restoredSnapshot(snapshot))
         return
       } catch (error) {
         // A deleted or broken snapshot is only a missed shortcut: provision from the image.
@@ -1053,21 +1055,30 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const running = Date.now()
     await this.markMutation()
 
-    const git = await this.run(containerShell("command -v git", options))
+    // Disable credential helpers, inherited headers, redirects and repository hooks.
+    // These are non-secret switches: only the host proxy has authentication.
+    const gitPolicy = ["-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "http.followRedirects=false", "-c", "core.hooksPath=/dev/null"]
+    // Where a check's checkout spends its time (lever (c), docs: dog-1-fork-time).
+    const ms: Record<string, number> = {}
+    let mark = Date.now()
+    const lap = (name: string) => { const now = Date.now(); ms[name] = now - mark; mark = now }
+    // One exec, not four: right after a fast snapshot restore each exec round trip is slow, and the
+    // first git request reached the Worker ~2.2 s after the start (DOG-1). It runs while the
+    // host's outbound proxy is set up. It persists the canonical, token-free source identity.
+    const prepare = () => this.run(["sh", "-c", [
+      'T="$1"; R="$2"; shift 2',
+      "command -v git >/dev/null || exit 3",
+      // An empty repository, not a clone: the shallow fetch below brings the one commit.
+      'if [ -d "$T/.git" ]; then echo existing; else git init -q "$T" && git -C "$T" remote add origin "$R" || exit 4; fi',
+      'git "$@" -C "$T" remote set-url origin "$R" || exit 5',
+    ].join("\n"), "sh", targetDirectory, repository, ...gitPolicy])
 
-    if (git.exitCode !== 0) {
-      const installGit = await this.run(containerShell(
-        "apt-get update && apt-get install --yes --no-install-recommends ca-certificates git", options,
-      ))
-
-      if (installGit.exitCode !== 0) {
-        throw new Error(installGit.stderr || installGit.stdout || "git installation failed")
-      }
-    }
-
+    // Read through a function: the proxy (intercept) sets it while this method awaits.
+    const proxyFailure = (): string | undefined => this.gitCheckout?.failure
     if (this.gitCheckout) throw new Error("Git checkout already active")
     let remote = repository
-    if (token) {
+    const intercept = async () => {
+      if (!token) return
       const path = checkoutRepositoryPath(repository)
       const outbound = (this.ctx.exports as unknown as {
         GitCheckoutOutbound: (options: { props: { workspaceId: string; capability: string } }) => Fetcher
@@ -1078,36 +1089,26 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       this.gitCheckout = { repository, token, capability, expiresAt: Date.now() + 10 * 60_000 }
       remote = `http://${gitCheckoutHost}/${path}`
     }
-    // Disable credential helpers, inherited headers, redirects and repository hooks.
-    // These are non-secret switches: only the host proxy has authentication.
-    const gitPolicy = ["-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "http.followRedirects=false", "-c", "core.hooksPath=/dev/null"]
-    // Where a check's checkout spends its time (lever (c), docs: dog-1-fork-time).
-    const ms: Record<string, number> = {}
-    let mark = Date.now()
-    const lap = (name: string) => { const now = Date.now(); ms[name] = now - mark; mark = now }
     try {
-      const existing = await this.run(["test", "-d", `${targetDirectory}/.git`])
-
-      if (existing.exitCode !== 0) {
-        // An empty repository, not a clone: the shallow fetch below brings the one commit.
-        // A full clone first downloaded the whole history in every check's Container.
-        const clone = await this.run(["sh", "-c", 'git init -q "$1" && git -C "$1" remote add origin "$2"', "sh", targetDirectory, repository])
-
-        if (clone.exitCode !== 0) {
-          throw token ? new Error(this.gitCheckout?.failure ? `Authenticated git clone failed (${this.gitCheckout.failure})` : authenticatedGitFailure("clone", clone.stderr).message) : new Error(clone.stderr || clone.stdout || "git clone failed")
-        }
+      let [prepared] = await Promise.all([prepare(), intercept()])
+      if (prepared.exitCode === 3) {
+        const installGit = await this.run(containerShell(
+          "apt-get update && apt-get install --yes --no-install-recommends ca-certificates git", options,
+        ))
+        if (installGit.exitCode !== 0) throw new Error(installGit.stderr || installGit.stdout || "git installation failed")
+        prepared = await prepare()
       }
-
+      if (prepared.exitCode === 4)
+        throw token ? new Error(proxyFailure() ? `Authenticated git clone failed (${proxyFailure()})` : authenticatedGitFailure("clone", prepared.stderr).message) : new Error(prepared.stderr || prepared.stdout || "git clone failed")
+      if (prepared.exitCode !== 0) throw new Error("Git source identity update failed")
+      const existing = prepared.stdout.includes("existing")
       lap("init")
-      // Persist the canonical, token-free source identity, not the ephemeral proxy.
-      const origin = await this.run(["git", ...gitPolicy, "-C", targetDirectory, "remote", "set-url", "origin", repository])
-      if (origin.exitCode !== 0) throw new Error("Git source identity update failed")
       // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
       const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
       // A restored workspace (the installed snapshot of landed main) already holds an ancestor:
       // pinned as the baseline ref, the fetch below brings only the commits after it.
-      const restored = existing.exitCode === 0 ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
-      const baseline = existing.exitCode !== 0 ? await baselineChoice : undefined
+      const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
+      const baseline = !existing ? await baselineChoice : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
       // The baseline needs a ref: Git only offers what refs point at as `have` (FETCH_HEAD alone
@@ -1119,7 +1120,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const fetch = delta?.exitCode === 0 ? delta : onRestored?.exitCode === 0 ? onRestored : await fetchCommit(["--depth=1"], revision)
 
       if (fetch.exitCode !== 0) {
-        throw token ? new Error(this.gitCheckout?.failure ? `Authenticated git fetch failed (${this.gitCheckout.failure})` : authenticatedGitFailure("fetch", fetch.stderr).message) : new Error(fetch.stderr || fetch.stdout || "git fetch failed")
+        throw token ? new Error(proxyFailure() ? `Authenticated git fetch failed (${proxyFailure()})` : authenticatedGitFailure("fetch", fetch.stderr).message) : new Error(fetch.stderr || fetch.stdout || "git fetch failed")
       }
 
       lap("fetch")
