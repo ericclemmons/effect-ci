@@ -46,6 +46,26 @@ const sdkModule = (specifier: string): string | undefined => {
   return match && planSdkModules[`sdk/effect/${match[1]}.js`] !== undefined ? `sdk/effect/${match[1]}.js` : undefined;
 };
 
+const sdkImport = /(?:\bimport|\bexport)\s*(?:[\w*{}\s,$]+?\s*from\s*)?["'](\.[^"']+)["']|\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
+const closures = new Map<string, ReadonlyArray<string>>();
+/** The SDK modules `roots` reach: the sandbox loads only these (a ci.ts importing @effect-ci/ci needs ~90 of 318). */
+const sdkClosure = (roots: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const key = [...roots].sort().join("\n");
+  const known = closures.get(key);
+  if (known) return known;
+  const seen = new Set<string>();
+  const pending = [...roots];
+  while (pending.length) {
+    const name = pending.pop()!;
+    if (seen.has(name) || planSdkModules[name] === undefined) continue;
+    seen.add(name);
+    for (const match of planSdkModules[name]!.matchAll(sdkImport)) pending.push(normalize(`${name.split("/").slice(0, -1).join("/")}/${match[1] ?? match[2]}`) ?? "");
+  }
+  const closure = [...seen].sort();
+  closures.set(key, closure);
+  return closure;
+};
+
 const mainModule = (entry: string) => `import { WorkerEntrypoint } from "cloudflare:workers";
 import { planProgram } from "./sdk/runtime.js";
 import * as project from "./${entry}";
@@ -68,6 +88,7 @@ export const planInIsolate = async (options: {
   const reads: Array<string> = [];
   let bytes = 0;
   const pending = [entry];
+  const sdkRoots = new Set(["sdk/runtime.js"]);
   while (pending.length) {
     const path = pending.pop()!;
     if (modules[`project/${path}`] || reads.includes(path)) continue;
@@ -91,6 +112,7 @@ export const planInIsolate = async (options: {
       }
       const sdk = sdkModule(specifier);
       if (!sdk) { unsupported = true; return whole; }
+      sdkRoots.add(sdk);
       return `${prefix}${quote}${relative(`project/${path}`, sdk)}${quote}`;
     });
     // A dynamic import of a computed specifier can't be resolved ahead of time.
@@ -103,7 +125,7 @@ export const planInIsolate = async (options: {
   const worker = options.loader.get(id, async () => ({
     compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     mainModule: "main.js",
-    modules: { ...Object.fromEntries(Object.entries(planSdkModules).map(([name, js]) => [name, { js }])), ...sources },
+    modules: { ...Object.fromEntries(sdkClosure([...sdkRoots]).map(name => [name, { js: planSdkModules[name]! }])), ...sources },
     // Nothing to reach: no bindings, no environment, no outbound network.
     env: {}, globalOutbound: null,
     limits: { cpuMs: 2_000, subRequests: 0 },
