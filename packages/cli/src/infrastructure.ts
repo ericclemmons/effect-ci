@@ -206,7 +206,7 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
 }
 
 export const teardownText = (result: TeardownResult): string => {
-  if (!result.plan.length) return `Nothing recorded for host ${result.host}: setup state is in ~/.config/effect-ci.`
+  if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
   return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
     ...result.plan.map(step => `  ${step.action} ${step.resource}`),
     "",
