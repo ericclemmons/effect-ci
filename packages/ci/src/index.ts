@@ -1731,7 +1731,7 @@ const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): 
   const existing = runtime.definitions.get(definition.id)
   if (existing && existing !== definition &&
       (!definition.identity || existing.identity !== definition.identity)) {
-    throw new Error(`Duplicate CI action id: ${definition.id}`)
+    throw new Error(`Duplicate CI step id: ${definition.id}`)
   }
   if (!existing) runtime.definitions.set(definition.id, definition)
 }
