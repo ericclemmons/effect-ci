@@ -27,6 +27,7 @@
     "@resvg/resvg-wasm": "2.6.2",
     "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1",
+    "es-module-lexer": "3.0.4",
     "jose": "6.2.12",
     "sucrase": "3.35.1"
   },

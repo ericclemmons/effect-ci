@@ -838,11 +838,10 @@ test("a normal push starts no Container before its checks; a plan that needs one
   try {
     const { planProgram } = await import("./plan-runtime.ts");
     const planned = await planProgram(await import("../../../examples/supersede-by-inputs/.agents/ci.ts"), [], project);
-    const plans = { lookup: async () => undefined, save: async () => {} };
     const run = async (sandbox: boolean) => {
       const freed: number[] = [];
       const result = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
-        containers: 20, plans, ...(sandbox ? { planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"], dirs: [], goals: [] }) } : {}),
+        containers: 20, ...(sandbox ? { planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"], dirs: [], goals: [] }) } : {}),
         checkout: CI.Workspace.local(project), releasePlan: async () => { freed.push(Date.now()); } }));
       assert.equal(result.failure, undefined, String(result.failure));
       assert.deepEqual(result.commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);

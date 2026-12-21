@@ -55,7 +55,7 @@ const post = async (body: object, sign = secret, headers: Record<string, string>
 };
 const landed = async () => true;
 // The landed head's manifest (plan-manifest.ts), as the isolate reports it for ciTs.
-const routes = async (repo: string, revision: string) => repo === "app" && revision === head ? { default: ["Push", "FlagChanged"] } : undefined;
+const routes = async (repo: string, revision: string) => repo === "app" && revision === head ? { on: { default: ["Push", "FlagChanged"] } } : { refused: "it imports zod, which the sandbox doesn't have" };
 
 test("an event goes only to a CI.on handler written for it, never to a catch-all CI.workflow", () => {
   assert.equal(handles({ default: ["Push", "FlagChanged"] }, "FlagChanged"), true);
@@ -117,7 +117,7 @@ const fromCloudflare = (body: object, auth = secret) => new Request("https://hos
 test("a Cloudflare Notifications webhook becomes a WorkersAlert; one alert is one run", async () => {
   const { created, workflow } = runs();
   const environment = repository(ciTs);
-  const alertRoutes = async () => ({ default: ["Push", "WorkersAlert"] });
+  const alertRoutes = async () => ({ on: { default: ["Push", "WorkersAlert"] } });
   const body = cloudflareAlert({ script_name: "checkout-api", dashboard_link: "https://dash.cloudflare.com/x" });
   const first = await ingestEvent(fromCloudflare(body), environment, workflow, landed, alertRoutes);
   const resent = await ingestEvent(fromCloudflare(body), environment, workflow, landed, alertRoutes);

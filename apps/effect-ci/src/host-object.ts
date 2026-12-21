@@ -2,20 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
-import type { CheckReads } from "@effect-ci/cloudflare";
-import type { PlannedCheck } from "./standalone-program.ts";
 import type { DependencyImage } from "./dependency-image.ts";
-import type { WorkflowManifest } from "./plan-manifest.ts";
-import { putManifest, type ManifestStorage } from "./manifest-ttl.ts";
-
-/** A plan a host run made, and the checkout paths it read. */
-export interface PlanEntry {
-  readonly commit: string;
-  readonly reads: CheckReads;
-  readonly checks: ReadonlyArray<PlannedCheck>;
-}
-// Distinct plans per project, newest first: one per live set of inputs (branches).
-const maximumPlans = 5;
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;
@@ -24,8 +11,8 @@ interface HostEnvironment {
   readonly EFFECT_CI_MAX_CONTAINERS?: string;
 }
 
-/** The host's one Object (`hostObject`, named "host"): check receipts, the run index, plans,
- * manifests and built images, and the Container budget (container-budget.ts). Receipts' integrity
+/** The host's one Object (`hostObject`, named "host"): check receipts, the run index
+ * and built images, and the Container budget (container-budget.ts). Receipts' integrity
  * comes from the host's signature, not from this store. Receipts are `${repo}/` keys; everything
  * else is a `#` key, so none collide. */
 export class Host extends DurableObject<HostEnvironment> {
@@ -75,26 +62,6 @@ export class Host extends DurableObject<HostEnvironment> {
   }
   async setLanded(repo: string, branch: string, revision: string): Promise<void> {
     await this.ctx.storage.put(`#landed/${repo}/${branch}/${revision}`, Date.now());
-  }
-
-  // Plans (standalone-worker.ts planCache). `#plan/` keys never collide either.
-  async plans(repo: string, key: string): Promise<ReadonlyArray<PlanEntry>> {
-    return (await this.ctx.storage.get<ReadonlyArray<PlanEntry>>(`#plan/${repo}/${key}`)) ?? [];
-  }
-  async addPlan(repo: string, key: string, entry: PlanEntry): Promise<void> {
-    const existing = await this.plans(repo, key);
-    const same = JSON.stringify([entry.reads, entry.checks]);
-    await this.ctx.storage.put(`#plan/${repo}/${key}`,
-      [entry, ...existing.filter(plan => JSON.stringify([plan.reads, plan.checks]) !== same)].slice(0, maximumPlans));
-  }
-
-  // Workflow manifests by commit (plan-manifest.ts). `#manifest/` keys never collide either.
-  async manifest(repo: string, key: string): Promise<WorkflowManifest | undefined> {
-    return this.ctx.storage.get<WorkflowManifest>(`#manifest/${repo}/${key}`);
-  }
-  async setManifest(repo: string, key: string, manifest: WorkflowManifest): Promise<void> {
-    // Kept 14 days: a miss makes it again (manifest-ttl.ts).
-    await putManifest(this.ctx.storage as unknown as ManifestStorage, `#manifest/${repo}/${key}`, manifest, Date.now());
   }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.

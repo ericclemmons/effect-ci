@@ -51,7 +51,7 @@ export default {
     const path = new URL(request.url).pathname;
     if (isEventsRoute(path)) {
       const result = await ingestEvent(request, { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci", EFFECT_CI_EVENTS_SECRET: "local-secret" }, env.RUN, async () => true,
-        async () => ({ default: ["Push", "WorkersAlert"] }));
+        async () => ({ on: { default: ["Push", "WorkersAlert"] } }));
       return Response.json(result, { status: result.status === "started" ? 201 : result.status === "ignored" ? 202 : result.code });
     }
     const instance = await env.RUN.get(path.slice("/runs/".length));
