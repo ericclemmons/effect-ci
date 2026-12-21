@@ -40,7 +40,22 @@ await CI.runPromise(CI.workflow("law", () => CI.all([holder, sibling])), { outpu
   source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace")) } })
 `
 
+// A step that runs sudo fails (no_new_privs, and no sudoers for a step), and says to use CI.image.
+const sudoLaw = `import * as CI from "../src/index.ts"
+import * as Effect from "effect/Effect"
+import { writeFileSync } from "node:fs"
+const denied = CI.step("denied", function* () {
+  const workspace = yield* (yield* CI.Source).checkout()
+  return yield* workspace.exec("sudo apt-get update")
+})
+const failure = await CI.runPromise(CI.workflow("no-sudo", () => denied), { output: "silent", ci: true,
+  source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace")) } }).then(() => "passed", error => JSON.stringify(error))
+writeFileSync("/workspace/denied", failure)
+`
+
 const inContainer = `set -eu
+printf '#!/bin/sh\\necho "sudo: The \\\\"no new privileges\\\\" flag is set, which prevents sudo from running as root." >&2\\nexit 1\\n' > /usr/local/bin/sudo
+chmod 755 /usr/local/bin/sudo
 mkdir -p /workspace && chown node:node /workspace && cd /workspace
 node /law/daemon.mjs /run/effect-ci-steps/spawner > /tmp/daemon.log 2>&1 &
 for i in $(seq 1 100); do [ -S /run/effect-ci-steps/spawner ] && break; sleep 0.1; done
@@ -50,6 +65,8 @@ cli EFFECT_CI_STEP_SPAWNER=/run/effect-ci-steps/spawner
 report daemon
 cli
 report control
+setpriv --reuid=node --regid=node --clear-groups env HOME=/home/node EFFECT_CI_STEP_SPAWNER=/run/effect-ci-steps/spawner node /repo/packages/ci/$LAW/sudo.ts
+echo "{\\"hint\\":\\"$(grep -c 'Install system packages with CI.image' denied || true)\\"}"
 `
 
 test("a step's commands cannot read the CLI's or another step's environment through /proc", { skip: !docker && `needs Docker and ${image}` }, () => {
@@ -58,9 +75,10 @@ test("a step's commands cannot read the CLI's or another step's environment thro
   try {
     writeFileSync(join(lawDirectory, "law.ts"), law)
     writeFileSync(join(lawDirectory, "daemon.mjs"), stepUsersDaemon)
+    writeFileSync(join(lawDirectory, "sudo.ts"), sudoLaw)
     const output = execFileSync("docker", ["run", "--rm", "-v", `${repo}:/repo:ro`, "-v", `${lawDirectory}:/law:ro`,
       "-e", `LAW=${lawDirectory.split("/").at(-1)}`, "--security-opt", "no-new-privileges", image, "sh", "-c", inContainer], { encoding: "utf8", timeout: 180_000 })
-    const [isolated, control] = output.trim().split("\n").map(line => JSON.parse(line) as Record<string, string>)
+    const [isolated, control, sudo] = output.trim().split("\n").map(line => JSON.parse(line) as Record<string, string>)
     // The control: without the daemon, the sibling's scan finds LP_CANARY (the CLI's environment).
     assert.notEqual(control!.sibling.trim(), "", "the probe sees a shared-uid CLI's environment")
     assert.equal(isolated!.noNewPrivs, "1", "as on a host: no_new_privs")
@@ -70,5 +88,7 @@ test("a step's commands cannot read the CLI's or another step's environment thro
     const uids = isolated!.uids.trim().split(" ").map(Number)
     assert.equal(uids.length, 2, "each step its own uid")
     assert.ok(uids.every(uid => uid >= 20000), String(uids))
+    // sudo fails on a host; the failure says to install system packages with CI.image.
+    assert.equal(sudo!.hint, "1", "a step's failed sudo names CI.image")
   } finally { rmSync(lawDirectory, { recursive: true, force: true }) }
 })
