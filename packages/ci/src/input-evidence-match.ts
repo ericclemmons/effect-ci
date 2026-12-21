@@ -8,7 +8,8 @@ export type PathEvidence =
   | { readonly type: "dir"; readonly entries?: ReadonlyArray<string>; readonly mayBeMissing?: true }
   | { readonly type: "missing" }
 
-/** What a frozen-lockfile install of this lockfile puts in `node_modules`. A file there that Git tracks is an input of its own. */
+/** The install behind the `node_modules` files a run read. Those files are in `inputs`, by content: an install
+ * script may have generated them, so the lockfile alone never stands for them. */
 export interface LockfileEvidence {
   /** Relative to the evidence root, such as `pnpm-lock.yaml`. */
   readonly path: string
@@ -16,6 +17,8 @@ export interface LockfileEvidence {
   /** `package.json#packageManager` or `devEngines.packageManager` (such as `pnpm@10.18.0`),
    * else the manager the lockfile names. */
   readonly packageManager: string
+  /** The installed files it read are in `inputs`. Evidence without this is older, and never matches. */
+  readonly filesCompared?: true
 }
 
 export interface InputEvidence {
@@ -28,7 +31,7 @@ export interface InputEvidence {
   /** The env vars the run's cache key includes, each unset (null). A run with one set leaves no
    * evidence: evidence is published, and even a hash lets anyone guess a short value. */
   readonly env: Readonly<Record<string, null>>
-  /** Present when the run read `node_modules`: those reads are covered by this instead. */
+  /** Present when the run read `node_modules`. */
   readonly lockfile?: LockfileEvidence
   /** The files the run wrote, as Vite+ recorded them. Absent: unknown. Only a pass that wrote
    * nothing is skipped on its receipt; one that wrote files runs through Vite+, which restores them. */
@@ -65,11 +68,22 @@ export const lockfiles = {
 /** Whether a traced path is inside an installed `node_modules`. */
 export const isInstalledDependency = (path: string): boolean => path.split("/").includes("node_modules")
 
+/** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
+export const toolCache = (path: string): boolean => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)
+
+/** What a package manager writes there about its own install (when it ran, where its store is). The lockfile
+ * stands for it: it differs between two installs of the same files. */
+const installState = /(^|\/)node_modules\/(\.modules\.yaml|\.package-lock\.json|\.pnpm-(workspace|task-run)-state[^/]*|\.yarn-integrity|\.yarn-state\.yml|\.pnpm\/lock\.yaml)(\/|$)/
+
+/** Whether an installed path says nothing about the installed files themselves. */
+export const notInstalledFile = (path: string): boolean => toolCache(path) || installState.test(path)
+
 /** Why the workspace no longer has every input exactly as the passing run read it, or
  * undefined when it does. */
 export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileSystem): string | undefined {
   if (evidence.lockfile) {
     const { path, sha256, packageManager } = evidence.lockfile
+    if (!evidence.lockfile.filesCompared) return "recorded before installed files were compared"
     if (fs.kind(path) !== "file" || fs.sha256(path) !== sha256) return `lockfile ${path} changed`
     const current = fs.packageManager()
     if (current !== undefined && current !== packageManager) return `package manager ${current}, not ${packageManager}`
@@ -93,6 +107,7 @@ export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileS
           // .effect-ci is Effect CI's own state (a host restores its cache there), not
           // project input. Files read under either are still compared one by one.
           const ignored = (entry: string) => entry === ".git" || (path === "." && entry === ".effect-ci")
+            || (isInstalledDependency(path) && notInstalledFile(`${path}/${entry}`))
           const entries = fs.entries(path).filter(entry => !ignored(entry)).sort()
           const expected = [...input.entries].filter(entry => !ignored(entry)).sort()
           if (entries.join("\0") !== expected.join("\0")) {

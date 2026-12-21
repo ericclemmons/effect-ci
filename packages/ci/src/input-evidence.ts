@@ -8,7 +8,7 @@ import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
 import {
-  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, writesNothing,
+  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledFile, writesNothing,
   type EvidenceFileSystem, type InputEvidence, type LockfileEvidence, type PathEvidence, type SignedInputEvidence,
 } from "./input-evidence-match.ts"
 
@@ -106,12 +106,12 @@ const holdsVariables = (root: string, path: string): boolean => {
   try { return execFileSync("git", ["ls-files", "--", path], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) === "" } catch { return true }
 }
 
-/** The lockfile that stands for `node_modules`: trust a frozen-lockfile install. */
+/** The lockfile the `node_modules` files came with. */
 const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
   for (const [path, manager] of Object.entries(lockfiles)) {
     const absolute = resolve(root, path)
     if (existsSync(absolute))
-      return { path, sha256: digestFile(absolute), packageManager: packageManager(root) ?? manager }
+      return { path, sha256: digestFile(absolute), packageManager: packageManager(root) ?? manager, filesCompared: true }
   }
   return undefined
 }
@@ -119,8 +119,8 @@ const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
 /**
  * Ask Vite+ what the run it just cached read. Undefined when any step is not cached, or read a
  * variable that is set (its cache key includes it) or an untracked `.env` file.
- * Reads inside `node_modules` of files Git doesn't track are replaced by the lockfile's digest and the package
- * manager, so evidence from macOS matches a Linux install of the same lockfile.
+ * Installed files count by content, like any other, with the lockfile and the package manager: an install
+ * script may generate them from the project's own files.
  */
 export const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
   const body = execFileSync("sh", ["-c", 'PATH="$PATH:$PWD/node_modules/.bin" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
@@ -173,7 +173,10 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   for (const step of steps) {
     const fingerprint = step.cache?.baseline?.fingerprint
     for (const [path, input] of Object.entries(fingerprint?.inputs ?? {})) {
-      if (isInstalledDependency(path) && !tracked().has(path)) { dependencies = true; continue }
+      if (isInstalledDependency(path) && !tracked().has(path)) {
+        dependencies = true
+        if (notInstalledFile(path)) continue
+      }
       const absolute = resolve(plan.workspaceRoot, path)
       if (input.type === "file") {
         // A rebuildable file the run deleted is fine to be missing next time.

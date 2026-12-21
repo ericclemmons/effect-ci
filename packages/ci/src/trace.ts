@@ -15,7 +15,7 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isInstalledDependency, lockfiles } from "./input-evidence-match.ts"
+import { isInstalledDependency, lockfiles, notInstalledFile, toolCache } from "./input-evidence-match.ts"
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -30,10 +30,10 @@ export interface RawTrace {
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 4: Git data, files outside the checkout and every listed folder are recorded,
+  /** 5: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * and it removed no tracked file. Older records may
    * hide an input, so they never match. */
-  readonly version: 4
+  readonly version: 5
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -150,9 +150,6 @@ export const variablesFile = (path: string): boolean => /^\.(env|dev\.vars)(\.|$
 /** Whether a credential in `env` names its account: none is set, or CLOUDFLARE_ACCOUNT_ID is. */
 export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
   !!env.CLOUDFLARE_ACCOUNT_ID || !Object.keys(env).some(name => credential.test(name))
-
-/** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
-const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)
 
 /** The outermost `node_modules` folder an installed path is in. */
 export const packagesFolder = (path: string): string => {
@@ -382,10 +379,12 @@ export const fileDigest = (root: string, path: string): string | null => {
 const ownEntries = new Set([".git", ".effect-ci", "node_modules"])
 
 const listing = (root: string, path: string): ReadonlyArray<string> | null => {
+  const packages = !isAbsolute(path) && isInstalledDependency(path)
   try {
-    return readdirSync(recordPath(root, path)).filter(name => path !== "" || !ownEntries.has(name)).sort()
+    return readdirSync(recordPath(root, path)).filter(name => (path !== "" || !ownEntries.has(name)) && !(packages && notInstalledFile(`${path}/${name}`))).sort()
   } catch {
-    return null
+    // A tool that keeps its cache in node_modules makes the folder: missing is as good as empty.
+    return packages && basename(path) === "node_modules" ? [] : null
   }
 }
 
@@ -405,12 +404,15 @@ const unpacked = [
 ]
 
 /**
- * What a traced run read (files) and listed (folders), relative to `root`. Installed dependencies
- * stand in as their lockfiles, from `cwd` up to `root`: the same lockfile installs the same files.
+ * What a traced run read (files) and listed (folders), relative to `root`, with the lockfiles from
+ * `cwd` up to `root` when it read an installed dependency.
  *
  * With `before`, what the run made is left out: it is an output, even when the run read it back.
+ * Installed files are inputs like any other: an install script may have generated one from the
+ * project's own files, so no lockfile stands for its content.
  * Without it (a runner that can't read the checkout, such as a Cloudflare Container), every path
  * stays: one that was in the checkout first is an input, and one that wasn't matches no commit.
+ * Installed files are only named by their folders (`packages`): the runner has to know what made them.
  */
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">, before?: Before) => {
   const written = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
@@ -434,6 +436,12 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
   if (before) for (const path of writes) for (const folder of ancestors(path)) if (!wasThere(folder)) parents.add(folder)
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
+    if (before && relativePath !== undefined && isInstalledDependency(relativePath) && !tracked(relativePath)) {
+      installed = true
+      // A run that installs is never recorded, so these were there, unless the run made the folder they are in.
+      const holder = dirname(packagesFolder(relativePath))
+      return notInstalledFile(relativePath) || made(holder) || parents.has(holder) ? undefined : relativePath
+    }
     if (relativePath === undefined || made(relativePath) || parents.has(relativePath)) return undefined
     // Whatever its folder is called: no install brings back a file Git tracks.
     if (tracked(relativePath)) return relativePath
@@ -611,6 +619,10 @@ const remembered = (root: string, path: string): string | null => {
   return digest
 }
 
+/** An input's digest. A step reads thousands of installed files, which rarely change. */
+const inputDigest = (root: string, path: string): string | null =>
+  !isAbsolute(path) && isInstalledDependency(path) ? remembered(root, path) : fileDigest(root, path)
+
 /**
  * The first input that changed while the command ran, or undefined. The command may have read it
  * before the change, so the run never stands for the checkout it left.
@@ -639,7 +651,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   // One the run rewrote is what it was before.
-  for (const path of inputs.files) files[path] = writes.has(path) && before.files.has(path) ? before.files.get(path)! : fileDigest(root, path)
+  for (const path of inputs.files) files[path] = writes.has(path) && before.files.has(path) ? before.files.get(path)! : inputDigest(root, path)
   for (const path of inputs.dirs) dirs[path] = listing(root, path)
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
   // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.
@@ -674,7 +686,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 4, command, files, dirs, outputs, folders, replaced }
+  return { version: 5, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -692,7 +704,7 @@ export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "
     if (now !== digest && (now !== null || replaced.has(path))) return path
   }
   for (const [path, digest] of Object.entries(record.files))
-    if (fileDigest(root, path) !== digest) return path
+    if (inputDigest(root, path) !== digest) return path
   // What the run itself put in a folder it listed is its output, there or not.
   const own = new Set([...Object.keys(record.outputs), ...record.folders ?? []])
   for (const [path, names] of Object.entries(record.dirs)) {
@@ -717,7 +729,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 4 ? record : undefined
+    return record.version === 5 ? record : undefined
   } catch {
     return undefined
   }
