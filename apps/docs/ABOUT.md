@@ -2,8 +2,6 @@
 
 ## Typical CI vs Effect CI
 
-Every section below shows one of these rows working, Effect CI on the left and typical CI on the right:
-
 |                  | Effect CI                                               | Typical CI (GitHub Actions)               |
 | ---------------- | ------------------------------------------------------- | ----------------------------------------- |
 | Where code lives | Cloudflare Artifacts; your host is the Git remote       | GitHub; a runner VM clones it             |

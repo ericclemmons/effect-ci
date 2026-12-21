@@ -20,14 +20,15 @@ them, so HTML, search, and Markdown exports share the same content. The committe
 `nimbus.json` records the reviewed starter version; `.nimbus/` is a generated cache.
 
 The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
-docs behind it. It opens with the prototype banner (Effect Days, December 2026), the
-payoff, and Effect CI and GitHub Actions running the same merge commit side by side, then
-four sourced numbers. The "Typical CI vs Effect CI" table follows. After that, each section
-names one differentiator and compares it: Effect CI on the left, Typical CI (GitHub Actions)
-on the right, each shown working: a terminal that replays line by line, a plan graph, or
-code. "Real world" closes with the paired-run replay and the Effect-TS/effect case study. Terminal
-output is copied from the walkthrough, an example's recorded run or the replay data; anything
-assembled for illustration says so in its title. It ends with links into the docs.
+docs behind it. It shows rather than tells: the prototype banner, the payoff, and Effect CI
+and GitHub Actions running the same merge commit side by side, each header's bar growing
+for its run time. ABOUT.md's "Typical CI vs Effect CI" table follows, drawn as what each
+side types or prints (`Compare.astro`). Each section then shows one differentiator: Effect
+CI on the left, GitHub Actions on the right (or Effect CI alone where GitHub has no
+equivalent), as replaying terminals, code over its terminal (`Ide.astro`), a waterfall
+(`Trace.astro`) or a plan graph. Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+,
+🔏 verified by a host-signed receipt. "Real world" closes with the paired-run replay and the
+Effect-TS/effect case study. Brand accent is Cloudflare orange; no red/green pairs.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 

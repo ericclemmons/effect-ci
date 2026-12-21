@@ -72,11 +72,13 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
   }
 })
 
-test("Typical CI vs Effect CI follows the hero; the walkthrough stays on Effect CI", () => {
+test("Typical CI vs Effect CI follows the hero, shown side by side; the walkthrough stays on Effect CI", () => {
   const firstChapter = homepage.indexOf('id="reuse"')
   const table = homepage.indexOf('id="typical-ci-vs-effect-ci"')
-  assert.ok(homepage.indexOf('class="race') < table && table < firstChapter, "the table sits between the hero and the first chapter")
-  assert.match(homepage.slice(table, firstChapter), /<table>[^]*?Effect CI[^]*?Typical CI[^]*?Cloudflare Artifacts[^]*?GitHub; a runner[^]*?Merge commits[^]*?Credentials/)
+  assert.ok(homepage.indexOf('class="race') < table && table < firstChapter, "the comparison sits between the hero and the first chapter")
+  const compare = homepage.slice(table, firstChapter)
+  assert.match(compare, /Effect CI[^]*?GitHub Actions[^]*?Merge commit[^]*?🔏 lint[^]*?▸ lint[^]*?Credentials/)
+  assert.doesNotMatch(compare, /<table>/, "shown, not a table")
   const walkthrough = readFileSync(resolve(output, "walkthrough/index.html"), "utf8")
   assert.doesNotMatch(walkthrough, /id="effect-ci-vs-github-actions"/)
   assert.doesNotMatch(walkthrough.slice(walkthrough.indexOf('<h1')), /GitHub Actions/)
@@ -88,19 +90,20 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const race = landing.indexOf('class="race')
   assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
   // The hero runs one merge commit on both CIs and names the checks.
-  const hero = landing.slice(race, landing.indexOf('class="stats"'))
+  const hero = landing.slice(race, landing.indexOf('id="typical-ci-vs-effect-ci"'))
   assert.match(hero, /Effect CI · ci push[^]*?GitHub Actions · ubuntu-latest/)
-  for (const check of ["lint", "typecheck", "test", "build"]) assert.match(hero, new RegExp(`<code[^>]*>${check}</code>`))
-  assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch/, "only the lines that carry the point")
-  assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?checks succeeded/)
-  // Effect CI names each check it reused, in today's per-check receipt format.
-  assert.match(hero, /◆ lint: verified by the receipt[^]*?◆ typecheck:[^]*?◆ test:[^]*?vite build ⚡ cached[^]*?Workflow completed/)
+  assert.equal([...hero.matchAll(/class="tbar"/g)].length, 2, "each side's header shows its run time as a bar")
+  assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
+  assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?4 of 4 ran again/)
+  // Effect CI names each check it reused: 🔏 verified by a signed receipt, ⚡ cached.
+  assert.match(hero, /🔏 lint[^]*?🔏 typecheck[^]*?🔏 test[^]*?⚡ build[^]*?4 of 4 reused/)
   for (const id of ["merge", "squash", "rebase"]) {
-    const row = landing.match(new RegExp(`Recorded paired run ${id}-[^]*?</details>`))?.[0]
+    const row = landing.match(new RegExp(`data-tab-panel="${id}"[^]*?</figure>`))?.[0]
     assert.ok(row, id)
-    for (const check of ["lint", "typecheck", "test"]) assert.match(row, new RegExp(`◆ ${check}: verified by the receipt`), `${id} ${check}`)
-    assert.match(row, /\$ vite build ⚡ cached/, `${id} build`)
+    for (const check of ["lint", "typecheck", "test"]) assert.match(row, new RegExp(`🔏 ${check}<`), `${id} ${check}`)
+    assert.match(row, /⚡ build</, `${id} build`)
   }
+  assert.doesNotMatch(landing, />Source: |<details class="mrow"|cancel-in-progress: true\n/, "no source footers, no collapsed rows")
   assert.doesNotMatch(landing, /--delete-branch|--set-upstream|Prototype\.<\/strong> CI experiments/, "examples show intent only")
   assert.doesNotMatch(landing, /effect-ci-bench|0db135ec/, "no real account or namespace")
   // Real-world runs and the Effect case study come after the features.
@@ -109,9 +112,10 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Every section names one differentiator and shows it running: a terminal, a graph or code.
   const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<section class="case|<h2 class="chapter")/g)]
   assert.ok(sections.length >= 12, `${sections.length} sections`)
-  // Most features compare Effect CI on the left with Typical CI (GitHub Actions) on the right.
-  assert.ok(sections.filter(([html]) => /class="side effect[^]*?class="side typical/.test(html)).length >= 11, "features are side-by-side comparisons")
-  for (const [html, id] of sections) assert.match(html, /class="term"|class="graph"|astro-code/, `${id} shows its proof`)
+  // Features with a GitHub equivalent compare Effect CI on the left with GitHub Actions on the right.
+  assert.ok(sections.filter(([html]) => /class="side effect[^]*?class="side typical/.test(html)).length >= 7, "features are side-by-side comparisons")
+  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="swappable-layers"')), /class="side typical/, "planning has no GitHub equivalent")
+  for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="trace|astro-code/, `${id} shows its proof`)
   // Every number links to where it was measured.
   for (const [, href] of landing.matchAll(/<a class="stat" href="([^"]+)"/g)) {
     const url = new URL(href, "https://docs.example")

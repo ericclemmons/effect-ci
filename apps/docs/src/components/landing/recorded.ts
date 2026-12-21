@@ -24,7 +24,7 @@ export const signalLines = (lines: ReadonlyArray<ReadonlyArray<unknown>>) =>
     .map(line => {
       const check = checkName.find(([pattern]) => pattern.test(line.text))
       const miss = check && line.text.match(/○ cache miss: (.*?), executing/)
-      return check && miss ? { ...line, text: `○ ${check[1]}: ${miss[1]}, runs` } : line
+      return check && miss ? { ...line, text: `▸ ${check[1]} · ${miss[1]}` } : line
     })
     .map(line => ({ ...line, text: line.text
       .replace(/^\$ git push -u origin HEAD && gh pr create --fill$/, "$ gh pr create")
@@ -42,16 +42,16 @@ export const signalLines = (lines: ReadonlyArray<ReadonlyArray<unknown>>) =>
 // whole run by tree and printed one "These files already passed" line. Since #664, each
 // step is reused on its own: a pass that wrote nothing is skipped on its host-signed
 // receipt (`<check>: verified by the receipt for host-run:<run>`, captured 2026-12-20
-// from #664's end-to-end run); a pass that wrote files (build's dist/) runs through
-// Vite+, whose task cache restores its outputs (`$ vite build ⚡ cached`). Shown in that
-// format, at the time the recorded run reused them. Since #672, main's run of a landed
-// commit reuses the merge queue's run of that exact commit, hence `<queue run>`.
+// from #664's end-to-end run), shown as `🔏 <check>`; a pass that wrote files (build's
+// dist/) runs through Vite+, whose task cache restores its outputs, shown as `⚡ build`.
+// Shown at the time the recorded run reused them. Since #672, main's run of a landed
+// commit reuses the merge queue's run of that exact commit.
 export const checks = ["lint", "typecheck", "test", "build"] as const
 const reusedLine: Record<(typeof checks)[number], string> = {
-  lint: "◆ lint: verified by the receipt for host-run:<queue run>",
-  typecheck: "◆ typecheck: verified by the receipt for host-run:<queue run>",
-  test: "◆ test: verified by the receipt for host-run:<queue run>",
-  build: "$ vite build ⚡ cached",
+  lint: "🔏 lint",
+  typecheck: "🔏 typecheck",
+  test: "🔏 test",
+  build: "⚡ build",
 }
 export const withReceipts = (lines: ReadonlyArray<{ text: string; at: number }>) =>
   lines.flatMap(line => /^✓ These files already passed in /.test(line.text)

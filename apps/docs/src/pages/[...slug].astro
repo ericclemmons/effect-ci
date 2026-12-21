@@ -2,6 +2,7 @@
 import LandingHero from "../components/landing/LandingHero.astro";
 import LandingBody from "../components/landing/LandingBody.astro";
 import LandingEnd from "../components/landing/LandingEnd.astro";
+import Compare from "../components/landing/Compare.astro";
 import SupersedeVsGitHub from "../components/SupersedeVsGitHub.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
@@ -84,8 +85,8 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
       its proof running, and the real-world runs last. The docs sit behind it. */}
   {entry.id === "index" && <div class="landing">
     <LandingHero />
-    {/* ABOUT.md: the Typical CI vs Effect CI table. */}
-    <article class="docs-content"><Content components={components} /></article>
+    {/* ABOUT.md's Typical CI vs Effect CI table, shown rather than told. */}
+    <Compare />
     <LandingBody />
     <LandingEnd />
   </div>}

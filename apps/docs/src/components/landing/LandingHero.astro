@@ -1,34 +1,17 @@
 ---
-// The landing page's first screen: the prototype banner, the payoff, and the four
-// numbers behind it. Each number is computed from the same data the page's demos
-// replay, or quoted from the study that measured it, and links to its source.
+// The landing page's first screen: the prototype banner, the payoff, and one merge
+// commit on main run by both CIs, replayed at the recorded timing.
 import replay from "../../run-replay.json"
-import week from "../../effect-week.json"
 import Terminal from "./Terminal.astro"
-import Bars, { type Bar } from "./Bars.astro"
 import { signalLines, withReceipts } from "./recorded"
 
 const merge = replay.scenes.find(scene => scene.id === "merge")!
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
-const g = week.github.totals, e = week.effect.totals
-const stats: { value: string; label: string; note: string; href: string; rows?: Bar[]; max?: number; segments?: Bar[] }[] = [
-  { value: `${s(merge.median.effect)} vs ${s(merge.median.github)}`, label: "main's run of a merged commit, Effect CI vs GitHub Actions",
-    note: `median of ${merge.n} paired runs, recorded before the merge queue`, href: "#run-replay",
-    rows: [{ label: "Effect CI", value: merge.median.effect, text: s(merge.median.effect) }, { label: "GitHub", value: merge.median.github, text: s(merge.median.github) }] },
-  { value: "~25%", label: "of a week of Effect-TS/effect's GitHub runner time would never run",
-    note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#what-effect-ci-would-skip",
-    segments: [{ label: "never runs", value: 26814, text: "25%", tone: "skip" }, { label: "still runs", value: 107757 - 26814, text: "75%", tone: "github" }] },
-  { value: `${e.mainVerified} / ${e.merges}`, label: `merges verified before they land, vs ${g.mainVerified} / ${g.merges} on GitHub`,
-    note: "Effect's pilot week · GitHub measured, Effect CI simulated", href: "/examples/effect-replay/#the-week-on-the-docs-homepage",
-    max: e.merges, rows: [{ label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }, { label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }] },
-  { value: "79%", label: "of checks on main skipped by input reuse, vs 0% by commit ID",
-    note: "10 agents landing by squash merge · reuse benchmark", href: "/examples/fanout-reuse-bench/",
-    max: 100, rows: [{ label: "by inputs", value: 79, text: "79%" }, { label: "by commit ID", value: 0, text: "0%" }] },
-]
 // Both sides of one recorded paired run, replayed at the speed they ran, trimmed to
-// the lines that carry the point.
-const effectLines = withReceipts(signalLines(merge.effect.lines))
-const githubLines = signalLines(merge.github.lines)
+// the lines that carry the point. The last line of each side is the verdict.
+const effectLines = [...withReceipts(signalLines(merge.effect.lines)).slice(0, -1), { text: "✓ 4 of 4 reused", at: Math.round(merge.effect.total * 1000) }]
+const githubLines = [...signalLines(merge.github.lines).slice(0, -1), { text: "✓ 4 of 4 ran again", at: Math.round(merge.github.total * 1000) }]
+const max = merge.github.total
 ---
 <header class="hero">
   <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
@@ -39,41 +22,24 @@ const githubLines = signalLines(merge.github.lines)
 
   <div class="copy">
     <h1>A better way to do CI: reduce the work, reuse every result.</h1>
-    <p class="lead">Effect CI is a proof of concept for how CI should work: every step's result is signed and reused, outputs included, until its inputs change. Write it in TypeScript, run it on your laptop or your own Cloudflare account, where the host is a Git remote on <a href="https://developers.cloudflare.com/artifacts/">Cloudflare Artifacts</a>. Every claim below links to its data.</p>
+    <p class="lead">Every step is signed, cached and reused until its inputs change. Write it in TypeScript; run it on your laptop or your own Cloudflare account.</p>
     <div class="cta">
       <a class="primary" href="/install/">Install Effect CI</a>
       <a href="/walkthrough/">Start the walkthrough</a>
-      <a href="/examples/features/">Read the docs</a>
       <pre class="install" aria-label="Install"><span class="dim">$</span> pnpm add --global effect-ci cf</pre>
     </div>
   </div>
 
   <figure class="race" data-play>
     <figcaption>
-      <span><b>Watch both run the same merge commit on main.</b> Same repo, same four checks: <code>lint</code> · <code>typecheck</code> · <code>test</code> · <code>build</code>. Replayed at the recorded timing, runner noise trimmed. Effect CI lines are in today's per-check format; the cached build illustrates the cache-hit path.</span>
+      <b>Same merge commit on main. Same four checks.</b>
       <button type="button" class="replay" data-replay-btn aria-label="Replay both runs">↻ replay</button>
     </figcaption>
     <div class="sides">
-      <Terminal embedded title="Effect CI · ci push" total={s(merge.effect.total)} lines={effectLines} />
-      <Terminal embedded title="GitHub Actions · ubuntu-latest" total={s(merge.github.total)} lines={githubLines} />
+      <Terminal embedded title="Effect CI · ci push" total={s(merge.effect.total)} bar={{ value: merge.effect.total, max }} lines={effectLines} />
+      <Terminal embedded tone="github" title="GitHub Actions · ubuntu-latest" total={s(merge.github.total)} bar={{ value: merge.github.total, max }} lines={githubLines} />
     </div>
   </figure>
-  <div class="verdict">
-    <Bars label="This merge commit to green" rows={[
-      { label: "Effect CI", value: merge.effect.total, text: `${s(merge.effect.total)} · main reused the run` },
-      { label: "GitHub", value: merge.github.total, text: `${s(merge.github.total)} · ran all four again` },
-    ]} />
-    <p>Effect CI's main run reused all four checks. Today the merge queue checks this exact commit first, rerunning only the checks the pull request changed on latest main, and main's run reuses that. GitHub Actions queued a runner, installed, and ran <code>lint</code>, <code>typecheck</code>, <code>test</code> and <code>build</code> again. <a href="#run-replay">Paired run {merge.sample} and every scene →</a></p>
-  </div>
-
-  <ul class="stats" aria-label="By the numbers">
-    {stats.map(stat => <li><a href={stat.href}>
-      <strong>{stat.value}</strong>
-      <span>{stat.label}</span>
-      <Bars rows={stat.rows} max={stat.max} segments={stat.segments} label={stat.label} />
-      <small>{stat.note}</small>
-    </a></li>)}
-  </ul>
 </header>
 
 <style>
@@ -90,9 +56,7 @@ const githubLines = signalLines(merge.github.lines)
   .race figcaption b { color: var(--nb-foreground); }
   .race .replay { all: unset; flex: none; margin-left: auto; cursor: pointer; padding: .25rem .6rem; border: 1px solid var(--nb-border); border-radius: 6px; font: .75rem var(--nb-font-mono, ui-monospace, monospace); }
   .race .replay:hover { border-color: var(--nb-foreground); color: var(--nb-foreground); }
-  .sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
-  .verdict { display: grid; grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); gap: 1.5rem; align-items: center; margin: .9rem 0 2.5rem; font-size: .88rem; line-height: 1.55; color: var(--nb-muted-foreground); }
-  .verdict p { margin: 0; }
+  .sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; margin-bottom: 2.5rem; }
   h1 { margin: 0 0 1.1rem; font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; color: var(--nb-foreground); }
   .lead { margin: 0 0 1.6rem; font-size: 1.15rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; max-width: 34rem; }
   .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.1rem; }
@@ -101,13 +65,5 @@ const githubLines = signalLines(merge.github.lines)
   .cta a:hover { border-color: var(--nb-foreground); }
   .install { margin: 0; display: inline-block; padding: .5rem .8rem; border-radius: 8px; border: 1px dashed var(--nb-border-strong, var(--nb-border)); font: .82rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); background: transparent; }
   .install .dim { color: var(--nb-muted-foreground); }
-    .stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
-  .stats a { display: grid; gap: .25rem; height: 100%; padding: 1rem 1.1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); color: inherit; text-decoration: none; }
-  .stats a:hover { border-color: var(--nb-foreground); }
-  .stats strong { font-size: 1.75rem; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
-  .stats span { font-size: .88rem; line-height: 1.4; color: var(--nb-foreground); }
-  .stats small { font-size: .72rem; line-height: 1.4; color: var(--nb-muted-foreground); }
-  @media (max-width: 760px) { .sides, .verdict { grid-template-columns: minmax(0, 1fr); } .race figcaption { align-items: flex-start; } }
-  @media (max-width: 960px) { .copy { padding-block: 2.25rem 1.5rem; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 520px) { .stats { grid-template-columns: minmax(0, 1fr); } .banner { font-size: .85rem; } }
-</style>
+  @media (max-width: 760px) { .sides { grid-template-columns: minmax(0, 1fr); } .race figcaption { align-items: flex-start; } }
+  @media (max-width: 960px) { .copy { padding-block: 2.25rem 1.5rem; }  @media (max-width: 520px) {</style>
