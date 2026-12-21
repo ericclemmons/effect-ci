@@ -175,9 +175,14 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 }
 
-/** The coordinator for `repository`'s `branch`. */
+/** The coordinator for `repository`'s `branch`. Named by what made its records, then by each part on
+ * its own: whatever a branch is called, it never names a merge queue candidate's (queueCoordinator). */
 export const branchCoordinator = (namespace: DurableObjectNamespace, repository: string, branch: string): BranchCoordinatorApi =>
-  namespace.getByName(`${repository}\n${branch}`) as unknown as BranchCoordinatorApi
+  namespace.getByName(JSON.stringify(["branch", repository, branch])) as unknown as BranchCoordinatorApi
+
+/** The coordinator of one merge queue candidate: `commit`, waiting to land on `repository`'s `base`. */
+export const queueCoordinator = (namespace: DurableObjectNamespace, repository: string, base: string, commit: string): BranchCoordinatorApi =>
+  namespace.getByName(JSON.stringify(["queue", repository, base, commit])) as unknown as BranchCoordinatorApi
 
 /** Git objects are content-addressed: one read per isolate serves every check and run after it
  * (each check builds its own diff). Bounded: the oldest go first past `sharedLimit`. */
@@ -364,11 +369,15 @@ const subscription = async (subscribe: SupersedeRun["subscribe"]) => {
   }
 }
 
-/** `SupersedeOptions` for a run of `repository` at `ref` (`refs/heads/<branch>`), or undefined for a tag or detached run. */
+/** `SupersedeOptions` for a run of `repository` at `ref` (`refs/heads/<branch>`) or in a merge queue
+ * (`queue`), or undefined for a tag or detached run. */
 export const branchSupersede = (options: {
   readonly namespace: DurableObjectNamespace
   readonly repository: string
   readonly ref: string | undefined
+  /** Set only by the host that queued this run's commit. A ref never says it: whoever starts a run
+   * (a push, `POST /runs`) chooses its ref. */
+  readonly queue?: { readonly base: string }
   /** The run's commit: on the default branch, it may be one its merge queue landed. */
   readonly revision?: string
   readonly defaultBranch: string
@@ -376,20 +385,21 @@ export const branchSupersede = (options: {
   readonly tracer?: string
   readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
-  // A merge queue candidate (refs/effect-ci/queue/<branch>/<commit>) has a coordinator of its own:
-  // only the branch's run of that commit, once it landed, reuses its passes (landedFrom).
-  const queued = options.ref?.match(/^refs\/effect-ci\/queue\/(.+)\/([0-9a-f]{40})$/)
-  const queueOf = (base: string, commit: string) => `queue/${base}/${commit}`
-  const branch = queued ? queueOf(queued[1]!, queued[2]!)
+  // A merge queue candidate has a coordinator of its own: only the branch's run of that commit,
+  // once it landed, reuses its passes (landedFrom).
+  const { queue, revision } = options
+  if (queue && !revision) return undefined
+  const branch = queue ? `${queue.base}'s merge queue`
     : options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
-  const isDefault = branch === options.defaultBranch
+  const isDefault = !queue && branch === options.defaultBranch
   return {
-    coordinator: branchCoordinator(options.namespace, options.repository, branch),
+    coordinator: queue ? queueCoordinator(options.namespace, options.repository, queue.base, revision!)
+      : branchCoordinator(options.namespace, options.repository, branch),
     // A queue candidate is one commit: nothing supersedes it.
-    branch, protected: isDefault || !!queued, changes: options.changes,
+    branch, protected: isDefault || !!queue, changes: options.changes,
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
-    ...(isDefault && options.revision ? { landedFrom: branchCoordinator(options.namespace, options.repository, queueOf(branch, options.revision)) } : {}),
+    ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {}),
     ...(options.check ? { check: options.check } : {}),
   }

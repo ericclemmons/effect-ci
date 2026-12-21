@@ -352,7 +352,9 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
   using artifacts = await host.ARTIFACTS.get(repo);
   const { defaultBranch } = await artifacts.info();
+  const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
   return Cloudflare.branchSupersede({
+    ...(queue ? { queue } : {}),
     namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
