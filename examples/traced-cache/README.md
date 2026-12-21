@@ -85,12 +85,12 @@ those versions untraced from the first run. Declare any other such command with
 `{ trace: false }`, like this repository's own tests, which start effect-ci and
 its tracer:
 
-[`.agents/ci.ts`](../../.agents/ci.ts#symbol=test "source")
+[`.agents/ci.ts`](../../.agents/ci.ts#symbol=tests "source")
 
 It runs once on every run, untraced, and its step never replays. `-v` says why:
 
 ```console
-[test] node --test …: not cached (untraceable): the workflow runs it with trace: false
+[test 1 of 6] node scripts/test.ts 1/6: not cached (untraceable): the workflow runs it with trace: false
 ```
 
 A command that breaks under the tracer without saying so fails once. That
