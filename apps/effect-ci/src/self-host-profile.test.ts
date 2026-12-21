@@ -3,20 +3,16 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { asStepUsers, checkRunMarker, localIsolatePeers, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { checkRunMarker, localIsolatePeers, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
-import { stepUsersLauncher, stepUsersLauncherPath } from "@effect-ci/ci/step-users";
 import * as Effect from "effect/Effect";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-
-/** A host command, run on this machine: without the root step-users launcher a host's container has. */
-const onThisMachine = (command: string) => command.replace(`${asStepUsers} `, "");
 
 test("standalone uid/non-login policy cannot restore the old root runner's transport snapshot", async () => {
   assert.equal(standaloneContainerOptions.loginShell, false);
@@ -102,18 +98,10 @@ test("the self-host provisions the managed image as root, then runs project comm
   assert.equal(selfHostContainerOptions("workspace").image, "workspace");
 });
 
-test("a check's CLI runs under the root step-users launcher, which every start installs as root", () => {
-  const options = selfHostContainerOptions(undefined, "0.1.2");
-  // startCommand runs as root after every start, fresh or restored: the launcher is root's file.
-  assert.match(options.startCommand, new RegExp(`cat > ${stepUsersLauncherPath.replaceAll("/", "\\/")} <<'EFFECT_CI_STEP_USERS'`));
-  assert.ok(options.startCommand.includes(stepUsersLauncher), "the launcher installed is @effect-ci/ci's");
-  assert.ok(options.startCommand.indexOf(stepUsersLauncherPath) < options.startCommand.indexOf("dockerd"), "installed before dockerd's early exit");
-});
-
 test("only images with Docker Engine start a daemon; node may use it", () => {
   const options = selfHostContainerOptions(undefined, "0.1.2");
   assert.doesNotMatch(options.setupCommand, /docker/);
-  assert.match(options.startCommand, /\n\[ -x \/usr\/sbin\/dockerd \] \|\| exit 0;.*dockerd --group node/);
+  assert.match(options.startCommand, /^\[ -x \/usr\/sbin\/dockerd \] \|\| exit 0;.*dockerd --group node/);
   assert.match(options.readyCommand, /docker info/);
   // An image without dockerd is ready at once, on every start (snapshot restores re-check readiness).
   const docker = options.readyCommand.slice(options.readyCommand.indexOf("&& ") + 3);
@@ -298,7 +286,7 @@ test("standalone selects authored goals in root and nested workspaces without ru
           commands.push({ cwd: command.workspace.cwd, command: command.command });
           // Only the transport's image-local runtime path changes for this local
           // process proof. The real CLI discovers and imports the project itself.
-          const local = onThisMachine(command.command).replaceAll("/opt/effect-ci/src/hosted.ts",
+          const local = command.command.replaceAll("/opt/effect-ci/src/hosted.ts",
             fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url)));
           try {
             const stdout = execFileSync("/bin/sh", ["-c", local], { cwd: command.workspace.cwd,
@@ -351,9 +339,6 @@ test("standalone treats a committed empty .agents/ci.ts marker as the usual CI s
       executor: { execute: (command) => Effect.sync(() => { commands.push(command.command); return { exitCode: 0, stdout: "", stderr: "" }; }) },
     });
     assert.ok(commands.some(command => command.includes("$r run lint build --format=text")), commands.join("\n"));
-    // As root (node's sudo), with the CLI's exact environment on stdin, never through sudo's policy.
-    assert.ok(commands.filter(command => command.includes("$r run")).every(command =>
-      command.includes(`${asStepUsers} $r run `) && asStepUsers === `env -0 | sudo -n "$(command -v node)" ${stepUsersLauncherPath}`), commands.join("\n"));
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
@@ -402,7 +387,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
             commands.push({ stepId, command, started, ended: started, secrets });
             return resolve({ exitCode: code, stdout: "", stderr: "effect-ci: superseded\n" });
           }
-          execFile("/bin/sh", ["-c", onThisMachine(command).replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
+          execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
             env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
@@ -702,7 +687,7 @@ test("a host run reports its passing checks for receipts from a monorepo subfold
         executor: {
           execute: (command) => Effect.sync(() => {
             try {
-              execFileSync("/bin/sh", ["-c", onThisMachine(command.command).replace("$r run", `sh ${cli}`)], { cwd: command.workspace.cwd, stdio: "pipe" });
+              execFileSync("/bin/sh", ["-c", command.command.replace("$r run", `sh ${cli}`)], { cwd: command.workspace.cwd, stdio: "pipe" });
               return { exitCode: 0, stdout: "", stderr: "" };
             } catch (error) {
               return { exitCode: 1, stdout: "", stderr: String((error as { stderr?: unknown }).stderr) };
