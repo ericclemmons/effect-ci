@@ -33,11 +33,11 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     if (yield* source.changed(["**/*.ts", "package.json", "pnpm-lock.yaml"])) {
       yield* (yield* prepared()).exec("pnpm lint");
     }
-  }).pipe(CI.check);
+  });
   const test = CI.step("test", function* () {
     const workspace = yield* prepared();
     yield* workspace.exec(delivery.testCommand ?? "pnpm test");
-  }).pipe(CI.check);
+  });
   function* validate() {
     yield* lint;
     yield* test;

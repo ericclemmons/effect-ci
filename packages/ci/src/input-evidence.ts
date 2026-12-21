@@ -236,7 +236,6 @@ export const writeInputEvidenceRecords = (
  * Commands without a Vite+ trace always run.
  */
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
-  reusesSteps: true,
   lookup: (request) => Effect.sync(() => {
     if (!request.trace || request.workspace.kind !== "local") return false
     return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>

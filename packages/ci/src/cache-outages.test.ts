@@ -20,7 +20,7 @@ for (const store of ["result", "check"] as const) {
         const check = CI.step("test", function* () {
           bodies++;
           yield* CI.Workspace.local("/fixture").exec("pnpm test");
-        }).pipe(CI.check);
+        });
         const result = await CI.runPromise(CI.workflow("cache-outage", () => check), {
           output: "silent",
           executor: { execute: () => Effect.sync(() => {
@@ -46,7 +46,7 @@ for (const store of ["result", "check"] as const) {
       const check = CI.step("test", function* () {
         bodies++;
         yield* CI.Workspace.local("/fixture").exec("pnpm test");
-      }).pipe(CI.check);
+      });
       const result = await Effect.runPromiseExit(CI.run(CI.workflow("cache-interrupt", () => check), {
         output: "silent",
         executor: { execute: () => Effect.sync(() => { commands++; return { exitCode: 0, stdout: "", stderr: "" }; }) },
@@ -73,7 +73,7 @@ test("cache write outages cannot unwind completed business actions", async () =>
     const prepare = CI.step<void>("prepare", function* () {}).pipe(CI.rollback(rollback));
     const check = CI.step("test", function* () {
       yield* CI.Workspace.local("/fixture").exec("pnpm test");
-    }).pipe(CI.check);
+    });
     const result = await CI.runPromise(CI.workflow("cache-not-business", function* () {
       yield* prepare;
       yield* check;

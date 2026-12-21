@@ -1,32 +1,31 @@
-# Skip checks that already passed for this commit
+# Skip steps that already passed with the same inputs
 
-Avoid repeating a check that already passed for the exact committed inputs.
+Avoid repeating a step that already passed for the same traced inputs, on any
+commit: after a rebase or a squash merge too.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Write the check
+## Write the step
 
-Create `.agents/ci/actions.ts`. Define the check with `CI.check`. Every check is
-side-effect free, so a trusted cache may reuse its pass:
+Create `.agents/ci/actions.ts`. A step needs no marker: every step is reused
+while its inputs are unchanged ([CI.always](../../packages/ci/ALWAYS.md) opts out):
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {9-13}")
 
 ## Configure a check cache
 
-Create `.agents/ci.ts`. Its `local` export configures a
-`gitNotesCheckCache`. With only `EFFECT_CI_CHECK_PUBLIC_KEY` set, it reads and
-verifies signed results. With `EFFECT_CI_CHECK_PRIVATE_KEY` also set, it writes
-them too. Set the private key only on a trusted runner, such as a GitHub Actions
-job with `id-token: write`; never on a developer's or agent's machine. Without a
-public key, the check always runs.
+Create `.agents/ci.ts`. Its `local` export configures an
+`inputEvidenceCheckCache`, which keeps signed input evidence in Git notes. With
+only `EFFECT_CI_CHECK_PUBLIC_KEY` set, it reads and verifies signed results.
+With `EFFECT_CI_CHECK_PRIVATE_KEY` also set, it writes them too. Set the private
+key only on a trusted runner, such as a GitHub Actions job with
+`id-token: write`; never on a developer's or agent's machine. Without a public
+key, the step always runs.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source {14-20}")
 
-The [check-cache API](../../packages/github/src/check-cache.ts) accepts these
-options. Notes go under `refs/notes/effect-ci` unless you set `ref`:
-
-[Check-cache options](../../packages/github/src/check-cache.ts#symbol=GitNotesCheckCacheOptions "source")
+Notes go under `refs/notes/effect-ci-inputs` unless you set `ref`.
 
 ## Try it
 
@@ -35,9 +34,10 @@ cd examples/verification-evidence
 effect-ci run
 ```
 
-A trusted runner runs the check with the writer configured on a clean commit and
-pushes the notes; a reader with the enrolled public key can reuse the result.
-Missing or mismatched signatures run the check normally.
+A trusted runner runs the step with the writer configured and pushes the notes;
+a reader with the enrolled public key can reuse the result while every traced
+input matches. Missing or mismatched signatures, or a changed input, run the
+step normally.
 
 The host chooses trusted signers and input contracts. A PR cannot enroll its
 own key. Working-tree edits and a different commit require fresh checks.

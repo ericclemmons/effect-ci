@@ -33,10 +33,10 @@ export const install = (options: InstallOptions = {}) =>
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
 
-## check
+## always
 
-`.pipe(CI.check)` marks a step as a side-effect-free assertion. See
-[CI.check](./CHECK.md).
+`.pipe(CI.always)` runs a step every time. Every other step is reused while its
+inputs are unchanged. See [CI.always](./ALWAYS.md).
 
 ## rollback
 

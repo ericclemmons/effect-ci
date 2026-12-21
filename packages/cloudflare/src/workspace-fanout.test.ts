@@ -19,8 +19,8 @@ const install = CI.step("install", function* () {
 })
 const check = (name: string) => CI.step(name, function* () {
   const workspace = yield* install
-  return yield* workspace.exec(`pnpm run ${name}`)
-}).pipe(CI.check)
+  yield* workspace.exec(`pnpm run ${name}`)
+})
 
 test("a linear chain snapshots nothing: each action continues in the live workspace", async () => {
   const workflow = CI.workflow("chain", function* () {

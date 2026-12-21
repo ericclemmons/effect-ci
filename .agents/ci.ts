@@ -18,20 +18,20 @@ const install = CI.step("install", function* () {
 
 export const check = CI.step("check", function* () {
   const workspace = yield* install;
-  return yield* workspace.exec("pnpm check");
-}).pipe(CI.check);
+  yield* workspace.exec("pnpm check");
+});
 
 export const test = CI.step("test", function* () {
   const workspace = yield* install;
   // These tests start effect-ci and its tracer, which can't run inside another trace.
-  return yield* workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts", { trace: false });
-}, { timeout: "30 minutes", checkpoint: "command" }).pipe(CI.check);
+  yield* workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts", { trace: false });
+}, { timeout: "30 minutes", checkpoint: "command" });
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 export const oracles = CI.step("oracles", function* () {
   const workspace = yield* install;
-  return yield* workspace.exec("pnpm -r --if-present test:oracles");
-}, { timeout: "10 minutes", checkpoint: "command" }).pipe(CI.check);
+  yield* workspace.exec("pnpm -r --if-present test:oracles");
+}, { timeout: "10 minutes", checkpoint: "command" });
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
@@ -42,7 +42,7 @@ export const tutorial = CI.step("test and build tutorial", function* () {
   const workspace = (yield* install).directory("examples/demo");
   yield* workspace.exec("pnpm test");
   yield* workspace.exec("pnpm build");
-}).pipe(CI.check);
+});
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.

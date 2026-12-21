@@ -48,11 +48,11 @@ add Effect CI to [an existing app](./zero-config).
 
 - [Use one job’s build output in another job](./portable-artifacts)
 
-## CI.check
+## CI.always
 
-[API](../packages/ci/CHECK.md)
+[API](../packages/ci/ALWAYS.md)
 
-- [Skip checks that already passed for this commit](./verification-evidence)
+- [Skip steps that already passed with the same inputs](./verification-evidence)
 
 ## CI.Notifier
 

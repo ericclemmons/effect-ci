@@ -7,4 +7,4 @@ export const test = CI.step("test", function* () {
   const node = yield* CI.Toolchain.node(workspace)
 
   yield* node.exec("node --test")
-}).pipe(CI.check)
+})

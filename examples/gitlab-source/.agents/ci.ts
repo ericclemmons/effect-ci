@@ -20,5 +20,5 @@ const verify = CI.step("verify GitLab source", function* () {
   if ((yield* workspace.readFile("VERSION"))?.trim() !== "6.7.0.pre") {
     return yield* Effect.fail(new WorkflowError("Pinned GitLab fixture VERSION mismatch"))
   }
-}).pipe(CI.check)
+})
 export default CI.workflow("gitlab-source", () => verify)

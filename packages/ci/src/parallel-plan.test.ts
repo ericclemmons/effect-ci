@@ -7,7 +7,7 @@ test("sequential yields add no dependency between independent actions", async ()
   const lint = CI.step("lint", function* () {
     yield* install
     
-  }).pipe(CI.check)
+  })
   const build = CI.step<string>("build", function* () {
     yield* install
     return "output"

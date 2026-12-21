@@ -22,7 +22,7 @@ const recover = CI.step("recoverable workspace", function* () {
 const verify = CI.step("verify recovery", function* () {
   const workspace = yield* recover
   yield* workspace.exec('test "$(cat .checkpoint-result)" = attempt-2 && echo recovery-verified')
-}).pipe(CI.check)
+})
 const workflow = CI.workflow("checkpoint-recovery-probe", () => verify)
 
 // Controlled fault injection, only in the authenticated example host. Replacing

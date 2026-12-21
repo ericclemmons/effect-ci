@@ -15,7 +15,7 @@ const script = (name: string) =>
   CI.step(name, function* () {
     const workspace = yield* install;
     yield* workspace.exec(`npm run ${name}`);
-  }).pipe(CI.check);
+  });
 
 export const lint = script("lint");
 export const check = script("check");
@@ -26,7 +26,7 @@ export const test = CI.step("test", function* () {
   const workspace = yield* install;
   yield* CI.all([lint, check, typecheck]);
   yield* workspace.exec("npm run test");
-}).pipe(CI.check);
+});
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
@@ -44,7 +44,7 @@ export const deploy = CI.step("deploy preview", function* () {
 export const syntax = CI.step("syntax", function* () {
   const workspace = yield* checkout;
   yield* workspace.exec(syntaxLocalCommand);
-}).pipe(CI.check);
+});
 
 export const verify = CI.step("verify build", function* () {
   const workspace = yield* build;

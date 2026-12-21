@@ -141,7 +141,7 @@ test("a failed check stops what the workflow yields after it", async () => {
   let deployed = false
   const lint = CI.step("lint", function* () {
     if ((yield* CI.executionMode) === "execute") return yield* Effect.fail(Error("lint failed"))
-  }).pipe(CI.check)
+  })
   const deploy = CI.step<void>("deploy", function* () { if ((yield* CI.executionMode) === "execute") deployed = true })
   const workflow = CI.workflow("gate", function* () { yield* lint; yield* deploy })
   await assert.rejects(CI.runPromise(workflow, { output: "silent" }), /lint failed/)

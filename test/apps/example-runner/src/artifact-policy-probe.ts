@@ -21,7 +21,7 @@ const verify = CI.step("verify", function* () {
   const revision = yield* checkpoint
   const workspace = yield* revision.restore()
   yield* workspace.exec('test "$(cat dist/proof.txt)" = artifact-policy && echo artifact-policy-verified')
-}).pipe(CI.check)
+})
 
 // Host-only adapter regression; no deployment or external side effects.
 export default CI.workflow("artifact-policy-probe", () => verify)

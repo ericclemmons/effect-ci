@@ -15,7 +15,7 @@ export const inspect = CI.step("inspect files", function* () {
   if (contents !== "original\n") {
     return yield* Effect.fail(new Error("Unexpected source contents"))
   }
-}).pipe(CI.check)
+})
 
 export const restore = CI.step("restore checkpoint", function* () {
   const workspace = yield* checkout

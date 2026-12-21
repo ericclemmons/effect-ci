@@ -7,7 +7,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 `CI.all([...])` runs steps in parallel.
 
 [CI.Approval](./APPROVAL.md) ·
-[CI.Artifact](./ARTIFACT.md) · [CI.check](./CHECK.md) · [CI.image](./IMAGE.md) ·
+[CI.always](./ALWAYS.md) · [CI.Artifact](./ARTIFACT.md) · [CI.image](./IMAGE.md) ·
 [CI.Notifier](./NOTIFIER.md) ·
 [CI.env and CI.secret](./SECRET.md) ·
 [CI.Source](./SOURCE.md) · [CI.step](./STEP.md) · [CI.Toolchain](./TOOLCHAIN.md) ·
@@ -77,7 +77,7 @@ restoration. Neither storage policy nor provider credentials belong in portable
 ## Checks, conditions and recovery
 
 Every step is cached, signed and reused by default when its traced inputs are
-unchanged, outputs included; `CI.always` opts a step out ([how](./CHECK.md)).
+unchanged, outputs included; `CI.always` opts a step out ([how](./ALWAYS.md)).
 Missing or invalid evidence means execute.
 
 Optional check/result cache outages execute the work normally, including when an

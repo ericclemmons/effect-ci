@@ -49,7 +49,7 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
           const streams=[];
           const workflow=CI.workflow('host',function*(){
             const w=CI.Workspace.remote('fixture','/workspace');
-            yield* CI.step('test',function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')}).pipe(CI.check);
+            yield* CI.step('test',function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')});
             yield* CI.step('other',function*(){yield* w.exec('node check.mjs')});
           });
           const cache=new Map();let hits=0;
@@ -62,7 +62,7 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
             onEvent:event=>{if(event.type==='step.output')streams.push(event.text)}});
           const safe=!JSON.stringify([checkpoints,...cache,...records]).includes('z!Q');
           return Response.json({calls,hits,streams,safe,sensitive:checkpoints.filter(c=>c.sensitive==='output').length,
-            cached:[...cache.values()].every(r=>r.stdout==='[REDACTED]'&&r.stderr==='[REDACTED]')});
+            cached:[...cache].filter(([key])=>JSON.parse(key).stepId==='test').map(([,r])=>[r.stdout,r.stderr])});
         }
         const execute=()=>runner.executor.execute({command:'node --test',stepId:'test',
           workspace:CI.Workspace.remote('fixture','/workspace'),options:{},onOutput:()=>{}});
@@ -89,10 +89,13 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
   try {
     for (const durable of [false, true]) {
       const bound = await call({ mode: "env", durable })
-      assert.equal(bound.hits, 1)
+      assert.equal(bound.hits, 2, "every step is reused, the secret-bound one and the other")
       assert.equal(bound.sensitive, durable ? 2 : 1)
-      assert.ok(bound.safe && bound.cached)
-      assert.ok(JSON.stringify(bound.streams) === JSON.stringify(["[REDACTED]", "[REDACTED]", "absent", "absent", "absent", "absent"]))
+      assert.ok(bound.safe)
+      // The secret-bound step's recorded output is redacted; the other step binds no secret.
+      assert.deepEqual(bound.cached, [["[REDACTED]", "[REDACTED]"]])
+      // The second run reuses both steps, so only the first run streams output.
+      assert.deepEqual(bound.streams, ["[REDACTED]", "[REDACTED]", "absent", "absent"])
     }
     for (const serialized of [false, true]) {
       const failure = await call({ serialized })

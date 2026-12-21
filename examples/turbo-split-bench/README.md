@@ -74,7 +74,7 @@ generates and installs in the same way:
 - **`single`**: one action runs `turbo run build test typecheck`. Turbo schedules all
   tasks on 4 vCPUs.
 - **`split-remote-cache-check`** (the best split): one action reads Turbo's dry-run
-  graph. Then each task becomes its own `CI.check`, dependency-linked like the graph.
+  graph. Then each task becomes its own step that returns no workspace, dependency-linked like the graph.
   Each check forks a Container from the installed workspace and runs
   `turbo run <pkg>#<task>`. Prerequisite outputs arrive through a **Turbo remote
   cache**: a 30-line v8 artifacts API on the bench Worker
@@ -206,8 +206,8 @@ Snapshotting each task's workspace adds about 5.5s per hop: +27s on the chain an
    package's outputs. A Turbo remote cache, Turbo's own mechanism, carried every size
    here with no failed runs.
 5. **Snapshotting each task wipes out most of the win.** A task whose outputs travel through
-   the cache doesn't need its workspace saved. As `CI.step` it pays about 5.5s per hop. As
-   `CI.check` it pays nothing.
+   the cache doesn't need its workspace saved. Returning its workspace, it pays about 5.5s per hop.
+   Returning nothing, it pays nothing.
 6. **One Cloudflare Container matches GitHub.** `standard-4` ran the same `turbo run`
    in 0.77–0.91× the time of `ubuntu-latest`. The single-machine baseline is fair.
 7. **Container CPU varies.** At 30 × 12, three of ten single runs took 68–71s instead of

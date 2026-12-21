@@ -13,8 +13,8 @@ export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
 
 export const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace;
-  return yield* workspace.exec("pnpm exec vp lint --deny-warnings");
-}).pipe(CI.check);
+  yield* workspace.exec("pnpm exec vp lint --deny-warnings");
+});
 
 export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;

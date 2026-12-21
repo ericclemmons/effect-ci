@@ -111,7 +111,7 @@ test("actual CI executes real local Node on misses, skips only signed check hits
   const syntax = CI.step("syntax", function* () {
     const workspace = yield* checkout
     yield* workspace.exec(identity.command)
-  }).pipe(CI.check)
+  })
   const action = CI.step("ordinary action", function* () {
     yield* syntax
     const workspace = yield* checkout

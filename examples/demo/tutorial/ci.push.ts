@@ -4,7 +4,7 @@ export const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace;
 
   yield* workspace.exec("pnpm lint");
-}).pipe(CI.check);
+});
 
 export const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace;
