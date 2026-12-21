@@ -27,7 +27,7 @@ import { makeActionExecutor } from "./action-step.ts"
 import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
-import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest } from "./git-checkout-proxy.ts"
+import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, type GitPackCache } from "./git-checkout-proxy.ts"
 import { runSuperseded, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
@@ -484,24 +484,30 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
 
   /** Called by the host outbound Worker, never exported as a public HTTP route. */
-  async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
-    const checkout = this.gitCheckout
-    if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
-    // A run's checks fetch the same commit: one fetch from Artifacts serves them all (lever (c)).
+  /** A run's checks fetch the same commit: one fetch from Artifacts serves them all (lever (c)). */
+  private gitPackCache(): GitPackCache | undefined {
     const packs = (this.ctx.exports as unknown as { readonly GitPackStore?: DurableObjectNamespace<GitPackStore> }).GitPackStore
-    const pack = (key: string) => packs!.getByName(key)
-    const response = await gitCheckoutRequest(request, checkout.repository, checkout.token, fetch, packs && {
+    if (!packs) return undefined
+    const pack = (key: string) => packs.getByName(key)
+    const started = Date.now()
+    return {
       take: async key => {
         const found = await pack(key).take()
-        console.info("[git-pack-cache]", found ? "hit" : "miss", key.slice(-12), found?.byteLength)
+        console.info("[git-pack-cache]", found ? "hit" : "miss", key.slice(-12), found?.byteLength, Date.now() - started)
         return found
       },
       put: async (key, bytes) => {
-        try { await pack(key).put(bytes); console.info("[git-pack-cache] stored", key.slice(-12), bytes.byteLength) }
+        try { await pack(key).put(bytes); console.info("[git-pack-cache] stored", key.slice(-12), bytes.byteLength, Date.now() - started) }
         catch (error) { console.warn("[git-pack-cache] not stored", error instanceof Error ? error.message : String(error)); throw error }
       },
       release: async key => { await pack(key).release() },
-    })
+    }
+  }
+
+  async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
+    const checkout = this.gitCheckout
+    if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
+    const response = await gitCheckoutRequest(request, checkout.repository, checkout.token, fetch, this.gitPackCache())
     const failure = response.headers.get("x-effect-ci-git-failure")
     if (failure && /^(upstream-http-[1-5][0-9]{2}|unexpected-content-type|upstream-transport)$/.test(failure)) checkout.failure = failure
     return response
@@ -991,6 +997,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     cachePaths: ReadonlyArray<string> = [],
   ): Promise<void> {
     const started = Date.now()
+    // The commit's pack, fetched while the Container starts: the fetch below reads it.
+    const packs = token ? this.gitPackCache() : undefined
+    const prefetch = packs && prefetchCheckout(repository, revision, token!, packs)
+      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
+    void prefetch
     await this.ensureRunning(options, { repository, revision })
     const running = Date.now()
     await this.markMutation()

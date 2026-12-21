@@ -191,3 +191,26 @@ export async function gitCheckoutRequest(
     return new Response("Git checkout upstream failed", { status: 502, headers: { "x-effect-ci-git-failure": "upstream-transport" } })
   }
 }
+
+/** Fill the store with what a checkout of `revision` will ask for (the v2 capabilities and the
+ * commit's depth-1 pack), as Git would ask through this proxy. The host starts it with the
+ * Container, so Artifacts' 1-2 s to first byte and ~5 MB/s overlap the Container's start; the
+ * checkout's own fetch then waits on this fill (GitPackStore) instead of asking again. */
+export async function prefetchCheckout(
+  repository: string,
+  revision: string,
+  token: string,
+  cache: GitPackCache,
+  upstream: (request: Request) => Promise<Response> = fetch,
+): Promise<void> {
+  if (!/^[0-9a-f]{40}$/.test(revision)) return
+  const root = `http://${gitCheckoutHost}/${checkoutRepositoryPath(repository)}`
+  const drain = (request: Request) => gitCheckoutRequest(request, repository, token, upstream, cache).then(response => response.arrayBuffer())
+  await Promise.all([
+    drain(new Request(`${root}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } })),
+    drain(new Request(`${root}/git-upload-pack`, {
+      method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
+      body: canonicalFetch({ wants: [revision], sidebandAll: false }),
+    })),
+  ])
+}
