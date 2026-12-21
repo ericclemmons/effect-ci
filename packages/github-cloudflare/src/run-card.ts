@@ -325,7 +325,7 @@ export class RunCard {
     if (this.review) blocks.push(...SlackCard.approvalBlocks(this.review.request, buttons))
     else if (buttons.length) blocks.push({ type: "actions", elements: buttons })
 
-    const review = this.review ? `\n${this.review.request.title}\n${this.review.request.summary}` : ""
+    const review = this.review ? `\n${[this.review.request.title, this.review.request.summary].filter(Boolean).join("\n")}` : ""
     const health = this.health ? `\nRelease ${this.health.phase}% · ${this.health.decision} · ${this.health.evidenceSource}` : ""
 
     return { text: options.onlyStep ? `${lines.join("\n")}${commandFailure ? `\n${escape(commandFailure.text)}` : ""}${health}${review}` : `${headline} · ${this.workflowId}\n${lines.join("\n")}${health}${review}\nRun: ${this.identity.instanceId}`, blocks }

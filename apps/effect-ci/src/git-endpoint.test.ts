@@ -3,7 +3,7 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { eventLines, gitEndpoint, keepalive, pkt, readPkts } from "./git-endpoint.ts";
+import { approvalLines, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
 import { memoryQueues } from "./merge-queue.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -438,4 +438,11 @@ test("a quiet push stream says it's still running, so idle networks don't cut it
   const stopped = lines.length;
   await sleep(120);
   assert.equal(lines.length, stopped, "stop() ends the keepalives");
+});
+
+test("a pushed approval with no summary still prompts, with the title alone", () => {
+  const approval = pushApprovalOf({ type: "step_completed", stepName: "approval:request:ship", output: { approval: {
+    requestId: "r1", stepId: "deploy", title: "Ship it?", summary: "", path: "runs/run-1/approvals/r1" } } }, "https://host.example/runs/run-1");
+  assert.ok(approval);
+  assert.deepEqual(approvalLines(approval).slice(0, 2), ["⏸ Approval requested: Ship it?", "  Run: https://host.example/runs/run-1"]);
 });

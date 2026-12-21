@@ -31,19 +31,26 @@ Run commands:
   ci run preview
 ```
 
-Run the checks you want. Effect CI installs once, then runs them side by side:
+Run the checks you want. Effect CI installs once, then runs them side by side.
+Each command gets a header, each output line names its step as it arrives, and
+each step ends with its result and time:
 
 ```console
 $ ci run lint build
-Lockfile is up to date, resolution step is skipped
-$ tsc -b
-$ vp lint
-$ vp build
-Found 0 warnings and 0 errors.
-…
-✓ built in 179ms
+▸ install  $ pnpm install --frozen-lockfile
+  install │ Lockfile is up to date, resolution step is skipped
+✓ install  0.1s
+▸ lint  $ pnpm run lint
+▸ build  $ pnpm run build
+  build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing
+  lint    │ $ vp lint src ○ cache miss: 'src/port.ts' modified, executing
+  build   │ ✓ 4 modules transformed.
+  build   │ ✓ built in 17ms
+  lint    │ Found 0 warnings and 0 errors.
+✓ build  0.3s
+✓ lint  0.3s
 
-CI execution summary: walkthrough/lint+build
+CI execution summary: port-app/lint+build
 Environment: development
 
 ✓ checkout
@@ -52,17 +59,24 @@ Environment: development
 ✓ lint depends on install
 ```
 
+`--log=grouped` prints one step at a time instead, holding the others' lines
+until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
+failed one `× <step>  1.2s  failed`. `--format=json` keeps each step's
+`durationMs` in its plan node.
+
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+
 traces the files a script reads, so the next run replays unchanged scripts
 without input or output lists:
 
 ```console
 $ ci run lint build
-$ vp lint ⚡ cached
-$ tsc -b ⚡ cached
-$ vp build ⚡ cached
+  lint    │ $ vp lint src ⚡ cached
+  build   │ $ vp build ⚡ cached
 …
 ```
+
+Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
+Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
 
 `--force` runs everything again.
 
@@ -459,7 +473,7 @@ the account and the most a project can get.
 | Command | Does |
 | --- | --- |
 | `ci list` | List the actions you can run. |
-| `ci run [actions…]` | Run the workflow, or the named actions, here. `--force` skips caches. `-v` logs step details; `-vv` adds debug. |
+| `ci run [actions…]` | Run the workflow, or the named actions, here. `--force` skips caches. `--log=grouped` prints one step at a time instead of prefixing each line with its step. `-v` logs step details; `-vv` adds debug. |
 | `ci plan [actions…]` | Print the graph without running it. `--format=text\|json\|mermaid\|dot`. |
 | `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. |

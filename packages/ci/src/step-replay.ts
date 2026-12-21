@@ -112,7 +112,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   return { files, dirs, outputs, folders: [...folders], output: commands.map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 
-const stepsDirectory = (root: string) => join(root, ".effect-ci", "cache", "steps")
+const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "steps")
 
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
@@ -159,7 +159,7 @@ export const checkoutKey = (root: string, key: string): string | undefined => {
 }
 
 /** Whether an earlier passing run of a step that performs no own operation had this `checkoutKey`. */
-export const checkedOut = (root: string, key: string): boolean => existsSync(join(root, ".effect-ci", "cache", "steps", `${key}.json`))
+export const checkedOut = (root: string, key: string): boolean => existsSync(join(stepsDirectory(root), `${key}.json`))
 
 /** Remembers a passing run of a step that performs no own operation: the file is the record. */
 export const rememberCheckout = (root: string, key: string): void =>
@@ -178,7 +178,7 @@ export interface ApprovalIdentity {
  * ever written. With a credential set and no account, nothing is read or written.
  */
 export const approvalStore = (root: string, workflowFile: string) => {
-  const directory = join(root, ".effect-ci", "cache", "approvals")
+  const directory = join(Trace.recordsDirectory(root), "approvals")
   const key = (request: ApprovalIdentity) => Trace.accountKnown(process.env)
     ? sha256(JSON.stringify({
       id: request.id, key: request.key, source: request.source ?? null,

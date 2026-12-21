@@ -32,6 +32,7 @@ export type RunEvent = Data.TaggedEnum<{
     readonly workflow: string
     readonly step: string
     readonly title: string
+    /** What approving does; "" when the request has no summary. */
     readonly summary: string
     readonly approveLabel?: string
     readonly rejectLabel?: string
@@ -103,7 +104,7 @@ export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): R
         workflow: event.workflowId,
         step: event.stepId,
         title: event.approval.title,
-        summary: event.approval.summary,
+        summary: event.approval.summary ?? "",
         ...(event.approval.approveLabel ? { approveLabel: event.approval.approveLabel } : {}),
         ...(event.approval.rejectLabel ? { rejectLabel: event.approval.rejectLabel } : {}),
         ...(event.links ? { links: event.links } : {}),

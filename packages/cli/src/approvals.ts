@@ -109,7 +109,7 @@ export const environmentApprovalHandler = (
       if (request.command && (hosted || (!decision && !prompt))) {
         // The command belongs to the approver, not to a container or an agent.
         return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
-          `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}` +
+          `${[request.title, request.summary].filter(Boolean).join(" ")}\n  Approve: ${request.command.join(" ")}` +
           (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentNames(request)[0]}=true`)))
       }
       if (decision) return runApprovalCommand(request, decision, environment)
@@ -162,12 +162,16 @@ export const environmentApprovalHandler = (
 }
 
 /** What an agent (or CI) without a terminal sees: the question, and how to answer it. */
+/** A summary's lines, indented under the title; none without a summary. */
+const summaryLines = (summary: string | undefined): string =>
+  (summary ?? "").split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}\n`).join("")
+
 export const agentApprovalHint = (request: PromptableApproval & { readonly stepId: string }, rerun: string): string =>
-  `${request.stepId} waits for approval: ${request.title}\n  ${request.summary.replace(/\n/g, "\n  ")}\n` +
+  `${request.stepId} waits for approval: ${request.title}\n${summaryLines(request.summary)}` +
   `🤖 To approve, rerun with ${approvalEnvironmentNames(request)[0]}=approved ${rerun}, or EFFECT_CI_APPROVAL=approved for every step`
 
 export const printApprovalRequest = (approval: PromptableApproval): void => {
-  console.log(`\n⏸ Approval requested: ${approval.title}\n  ${approval.summary}` +
+  console.log(`\n⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}`.trimEnd() +
     (approval.command ? `\n  Approving runs: ${approval.command.join(" ")}` : ""))
 }
 
@@ -237,8 +241,10 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
   if (!line.startsWith(CIInternal.pushApprovalMarker)) return undefined
   let value: Record<string, unknown>
   try { value = JSON.parse(line.slice(CIInternal.pushApprovalMarker.length)) } catch { return undefined }
-  const [requestId, stepId, title, summary, url, runUrl] = [value.requestId, value.stepId, value.title, value.summary, value.url, value.runUrl].map(optional)
-  if (!requestId || !stepId || !title || !summary || !url || !runUrl) return undefined
+  const [requestId, stepId, title, url, runUrl] = [value.requestId, value.stepId, value.title, value.url, value.runUrl].map(optional)
+  // The summary is optional: "" shows the title alone.
+  const summary = optional(value.summary) ?? ""
+  if (!requestId || !stepId || !title || !url || !runUrl) return undefined
   try { new URL(url); new URL(runUrl) } catch { return undefined }
   const [approveLabel, rejectLabel] = [optional(value.approveLabel), optional(value.rejectLabel)]
   return { requestId, stepId, title, summary, url, runUrl, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}) }
@@ -246,7 +252,7 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
 
 /** Where to answer a pushed run's request: for output that shows no Git lines (JSON). */
 export const pushApprovalText = (approval: PushApproval): string =>
-  `⏸ Approval requested: ${approval.title}\n  ${approval.summary.replace(/\n/g, "\n  ")}\n  Run: ${approval.runUrl}\n` +
+  `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}  Run: ${approval.runUrl}\n` +
   `  Answer: POST {"decision":"approved"} or {"decision":"rejected"} to ${approval.url}\n`
 
 /** The pushed run waits on the host, not on this process. An interactive terminal

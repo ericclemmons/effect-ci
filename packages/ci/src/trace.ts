@@ -203,17 +203,31 @@ export const cacheRoot = (cwd: string, launched: string = process.cwd()): string
   }
 }
 
-export const cacheDirectory = (root: string) => join(root, ".effect-ci", "cache", "trace")
+/**
+ * Effect CI's own per-run records (traces, steps, approvals) live under `.effect-ci/cache/node_modules`.
+ * Tools that scan a project (Vitest, oxlint, tsc, Vite+'s tracing) skip any `node_modules`, so a new
+ * record is never a new input of a cached task. `.effect-ci/cache` itself is created whole before a run
+ * and never changes its listing, so it is no input change either.
+ */
+export const recordsDirectory = (root: string) => join(root, ".effect-ci", "cache", "node_modules")
+
+export const cacheDirectory = (root: string) => join(recordsDirectory(root), "trace")
+
+/** Effect CI's state folder, whole, before a run: its listing never changes while commands run. */
+export const ensureStateDirectory = (root: string): void => {
+  mkdirSync(recordsDirectory(root), { recursive: true })
+  const ignore = join(root, ".effect-ci", "cache", ".gitignore")
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
+}
 
 /**
- * Creates a folder of the cache: command traces by default, or step records or approvals. The
+ * Creates a folder of the records: command traces by default, or step records or approvals. The
  * cache ignores itself, so a cached run never leaves the checkout dirty.
  */
 export const ensureCacheDirectory = (root: string, folder: "trace" | "steps" | "approvals" = "trace"): string => {
-  const directory = join(root, ".effect-ci", "cache", folder)
+  ensureStateDirectory(root)
+  const directory = join(recordsDirectory(root), folder)
   mkdirSync(directory, { recursive: true })
-  const ignore = join(root, ".effect-ci", "cache", ".gitignore")
-  if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
   return directory
 }
 

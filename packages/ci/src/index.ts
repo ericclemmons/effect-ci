@@ -37,6 +37,7 @@ import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { uncached } from "./uncached.ts"
 import { cacheLog, knownUntraceable, packageScript, presentCacheHits, untracedHits } from "./vite-plus.ts"
+import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
   readonly _tag = "WorkflowOperationError"
@@ -205,6 +206,8 @@ export interface PlanNode {
     | "warning"
     | "failed"
     | "skipped"
+  /** An executed step's wall time, from its first command to its result. Absent when it ran nothing. */
+  readonly durationMs?: number
 }
 
 export interface WorkflowPlan {
@@ -498,7 +501,8 @@ export type CommandFailure = CommandError | CommandCheckpointError | CommandExec
 
 export interface ApprovalRequest {
   readonly title: string
-  readonly summary: string
+  /** What approving does, under the title. Optional: without it, every prompt shows the title alone. */
+  readonly summary?: string
   /** Distinguishes several approvals one action requests; part of the request id. */
   readonly id?: string
   readonly approveLabel?: string
@@ -519,7 +523,9 @@ export interface ApprovalResult {
   readonly actor?: string
 }
 
-export interface ApprovalRuntimeRequest extends ApprovalRequest {
+export interface ApprovalRuntimeRequest extends Omit<ApprovalRequest, "summary"> {
+  /** The request's summary, or "" when it has none: handlers show the title alone. */
+  readonly summary: string
   readonly requestId: string
   readonly stepId: string
   readonly workflowId: string
@@ -2121,6 +2127,7 @@ const makeRuntime = (
   force = false,
   coordinator?: StepCoordinator,
   allowsEnv = false,
+  render?: StepRenderer,
 ) =>
   Effect.gen(function* () {
     const definitions = new Map<string, StepDefinition>()
@@ -2244,7 +2251,8 @@ const makeRuntime = (
         let replayed = false
         const replayOutput = (stream: "stdout" | "stderr", text: string) => text
           ? Effect.sync(() => {
-            if (output === "inherit") (stream === "stdout" ? process.stdout : process.stderr).write(text)
+            if (render) render.output(id, stream, text)
+            else if (output === "inherit") (stream === "stdout" ? process.stdout : process.stderr).write(text)
           }).pipe(Effect.andThen(emitEvent({ type: "step.output", workflowId, stepId: id, stream, text, timestamp: new Date().toISOString() })))
           : Effect.void
         const attemptReplay = Effect.gen(function* () {
@@ -2721,7 +2729,10 @@ const makeRuntime = (
               return Effect.succeed(workspace)
             }
 
-            if (!execOptions?.diagnostic) node.executedCommands++
+            if (!execOptions?.diagnostic) {
+              node.executedCommands++
+              render?.command(stepId, execOptions?.[displayedCommand] ?? command)
+            }
             const definition = definitions.get(stepId)
             const definitionOptions = definition?.options
             return commandExecutor.execute({
@@ -2729,6 +2740,7 @@ const makeRuntime = (
               command,
               commandIndex,
               onOutput: (stream, text) => {
+                if (render) return render.output(stepId, stream, presentCacheHits(text))
                 if (output !== "inherit") return
                 if (stream === "stdout") process.stdout.write(presentCacheHits(text))
                 else process.stderr.write(presentCacheHits(text))
@@ -2841,7 +2853,7 @@ const makeRuntime = (
           id,
           key: input.approval.key,
           title: request.title,
-          summary: request.summary,
+          summary: request.summary ?? "",
           after: node.commands.length,
           status: mode === "plan" ? "planned" : "waiting",
         }
@@ -2877,10 +2889,10 @@ const makeRuntime = (
         // The command is the approval: only a host that runs it in the approver's terminal may answer.
         if (request.command && !approvalHandler.runsCommands) {
           return yield* Effect.fail(new ApprovalError(stepId, "unavailable",
-            `${request.title} ${request.summary}\n  Approve: ${request.command.join(" ")}`))
+            `${[request.title, request.summary].filter(Boolean).join(" ")}\n  Approve: ${request.command.join(" ")}`))
         }
 
-        const runtimeRequest: ApprovalRuntimeRequest = { ...request, requestId: id, stepId, workflowId, key: input.approval.key }
+        const runtimeRequest: ApprovalRuntimeRequest = { ...request, summary: request.summary ?? "", requestId: id, stepId, workflowId, key: input.approval.key }
         // A phone can't answer another system's 2FA, so a request with a command gets no links.
         const links = approvalHandler.links && !request.command ? yield* approvalHandler.links(runtimeRequest) : undefined
         yield* emitEvent({
@@ -2939,6 +2951,8 @@ export interface RunOptions {
   /** Explicit, bounded presentation-only destinations. Never approval/persistence. */
   readonly observers?: RuntimeObservers
   readonly output?: "inherit" | "silent"
+  /** How concurrent steps' output reads in a terminal: line by line with each step's name, or one step at a time. */
+  readonly log?: StepRenderLayout
   readonly rerun?: WorkflowRerun
   readonly secrets?: SecretResolver
   readonly source?: SourceService
@@ -3050,7 +3064,23 @@ const interpret = <A>(
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),
       })
       : undefined
-    const emitEvent = (event: RuntimeEvent) => notifiers ? Effect.andThen(report(event), notifiers.publish(event)) : report(event)
+    const timings = makeStepTimings()
+    // Inherited output reads as headers, prefixed lines and footers (step-render.ts).
+    const render = (options.output ?? "inherit") === "inherit" && typeof process !== "undefined"
+      ? makeStepRenderer({
+        write: (line, stream) => { (stream === "stdout" ? process.stdout : process.stderr).write(`${line}\n`) },
+        color: !!process.stdout.isTTY && process.env.NO_COLOR === undefined && process.env.FORCE_COLOR !== "0",
+        layout: options.log ?? "prefixed",
+      })
+      : undefined
+    const observe = (event: RuntimeEvent) => Effect.sync(() => {
+      if (event.type !== "step.status") return
+      const at = Date.parse(event.timestamp)
+      timings.status(event.stepId, event.status, at)
+      render?.status(event.stepId, event.status, at)
+    })
+    const emitEvent = (event: RuntimeEvent) => observe(event).pipe(Effect.andThen(
+      notifiers ? Effect.andThen(report(event), notifiers.publish(event)) : report(event)))
     const startedAt = new Date().toISOString()
     const previous = options.rerun?.previous
 
@@ -3097,6 +3127,7 @@ const interpret = <A>(
       options.force,
       options.coordinator,
       !!options.secrets?.allowEnv?.length,
+      render,
     )
     let workflowApprovals = 0
     const approval: ApprovalService = {
@@ -3147,11 +3178,13 @@ const interpret = <A>(
       Effect.exit,
     )
 
-    const plan = toPlan(
+    const planned = toPlan(
       workflowDefinition.id,
       runtime,
       environment,
     )
+    const plan: WorkflowPlan = { ...planned, nodes: planned.nodes.map(node => timings.durations.has(node.id)
+      ? { ...node, durationMs: timings.durations.get(node.id)! } : node) }
     const completedAt = new Date().toISOString()
     const attempt = Object.freeze({
       id: attemptId,

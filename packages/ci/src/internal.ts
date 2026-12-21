@@ -313,6 +313,9 @@ export const ApprovalReplay = Context.Reference<{
   defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
 })
 
+/** Effect CI's state folder, created whole before a run, so no command sees it appear (see trace.ts). */
+export const ensureStateDirectory = (root: string): void => Trace.ensureStateDirectory(Trace.cacheRoot(root))
+
 /**
  * A local run's approval replay (see step-replay.ts): an approval replays when the run isn't
  * forced, every node before it replayed (or was verified from cache) and the same approval, asked

@@ -326,7 +326,7 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
           ...(r.force ? { force: true } : {}),
           approval: {
             request: (request: CI.ApprovalRequest) =>
-              Effect.sync(() => (asked.push(request.summary), { decision: r.approve ? "approved" as const : "rejected" as const })),
+              Effect.sync(() => (asked.push(request.summary ?? ""), { decision: r.approve ? "approved" as const : "rejected" as const })),
           },
           onEvent: event => {
             if (event.type === "step.status") statuses[event.stepId] = event.status

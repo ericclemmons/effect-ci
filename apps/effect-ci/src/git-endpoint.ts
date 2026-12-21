@@ -456,8 +456,10 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   let value = event.output;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
   const approval = (value as { approval?: Record<string, unknown> } | undefined)?.approval;
-  const [requestId, stepId, title, summary, path] = [approval?.requestId, approval?.stepId, approval?.title, approval?.summary, approval?.path].map(text);
-  if (!approval || !requestId || !stepId || !title || !summary || !path || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) return undefined;
+  const [requestId, stepId, title, path] = [approval?.requestId, approval?.stepId, approval?.title, approval?.path].map(text);
+  // The summary is optional: without one, the prompt shows the title alone.
+  const summary = text(approval?.summary) ?? "";
+  if (!approval || !requestId || !stepId || !title || !path || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) return undefined;
   const [approveLabel, rejectLabel] = [text(approval.approveLabel), text(approval.rejectLabel)];
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
     ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl };

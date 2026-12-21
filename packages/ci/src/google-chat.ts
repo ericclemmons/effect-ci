@@ -62,7 +62,7 @@ const approvalCard = (request: Extract<RunEvent, { readonly _tag: "ApprovalReque
       header: { title: request.title, subtitle: `${request.workflow} · ${request.step}` },
       sections: [{
         widgets: [
-          { textParagraph: { text: request.summary } },
+          ...(request.summary ? [{ textParagraph: { text: request.summary } }] : []),
           ...(request.links ? [{
             buttonList: {
               buttons: [
