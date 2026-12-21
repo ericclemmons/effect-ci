@@ -358,6 +358,7 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
     if (i > 0 && !r.force && r.edit === "opt" && !replayed.includes("build")) s.add("optional file changed")
     if (i > 0 && !r.force && r.edit === "extra" && !replayed.includes("build")) s.add("listed folder changed")
     if (replayed.includes("build") && r.fresh) s.add("build replayed on a fresh checkout")
+    if (replayed.includes("deploy") && !replayed.includes("build") && r.fresh) s.add("build recorded over a dist runs on a fresh checkout")
     if (r.tolerate && last?.tolerate && !r.force && e.runs[i - 1]!.conclusion === "success") s.add("tolerated failure runs again")
     if (r.incomplete && !r.force && e.runs[i + 1] && h.runs[i + 1]!.edit === "none" && !h.runs[i + 1]!.force && e.replayed[i]!.length === 0 && e.replayed[i + 1]!.length === 0) s.add("an incomplete trace never records")
     if (r.incomplete && e.replayed[i]!.includes("deploy")) s.add("an incomplete run still replays")
@@ -680,7 +681,7 @@ oracleProperty({
       "forced after a pass", "approval refused", "replay after a refusal", "body changed", "keyed variable changed",
       "replay after a rotated token", "helper changed", "unknown account runs", "replay without a credential",
       "platform changed", "helper removed or restored", "replay beside an unimported file", "optional file changed", "listed folder changed",
-      "build replayed on a fresh checkout", "tolerated failure runs again", "lockfile edited beside a tool cache read",
+      "build replayed on a fresh checkout", "build recorded over a dist runs on a fresh checkout", "tolerated failure runs again", "lockfile edited beside a tool cache read",
       "an incomplete trace never records", "an incomplete run still replays", "approval after a checkout-only step replays",
       "a new commit runs a checkout-only step", "a changed checkout-only step runs", "another account runs a checkout-only step",
       "a checkout with no commit never reuses", "a short secret printed", "an empty secret printed", "one secret the start of another printed",
@@ -692,9 +693,9 @@ oracleProperty({
       { name: "an edit no step's command reads", enters: ["deploy replayed", "replay beside an unrelated edit"],
         build: (): ReplayHistory => H({}, { edit: "b", value: 1 }) },
       { name: "an edited input runs build and deploy", enters: [], build: (): ReplayHistory => H({}, { edit: "a", value: 1 }) },
-      // The recording run finds dist/ already there, so only build's own folders are new: what the
-      // second command reads in them is an output on the fresh checkout, not an input.
-      { name: "a fresh checkout replays a build recorded over an existing dist", enters: ["deploy replayed", "replay after a fresh checkout", "build replayed on a fresh checkout"],
+      // The recording run finds dist/ already there, so what it held is an input: a checkout without
+      // it runs build again. Build then leaves the same dist/, and deploy replays.
+      { name: "a fresh checkout runs a build recorded over an existing dist", enters: ["deploy replayed", "replay after a fresh checkout", "build recorded over a dist runs on a fresh checkout"],
         build: (): ReplayHistory => H({}, { edit: "a", value: 1 }, { fresh: true }) },
       { name: "an edited deploy body", enters: ["dependency replayed, step runs", "body changed"], build: (): ReplayHistory => H({}, { variant: 1 }) },
       { name: "a changed keyed variable", enters: ["keyed variable changed"], build: (): ReplayHistory => H({}, { env: 1 }) },
