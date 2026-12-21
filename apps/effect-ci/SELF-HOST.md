@@ -479,11 +479,10 @@ an image Cloudflare manages: Node.js 24.20.0 on Debian trixie slim. Nothing is
 built or pushed, so setup needs no Docker.
 
 The first command in each fresh container installs, as root, what the image
-lacks: Git, curl, Python 3 and sudo (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
+lacks: Git, curl and Python 3 (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
 and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
-1000). Like the `ubuntu-latest` runner user, `node` may run `sudo` without a
-password, so a workflow can `sudo apt-get install` a system package. That
-takes 30–90 seconds, once: the host then snapshots the provisioned container,
+1000). The host has no `sudo`: Cloudflare runs containers with `no_new_privs`,
+so nothing in a check can become root. Setup takes 30–90 seconds, once: the host then snapshots the provisioned container,
 before any checkout, and every later container starts from that snapshot in
 about 1 second. A new host version (its CLI) or a new week provisions again.
 An image that already has the tools skips the setup. To install a system package once instead of in

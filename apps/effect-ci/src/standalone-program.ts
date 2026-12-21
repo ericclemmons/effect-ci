@@ -72,11 +72,10 @@ export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alph
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
-  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null || ! command -v sudo >/dev/null; then " +
+  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 sudo >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
-  // Like the ubuntu-latest runner user, `node` may run `sudo` without a password.
-  "[ -f /etc/sudoers.d/node ] || { echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node; }",
+    "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+  // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ]`} || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
   // The CLI's optional peers for local project checks (workerd via Miniflare). A

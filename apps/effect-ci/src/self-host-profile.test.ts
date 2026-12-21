@@ -92,10 +92,10 @@ test("the self-host provisions the managed image as root, then runs project comm
   assert.equal(options.image, "cloudflare/debian-trixie");
   assert.equal(options.user, "node");
   assert.match(options.readyCommand, /process\.getuid\(\)!==1000/);
-  for (const tool of ["git", "pnpm", "vp", "mise", "sudo"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
+  for (const tool of ["git", "pnpm", "vp", "mise"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
   assert.match(selfHostContainerOptions().setupCommand, /command -v effect-ci/);
-  // Like the ubuntu-latest runner user, node may sudo without a password.
-  assert.match(options.setupCommand, /node ALL=\(ALL\) NOPASSWD:ALL/);
+  // No sudo: containers run with no_new_privs, so it could never work.
+  assert.doesNotMatch(options.setupCommand, /sudo/);
   // A BYO Dockerfile is the named image "workspace", provisioned the same way.
   assert.equal(selfHostContainerOptions("workspace").image, "workspace");
 });
