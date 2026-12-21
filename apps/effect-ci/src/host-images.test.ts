@@ -120,3 +120,35 @@ test("the registry calls: digest of the pushed tag, preparation until ready, del
     `DELETE https://registry.cloudflare.com/v2/<account>/effect-ci-bench-ci-images/manifests/${digest}`,
   ]);
 });
+
+test("teardown finds exactly a host's registry repositories, never a longer-named host's", async () => {
+  const { hostImageRepositories } = await import("./host-images.ts");
+  const a = "0db135ec469e2f216fcea26426f29755";
+  const catalog = [
+    `${a}/effectci-image-69df1e9b9a2e-effect-ci-uis2ipsosxc4kxpbej6u3lebeo`, `${a}/effectci-image-69df1e9b9a2e-effect-ci-r6hhimsasp6dsoz6`,
+    `${a}/effectci-image-69df1e9b9a2e-effect-ci-checks-t7wweymtov3phady`, `${a}/effect-ci-ci-images`, `${a}/effect-ci-checks-ci-images`,
+    `${a}/effectci-workspace-effect-ci-bench-docker-r57oqt52wrfz6dfv`, `${a}/effectci-docker-effect-ci-bench-docker-e6dgff7ranmgmip3`,
+    `${a}/effect-replay-bench-ci-images`, `ffffffffffffffffffffffffffffffff/effect-ci-ci-images`, `${a}/cloudflare-build/4e087c916fe7/effect-ci-workspace-ci`,
+  ];
+  assert.deepEqual(hostImageRepositories(a, "effect-ci", catalog), [catalog[0], catalog[1], catalog[3]]);
+  assert.deepEqual(hostImageRepositories(a, "effect-ci-checks", catalog), [catalog[2], catalog[4]]);
+  assert.deepEqual(hostImageRepositories(a, "effect-ci-bench-docker", catalog), [catalog[5], catalog[6]]);
+  assert.deepEqual(hostImageRepositories(a, "effect-ci-bench", catalog), []);
+});
+
+test("teardown deletes a repository's tags by digest, and pages through the catalog", async () => {
+  const { deleteRepositoryImages, registryCatalog } = await import("./host-images.ts");
+  const digest = `sha256:${"a".repeat(64)}`, calls: string[] = [];
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    calls.push(`${init?.method ?? "GET"} ${url.replace("https://registry.cloudflare.com", "")}`);
+    if (url.includes("tags/list")) return Response.json({ tags: ["one", "two"] });
+    if (url.includes("_catalog?n=1000")) return Response.json({ repositories: ["a/x"] }, { headers: { link: '</v2/_catalog?last=x&n=1000>; rel="next"' } });
+    if (url.includes("_catalog?last")) return Response.json({ repositories: ["a/y"] });
+    if (init?.method === "HEAD") return new Response(null, { headers: { "docker-content-digest": digest } });
+    return new Response(null, { status: 202 });
+  }) as typeof fetch;
+  const credential = { username: "u", password: "p" };
+  assert.equal(await deleteRepositoryImages("a/x", credential, fetcher), 1);
+  assert.deepEqual(calls, ["GET /v2/a/x/tags/list", "HEAD /v2/a/x/manifests/one", "HEAD /v2/a/x/manifests/two", `DELETE /v2/a/x/manifests/${digest}`]);
+  assert.deepEqual(await registryCatalog(credential, fetcher), ["a/x", "a/y"]);
+});
