@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,7 +18,7 @@ after(() => {
 
 const template = resolve("examples/demo");
 
-test("outside the monorepo: README skips CI, shared TS changes publish once, failed build keeps baseline", { timeout: 120_000 }, () => {
+test("outside the monorepo: README skips CI, shared TS changes publish once, failed build keeps baseline", { timeout: 120_000 }, async () => {
   const root = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-test-")));
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci)(?:\/|$)/.test(path) });
   // Install into this copy's own real node_modules. pnpm deliberately refuses
@@ -48,18 +48,20 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
     if (ok) assert.equal(result.status, 0, result.stdout + result.stderr + String(result.error ?? ""));
     return result;
   };
-  run("pnpm", ["install", "--prefer-offline"]);
-  run("pnpm", ["check"]);
   // Install the package this checkout releases, packed as npm would publish it,
   // as the walkthrough installs effect-ci. No link back into the monorepo's sources.
-  const packageRoot = resolve("packages/effect-ci");
-  const pack = (args: string[]) => {
-    const result = spawnSync("pnpm", args, { cwd: packageRoot, encoding: "utf8", timeout: 90_000, maxBuffer: 4 * 1024 * 1024 });
-    assert.equal(result.status, 0, result.stdout + result.stderr + String(result.error ?? ""));
-  };
-  // `pnpm pack` builds the package itself (prepack).
+  // `pnpm pack` builds the package itself (prepack); it runs while the fixture installs and checks.
   const packed = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-package-")));
-  pack(["pack", "--pack-destination", packed]);
+  const packing = new Promise<string>(done => {
+    const child = spawn("pnpm", ["pack", "--pack-destination", packed], { cwd: resolve("packages/effect-ci"), stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
+    child.on("close", status => done(status === 0 ? "" : `pnpm pack failed (${status})\n${output}`));
+  });
+  run("pnpm", ["install", "--prefer-offline"]);
+  run("pnpm", ["check"]);
+  assert.equal(await packing, "");
   const [tarball] = readdirSync(packed).filter(name => name.endsWith(".tgz"));
   run("pnpm", ["add", "-D", join(packed, tarball!)]);
   run("git", ["init", "--initial-branch=main"]);

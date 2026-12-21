@@ -35,7 +35,7 @@ const tests = testNames.map((name, index) => CI.step(name, function* () {
 }, { timeout: "30 minutes", checkpoint: "command" }));
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
-const oracleShards = 3
+const oracleShards = 6
 const oracleNames = Array.from({ length: oracleShards }, (_, index) => `oracles ${index + 1} of ${oracleShards}`)
 const oracles = oracleNames.map((name, index) => CI.step(name, function* () {
   const workspace = yield* install;
@@ -43,7 +43,7 @@ const oracles = oracleNames.map((name, index) => CI.step(name, function* () {
 }, { timeout: "20 minutes", checkpoint: "command" }));
 
 export const [test1, test2, test3, test4, test5, test6] = tests;
-export const [oracles1, oracles2, oracles3] = oracles;
+export const [oracles1, oracles2, oracles3, oracles4, oracles5, oracles6] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
 export const checkNames = ["check", ...testNames, ...oracleNames, "build", "test and build tutorial"];
