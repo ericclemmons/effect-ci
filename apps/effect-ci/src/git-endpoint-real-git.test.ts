@@ -132,7 +132,7 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   // What the person saw, without the terminal's cursor moves.
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nremote: effect-ci: {3}Answer: [^\n]+\nShip it\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
+  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nremote: effect-ci: {3}Answer: [^\n]+\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
   assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
