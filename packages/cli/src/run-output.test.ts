@@ -101,3 +101,27 @@ test("effect-ci's own state never shows in a project's directory listings", asyn
     assert.deepEqual(readdirSync(join(root, ".effect-ci/cache")).sort(), [".gitignore", "node_modules"])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test("a run whose event no workflow handles passes and says nothing ran", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-nothing-ran-"))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      const hello = CI.step("hello", function* () {})
+      export default CI.on({ Push: () => hello, PullRequest: () => CI.ignore })`)
+    const run = (event: string, command: string, format: string) => {
+      const result = spawnSync(process.execPath, [bin, command, "--workflow", join(root, "workflow.ts"), `--format=${format}`],
+        { cwd: root, env: { ...env, EFFECT_CI_EVENT: event }, encoding: "utf8" })
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout
+    }
+    assert.match(run("workflow_dispatch", "run", "text"), /^Nothing ran: no workflow handles workflow_dispatch\.$/m)
+    assert.match(run("workflow_dispatch", "plan", "text"), /^Nothing to run: no workflow handles workflow_dispatch\.$/m)
+    assert.deepEqual(JSON.parse(run("workflow_dispatch", "run", "json")).nothingRan,
+      { event: "workflow_dispatch", handled: ["Push", "PullRequest"] })
+    // Handled events never say it, even when the handler chooses to do nothing.
+    for (const event of ["push", "pull_request"]) {
+      assert.doesNotMatch(run(event, "run", "text"), /Nothing ran/)
+      assert.equal(JSON.parse(run(event, "run", "json")).nothingRan, undefined)
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
