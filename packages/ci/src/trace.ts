@@ -8,11 +8,11 @@
  * (step-replay.ts); a command's own record also predicts what a new commit supersedes.
  */
 import { execFileSync, spawnSync } from "node:child_process"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles } from "./input-evidence-match.ts"
@@ -109,10 +109,43 @@ const keyedEnvironment = /^(CLOUDFLARE_|VITE_|NODE_ENV$)/
 /** A Cloudflare credential: it keys a run by its name and CLOUDFLARE_ACCOUNT_ID, never its value. */
 const credential = /^CLOUDFLARE_.*(TOKEN|SECRET|PASSWORD|KEY)$/
 
-/** The variables that key a cached run, sorted. A credential counts by its name only. */
+/** Keyed variables whose values are no secret. */
+const publicVariable = /^(NODE_ENV|CLOUDFLARE_ACCOUNT_ID)$/
+
+/**
+ * This machine's own key, outside every checkout, so it never travels with `.effect-ci/cache`.
+ * Records name what they hold by hash, and a CI cache carries them off the machine: a plain hash of
+ * a short value could be guessed. Records from another machine that depend on one never match.
+ */
+let machineKey: Buffer | undefined
+const keyed = (value: string | Buffer): string => {
+  if (!machineKey) {
+    const path = join(homedir(), ".config", "effect-ci", "record-key")
+    try {
+      mkdirSync(dirname(path), { recursive: true })
+      // Written whole under its own name, then linked: a run at the same time never reads half a key.
+      const own = `${path}.${randomUUID()}`
+      if (!existsSync(path)) {
+        writeFileSync(own, randomBytes(32), { mode: 0o600 })
+        try { linkSync(own, path) } catch { /* another run made it first */ } finally { rmSync(own, { force: true }) }
+      }
+      machineKey = readFileSync(path)
+      if (machineKey.length !== 32) machineKey = undefined
+    } catch { /* no home to keep it in */ }
+    // Known to this process only: what it records never matches later.
+    machineKey ??= randomBytes(32)
+  }
+  return createHmac("sha256", machineKey).update(value).digest("hex")
+}
+
+/** The variables that key a cached run, sorted. A credential counts by its name only, and any other
+ * value that could be secret by this machine's keyed hash. */
 export const keyedVariables = (env: NodeJS.ProcessEnv) =>
   Object.entries(env).filter(([name]) => keyedEnvironment.test(name))
-    .map(([name, value]) => credential.test(name) ? [name, "credential"] : [name, value]).sort()
+    .map(([name, value]) => [name, credential.test(name) ? "credential" : publicVariable.test(name) ? value : keyed(value ?? "")]).sort()
+
+/** A file that holds variables, such as `.env.local`. */
+export const variablesFile = (path: string): boolean => /^\.(env|dev\.vars)(\.|$)|^\.npmrc$/.test(basename(path))
 
 /** Whether a credential in `env` names its account: none is set, or CLOUDFLARE_ACCOUNT_ID is. */
 export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
@@ -318,7 +351,7 @@ const stagedPaths = (staged: Buffer): ReadonlyArray<string> =>
   new TextDecoder().decode(staged).split("\0").filter(Boolean).map(entry => entry.slice(entry.indexOf("\t") + 1))
 
 /** A file's content and whether it can be executed. */
-const contentDigest = (path: string, mode: number) => sha256(readFileSync(path)) + (mode & 0o100 ? "x" : "")
+const contentDigest = (path: string, mode: number) => (variablesFile(path) ? keyed : sha256)(readFileSync(path)) + (mode & 0o100 ? "x" : "")
 
 const isIndex = (path: string) => path === ".git/index"
 

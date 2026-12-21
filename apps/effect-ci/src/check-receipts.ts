@@ -81,7 +81,8 @@ const isSubject = (value: unknown): value is Omit<ReceiptSubject, "repo"> => {
 const isEvidence = (value: unknown): value is InputEvidence => {
   const evidence = value as Record<string, unknown> | undefined;
   return !!evidence && typeof evidence.root === "string" && !!evidence.inputs && typeof evidence.inputs === "object" &&
-    !!evidence.env && typeof evidence.env === "object";
+    // Only unset variables: an older CLI reports a hash of a value, which must not be stored.
+    !!evidence.env && typeof evidence.env === "object" && Object.values(evidence.env).every(value => value === null);
 };
 
 /** Where a run's receipts go and come from. `own` is undefined for a run that may write
@@ -169,7 +170,7 @@ export const trustedEvidence = async (environment: ReceiptEnvironment, exports: 
     const subject = receipt.claim?.subject;
     // A receipt from before namespaces or images has none, and counts nowhere.
     if (subject?.repo !== repo || subject.image !== image || !subject.namespace || !namespaces.reads.includes(subject.namespace) ||
-      !receipt.claim.agent?.startsWith("host-run:") || !await verifyReceipt(environment, subject, receipt)) continue;
+      !isEvidence(receipt.evidence) || !receipt.claim.agent?.startsWith("host-run:") || !await verifyReceipt(environment, subject, receipt)) continue;
     const { repo: _, namespace: __, image: ___, ...check } = subject;
     trusted.push({ subject: check, evidence: receipt.evidence, agent: receipt.claim.agent, issuedAt: receipt.claim.issuedAt });
   }
@@ -189,7 +190,7 @@ export const promoteHostReceipts = async (environment: ReceiptEnvironment, expor
   let promoted = 0;
   for (const receipt of await store(exports).forRepository(repo)) {
     const subject = receipt.claim?.subject;
-    if (subject?.repo !== repo || subject.namespace !== from || !receipt.claim.agent?.startsWith("host-run:") ||
+    if (subject?.repo !== repo || subject.namespace !== from || !isEvidence(receipt.evidence) || !receipt.claim.agent?.startsWith("host-run:") ||
       !await verifyReceipt(environment, subject, receipt)) continue;
     const bound: ReceiptSubject = { ...subject, namespace: to };
     await store(exports).add(repo, await subjectKey(bound), await signReceipt(environment, bound, receipt.evidence, receipt.claim.agent));
