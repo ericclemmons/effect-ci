@@ -98,8 +98,10 @@ export const script = (job: Pick<Job, "steps" | "env" | "node" | "directory">, s
 export const command = (job: Pick<Job, "steps" | "env" | "node" | "directory">, setup: ReadonlyArray<[string, string]> = []) =>
   `bash .cloudflare/ci/run.sh <<'REPLAY_SCRIPT'\n${script(job, setup)}\nREPLAY_SCRIPT`
 
-/** Native step timeouts: the default (10 minutes) is shorter than Effect's slowest jobs. */
-const timeout = "40 minutes"
+/** Native step timeouts: the default (10 minutes) is shorter than Effect's slowest jobs.
+ * Each job runs as GitHub's `runner`, with sudo (`chown`, the Docker daemon's log), as on
+ * ubuntu-latest: on a host it needs `sudo: true`, outside the per-step isolation. */
+const options = { timeout: "40 minutes", sudo: true } as const
 
 /** One GitHub job as its own workflow, run in its own Container started from the
  * lockfile's image: a shallow checkout, `pnpm install --offline`, then the job. No
@@ -113,7 +115,7 @@ export const jobWorkflow = (job: Job) => {
     yield* CI.step(job.name, function* () {
       const workspace = yield* checkout
       return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
-    }, { timeout })
+    }, options)
   })
 }
 
@@ -132,6 +134,6 @@ export default CI.workflow("effect check.yml", function* () {
     yield* CI.step(job.name, function* () {
       const workspace = yield* (yield* CI.Source).checkout()
       return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
-    }, { timeout })
+    }, options)
   }
 })
