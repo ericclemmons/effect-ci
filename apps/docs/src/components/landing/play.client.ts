@@ -37,7 +37,7 @@ for (const tabs of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
     for (const other of buttons) other.setAttribute("aria-selected", String(other === button))
     for (const panel of panels) {
       panel.hidden = panel.dataset.tabPanel !== button.dataset.tabFor
-      if (!panel.hidden && !reduced) play(panel)
+      if (!panel.hidden && !reduced) play(panel.querySelector<HTMLElement>("[data-play]") ?? panel)
     }
   })
 }

@@ -1,45 +1,35 @@
 ---
 // A waterfall, like a browser's network panel: one row per check run, on a shared time
 // scale, with a marker where the second commit was pushed. Bars grow at their recorded
-// order when the trace scrolls into view (play.client.ts).
+// order when the trace scrolls into view (play.client.ts). Sits in a Pane of a split Window.
 type Span = { label: string; start: number; end: number; end_as: "ok" | "cancelled" | "kept"; note?: string }
-interface Props { title: string; spans: Span[]; push: number; max: number; total?: string; tone?: "effect" | "github" }
-const { title, spans, push, max, total, tone = "effect" } = Astro.props
+interface Props { spans: Span[]; push: number; max: number }
+const { spans, push, max } = Astro.props
 const pct = (n: number) => `${(n / max) * 100}%`
 const MS = 40 // ms of replay per unit of time
 const icon = { ok: "✓", cancelled: "✗", kept: "▸" } as const
 ---
-<figure class:list={["trace", tone]} data-play>
-  <figcaption><span>{title}</span>{total && <b>{total}</b>}<button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻</button></figcaption>
-  <div class="grid">
-    <div class="row"><span></span><span class="lane head"><b class="tick" style={`--x:${pct(push)}`} data-at={push * MS}>push 2</b></span></div>
-    {spans.map(span => <div class="row">
-      <span class="name">{icon[span.end_as]} {span.label}</span>
-      <span class="lane"><b class="tick" style={`--x:${pct(push)}`} data-at={push * MS}></b><i class={span.end_as} style={`--l:${pct(span.start)};--w:${pct(span.end - span.start)};--d:${(span.end - span.start) * MS}ms`} data-at={span.start * MS}></i>{span.note && <em style={`--x:${pct(span.end)}`} data-at={span.end * MS}>{span.note}</em>}</span>
-    </div>)}
-  </div>
-</figure>
+<div class="grid">
+  <div class="row"><span></span><span class="lane head"><b class="tick" style={`--x:${pct(push)}`} data-at={push * MS}>push 2</b></span></div>
+  {spans.map(span => <div class="row">
+    <span class="name">{icon[span.end_as]} {span.label}</span>
+    <span class="lane"><b class="tick" style={`--x:${pct(push)}`} data-at={push * MS}></b><i class={span.end_as} style={`--l:${pct(span.start)};--w:${pct(span.end - span.start)};--d:${(span.end - span.start) * MS}ms`} data-at={span.start * MS}></i>{span.note && <em style={`--x:${pct(span.end)}`} data-at={span.end * MS}>{span.note}</em>}</span>
+  </div>)}
+</div>
 
 <style>
-  .trace { margin: 0; border-radius: 10px; overflow: hidden; background: #0d1015; color: #d7dce4; border: 1px solid #1f2630; min-width: 0; font: .74rem/1.4 var(--nb-font-mono, ui-monospace, monospace); }
-  figcaption { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; border-bottom: 1px solid #1f2630; color: #8a94a3; font-size: .75rem; }
-  figcaption span { flex: 1; }
-  figcaption b { color: #d7dce4; }
-  .effect figcaption b { color: #ffa552; }
-  .replay { all: unset; cursor: pointer; padding: .1rem .4rem; border-radius: 4px; }
-  .replay:hover { color: #fff; background: #1f2630; }
-  .grid { position: relative; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .45rem .75rem; padding: .8rem 1rem .9rem; }
+  .grid { font: .74rem/1.4 var(--nb-font-mono, ui-monospace, monospace); position: relative; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .45rem .75rem; padding: .8rem 1rem .9rem; }
   .row { display: contents; }
   .name { white-space: nowrap; }
   .lane { position: relative; height: 1.1rem; }
   .lane i { position: absolute; top: .2rem; bottom: .2rem; left: var(--l); width: var(--w); border-radius: 3px; background: #8a94a3; transition: width var(--d) linear; }
-  .effect .lane i.ok, .effect .lane i.kept { background: #f38020; }
+  :global(.effect) .lane i.ok, :global(.effect) .lane i.kept { background: #f38020; }
   .lane i.cancelled { background: repeating-linear-gradient(135deg, #ff8b8b55 0 4px, transparent 4px 8px); border: 1px solid #ff8b8b; }
   .lane em { position: absolute; left: calc(var(--x) + .4rem); top: 0; font-style: normal; color: #ffa552; white-space: nowrap; transition: opacity .2s; }
   .tick { position: absolute; top: -.25rem; bottom: -.25rem; left: var(--x); border-left: 1px dashed #9cc7ff; font-weight: 500; transition: opacity .2s; }
   .head .tick { padding-left: .3rem; color: #9cc7ff; white-space: nowrap; }
-  .trace.playing .tick[data-pending], .trace.playing em[data-pending] { opacity: 0; }
-  .trace.playing i[data-pending] { width: 0; border-width: 0; transition: none; }
+  :global(.playing) .tick[data-pending], :global(.playing) em[data-pending] { opacity: 0; }
+  :global(.playing) i[data-pending] { width: 0; border-width: 0; transition: none; }
   @media (prefers-reduced-motion: reduce) { .lane i { transition: none; } }
   @media (max-width: 520px) { .lane em { display: none; } }
 </style>

@@ -14,7 +14,10 @@ import Graph from "./Graph.astro"
 import Bars from "./Bars.astro"
 import Ide from "./Ide.astro"
 import Trace from "./Trace.astro"
-import { signalLines, withReceipts } from "./recorded"
+import Race from "./Race.astro"
+import Window from "./Window.astro"
+import Pane from "./Pane.astro"
+import SplitTerm from "./SplitTerm.astro"
 
 const g = week.github.totals, e = week.effect.totals
 const s = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}s`
@@ -143,39 +146,15 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         {label}<small><b>{s(scene.effect.total)}</b> · {s(scene.github.total)}</small>
       </button>)}
     </div>
-    {events.map(({ id, label, scene }) => {
-      const max = Math.max(...events.map(event => event.scene.github.total))
-      return <figure class="flow" data-play data-tab-panel={id} hidden={id !== "squash"} aria-label={`${label}: recorded paired run ${scene.sample}`}>
-        <div class="flow-sides">
-          <Terminal embedded title="Effect CI" total={s(scene.effect.total)} bar={{ value: scene.effect.total, max }} lines={withReceipts(signalLines(scene.effect.lines))} />
-          <Terminal embedded tone="github" title="GitHub Actions" total={s(scene.github.total)} bar={{ value: scene.github.total, max }} lines={signalLines(scene.github.lines)} />
-        </div>
-        <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
-      </figure>
-    })}
+    {events.map(({ id, label, scene }) => <Race panel={id} hidden={id !== "squash"} title={`${label} · recorded paired run ${scene.sample}`} scene={scene}
+      max={Math.max(...events.map(event => event.scene.github.total))} effectTab="Effect CI" githubTab="GitHub Actions" />)}
   </div>
 </Section>
 
-<Section id="automatic-caching" kicker="Zero-config caching" title="Cached by default. No keys."
+<Section id="automatic-caching" wide kicker="Zero-config caching" title="Cached by default. No keys."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Fragment slot="typical">
-    <Ide>
-      <Code code={typicalCache} lang="yaml" meta='title=".github/workflows/ci.yml"' />
-      <Terminal title="terminal" lines={[
-        "▸ actions/cache",
-        "Cache restored from key: build-Linux-3f9a…",
-        "▸ pnpm build",
-        "",
-        "# edit src/index.ts",
-        "▸ actions/cache",
-        "Cache not found for input keys: build-Linux-8c1e…",
-        "▸ pnpm build",
-      ]} />
-    </Ide>
-  </Fragment>
-  <Ide>
-    <Code code={cacheScripts} lang="json" meta='title="package.json"' />
-    <Terminal title="terminal" lines={[
+  <Ide title="build, touch, edit"
+    effect={{ file: "package.json", code: cacheScripts, lang: "json", lines: [
       "$ ci run build",
       "⚡ tsc -b",
       "⚡ vp build",
@@ -189,54 +168,78 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
       "$ ci run build",
       "▸ tsc -b · worker/index.ts modified",
       "▸ vp build · worker/index.ts modified",
-    ]} />
-  </Ide>
+    ] }}
+    github={{ file: ".github/workflows/ci.yml", code: typicalCache, lang: "yaml", lines: [
+      "$ git push",
+      "▸ actions/cache",
+      "Cache restored from key: build-Linux-3f9a…",
+      "▸ pnpm build",
+      "",
+      "$ touch src/index.ts && git push",
+      "▸ actions/cache",
+      "Cache restored from key: build-Linux-3f9a…",
+      "▸ pnpm build",
+      "",
+      "# edit src/index.ts",
+      "$ git push",
+      "Cache not found for input keys: build-Linux-8c1e…",
+      "▸ pnpm build",
+    ] }} />
 </Section>
 
 <h2 class="chapter" id="reduce"><span>02</span> Reduce <em>Less compute, less waiting.</em></h2>
 
-<Section id="supersede" kicker="Supersede by inputs" title="A new push restarts only the checks that read what changed."
+<Section id="supersede" wide kicker="Supersede by inputs" title="A new push restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Fragment slot="typical">
-    <Trace tone="github" title="cancel-in-progress: true" spans={githubSpans} {...trace} />
-  </Fragment>
-  <Trace title="push 2 changes a/" spans={effectSpans} {...trace} />
+  <Window title="push 2 changes a/ while both checks run" split>
+    <Pane tab="Effect CI"><Trace spans={effectSpans} {...trace} /></Pane>
+    <Pane tab="GitHub Actions · cancel-in-progress: true" tone="github"><Trace spans={githubSpans} {...trace} /></Pane>
+  </Window>
 </Section>
 
 <h2 class="chapter" id="zero-config-chapter"><span>03</span> Zero config <em>TypeScript when you need more.</em></h2>
 
-<Section id="zero-config" kicker="Zero config" title="Your package.json is the CI config."
+<Section id="zero-config" wide kicker="Zero config" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Fragment slot="typical">
-    <Code code={baselineYaml} lang="yaml" meta='title=".github/workflows/ci.yml"' />
-  </Fragment>
-  <Ide>
-    <Code code={baselineScripts} lang="json" meta='title="package.json"' />
-    <Terminal title="terminal" lines={[
+  <Ide title="the same repository, both ways"
+    effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
       "$ ci list",
       "  ci run build",
       "  ci run lint",
       "  ci run test",
       "  ci run typecheck",
-    ]} />
-  </Ide>
+    ] }}
+    github={{ file: ".github/workflows/ci.yml", code: baselineYaml, lang: "yaml", lines: [
+      "$ git push",
+      "queued, waiting for a runner",
+      "▸ checkout",
+      "▸ setup pnpm",
+      "▸ setup node",
+      "▸ install",
+      "▸ lint",
+      "▸ typecheck",
+      "▸ test",
+      "▸ build",
+    ] }} />
 </Section>
 
-<Section id="typescript" kicker="TypeScript when you need more" title="Deploy from main after a human says yes."
+<Section id="typescript" wide kicker="TypeScript when you need more" title="Deploy from main after a human says yes."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
-  <Fragment slot="typical">
-    <Code code={typicalDeploy} lang="yaml" meta='title=".github/workflows/ci.yml"' />
-  </Fragment>
-  <Ide>
-    <Code code={conditional} lang="ts" meta='title=".agents/ci.ts"' />
-    <Terminal title="terminal" lines={[
+  <Ide title="deploy on main, after approval"
+    effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: [
       "$ git push cloudflare main",
       "🔏 lint",
       "⚡ build",
       "⏸ Ship it? [y/N] y",
       "▸ cf deploy",
-    ]} />
-  </Ide>
+    ] }}
+    github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
+      "$ git push origin main",
+      "▸ lint",
+      "▸ build",
+      "⏸ deploy: waiting for review (production)",
+      "▸ cf deploy",
+    ] }} />
 </Section>
 
 <Section id="planning" kicker="Planning for free" title="See every step and condition before anything runs."
@@ -260,67 +263,57 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   ]} />
 </Section>
 
-<Section id="swappable-layers" kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack."
+<Section id="swappable-layers" wide kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack."
   docs={{ label: "CI.Notifier layers", href: "/packages/ci/notifier/" }}>
-  <Fragment slot="typical">
-    <Code code={`deploy:\n  environment: production # reviewers: repo Settings`} lang="yaml" meta='title=".github/workflows/ci.yml"' />
-  </Fragment>
-  <Ide>
-    <Code code={approvalDiff} lang="diff" meta='title=".agents/ci.ts"' />
-    <Terminal title="terminal" lines={[
+  <Ide title="ask in Slack instead"
+    effect={{ file: ".agents/ci.ts", code: approvalDiff, lang: "diff", lines: [
       "$ ci run",
       "⏸ Ship it? [y/N] y",
       "▸ deploy",
-    ]} />
-  </Ide>
+    ] }}
+    github={{ file: ".github/workflows/ci.yml", code: `deploy:\n  environment: production # reviewers: repo Settings`, lang: "yaml", lines: [
+      "$ gh run view",
+      "⏸ deploy: waiting for review (production)",
+    ] }} />
 </Section>
 
 <h2 class="chapter" id="agents"><span>04</span> Built for agents</h2>
 
-<Section id="push-errors" kicker="The error comes back in the push" title="git push tells your agent what broke, and where."
+<Section id="push-errors" wide kicker="The error comes back in the push" title="git push tells your agent what broke, and where."
   docs={{ label: "Walkthrough: protect main on push", href: "/walkthrough/#8-protect-main-on-push" }}>
-  <Fragment slot="typical">
-    <Terminal title="terminal" lines={[
-      "$ git push",
-      "$ gh pr checks --watch",
-      "$ gh run view --log-failed",
-    ]} />
-  </Fragment>
-  <Terminal title="terminal" lines={[
+  <SplitTerm title="a type error, pushed" effect={[
     "$ git push",
     "remote: ✗ pnpm lint",
     "remote: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.",
     " ! [remote rejected] main -> main (checks failed)",
+  ]} github={[
+    "$ git push",
+    "$ gh pr checks --watch",
+    "$ gh run view --log-failed",
   ]} />
 </Section>
 
-<Section id="agent-output" kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
+<Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
   docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
-  <Fragment slot="typical">
-    <Terminal title="terminal" lines={[
-      "$ gh run view",
-      "* deploy  waiting",
-    ]} />
-  </Fragment>
-  <div class="pair">
-    <Terminal title="you" lines={[
-      "$ ci run",
-      "⏸ Ship it? [y/N] n",
-      "Error [CI_APPROVAL_REJECTED]: deploy was rejected",
-    ]} />
-    <Terminal title="your agent" lines={[
-      "$ ci run",
-      "{",
-      "  \"ok\": false,",
-      "  \"error\": {",
-      "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
-      "    \"message\": \"deploy waits for approval: Ship it?",
-      "      🤖 To approve, rerun with",
-      "      EFFECT_CI_APPROVAL_DEPLOY=approved ci run\",",
-      "  }",
-      "}",
-    ]} />
-  </div>
+  <SplitTerm title="a step waits for approval" effect={[
+    "$ ci run                # you",
+    "⏸ Ship it? [y/N] n",
+    "Error [CI_APPROVAL_REJECTED]: deploy was rejected",
+    "",
+    "$ ci run                # your agent",
+    "{",
+    "  \"ok\": false,",
+    "  \"error\": {",
+    "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
+    "    \"message\": \"deploy waits for approval: Ship it?",
+    "      🤖 To approve, rerun with",
+    "      EFFECT_CI_APPROVAL_DEPLOY=approved ci run\",",
+    "  }",
+    "}",
+  ]} github={[
+    "$ gh run view",
+    "⏸ deploy: waiting for review (production)",
+  ]} />
 </Section>
 
 <h2 class="chapter" id="green-main"><span>05</span> Main is always green</h2>
@@ -409,21 +402,16 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   .chapter { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
   .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
   .chapter em { font-style: normal; font-weight: 500; color: var(--nb-muted-foreground); font-size: .6em; letter-spacing: -.01em; }
-  .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-items: start; }
   .chapters :global(.nb-code-figure) { margin: 0; }
   .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 26rem; overflow: auto; }
-  .events { display: grid; gap: .75rem; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-items: start; }
+  .events { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
   .tabs button { all: unset; cursor: pointer; display: grid; gap: .15rem; padding: .45rem .8rem; border: 1px solid var(--nb-border); border-radius: 8px; font-size: .86rem; font-weight: 600; color: var(--nb-muted-foreground); }
   .tabs button small { font: 500 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); }
   .tabs button small b { color: #f38020; }
   .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
   .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
-  .flow { position: relative; margin: 0; }
-  .flow[hidden] { display: none; }
-  .flow .replay { all: unset; position: absolute; right: 0; bottom: -1.6rem; cursor: pointer; font: .72rem var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
-  .flow .replay:hover { color: var(--nb-foreground); }
-  .flow-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
   .case { padding-top: 2.5rem; }
   .case > h3 { margin: 0 0 .6rem; font-size: 1.45rem; letter-spacing: -.015em; font-weight: 650; color: var(--nb-foreground); }
   .case > h3 a { color: inherit; text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 4px; }
@@ -434,5 +422,4 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   .case-stats a:hover { border-color: var(--nb-foreground); }
   .case-stats b { display: block; font-size: 1.5rem; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .case-stats small { font-size: .72rem; color: var(--nb-muted-foreground); }
-  @media (max-width: 760px) { .flow-sides { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -1,0 +1,20 @@
+---
+// One side of a split window: a tab with its name, then its content. Effect CI's tab is
+// marked orange.
+interface Props { tab: string; tone?: "effect" | "github"; total?: { text: string; at: number } }
+const { tab, tone = "effect", total } = Astro.props
+---
+<div class:list={["pane", tone]}>
+  <div class="tab"><span>{tab}</span>{total && <b data-at={total.at}>{total.text}</b>}</div>
+  <slot />
+</div>
+
+<style>
+  .pane { display: flex; flex-direction: column; min-width: 0; }
+  .tab { display: flex; align-items: center; gap: .6rem; padding: .45rem 1rem; border-bottom: 1px solid #1f2630; background: #0a0c10; font: 600 .74rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: #a3acb9; }
+  .tab span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .effect .tab { box-shadow: inset 0 2px 0 #f38020; color: #fff; }
+  .tab b { font-variant-numeric: tabular-nums; color: #d7dce4; transition: opacity .2s; }
+  .effect .tab b { color: #ffa552; }
+  :global([data-play].playing) .tab b[data-pending] { opacity: 0; }
+</style>

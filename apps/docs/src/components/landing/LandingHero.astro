@@ -2,16 +2,9 @@
 // The landing page's first screen: the prototype banner, the payoff, and one merge
 // commit on main run by both CIs, replayed at the recorded timing.
 import replay from "../../run-replay.json"
-import Terminal from "./Terminal.astro"
-import { signalLines, withReceipts } from "./recorded"
+import Race from "./Race.astro"
 
 const merge = replay.scenes.find(scene => scene.id === "merge")!
-const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
-// Both sides of one recorded paired run, replayed at the speed they ran, trimmed to
-// the lines that carry the point. The last line of each side is the verdict.
-const effectLines = [...withReceipts(signalLines(merge.effect.lines)).slice(0, -1), { text: "✓ 4 of 4 reused", at: Math.round(merge.effect.total * 1000) }]
-const githubLines = [...signalLines(merge.github.lines).slice(0, -1), { text: "✓ 4 of 4 ran again", at: Math.round(merge.github.total * 1000) }]
-const max = merge.github.total
 ---
 <header class="hero">
   <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
@@ -30,16 +23,9 @@ const max = merge.github.total
     </div>
   </div>
 
-  <figure class="race" data-play>
-    <figcaption>
-      <b>Same merge commit on main. Same four checks.</b>
-      <button type="button" class="replay" data-replay-btn aria-label="Replay both runs">↻ replay</button>
-    </figcaption>
-    <div class="sides">
-      <Terminal embedded title="Effect CI · ci push" total={s(merge.effect.total)} bar={{ value: merge.effect.total, max }} lines={effectLines} />
-      <Terminal embedded tone="github" title="GitHub Actions · ubuntu-latest" total={s(merge.github.total)} bar={{ value: merge.github.total, max }} lines={githubLines} />
-    </div>
-  </figure>
+  <div class="race">
+    <Race title="same merge commit on main · lint · typecheck · test · build" scene={merge} />
+  </div>
 </header>
 
 <style>
@@ -51,12 +37,7 @@ const max = merge.github.total
   .copy { padding-block: 3rem 2rem; max-width: 50rem; }
   .copy .lead a { color: var(--nb-foreground); }
   .cta { align-items: center; }
-  .race { margin: 0; }
-  .race figcaption { display: flex; align-items: center; gap: 1rem; margin-bottom: .6rem; font-size: .9rem; line-height: 1.5; color: var(--nb-muted-foreground); }
-  .race figcaption b { color: var(--nb-foreground); }
-  .race .replay { all: unset; flex: none; margin-left: auto; cursor: pointer; padding: .25rem .6rem; border: 1px solid var(--nb-border); border-radius: 6px; font: .75rem var(--nb-font-mono, ui-monospace, monospace); }
-  .race .replay:hover { border-color: var(--nb-foreground); color: var(--nb-foreground); }
-  .sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; margin-bottom: 2.5rem; }
+  .race { margin: 0 0 2.5rem; }
   h1 { margin: 0 0 1.1rem; font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; color: var(--nb-foreground); }
   .lead { margin: 0 0 1.6rem; font-size: 1.15rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; max-width: 34rem; }
   .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.1rem; }
@@ -65,5 +46,6 @@ const max = merge.github.total
   .cta a:hover { border-color: var(--nb-foreground); }
   .install { margin: 0; display: inline-block; padding: .5rem .8rem; border-radius: 8px; border: 1px dashed var(--nb-border-strong, var(--nb-border)); font: .82rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); background: transparent; }
   .install .dim { color: var(--nb-muted-foreground); }
-  @media (max-width: 760px) { .sides { grid-template-columns: minmax(0, 1fr); } .race figcaption { align-items: flex-start; } }
-  @media (max-width: 960px) { .copy { padding-block: 2.25rem 1.5rem; }  @media (max-width: 520px) {</style>
+  @media (max-width: 960px) { .copy { padding-block: 2.25rem 1.5rem; } }
+  @media (max-width: 520px) { .banner { font-size: .85rem; } }
+</style>

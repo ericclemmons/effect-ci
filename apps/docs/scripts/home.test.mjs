@@ -92,7 +92,8 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // The hero runs one merge commit on both CIs and names the checks.
   const hero = landing.slice(race, landing.indexOf('id="typical-ci-vs-effect-ci"'))
   assert.match(hero, /Effect CI · ci push[^]*?GitHub Actions · ubuntu-latest/)
-  assert.equal([...hero.matchAll(/class="tbar"/g)].length, 2, "each side's header shows its run time as a bar")
+  assert.equal([...hero.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
+  assert.match(hero, /class="finish"[^]*?Effect CI done/, "a finish line marks when Effect CI is done")
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
   assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?4 of 4 ran again/)
   // Effect CI names each check it reused: 🔏 verified by a signed receipt, ⚡ cached.
@@ -113,9 +114,12 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<section class="case|<h2 class="chapter")/g)]
   assert.ok(sections.length >= 12, `${sections.length} sections`)
   // Features with a GitHub equivalent compare Effect CI on the left with GitHub Actions on the right.
-  assert.ok(sections.filter(([html]) => /class="side effect[^]*?class="side typical/.test(html)).length >= 7, "features are side-by-side comparisons")
-  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="swappable-layers"')), /class="side typical/, "planning has no GitHub equivalent")
-  for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="trace|astro-code/, `${id} shows its proof`)
+  // One window per comparison, split down the middle: Effect CI left, GitHub Actions right.
+  const split = /class="window[^"]*\b(split|ide)\b/
+  assert.ok(sections.filter(([html]) => split.test(html)).length >= 7, "features are split-window comparisons")
+  assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
+  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="swappable-layers"')), split, "planning has no GitHub equivalent")
+  for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="window|astro-code/, `${id} shows its proof`)
   // Every number links to where it was measured.
   for (const [, href] of landing.matchAll(/<a class="stat" href="([^"]+)"/g)) {
     const url = new URL(href, "https://docs.example")
