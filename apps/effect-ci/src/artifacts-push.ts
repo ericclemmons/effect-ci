@@ -577,3 +577,10 @@ export const remoteRunAllowed = async (environment: ArtifactsEnvironment, index:
   if (!defaultBranch || input.ref !== `refs/heads/${defaultBranch}`) return true;
   return landedRun(index, repo, defaultBranch, input);
 };
+
+/** `POST /runs`: a run someone starts by hand runs every check: rerunning an older commit must ship it again,
+ * though that commit's own pass still matches. */
+export const forcedRun = async (request: Request): Promise<Request> => {
+  const body = await request.clone().json().catch(() => undefined);
+  return body && typeof body === "object" && !Array.isArray(body) ? new Request(request, { body: JSON.stringify({ ...body, force: true }) }) : request;
+};

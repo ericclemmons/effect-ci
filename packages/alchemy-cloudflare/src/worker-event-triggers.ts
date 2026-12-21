@@ -35,5 +35,8 @@ export const WorkerEventTriggersProvider = Provider.succeed(WorkerEventTriggers,
   }),
   delete: Effect.fn(function* ({ output }) {
     yield* API.putScriptEventTriggers({ accountId: output.accountId, scriptName: output.scriptName, body: [] })
+      // Whatever it answered: with the Worker gone, so are its triggers.
+      .pipe(Effect.catch(error => API.getScriptSchedule({ accountId: output.accountId, scriptName: output.scriptName }).pipe(
+        Effect.matchEffect({ onSuccess: () => Effect.fail(error), onFailure: missing => missing._tag === "WorkerNotFound" ? Effect.void : Effect.fail(error) }))))
   }),
 })

@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { BranchState, branchSupersede, artifactsChanges, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
+import { forcedRun } from "./artifacts-push.ts";
 import { run } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
@@ -29,11 +30,11 @@ const repository = () => {
   };
 };
 
-const storage = () => {
+const storage = (records: string[] = []) => {
   const values = new Map<string, unknown>();
   return {
     get: async (key: string) => values.get(key),
-    put: async (key: string | object, value?: unknown) => { for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry)); },
+    put: async (key: string | object, value?: unknown) => { for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) { values.set(name, structuredClone(entry)); records.push(name + JSON.stringify(entry)); } },
     delete: async (keys: ReadonlyArray<string>) => { for (const name of keys) values.delete(name); },
     list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))),
   } as unknown as ConstructorParameters<typeof BranchState>[0];
@@ -51,13 +52,10 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts },
       store: { landed: async (_repo: string, _branch: string, commit: string) => landed.includes(commit), landings: async () => landed },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
-      onLaunch: async ({ stepId, command, root, cwd, supersede }) => {
+      onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
-        const { imageContents, queue } = supersede.context;
-        const options = branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: url, ref: supersede.context.ref, revision,
-          ...(queue ? { queue } : {}), defaultBranch: "main", changes: artifactsChanges(artifacts, "app"), environment: imageContents })!;
         const folder = stepId.at(-1);
-        await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit,
+        await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, secrets: supersede.secrets,
           execute: async () => ({ exitCode: fails === stepId ? 1 : 0, stdout: "", stderr: "" }), interrupt: async () => {},
           readFile: async (path: string) => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
       },
@@ -79,35 +77,33 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
 
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 /** Main of one repository, whose `ship` asks for an approval, then ships. Its Containers answer as the CLI does. */
-const approvals = () => {
+const approvals = (records: string[] = []) => {
   const { commit, artifacts } = repository();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
-  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
-  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN"] }] } }, targets: { ship: "ship" } });
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
+  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] }] } }, targets: { ship: "ship" } });
   let runs = 0;
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, asks = true,
-    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", signing = receiptKey } = {}) => {
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", account = "0".repeat(32), signing = receiptKey } = {}) => {
     const revision = commit(files);
     let asked = 0, shipped = 0;
     if (lands) landed.unshift(revision);
     const { failure } = await run({ repository: url, revision, ref }, {
       plan: () => plan,
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token,
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
       store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), forRepository: async () => [] },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
       onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
-      onLaunch: async ({ stepId, command, root, cwd, supersede }) => {
+      onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
-        const options = branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: url, ref: supersede.context.ref, revision,
-          defaultBranch: "main", changes: artifactsChanges(artifacts, "app"), environment: supersede.context.imageContents })!;
         // As the CLI does: the decision counts only for the request it was given for.
         const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
         const exitCode = !approved ? 4 : ends === "fails" ? 1 : 0;
-        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, interrupt: async () => {},
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, secrets: supersede.secrets, interrupt: async () => {},
           execute: async () => {
             if (approved) shipped++;
             if (approved && ends === "stops") throw Error("Container stopped");
@@ -150,4 +146,60 @@ for (const [name, how] of [
   assert.match(await push({ ...files, "app.txt": "2" }, { ...plain, ...how }), /asked 0, shipped [1-9]/);
   assert.equal(await push(files, plain), shipped, "the older files are live again");
   assert.equal(await push({ ...files, "readme.txt": "2" }, plain), "passed: asked 0, shipped 0", "and an unchanged deploy is still reused");
+});
+
+test("POST /runs forces its run, whatever its body asks", async () => {
+  const post = (body: string) => forcedRun(new Request("https://host.invalid/runs", { method: "POST", headers: { authorization: "Bearer token" }, body }));
+  const forced = await post(JSON.stringify({ repository: "r", revision: "a" }));
+  assert.deepEqual([await forced.json(), forced.headers.get("authorization")], [{ repository: "r", revision: "a", force: true }, "Bearer token"]);
+  assert.equal(await (await post("not json")).text(), "not json", "the run route refuses it");
+});
+
+test("a run started by hand ships again, though its commit's own pass still matches, and its result replaces that pass", async () => {
+  const { commit, artifacts } = repository();
+  const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
+  const branches = new Map<string, BranchState>(), landed: string[] = [];
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
+  let runs = 0;
+  /** Which checks ran on `revision`: in the queue, or on main as its push or a run by hand. */
+  const start = async (revision: string, how: "queue" | "push" | "hand", fails = false) => {
+    const ran: string[] = [];
+    await run({ repository: url, revision, ...(how === "queue" ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref: "refs/heads/main" }), ...(how === "hand" ? { force: true } : {}) }, {
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts },
+      store: { landed: async (_repo: string, _branch: string, commit: string) => landed.includes(commit) },
+      object: (name, id) => name === "Branch" ? branch(id) : undefined,
+      onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
+        if (!supersede) return;
+        const exitCode = fails ? 1 : 0;
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, secrets: supersede.secrets, interrupt: async () => {},
+          execute: async () => { ran.push(stepId); return { exitCode, stdout: "", stderr: "" }; },
+          readFile: async (path: string) => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+      },
+    }, `hand-${++runs}`);
+    if (how === "queue") landed.unshift(revision);
+    return ran.sort();
+  };
+  const both = ["check-a", "check-b"];
+  const [a, b] = [commit({ "app.txt": "A" }), commit({ "app.txt": "B" })];
+  for (const revision of [a, b]) {
+    assert.deepEqual(await start(revision, "queue"), both);
+    assert.deepEqual(await start(revision, "push"), [], "the queue's pass of this commit");
+  }
+  assert.deepEqual(await start(a, "hand"), both, "A ships again");
+  assert.deepEqual(await start(a, "hand"), both, "and each time it is asked");
+  const same = commit({ "app.txt": "A", "readme.txt": "" });
+  assert.deepEqual(await start(same, "push"), [], "its pass counts like any other");
+  assert.deepEqual(await start(same, "hand", true), both);
+  assert.deepEqual(await start(commit({ "app.txt": "A" }), "push"), both, "a forced failure replaces the older pass");
+});
+
+test("a changed secret or deploy account ships again, and no record holds the value", async () => {
+  const records: string[] = [], push = approvals(records), plain = { asks: false }, shipped = "passed: asked 0, shipped 1", reused = "passed: asked 0, shipped 0";
+  assert.equal(await push(files, plain), shipped);
+  assert.equal(await push({ ...files, "readme.txt": "2" }, plain), reused);
+  assert.equal(await push({ ...files, "readme.txt": "3" }, { ...plain, token: "other-value" }), shipped, "a new secret value");
+  assert.equal(await push({ ...files, "readme.txt": "4" }, { ...plain, token: "other-value" }), reused);
+  assert.equal(await push({ ...files, "readme.txt": "5" }, { ...plain, token: "other-value", account: "f".repeat(32) }), shipped, "a new account");
+  assert.ok(records.length > 0);
+  for (const value of ["other-value", createHash("sha256").update("other-value").digest("hex"), "f".repeat(32)]) assert.ok(!records.some(record => record.includes(value)), value);
 });

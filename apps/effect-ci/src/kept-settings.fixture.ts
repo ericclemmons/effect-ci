@@ -34,7 +34,7 @@ const app = fileURLToPath(new URL("..", import.meta.url));
 const { SETUP_VERSION } = process.env;
 const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SETUP_VERSION } as const : { kind: "source", app } as const;
 try {
-  await prepareDeployment({ host: true, source });
+  await prepareDeployment({ host: true, source, adopt: process.env.SETUP_ADOPT === "1" });
   const stack = await Effect.runPromise(hostStack(source).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped));
   const resources = stack.resources as Record<string, any>;
@@ -45,12 +45,12 @@ try {
     settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email.email),
       image: resources.workspace.Props.image ?? "default", tokens: Object.keys(resources).filter(id => /^(TokenIssuer|DeployToken|ContainersToken)$/.test(id)).sort() },
     live: {
-      worker: { bindings: [...plain.map(([name, text]) => ({ name, type: "plain_text", text })),
+      worker: { bindings: [...plain.map(([name, text]) => ({ name, type: "plain_text", text })), { name: "EFFECT_CI_ACCESS_AUD", type: "plain_text", text: "audience" },
         // Cloudflare keeps the secrets a later upload leaves out, but Alchemy deletes the issuer it no longer binds.
         ...["CLOUDFLARE_TOKEN_ISSUER", "CLOUDFLARE_CONTAINERS_TOKEN"].filter(name => name in env).map(name => ({ name, type: "secret_text" })),
         ...[...new Set([...secrets, ...(live?.worker?.bindings ?? []).map((binding: any) => binding.name).filter((name: string) => name.startsWith("EFFECT_CI_SECRET_"))])].map(name => ({ name, type: "secret_text" }))] },
       versions: [{ concurrency }],
-      applications: [{ name: "effect-ci-bypass", policies: [] }, { name: "effect-ci", policies }],
+      applications: [{ name: "effect-ci-bypass", policies: [] }, { name: "effect-ci", aud: "audience", policies }],
     },
   }));
 } finally {

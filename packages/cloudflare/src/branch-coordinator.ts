@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAttempt } from "./branch-supersede.ts"
+import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAttempt, type VariableSeal } from "./branch-supersede.ts"
 
 /** A watcher answers whether it still listens. */
 interface Watcher { branchEvent(event: BranchEvent): Promise<boolean> }
@@ -12,7 +12,7 @@ const sleep = (milliseconds: number) => new Promise(resolve => setTimeout(resolv
 
 /** One per repository and branch (`branchCoordinator`): its `BranchState`, shared by the branch's runs.
  * It pushes each new head and each finished attempt to its watchers (the checks' Containers). */
-export class BranchCoordinator extends DurableObject implements BranchCoordinatorApi {
+export class BranchCoordinator extends DurableObject implements BranchCoordinatorApi, VariableSeal {
   readonly #state = new BranchState(this.ctx.storage)
   async push(commit: string) {
     const previous = await this.#state.push(commit)
@@ -22,8 +22,10 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
   head() { return this.#state.head() }
   last(key: string) { return this.#state.last(key) }
   latest(key: string, run: string) { return this.#state.latest(key, run) }
-  since(through: number | undefined) { return this.#state.since(through) }
+  since(id: string) { return this.#state.since(id) }
   attempt(id: string) { return this.#state.attempt(id) }
+  ahead(id: string) { return this.#state.ahead(id) }
+  passedFor(step: string, commits: ReadonlyArray<string>) { return this.#state.passedFor(step, commits) }
   start(attempt: CheckAttempt) { return this.#state.start(attempt) }
   async update(id: string, patch: Parameters<BranchCoordinatorApi["update"]>[1]) {
     await this.#state.update(id, patch)
@@ -36,6 +38,7 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
     return ended
   }
   log(line: string) { return this.#state.log(line) }
+  seal(values: Readonly<Record<string, string | null>>) { return this.#state.seal(values) }
   timeline() { return this.#state.timeline() }
 
   async watch(watcher: string) {
