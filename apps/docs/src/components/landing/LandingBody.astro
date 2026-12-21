@@ -153,7 +153,9 @@ const setup = `      - uses: actions/checkout@v4
       - run: pnpm install --frozen-lockfile`
 // The same pipeline in GitHub Actions. Required reviewers on an environment are answered on
 // github.com ("Review deployments", then "Approve and deploy"); for private repositories
-// they need GitHub Enterprise (docs.github.com, deployments and environments).
+// they need GitHub Enterprise: "If you are on a GitHub Free, GitHub Pro, or GitHub Team plan,
+// required reviewers are only available for public repositories."
+// https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers
 const typicalDeploy = `on:
   push:
     branches: [main]
@@ -432,7 +434,7 @@ const stats = [
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
-  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. GitHub: illustration" }}
+  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. GitHub: illustration; required reviewers on private repos need Enterprise (GitHub docs)", href: "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers" }}
     effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: approvedRun }}
     github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
       "$ git push origin main",
@@ -684,7 +686,7 @@ const stats = [
   .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
   .chapter em { font-style: normal; font-weight: 500; color: var(--nb-muted-foreground); font-size: .6em; letter-spacing: -.01em; }
   .chapters :global(.nb-code-figure) { margin: 0; }
-  .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 26rem; overflow: auto; }
+  .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 20rem; overflow: auto; }
   /* Skim rule: no red or green. github-light/dark color keywords red and YAML keys green;
      on this page keywords are orange and keys gray. */
   .chapters :global(.astro-code span[style*="--shiki-light:#D73A49"]) { --shiki-light: #c2620c !important; --shiki-dark: #ffa552 !important; }
