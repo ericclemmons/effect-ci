@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+const require = createRequire(import.meta.url);
+const plugin = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
+const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
+const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
+
+// TRIM-DO: a branch's supersede state, merge queue and (on the default branch) the repository's
+// schedule share one Object. Each keeps its own keys, and they share its one alarm: disarming the
+// schedule leaves the queue's due time armed and the branch's state whole.
+test("the Branch Object keeps supersede state, queue and schedule apart, on one alarm", { timeout: 60_000 }, async () => {
+  const output = await build({
+    stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+      import { Branch as Base } from "./branch-object.ts";
+      export class Branch extends Base {
+        alarmAt() { return this.ctx.storage.getAlarm(); }
+        queueDue(at) { return this.ctx.storage.put("alarm:queue", at); }
+      }
+      export default { async fetch(request, env, ctx) {
+        const branch = ctx.exports.Branch.getByName("repo\\nmain");
+        await branch.push("a".repeat(40));
+        const next = await branch.set("repo", "0 3 * * *");
+        const armed = await branch.alarmAt();
+        const again = await branch.set("repo", "0 3 * * *");
+        // The queue is due sooner: the alarm follows the earliest, once either re-arms.
+        const soon = Date.now() + 3_600_000;
+        await branch.queueDue(soon);
+        await branch.set("repo", "0 4 * * *");
+        const earliest = await branch.alarmAt();
+        await branch.set("repo", undefined);
+        const afterDisarm = await branch.alarmAt();
+        return Response.json({ next, armed, again, soon, earliest, afterDisarm, head: await branch.head() });
+      } };
+    ` },
+    bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"],
+  });
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "branch-object", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: output.outputFiles[0].text } } },
+    exports: { Branch: { type: "durable-object", storage: "sqlite" } },
+  } }] });
+  try {
+    const result = await (await runtime.dispatchFetch("https://fixture.invalid")).json() as Record<string, number | string | null>;
+    assert.equal(result.armed, result.next, "the schedule arms the Object's alarm");
+    assert.equal(result.again, result.next, "the same cron keeps its tick");
+    assert.equal(result.earliest, result.soon, "the alarm is the earliest due time: the queue's");
+    assert.equal(result.afterDisarm, result.soon, "disarming the schedule leaves the queue armed");
+    assert.equal(result.head, "a".repeat(40), "and the branch's supersede state whole");
+  } finally { await runtime.dispose(); }
+});

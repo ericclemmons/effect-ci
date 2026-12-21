@@ -1,0 +1,152 @@
+// A branch's home in the host: one Durable Object class, `Branch`, per repository and branch.
+// It is the branch's supersede state (BranchCoordinator, whose keys it keeps as they are), its
+// merge queue (`queue:` keys), and, on the default branch's Object, the repository's schedule
+// (`schedule:` keys). Queue and schedule share the Object's one alarm (`alarm:` keys hold each
+// one's due time; the alarm is set to the earliest).
+import { BranchCoordinator } from "@effect-ci/cloudflare";
+import * as Cron from "effect/Cron";
+import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
+import type { ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
+import type { Host } from "./host-object.ts";
+import { BranchQueue, type MergeQueue, type QueueState } from "./merge-queue.ts";
+import { nextTick, startScheduledRun, type ScheduleAlarm, type ScheduleState } from "./repository-schedule.ts";
+
+type Where = { repo: string; branch: string; origin?: string };
+type Due = "queue" | "schedule";
+const dues: ReadonlyArray<Due> = ["queue", "schedule"];
+
+export class Branch extends BranchCoordinator implements ScheduleAlarm {
+  #queue: BranchQueue | undefined;
+  #origin: string | undefined;
+
+  get #exports() {
+    return this.ctx.exports as unknown as { readonly EffectCIWorkflow: Workflow<WorkflowParameters>; readonly Host: DurableObjectNamespace<Host> };
+  }
+
+  // The one alarm: each user's due time, the alarm at the earliest.
+  async #due(kind: Due): Promise<number | undefined> { return this.ctx.storage.get<number>(`alarm:${kind}`); }
+  async #arm(kind: Due, at: number | undefined): Promise<void> {
+    if (at === undefined) await this.ctx.storage.delete(`alarm:${kind}`);
+    else await this.ctx.storage.put(`alarm:${kind}`, at);
+    const times = (await Promise.all(dues.map(due => this.#due(due)))).filter((time): time is number => time !== undefined);
+    if (times.length) await this.ctx.storage.setAlarm(Math.min(...times));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  override async alarm(): Promise<void> {
+    const now = Date.now();
+    for (const kind of dues) {
+      const due = await this.#due(kind);
+      if (due === undefined || due > now) continue;
+      await this.#arm(kind, undefined);
+      if (kind === "queue") await this.#queueAlarm(); else await this.#scheduleAlarm();
+    }
+  }
+
+  // The merge queue (merge-queue.ts): every push to a protected branch, from any Worker, joins one line.
+  #open(repo: string, branch: string, origin?: string) {
+    this.#origin = origin ?? this.#origin;
+    return this.#queue ??= new BranchQueue({
+      environment: this.env as ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts }, workflow: this.#exports.EffectCIWorkflow, repo, branch,
+      index: this.#exports.Host.getByName("host") as unknown as RunIndex,
+      runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
+      // A pusher's poll reads lines; the alarm and run-end nudges move the queue.
+      pollTickMs: 15_000,
+    }, {
+      load: () => this.ctx.storage.get<QueueState>("queue:state"),
+      save: state => this.ctx.storage.put("queue:state", state),
+    });
+  }
+
+  /** While anything waits, the queue moves on its own, even with no pusher polling. A run's end
+   * nudges it (EffectCIWorkflow), so the alarm is only a safety net: it backs off while nothing
+   * changes, from 3 s to a minute, and starts over at each push or nudge. */
+  async #keepMoving(soon?: number) {
+    if (!await this.#queue?.pending()) return;
+    const quiet = await this.ctx.storage.get<number>("queue:quiet") ?? 0;
+    const at = Date.now() + (soon ?? Math.min(60_000, 3000 * 2 ** quiet));
+    const armed = await this.#due("queue");
+    if (!armed || armed > at) await this.#arm("queue", at);
+  }
+
+  async enqueue(repo: string, branch: string, push: { before: string; after: string }, origin?: string) {
+    await this.ctx.storage.put("queue:where", { repo, branch, ...(origin ? { origin } : {}) } satisfies Where);
+    const queued = await this.#open(repo, branch, origin).enqueue(push);
+    await this.ctx.storage.put("queue:quiet", 0);
+    await this.#keepMoving();
+    return queued;
+  }
+
+  async poll(repo: string, branch: string, id: string, seen: number, origin?: string) {
+    const status = await this.#open(repo, branch, origin).poll(id, seen);
+    await this.#keepMoving();
+    return status;
+  }
+
+  /** A run of this queue ended: move on in a moment (its instance reads complete once it returns). */
+  async nudge() {
+    const where = await this.ctx.storage.get<Where>("queue:where");
+    if (!where) return;
+    await this.ctx.storage.put("queue:quiet", 0);
+    this.#open(where.repo, where.branch, where.origin);
+    await this.#keepMoving(1000);
+  }
+
+  async #queueAlarm() {
+    const where = await this.ctx.storage.get<Where>("queue:where");
+    if (!where) return;
+    const before = JSON.stringify(await this.ctx.storage.get("queue:state"));
+    await this.#open(where.repo, where.branch, where.origin).tick(true);
+    const changed = JSON.stringify(await this.ctx.storage.get("queue:state")) !== before;
+    await this.ctx.storage.put("queue:quiet", changed ? 0 : (await this.ctx.storage.get<number>("queue:quiet") ?? 0) + 1);
+    await this.#keepMoving();
+  }
+
+  // The repository's schedule (repository-schedule.ts), on its default branch's Object.
+  /** Arms the next tick of `cron`, or disarms when the push removed the export. */
+  async set(repo: string, cron: string | undefined): Promise<number | undefined> {
+    if (!cron) {
+      await this.ctx.storage.delete("schedule:state");
+      await this.#arm("schedule", undefined);
+      return undefined;
+    }
+    const before = await this.ctx.storage.get<ScheduleState>("schedule:state");
+    await this.ctx.storage.put("schedule:state", { repo, cron } satisfies ScheduleState);
+    const armed = await this.#due("schedule");
+    if (before?.cron === cron && armed) return armed;
+    const next = nextTick(cron, Date.now());
+    await this.#arm("schedule", next);
+    return next;
+  }
+
+  async #scheduleAlarm(): Promise<void> {
+    const state = await this.ctx.storage.get<ScheduleState>("schedule:state");
+    if (!state) return;
+    // The tick this alarm stands for: the latest one not after now.
+    const scheduledTime = Cron.prev(Cron.parseUnsafe(state.cron, "UTC"), new Date(Date.now() + 1000)).getTime();
+    const index = this.#exports.Host.getByName("host");
+    const result = await startScheduledRun(this.env as ArtifactsEnvironment, this.#exports.EffectCIWorkflow, state, scheduledTime,
+      (repo, branch, revision) => index.landed(repo, branch, revision));
+    console.info("[schedule]", { repo: state.repo, cron: state.cron, scheduledTime, ...result });
+    await this.#arm("schedule", nextTick(state.cron, Date.now()));
+  }
+}
+
+const branchObject = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string) => namespace.getByName(`${repo}\n${branch}`);
+
+/** Tell `repo`'s `branch` queue that one of its runs ended. */
+export const nudgeQueue = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string) =>
+  branchObject(namespace, repo, branch).nudge();
+
+/** The queue for `repo`'s `branch`, on the host at `origin`. */
+export const mergeQueue = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string, origin?: string): MergeQueue => {
+  const stub = branchObject(namespace, repo, branch);
+  return {
+    enqueue: push => stub.enqueue(repo, branch, { ...push }, origin),
+    poll: (id, seen) => stub.poll(repo, branch, id, seen, origin) as Promise<Awaited<ReturnType<MergeQueue["poll"]>>>,
+  };
+};
+
+/** `repo`'s schedule alarm: on its default branch's Object. */
+export const scheduleAlarm = (namespace: DurableObjectNamespace<Branch>) => (repo: string, defaultBranch: string): ScheduleAlarm =>
+  branchObject(namespace, repo, defaultBranch) as unknown as ScheduleAlarm;

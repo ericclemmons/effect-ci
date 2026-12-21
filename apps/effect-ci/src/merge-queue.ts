@@ -6,7 +6,7 @@
 // everything behind it is rebuilt without it.
 //
 // One queue per repository and branch: a Durable Object in the host
-// (merge-queue-object.ts), or in memory for tests.
+// (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { branchHead, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
