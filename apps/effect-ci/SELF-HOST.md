@@ -220,9 +220,9 @@ start from it:
   lockfile installs until it lands.
 - **Before anything has landed**, setup builds from your local default branch. That image is
   temporary: the first commit that lands builds the one that replaces it.
+- **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
 - **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
-  workflows with their own `CI.image`, hosts with their own workspace image, and projects in a
-  subdirectory.
+  hosts with their own workspace image, and projects in a subdirectory.
 
 `effect-ci teardown` deletes the images.
 

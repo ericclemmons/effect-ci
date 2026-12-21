@@ -23,6 +23,9 @@ const project = (log: Array<string>) => async (event: { payload: { image?: strin
   return "passed";
 };
 
+/** No dependency image: the run starts from its CI.image. */
+const none = async () => ({});
+
 const builder = (log: Array<string>, images: Map<string, string>, fail?: string): ImageBuilder => ({
   build: async ({ image, path }) => {
     log.push(`build ${image} from ${path}`, `push ${image}`);
@@ -37,21 +40,33 @@ test("a run whose Dockerfile changed builds its image in the run, then runs in i
   const images = new Map<string, string>();
   const host: ImageHost = { current: parameters => (parameters as { image?: string }).image,
     resolve: async name => images.get(name), builder: builder(log, images) };
-  assert.equal(await inRequiredImage(host, { payload: {} }, steps(log), "examples/customize-container", project(log)), "passed");
+  assert.equal(await inRequiredImage(host, { payload: {} }, steps(log), "examples/customize-container", project(log), none), "passed");
   assert.deepEqual(log, ["run default", `${image}: available`,
     `build ${image} from examples/customize-container/.agents/ci/Dockerfile`, `push ${image}`,
     `${image}: prepare`, `${image}: clean up images`, `run ${image} from ${built}`]);
 
   // The next run (another commit with the same Dockerfile) finds it built: no build.
   const again: Array<string> = [];
-  assert.equal(await inRequiredImage(host, { payload: {} }, steps(again), "examples/customize-container", project(again)), "passed");
+  assert.equal(await inRequiredImage(host, { payload: {} }, steps(again), "examples/customize-container", project(again), none), "passed");
   assert.deepEqual(again, ["run default", `${image}: available`, `run ${image} from ${built}`]);
+});
+
+test("a run in its CI.image starts from its dependencies on top of that image, and keeps the image itself to fall back to", async () => {
+  const baked = built.replace(/a{64}$/, "b".repeat(64));
+  const host: ImageHost = { current: () => undefined, resolve: async () => built, builder: undefined };
+  const payloads: unknown[] = [], asked: unknown[] = [];
+  await inRequiredImage(host, { payload: {} as Record<string, unknown> }, steps([]), ".", async event => {
+    payloads.push(event.payload);
+    if (!event.payload.image) throw required;
+  }, async needed => { asked.push(needed); return { key: "k", imageRef: baked }; });
+  assert.deepEqual(asked, [{ image, path: ".agents/ci/Dockerfile" }]);
+  assert.deepEqual(payloads[1], { image, imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });
 });
 
 test("a failed build fails the run and prints the command that retries it", async () => {
   const host: ImageHost = { current: () => undefined, resolve: async () => undefined,
     builder: builder([], new Map(), "Command failed: docker build … (exit 1)") };
-  await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([])), (error: Error) => {
+  await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([]), none), (error: Error) => {
     assert.match(error.message, new RegExp(`^Building ${image} from \\.agents/ci/Dockerfile failed: Command failed: docker build`));
     assert.match(error.message, /\nRetry: effect-ci push$/);
     return true;
@@ -60,7 +75,7 @@ test("a failed build fails the run and prints the command that retries it", asyn
 
 test("a host that cannot build says what the run needs and what to do", async () => {
   const host: ImageHost = { current: () => undefined, resolve: async () => undefined, builder: undefined };
-  await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([])),
+  await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([]), none),
     new RegExp(`^Error: This run needs image ${image} built from \\.agents/ci/Dockerfile, which the host doesn't have\\. ` +
       "To build it in the run, rerun `pnpx effect-ci@latest setup --deploy-from-main` to give the host its token issuer, then retry: `effect-ci push`"));
 });

@@ -9,6 +9,7 @@
  * - The build is a run of its own (`dependencies-<name>`): no push or landing waits for it.
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
+import type { RequiredImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -22,6 +23,8 @@ export interface Dependencies {
   readonly lockfile: string;
   /** The project's own install scripts, in order: what a check runs instead of an install. */
   readonly scripts: ReadonlyArray<{ readonly directory: string; readonly script: string }>;
+  /** The project's CI.image they are installed on; the host's own image otherwise. */
+  readonly base?: RequiredImage;
 }
 export type DependencyKey = Dependencies | { readonly reason: string };
 
@@ -135,7 +138,12 @@ export const dependencyKey = async (source: DependencySource, revision: string):
 };
 
 /** The image's name, one per repository and key: repositories never share an image. */
-export const dependencyImageName = async (repo: string, key: string) => `image-${(await hex(JSON.stringify(["dependencies", repo, key]))).slice(0, 12)}`;
+export const dependencyImageName = async (repo: string, key: string, base?: RequiredImage) =>
+  `image-${(await hex(JSON.stringify(["dependencies", repo, key, ...(base ? [base.image, base.path] : [])]))).slice(0, 12)}`;
+
+/** Where a repository's image is recorded: one for its default Containers, one for each CI.image
+ * Dockerfile. A changed Dockerfile's image replaces the one before it. */
+export const dependencySlot = (repo: string, base?: RequiredImage) => base ? `${repo}#${base.path}` : repo;
 
 /** @effect-ci/cloudflare's bakedNodeModulesMarker: its checkout keeps this lockfile's node_modules. */
 const nodeModulesMarker = "/workspace/.effect-ci-node-modules";
@@ -153,7 +161,8 @@ const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm inst
  * stay hard-linked to one file. */
 export const dependencyDockerfile = (options: Dependencies & { readonly cliVersion: string }): string => {
   const install = installs[options.manager];
-  return `FROM ${dependencyBase}
+  return `FROM ${options.base ? `effect-ci/${options.base.image}
+USER root` : dependencyBase}
 RUN <<'DEPENDENCIES_SETUP'
 ${standaloneSetup(options.cliVersion)}
 rm -rf /root/.npm /tmp/*
@@ -211,6 +220,8 @@ export interface DependencyChoice {
   readonly key?: string;
   readonly imageRef?: string;
   readonly reason?: string;
+  /** The CI.image the run needs: what a check starts from when its dependency image doesn't start. */
+  readonly fallback?: string;
   /** The image a landed run asks for: built in the background. */
   readonly build?: { readonly name: string; readonly dependencies: Dependencies };
 }
@@ -218,13 +229,17 @@ export interface DependencyChoice {
 /** Choose a run's image. Only `landed` (a commit the host landed on the default branch) builds one. */
 export const chooseDependencies = async (options: {
   readonly repo: string;
+  /** The run's own CI.image. */
+  readonly base?: RequiredImage;
   readonly landed: () => Promise<boolean>;
   readonly key: () => Promise<DependencyKey>;
   readonly current: () => Promise<DependencyImage | undefined>;
 }): Promise<DependencyChoice> => {
-  const dependencies = await options.key();
-  if ("reason" in dependencies) return { reason: dependencies.reason };
-  const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies.key), options.current(), options.landed()]);
+  const { base } = options;
+  const keyed = await options.key();
+  if ("reason" in keyed) return { reason: keyed.reason };
+  const dependencies: Dependencies = base ? { ...keyed, base } : keyed;
+  const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies.key, base), options.current(), options.landed()]);
   if (current?.image?.name === name && !(landed && current.image.temporary)) return { key: dependencies.key, imageRef: current.image.ref };
   const build = landed ? { build: { name, dependencies } } : {};
   if (current?.failed?.name === name) return { reason: `the image build failed (run ${current.failed.run})`, ...build };

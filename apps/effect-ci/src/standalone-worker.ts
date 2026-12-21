@@ -28,7 +28,7 @@ import { hostSecrets } from "./host-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type ImageHost, type RequiredImage } from "./host-images.ts";
-import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, setupDependencies, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
+import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, setupDependencies, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
@@ -115,7 +115,8 @@ const hostContainer = (environment: unknown, parameters: GitHubCloudflare.Workfl
         GitHubCloudflare.runImage(parameters) ?? (host.EFFECT_CI_WORKSPACE_IMAGE || undefined),
         host.EFFECT_CI_CLI_VERSION || undefined)),
     // A project's dependency image is a shortcut: a check whose Container can't start from it installs.
-    ...(runDependencies(parameters)?.imageRef ? { fallbackImage: managedImage } : {}),
+    ...(runDependencies(parameters)?.imageRef ? { fallbackImage: builtImageRef(runDependencies(parameters)!.fallback, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
+      GitHubCloudflare.runImage(parameters) ?? managedImage } : {}),
     instance: instance(host),
   };
 };
@@ -447,7 +448,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const image = GitHubCloudflare.runBuild(parameters);
     const dependencies = dependencyBuild(parameters);
     if (image && dependencies) return buildAndPush(image, writtenBuildCommand(image, dependencyDockerfile(
-      { ...dependencies, cliVersion: (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || "latest" })));
+      { ...dependencies, cliVersion: (environment as unknown as Environment).EFFECT_CI_CLI_VERSION || "latest" }), dependencies.base));
     const build = buildRequest(parameters);
     if (build) return imageBuildProgram(build);
     const root =
@@ -669,7 +670,7 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
 
 /** The run's dependency image (dependency-image.ts), and on a landed run without one, its build: a run
  * of its own that nothing waits for. Any failure here only means the run's checks install. */
-const startDependencies = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, root: string): Promise<DependencyChoice> => {
+const startDependencies = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, root: string, base?: RequiredImage): Promise<DependencyChoice> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const started = Date.now();
   if (!repo || !environment.ARTIFACTS) return { reason: "this repository isn't on the host" };
@@ -679,10 +680,10 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
     const store = imageStore(exports);
-    const { build, ...choice } = await chooseDependencies({ repo,
+    const { build, ...choice } = await chooseDependencies({ repo, ...(base ? { base } : {}),
       landed: () => hostLandedRun(environment, exports, parameters),
       key: () => dependencyKey(artifacts as unknown as DependencySource, parameters.revision),
-      current: () => store.dependencyImage(repo) });
+      current: () => store.dependencyImage(dependencySlot(repo, base)) });
     if (build) {
       const id = dependencyRunId(build.name, Date.now());
       // Already created today (a concurrent landing, or a failed attempt): that one stands.
@@ -703,6 +704,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
   parameters: GitHubCloudflare.WorkflowParameters, run: () => Promise<A>): Promise<A> => {
   const name = GitHubCloudflare.runBuild(parameters)!;
   const repo = artifactsRepoName(environment, parameters.repository)!;
+  const slot = dependencySlot(repo, dependencyBuild(parameters)?.base);
   const store = imageStore(exports);
   let built: A;
   try {
@@ -713,11 +715,11 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
       return prepareImage(target, pushed, token, { attempts: 150 });
     });
-    await step.do("use the dependency image", () => store.setDependencyImage(repo,
+    await step.do("use the dependency image", () => store.setDependencyImage(slot,
       { name, ref, ...((parameters as { readonly temporary?: unknown }).temporary === true ? { temporary: true as const } : {}) }, Date.now()));
     console.info("[dependencies] image ready", { repo, name, ref });
   } catch (error) {
-    await step.do("record the failed dependency image", () => store.failDependencyImage(repo, { name, run: instanceId }));
+    await step.do("record the failed dependency image", () => store.failDependencyImage(slot, { name, run: instanceId }));
     throw error;
   }
   // Best effort: the next build tries again.
@@ -751,13 +753,17 @@ export class EffectCIWorkflow extends RunWorkflow {
       };
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
       // Before any Container starts: they start from the project's dependency image when it has one.
-      const { key, imageRef, reason } = await step.do("dependencies", { retries: { limit: 0, delay: "1 second" }, timeout: "15 seconds" },
-        () => startDependencies(environment, this.ctx.exports, event.payload, root))
-        .catch((): DependencyChoice => ({ reason: "the host took too long to read the commit's dependencies" }));
-      const dependencies = { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
+      const choose = (name: string, base?: RequiredImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "15 seconds" },
+        async () => {
+          const { key, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
+          return { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
+        }).catch((): DependencyChoice => ({ reason: "the host took too long to read the commit's dependencies" }));
+      const dependencies = await choose("dependencies");
+      const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, build), started, step, root,
-        (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
+        (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
+        needed => choose(`${needed.image}: dependencies`, needed));
       // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
       const repo = artifactsRepoName(environment, event.payload.repository);
       // Only its MergeQueue run lands it: any other run of the commit checked another event.
