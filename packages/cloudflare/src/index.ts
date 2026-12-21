@@ -53,9 +53,11 @@ export const installCommandMarker = "# effect-ci install\n"
 /** The install command creates this file when it installed and the result may be saved. */
 const installedSnapshotRequest = "/tmp/effect-ci-installed-snapshot"
 /** The largest node_modules (KiB, every directory of the install) saved as a snapshot. #638 found
- * a 1.2 GB install restored about as slowly as `pnpm install` ran on the bench host (1 GiB then);
- * 4 GiB lets this repository's own (~2.4 GB) be measured against its 18-20 s install per check. */
-const installedSnapshotLimitKiB = 4 * 1024 * 1024
+ * a 1.2 GB install restored about as slowly as `pnpm install` ran on the bench host. effect-ci's
+ * own (~2.4 GB, measured 2026-12-21 on effect-ci-checks): restored, a check's install fell from
+ * ~18.5 s to ~3.3 s, but its Container took 26-52 s to start instead of ~1 s; the run took 30 s
+ * longer. */
+const installedSnapshotLimitKiB = 1024 * 1024
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
