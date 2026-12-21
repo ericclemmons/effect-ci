@@ -1,7 +1,6 @@
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
-import { stepSpawnerVariable, stepUsersDaemon, stepUsersDaemonPath, stepUsersSocket } from "@effect-ci/ci/step-users";
 import * as Effect from "effect/Effect";
 import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
 
@@ -73,10 +72,11 @@ export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alph
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
-  // No sudo: Cloudflare runs containers with no_new_privs, so nothing in a step becomes root.
-  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
+  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null || ! command -v sudo >/dev/null; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 sudo >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+  // Like the ubuntu-latest runner user, `node` may run `sudo` without a password.
+  "[ -f /etc/sudoers.d/node ] || { echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node; }",
   // A baked image's CLI is used only when it is this host's version.
   `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ]`} || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
@@ -123,27 +123,6 @@ export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker
 export const overcommitPath = "/proc/sys/vm/overcommit_memory"
 export const startOvercommit = `[ "$(cat ${overcommitPath} 2>/dev/null)" = 1 ] || echo 1 2>/dev/null > ${overcommitPath} || true`
 
-/** Root installs and starts the step-users daemon (@effect-ci/ci step-users.ts) on every start,
- * fresh or restored (processes don't survive a snapshot). Host containers run with no_new_privs,
- * so it must start as root here: nothing later can gain root. A check's CLI (node) asks it to run
- * each step's commands as that step's own uid. */
-export const startStepUsers = [
-  `mkdir -p ${stepUsersDaemonPath.slice(0, stepUsersDaemonPath.lastIndexOf("/"))}`,
-  `cat > ${stepUsersDaemonPath} <<'EFFECT_CI_STEP_USERS'\n${stepUsersDaemon}\nEFFECT_CI_STEP_USERS`,
-  `chown root:root ${stepUsersDaemonPath}; chmod 0644 ${stepUsersDaemonPath}`,
-  // startCommand runs outside the container's no_new_privs, so the daemon sets it for itself and every
-  // step it starts: a setuid binary in a workflow's image (sudo, su) can't make a step root. Root still
-  // drops to each step's uid. An image without setpriv (util-linux) starts it without.
-  `if ! { [ -f /run/effect-ci-steps.pid ] && kill -0 "$(cat /run/effect-ci-steps.pid)" 2>/dev/null; }; then ` +
-    `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; nnp=; command -v setpriv >/dev/null && nnp="setpriv --no-new-privs"; ` +
-    `PATH=$PATH setsid $nnp node ${stepUsersDaemonPath} ${stepUsersSocket} ` +
-    `</dev/null >/var/log/effect-ci-steps.log 2>&1 & echo $! > /run/effect-ci-steps.pid; ` +
-    `for i in $(seq 1 100); do [ -S ${stepUsersSocket} ] && break; sleep 0.1; done; fi`,
-].join("\n");
-
-/** On a check's CLI: run each step's commands through the daemon, as that step's uid. */
-export const stepUsersSpawner = `${stepSpawnerVariable}=${stepUsersSocket}`;
-
 /** The self-host: the managed image (or a BYO image) provisioned at start.
  * Project commands run as `node` (uid 1000), never as the provisioning root. */
 export const selfHostContainerOptions = (image: string = managedImage, cliVersion = "latest") => ({
@@ -151,7 +130,7 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   image,
   user: "node",
   setupCommand: standaloneSetup(cliVersion),
-  startCommand: `${startOvercommit}\n${startStepUsers}\n${startDockerd}`,
+  startCommand: `${startOvercommit}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
     // fail every image without it (the retry only passed because the container was up).
@@ -494,15 +473,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // A check's first line names it: the branch coordinator labels its decisions with it.
   const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
     untraced = false) =>
-    // umask 002: what the CLI writes is its steps' too (they run as their own uids, in its group).
-    [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli, "umask 002;",
+    [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$PWD/${evidenceFile}"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE=${trustedEvidencePath}`] : []),
       ...(check ? [checkRunMarker] : []),
       ...(untraced ? [CIInternal.untracedCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approvalVariables(approved),
-      stepUsersSpawner, "$r run", ...goals, ...flags,
+      "$r run", ...goals, ...flags,
       "--format=text"].join(" ");
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
