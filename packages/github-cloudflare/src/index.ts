@@ -88,10 +88,10 @@ export const runImage = (parameters: WorkflowParameters): string | undefined => 
   return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
 }
 
-/** The host image a run builds first, when its workflow asked for one the host lacks. */
+/** The host image a run builds: the CI.image its workflow asked for and the host lacks, or its project's dependencies. */
 export const runBuild = (parameters: WorkflowParameters): string | undefined => {
   const image = (parameters as { readonly build?: { readonly image?: unknown } }).build?.image
-  return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
+  return typeof image === "string" && /^(?:image|dependencies)-[0-9a-f]{12}$/.test(image) ? image : undefined
 }
 
 export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.WorkflowEntrypointOptions<Environment, WorkflowParameters>, "checkCache" | "stepResultCache" | "root" | "cache" | "container"> {

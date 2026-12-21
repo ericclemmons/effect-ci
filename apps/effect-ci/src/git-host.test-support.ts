@@ -176,10 +176,12 @@ export const setup = async (options: StorageOptions = {}) => {
     const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
       environment, workflow, queue, pollMs: 20,
-      // The build of a project's image is a run like any other here: red when the commit says "broken".
-      setupImage: async (_repo, revision) => {
-        const instanceId = `dependencies-${revision}`;
-        await workflow.create({ id: instanceId, params: { revision } as never });
+      // The build of a project's image is a run of main's commit, red when it says "broken".
+      setupImage: async repo => {
+        const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();
+        if (!main) return { message: "nothing has landed yet" };
+        const instanceId = `dependencies-${main}`;
+        await workflow.create({ id: instanceId, params: { revision: main } as never });
         return { message: "building the project's image", instanceId };
       },
       runUrl: id => `http://127.0.0.1:${port}/runs/${id}`, events,

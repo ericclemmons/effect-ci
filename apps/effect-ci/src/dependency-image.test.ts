@@ -110,12 +110,6 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   // A failed build says which run failed; the image in use stays for its own key.
   assert.match((await choose({ image: { name: "image-000000000000", ref: "old" }, failed: { name, run: "dependencies-x" } }, false)).reason!, /build failed \(run dependencies-x\)/);
   assert.equal((await choose({ image: { name, ref: "ref-a" }, failed: { name: "image-1", run: "r" } }, false)).imageRef, "ref-a");
-  // Setup's temporary image: a landed run ignores it and builds main's own.
-  const temporary: DependencyImage = { image: { name, ref: "ref-setup", temporary: true } };
-  assert.equal((await choose(temporary, false)).imageRef, "ref-setup");
-  const first = await choose(temporary, true);
-  assert.equal(first.imageRef, undefined);
-  assert.equal(first.build?.name, name);
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {
@@ -142,21 +136,21 @@ test("a CI.image gets an image of its own, on top of that image and never in pla
   assert.equal(spawnSync("/bin/sh", ["-n", "-c", command]).status, 0);
 });
 
-test("setup builds the commit the host landed as main; what it pushed only while there is no main, as a temporary image", async () => {
+test("setup builds only the commit the host landed as main", async () => {
   const dependencies = await built(project());
   const name = await dependencyImageName("app", dependencies.key);
   const keyed: string[] = [];
-  const plan = (head: { revision: string; landed: boolean } | undefined, current?: DependencyImage) => setupDependencies({ repo: "app", pushed: "pushed",
+  const plan = (head: { revision: string; landed: boolean } | undefined, current?: DependencyImage) => setupDependencies({ repo: "app",
     head: async () => head, key: async revision => { keyed.push(revision); return dependencies; }, current: async () => current });
-  assert.deepEqual((await plan({ revision: "landed", landed: true })).build, { name, dependencies, revision: "landed", temporary: false });
-  assert.deepEqual((await plan(undefined)).build, { name, dependencies, revision: "pushed", temporary: true });
-  // Main holds a commit the host never checked: nothing is built, and the pushed commit isn't used instead.
+  assert.deepEqual((await plan({ revision: "landed", landed: true })).build, { name, dependencies, revision: "landed" });
+  // Nothing landed, or main holds a commit the host never checked: nothing is built, and no key is even computed.
+  const first = await plan(undefined);
+  assert.equal(first.build, undefined);
+  assert.match(first.message, /nothing has landed yet: the first push installs/);
   assert.equal((await plan({ revision: "unchecked", landed: false })).build, undefined);
-  assert.deepEqual(keyed, ["landed", "pushed"]);
+  assert.deepEqual(keyed, ["landed"]);
   assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r" } })).build, undefined);
-  // Main's own image replaces a temporary one.
-  assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r", temporary: true } })).build?.temporary, false);
-  assert.match((await setupDependencies({ repo: "app", pushed: "p", head: async () => undefined, key: async () => ({ reason: "no lockfile" }), current: async () => undefined })).message,
+  assert.match((await setupDependencies({ repo: "app", head: async () => ({ revision: "a", landed: true }), key: async () => ({ reason: "no lockfile" }), current: async () => undefined })).message,
     /each check installs: no lockfile/);
 });
 

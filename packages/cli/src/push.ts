@@ -44,32 +44,21 @@ const git = (root: string, ...args: ReadonlyArray<string>): string | undefined =
   catch { return undefined }
 }
 
-/** The project's default branch, never the branch checked out: as its remote has it, else the local main or master. */
-export const defaultBranchCommit = (root: string): { readonly branch: string; readonly revision: string } | undefined => {
-  const origin = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-  for (const branch of [...(origin ? [origin] : []), "origin/main", "origin/master", "main", "master"]) {
-    const revision = git(root, "rev-parse", "--verify", "--quiet", `${branch.startsWith("origin/") ? "refs/remotes/" : "refs/heads/"}${branch}^{commit}`)
-    if (revision) return { branch, revision }
-  }
-  return undefined
-}
-
-/** `ci setup` in a project: the host builds its image (tools and dependencies) from its default branch,
- * and this follows the build. The push is Git's own, so nothing else is needed on this machine.
- * The image is a shortcut: without it each check installs, so nothing here fails setup. */
+/** `ci setup` in a project: the host builds its image (tools and dependencies) from the commit it landed
+ * last, and this follows the build. The push that asks for it holds an empty commit: no source leaves
+ * this machine. The image is a shortcut: without it each check installs, so nothing here fails setup. */
 export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (line: string) => void,
   push: typeof gitPush = gitPush): Promise<void> => {
   const root = git(cwd, "rev-parse", "--show-toplevel")
   if (!root) return log("Not in a Git repository: run ci setup in your project to build its image. Until then each check installs.")
-  const commit = defaultBranchCommit(root)
-  if (!commit) return log("No commit on main yet: the first one that lands builds the project's image.")
-  if (git(root, "rev-parse", "--is-shallow-repository") === "true")
-    return log("This is a shallow clone: the first commit that lands builds the project's image.")
+  const tree = git(root, "hash-object", "-w", "-t", "tree", "--stdin")
+  const empty = tree && git(root, "-c", "user.name=effect-ci", "-c", "user.email=effect-ci@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "ci setup")
+  if (!empty) return log("Git couldn't ask the host for the project's image. The next commit that lands builds it.")
   const target = hostRemote(root, "origin", hostOrigin) ?? hostRemote(root, "cloudflare", hostOrigin) ??
     { remote: `${hostOrigin}/git/${hostRepoName(root)}.git`, repo: hostRepoName(root) }
-  log(`Building the image for ${target.repo} on the host, from ${commit.branch} (${commit.revision.slice(0, 7)}). It takes a few minutes; Ctrl-C doesn't stop the build.`)
-  const result = await pushUntilFound(() => push(root, target, [`${commit.revision}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
-  if (result.status !== 0) log("The host didn't build the image. The first commit that lands builds it; until then each check installs.")
+  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies. Ctrl-C doesn't stop a build.`)
+  const result = await pushUntilFound(() => push(root, target, [`${empty}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
+  if (result.status !== 0) log("The host couldn't be asked for the image. The next commit that lands builds it; until then each check installs.")
 }
 
 /** Add `name` as the host's Git URL for `repo`. */
