@@ -41,6 +41,8 @@ jobs:
       # Minted by the stack's issuer; the issuer lets CI reconcile both tokens.
       CLOUDFLARE_API_TOKEN: ${{ secrets.EFFECT_CI_HOST_DEPLOY_TOKEN }}
       EFFECT_CI_TOKEN_ISSUER: ${{ secrets.EFFECT_CI_TOKEN_ISSUER }}
+      # This repo deploys from main: keep the issuer and deploy tokens (setup --deploy-from-main).
+      EFFECT_CI_DEPLOY_FROM_MAIN: "1"
       # The Access policy's operators; without it the deploy fails rather than lock them out.
       EFFECT_CI_OPERATOR_EMAILS: ${{ secrets.EFFECT_CI_OPERATOR_EMAILS }}
       # The host's agent service token.
