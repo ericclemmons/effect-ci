@@ -138,7 +138,9 @@ interface Owed {
 const owed = (h: ApprovalHistory): Owed => {
   const files = { version: 0, unrelated: 0 }
   // Every record is keyed by the workflow key too: the module graph, keyed variables, platform.
-  const stageRecords = new Map<string, { readonly version: number; readonly id: string }>()
+  const stageRecords = new Map<string, { readonly version: number; readonly id: string; readonly replaced: boolean }>()
+  // What stage.json holds before a run. The file a run wrote must hold what it left, or be missing as before it.
+  let stageFile: string | undefined
   let staged = 0
   // Approved requests: the request, the source of the step that asks, and its upstream stage ID.
   const approved = new Set<string>()
@@ -146,19 +148,22 @@ const owed = (h: ApprovalHistory): Owed => {
   const facts: Array<Owed["facts"][number]> = []
   for (const r of h.runs) {
     if (r.edit !== "none") files[r.edit] = r.value
+    if (r.fresh) stageFile = undefined
     const context = `helper=${r.helper} account=${r.account} arch=${r.arch}`
     // A credential without CLOUDFLARE_ACCOUNT_ID: the account is unknown, so nothing replays or records.
     const known = r.account !== "unknown"
     const stageRecord = stageRecords.get(context)
-    const stageReplayed = !r.force && known && stageRecord?.version === files.version
+    const stageReplayed = !r.force && known && stageRecord?.version === files.version &&
+      (stageFile === stageRecord.id || (stageFile === undefined && !stageRecord.replaced))
     const executed: Array<string> = []
     let id: string
     if (stageReplayed) id = stageRecord!.id
     else {
       id = `v${files.version}-${++staged}`
       executed.push("stage")
-      if (known) stageRecords.set(context, { version: files.version, id })
+      if (known) stageRecords.set(context, { version: files.version, id, replaced: stageFile !== undefined })
     }
+    stageFile = id
     // Each request is its own implicit step: its upstream is stage and every approval before it.
     const requests = [
       { id: "", title: TITLES[r.title], summary: `staged ${id}` },
