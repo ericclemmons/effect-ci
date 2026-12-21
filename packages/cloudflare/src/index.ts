@@ -91,6 +91,8 @@ export interface ContainerSnapshotValue {
 /** The WorkspaceContainer instance that records the host's snapshots. */
 export const snapshotLedgerName = "snapshots:v1"
 const snapshotKeepMs = 24 * 60 * 60 * 1000
+const snapshotSweepBatchMs = 60_000
+const snapshotRetryMs = 10 * 60_000
 interface LedgerEntry { readonly at: number; readonly keepMs: number }
 
 const snapshotValue = (snapshot: ContainerSnapshotValue): ContainerSnapshotValue => ({
@@ -576,6 +578,43 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   override async alarm(): Promise<void> {
     await this.resumed
     if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+    await this.sweepDueSnapshots()
+  }
+
+  /** How the host deletes Container snapshots (its account, a short-lived token). Returns the ids
+   * that are gone, or undefined when it can't delete at all. Unset: the ledger only records, and
+   * never wakes. */
+  static deleteSnapshots: ((environment: unknown, ids: ReadonlyArray<string>) => Promise<ReadonlyArray<string> | undefined>) | undefined
+
+  private snapshotDeleter() {
+    return (this.constructor as typeof WorkspaceContainer).deleteSnapshots
+  }
+
+  /** The ledger wakes only for its next due snapshot: no snapshots, no alarm. `floor` batches the
+   * snapshots a burst replaces, and spaces retries of ones storage refused (409: in use). */
+  private async armSnapshotSweep(floor = snapshotSweepBatchMs) {
+    if (!this.snapshotDeleter()) return
+    const entries = await this.ctx.storage.list<LedgerEntry>({ prefix: "snapshot:" })
+    if (!entries.size) return
+    const due = Math.min(...[...entries.values()].map(entry => entry.at + entry.keepMs))
+    const next = Math.max(Date.now() + floor, due)
+    const armed = await this.ctx.storage.getAlarm()
+    if (armed === null || armed > next) await this.ctx.storage.setAlarm(next)
+  }
+
+  private async sweepDueSnapshots() {
+    const deleter = this.snapshotDeleter()
+    if (!deleter) return
+    const due = await this.dueSnapshots()
+    if (!due.length) return this.armSnapshotSweep()
+    const gone = await deleter(this.env, due).catch(error => {
+      console.warn("[snapshots] sweep failed", String(error))
+      return [] as ReadonlyArray<string>
+    })
+    if (!gone) return console.warn("[snapshots] host can't delete snapshots; the ledger stops waking")
+    await this.forgetSnapshots(gone)
+    console.info("[snapshots] swept", { due: due.length, deleted: gone.length })
+    await this.armSnapshotSweep(gone.length < due.length ? snapshotRetryMs : snapshotSweepBatchMs)
   }
 
   private container() {
@@ -966,6 +1005,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       ...(options.slot ? { [`slot:${options.slot}`]: id } : {}),
       ...(replaced && replaced !== id ? { [`snapshot:${replaced}`]: { at: 0, keepMs: 0 } } : {}),
     })
+    await this.armSnapshotSweep()
   }
 
   async touchSnapshot(id: string): Promise<void> {
@@ -977,16 +1017,6 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async dueSnapshots(now: number = Date.now()): Promise<ReadonlyArray<string>> {
     const entries = await this.ctx.storage.list<LedgerEntry>({ prefix: "snapshot:" })
     return [...entries].filter(([, entry]) => entry.at + entry.keepMs <= now).map(([key]) => key.slice("snapshot:".length))
-  }
-
-  /** The ids the ledger has never recorded (taken before it existed). */
-  async untrackedSnapshots(ids: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
-    const untracked: Array<string> = []
-    for (let i = 0; i < ids.length; i += 128) {
-      const known = await this.ctx.storage.get(ids.slice(i, i + 128).map(id => `snapshot:${id}`))
-      untracked.push(...ids.slice(i, i + 128).filter(id => !known.has(`snapshot:${id}`)))
-    }
-    return untracked
   }
 
   async forgetSnapshots(ids: ReadonlyArray<string>): Promise<void> {
