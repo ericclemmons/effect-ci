@@ -141,7 +141,7 @@ $ effect-ci run
 1 test failed
 build failed
 …
-Error [CI_WORKFLOW_FAILED]: 2 actions failed:
+Error [CI_WORKFLOW_FAILED]: 2 steps failed:
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'test'
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'build'
 ```

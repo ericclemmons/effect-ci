@@ -721,7 +721,7 @@ export class RollbackError extends Error {
     original: unknown,
     rollback: unknown,
   ) {
-    super(`Rollback for ${stepId} failed after the original action failed`, {
+    super(`Rollback for ${stepId} failed after the original step failed`, {
       cause: new AggregateError([original, rollback]),
     })
     this.stepId = stepId
@@ -1949,7 +1949,7 @@ const settle = (actions: unknown) => {
 const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   const distinct = [...new Set(errors)]
   return distinct.length === 1 ? distinct[0]! : new AggregateError(distinct, [
-    `${distinct.length} actions failed:`,
+    `${distinct.length} steps failed:`,
     ...distinct.map((error) => `  ${error instanceof Error ? error.message : String(error)}`),
   ].join("\n"))
 }

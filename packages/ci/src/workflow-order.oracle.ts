@@ -645,7 +645,7 @@ const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unk
 const ALL_RESULT = "CI.all returns every value in the input's shape, or fails with every distinct failure"
 const checkAllResult = (_h: AllHistory, trace: ReadonlyArray<Observation>, e: AllExpected): Verdict => {
   const owed = "failed" in e.outcome && e.outcome.failed.length > 1
-    ? { failed: [[`${e.outcome.failed.length} actions failed:`, ...e.outcome.failed.map(failure => `  ${failure}`)].join("\n"), ...e.outcome.failed] }
+    ? { failed: [[`${e.outcome.failed.length} steps failed:`, ...e.outcome.failed.map(failure => `  ${failure}`)].join("\n"), ...e.outcome.failed] }
     : e.outcome
   return differs("outcome", ALL_RESULT, seen(trace, "outcome"), owed) ?? pass
 }

@@ -276,7 +276,7 @@ $ ci run
 $ vp lint
 $ tsc -b ○ cache miss: 'worker/index.ts' modified, executing
 …
-Error [CI_WORKFLOW_FAILED]: 2 actions failed:
+Error [CI_WORKFLOW_FAILED]: 2 steps failed:
   Command failed (1): pnpm lint
   Command failed (2): pnpm build
 ```
