@@ -426,6 +426,10 @@ A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then.
 
+A check that is granted a secret also runs again when the secret's value changed, or
+the account it deploys to. The host compares hashes made with a key that never
+leaves its own storage; no container, log or run page gets one.
+
 A run started by hand (`POST /runs`) is always forced: every check runs, whatever
 passed before, and its result replaces the saved one. Rerunning an older commit
 ships that commit again.

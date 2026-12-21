@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import type { SupersedeOptions } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { planProgram } from "./plan-runtime.ts";
 
 /** The host's real run (EffectCIWorkflow), from its plan to its checks. Only the platform is
@@ -27,7 +28,7 @@ await build({
     ` });
   } }],
 });
-const { EffectCIWorkflow } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
+const { EffectCIWorkflow, WorkspaceContainer } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const example = new URL("../../../examples/supersede-by-inputs/", import.meta.url);
@@ -45,8 +46,8 @@ export interface Platform {
   readonly store?: object;
   /** The Object of `exports[name]` called `id`, when it isn't `store`. */
   readonly object?: (name: string, id: string) => object | undefined;
-  /** What a check's Container does with the check it was handed; its result, unless it just passes. */
-  readonly onLaunch?: (launch: any) => Promise<object | void>;
+  /** What a check's Container does with the check it was handed, and the supersession its Object gives it; its result, unless it just passes. */
+  readonly onLaunch?: (launch: any, supersede: SupersedeOptions) => Promise<object | void>;
   /** Answers an approval the run asks for. */
   readonly onApproval?: (name: string) => string;
   /** Every command, and the Container it runs in. */
@@ -67,7 +68,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       if (options) images.set(name, options.image);
       const command = method === "launchCheck" ? args[0].command : method === "execute" ? args[0] : undefined;
       if (command) onCommand?.(name, command);
-      if (method === "launchCheck") { const result = await onLaunch?.(args[0]); if (result) results.set(`check-${args[0].id}`, result); }
+      if (method === "launchCheck") { const result = await onLaunch?.(args[0], args[0].supersede && await WorkspaceContainer.supersedeWith(env, { exports, parameters: args[0].supersede.context })); if (result) results.set(`check-${args[0].id}`, result); }
     }
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage" || method === "exists") return true;
@@ -82,9 +83,10 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
   const step = { do: async (_: string, a: any, b?: any) => (b ?? a)({ attempt: 1 }),
     waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
       : results.has(type) ? { payload: results.get(type) } : ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
+  const env = { WorkspaceContainer: { getByName: container, idFromName: (id: string) => id, get: container }, EFFECT_CI_CLI_VERSION: "1.2.3", ...environment };
   let failure: unknown;
   try {
-    await new EffectCIWorkflow(ctx, { WorkspaceContainer: { getByName: container, idFromName: (id: string) => id, get: container }, EFFECT_CI_CLI_VERSION: "1.2.3", ...environment })
+    await new EffectCIWorkflow(ctx, env)
       .run({ instanceId: id, timestamp: new Date(), payload: {
         trigger: "remote", repository: "https://example.invalid/app.git", revision: "a".repeat(40), ...payload } }, step);
   } catch (error) { failure = error; }
