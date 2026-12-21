@@ -10,10 +10,11 @@ its dependency lineage.
 ## exec
 
 `workspace.exec(command)` runs a command. Locally, effect-ci records the files
-each command read and wrote. A step whose inputs are unchanged since its last
-passing run replays as a whole: it restores the files, prints each command's
+each command read and wrote. A step whose recorded inputs are unchanged since its last
+passing run can replay as a whole: it restores the files, prints each command's
 output and returns the same value, without running a command or resolving its
-`CI.env` secrets. An approval is its own step: it counts as approved again when
+`CI.env` secrets. Use `--force` or [`CI.always`](./ALWAYS.md) where a missed input would
+matter. An approval is its own step: it counts as approved again when
 everything before it replayed and the same request was approved before.
 
 ```ts
@@ -31,7 +32,7 @@ export const deploy = CI.step("deploy", function* () {
 })
 ```
 
-A deploy replays until the build output changes (`-v` shows each decision):
+A deploy can replay until the build output changes (`-v` shows each decision):
 
 ```console
 $ EFFECT_CI_APPROVAL=approved ci run -v

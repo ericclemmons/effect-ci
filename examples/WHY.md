@@ -42,7 +42,7 @@ Back in the first workflow, the action you choose determines the work:
 
 Across pushes, a [download cache](./package-manager-cache) saves network work
 but still runs the install. [Input tracking](./traced-cache) can skip a command
-when the files it read are unchanged. An [unrelated push](./supersede-by-inputs)
+when the files its trace saw are unchanged. An [unrelated push](./supersede-by-inputs)
 can also leave an in-flight check running.
 
 To run the checks on Cloudflare Containers and report the results in GitHub,

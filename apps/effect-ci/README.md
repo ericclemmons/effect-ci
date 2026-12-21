@@ -118,7 +118,7 @@ A push to a feature branch supersedes per check, by inputs: a `BranchCoordinator
 Durable Object per repository and branch hands the new commit to the run in flight.
 Each check runs traced (`effect-ci-trace`), so a new commit cancels only the checks
 whose reads it changed; the others keep running and count for it, and a passed check
-whose reads are unchanged is reused. The default branch never cancels; its commits go
+whose traced reads are unchanged can be reused. The default branch never cancels; its commits go
 through the merge queue. See [supersede by inputs](../../examples/supersede-by-inputs/README.md#on-the-effect-ci-host). See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 

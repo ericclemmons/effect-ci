@@ -295,7 +295,7 @@ export default CI.on({
 })`
 // The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
 const matrix = [
-  { name: "Reuse", href: "#speed", typical: "Cache keys, concurrency groups and sharding, by hand", effect: "On a branch, reuses a check whose traced inputs didn't change" },
+  { name: "Reuse", href: "#speed", typical: "Cache keys, concurrency groups and sharding, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
   { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
@@ -355,13 +355,13 @@ const eventRuns = [
   </div>
 </section>
 
-<h2 class="chapter" id="speed"><span>01</span> Reuse <em>Restart only what changed.</em></h2>
+<h2 class="chapter" id="speed"><span>01</span> Reuse <em>Don't start over.</em></h2>
 
-<Section id="supersede" wide kicker="Supersede" title="A new commit restarts only the checks that read what changed."
+<Section id="supersede" wide kicker="Supersede" title="A new commit doesn't have to restart every check."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
   <ul class="explain" slot="pitch">
     <li><b>▸</b>Two commits land while test runs. Each changes only <code>test/</code>.</li>
-    <li><b>↺</b>Effect CI restarts test and never reruns lint: lint doesn't read <code>test/</code>.</li>
+    <li><b>↺</b>Effect CI restarts test and keeps lint's pass: here, lint didn't read <code>test/</code>.</li>
   </ul>
   <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Effect CI: recorded ci run -v. Today's CI: modeled from GitHub Actions' cancel-in-progress with the same steps." }} panes={[
     { lines: supersedeEffect, label: "Effect CI", done: 7949 },
@@ -545,7 +545,7 @@ const eventRuns = [
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <ul class="explain" slot="pitch">
     <li><b>▸</b> Your laptop runs lint for fast feedback. Laptop runs are never signed.</li>
-    <li><b>✓</b> The host runs it on your branch and signs a receipt for exactly the files lint read.</li>
+    <li><b>✓</b> The host runs it on your branch and signs a receipt for the pass.</li>
     <li><b>⇢</b> A pass on a branch never counts for <code>main</code>: the queue checks the commit that lands.</li>
   </ul>
   <Terminal title="laptop, branch, then main" source={{ kind: "illustration", note: "Receipts are host-only (check-receipts.ts)" }} lines={[
@@ -662,7 +662,7 @@ const eventRuns = [
   </div>
 </Section>
 
-<Section id="automatic-caching" wide kicker="Caching" title="Same inputs, same result. A cache miss says why."
+<Section id="automatic-caching" wide kicker="Caching" title="Caching is built in. A cache miss says why."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
   <Ide title="touch, then change" source={{ kind: "recorded", note: "Effect CI: real ci run output. Today's CI: illustration" }}
     effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [

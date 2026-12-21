@@ -1,10 +1,13 @@
 # CI.always
 
-Every step is cached, signed and reused by default. When a step's traced inputs
-are unchanged since a pass, the step is not run again, and the files it wrote
-come back:
+Steps are cached and signed by default. When a step's traced inputs are unchanged
+since a pass, the step can be reused, and the files it wrote come back:
 
-| Step on main, same inputs as a branch pass | What happens |
+> [!NOTE]
+> This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
+> run with `--force` or pipe the step through `CI.always`.
+
+| Step, same traced inputs as an earlier pass on its branch | What happens |
 | --- | --- |
 | `ci run lint` (wrote nothing) | `◆ lint … verified by the receipt for host-run:…`: skipped |
 | `ci run build` (wrote `dist/`) | `$ node scripts/build.js ⚡ cached`: the Vite+ cache restores `dist/` |
@@ -13,8 +16,8 @@ come back:
 
 A pass that wrote nothing is skipped on its host receipt (or signed Git notes).
 A pass that wrote files runs through Vite+, whose cache restores what it wrote
-without running it. Any changed input runs the step, and the run prints the
-first difference. `effect-ci run --force` runs everything.
+without running it. When a traced input changed, the step runs, and the run
+prints the first difference. `effect-ci run --force` runs everything.
 
 Only traced commands are reused: a package.json script run through Vite+ with
 `workspace.exec("pnpm build")`. A command Vite+ doesn't trace always runs.
@@ -29,10 +32,9 @@ export const smoke = CI.step("smoke", function* () {
 }).pipe(CI.always)
 ```
 
-A deploy reuses like any step: with the same inputs, it already deployed them.
-When its target is not one of its traced inputs, such as a token or account in
-the environment that differs between a branch and main, pipe it through
-`CI.always`.
+A deploy can be reused like any step. Pipe it through `CI.always` when it must run
+every time, or when its target isn't a traced input, such as a token or account in
+the environment that differs between a branch and main.
 
 [Reusable lint](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
 

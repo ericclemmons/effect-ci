@@ -1,7 +1,7 @@
 # Keep unaffected checks running after a push
 
-When a new commit lands while CI runs, cancel only the checks whose inputs it
-changed. The other checks keep running, and their result counts for the new
+When a new commit lands while CI runs, cancel only the checks whose traced inputs
+it changed. The other checks keep running, and their result counts for the new
 commit. On the protected default branch, nothing is cancelled.
 
 Nobody declares the inputs. effect-ci traces the files a check reads (fspy;
