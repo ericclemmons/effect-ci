@@ -31,6 +31,7 @@ test("a big trace's inputs take milliseconds, not minutes (each path no longer s
   const inputs = Trace.tracedInputs(root, root, { reads, readDirs: [`${root}/src`, `${root}/dist/d1`], writes })
   assert.ok(performance.now() - start < 2000, `took ${Math.round(performance.now() - start)}ms`)
   assert.equal(inputs.files.length, 50_000)
-  assert.deepEqual(inputs.dirs, ["src"])
+  // Paths alone can't say dist/d1 is new: a listed folder stays, and matches no commit when it is.
+  assert.deepEqual(inputs.dirs, ["src", "dist/d1"])
   assert.equal(Trace.uncacheable(root, { exitCode: 0, incomplete: null, reads, readDirs: [], writes }), undefined)
 })

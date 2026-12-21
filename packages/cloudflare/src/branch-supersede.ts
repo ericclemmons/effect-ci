@@ -16,9 +16,10 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
+import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
-import { tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
 import { sharedKey } from "./shared-key.ts"
 
 export interface CheckResult {
@@ -268,8 +269,8 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
  * Which traced read two commits of an Artifacts repository disagree on, without diffing the
  * whole trees: each read path is resolved in both, pruned at the first equal subtree. A file
  * counts as changed when its entry (hash, mode, kind) differs, as `artifactsChanges` +
- * `changedInput` would say; a listed folder when its tree differs at all, a superset of the
- * added or deleted paths below it (it may re-plan more often, never reuse wrongly).
+ * `changedInput` would say; a listed folder when its entries' names or kinds differ. Git data that
+ * names the commit always differs.
  * Trees are content-addressed, so reads are shared across every comparison.
  */
 export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
@@ -310,7 +311,11 @@ export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
   }
   return async (reads: CheckReads, from: string, to: string): Promise<string | undefined> => {
     if (from === to) return undefined
+    const commit = [...Object.keys(reads.files), ...Object.keys(reads.dirs)].find(Supersede.namesCommit)
+    if (commit) return commit
     const files = await Promise.all(Object.keys(reads.files).map(async path => {
+      // The index is the commit's whole tree.
+      if (path === ".git/index") return await root(from) === await root(to) ? undefined : path
       const found = await entries(from, to, path)
       if (found === "same") return undefined
       const [left, right] = found
@@ -318,8 +323,13 @@ export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
       return left?.hash === right?.hash && left?.mode === right?.mode && left?.type === right?.type ? undefined : path
     }))
     const dirs = await Promise.all(Object.keys(reads.dirs).map(async path => {
-      const found = await entries(from, to, path)
-      return found === "same" || found[0]?.hash === found[1]?.hash ? undefined : `${path}/`
+      const below = path.endsWith("/**")
+      const found = await entries(from, to, below ? path.slice(0, -3) : path)
+      if (found === "same") return undefined
+      if (below) return found[0]?.hash === found[1]?.hash ? undefined : path
+      const names = await Promise.all(found.map(async entry => entry?.type === "tree"
+        ? JSON.stringify([...await tree(entry.hash)].map(([name, { type }]) => [name, type]).sort()) : undefined))
+      return names[0] === names[1] ? undefined : `${path}/`
     }))
     return [...files, ...dirs].find(path => path !== undefined)
   }
@@ -341,6 +351,9 @@ export interface SupersedeOptions {
   /** The default branch's own run of a commit its merge queue landed: the queue candidate's
    * coordinator. Its pass of exactly this commit is what landed it, so it counts here. */
   readonly landedFrom?: BranchCoordinatorApi
+  /** Everything a check runs in besides its checkout: its image and the installed CLI. A check may read
+   * any file of it, so a pass counts only in the same one. */
+  readonly environment: string
   /** `effect-ci-trace` in the workspace image. Default `/usr/local/bin/effect-ci-trace`; without it a
    * check has no trace, so it counts as changed. */
   readonly tracer?: string
@@ -383,6 +396,7 @@ export const branchSupersede = (options: {
   readonly revision?: string
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
+  readonly environment: string
   readonly tracer?: string
   readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
@@ -398,7 +412,7 @@ export const branchSupersede = (options: {
     coordinator: queue ? queueCoordinator(options.namespace, options.repository, queue.base, revision!)
       : branchCoordinator(options.namespace, options.repository, branch),
     // A queue candidate is one commit: nothing supersedes it.
-    branch, protected: isDefault || !!queue, changes: options.changes,
+    branch, protected: isDefault || !!queue, changes: options.changes, environment: options.environment,
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {}),
@@ -430,12 +444,38 @@ const short = Supersede.short
 /** The checkout paths a finished, complete trace read, relative to `root`; undefined when it can't be reused. */
 export const checkReadsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => readsOf(root, cwd, trace)
 
+/** Written files by path, or, when they are too many to list, `<folder>/**` for each of their folders
+ * (then those folders' parents): any commit that changes a file below one counts as a change. */
+const writtenPaths = (paths: ReadonlyArray<string>): { readonly files: ReadonlyArray<string>; readonly below: ReadonlyArray<string> } => {
+  const tooMany = (list: ReadonlyArray<string>) => JSON.stringify(list).length > readsLimit / 4
+  if (!tooMany(paths)) return { files: paths, below: [] }
+  const parent = (path: string) => path.slice(0, path.lastIndexOf("/"))
+  let folders = [...new Set(paths.filter(path => path.includes("/")).map(parent))]
+  while (tooMany(folders) && folders.some(path => path.includes("/")))
+    folders = [...new Set(folders.map(path => path.includes("/") ? parent(path) : path))]
+  return { files: paths.filter(path => !path.includes("/")), below: folders }
+}
+
 const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => {
   if (trace.exitCode !== 0 || trace.incomplete) return undefined
   const inputs = tracedInputs(root, cwd, trace)
+  // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
+  // change below one the check read or wrote in is an input. What was installed there is in no commit;
+  // its lockfile stands for it.
+  const packages = new Set(inputs.packages)
+  const written = [...inputs.writes].filter(path => {
+    if (!isInstalledDependency(path)) return true
+    packages.add(packagesFolder(path))
+    return false
+  })
+  const { files: writes, below } = writtenPaths(written)
   const reads: CheckReads = {
-    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles].map(path => [path, true] as const)),
-    dirs: Object.fromEntries(inputs.dirs.map(path => [path, true] as const)),
+    // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have
+    // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
+    // the Container's, which the check's key covers (`SupersedeOptions.environment`).
+    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
+      .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
+    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? undefined : reads
 }
@@ -467,7 +507,9 @@ export const supersededExitCode = 130
  * Runs one check command with per-check supersession (see the module comment). Returns its result,
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
-const checkKey = (check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) => JSON.stringify([check.stepId, check.command, check.cwd])
+const checkKey = (options: Pick<SupersedeOptions, "environment">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
+  // "reads-2": reads with Git data, every listed folder and the files a check wrote. An older pass never matches.
+  JSON.stringify(["reads-2", options.environment, check.stepId, check.command, check.cwd])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
   (line: string) => options.coordinator.log(`${short(check.commit)} ${checkLabel(check)}: ${line}`).catch(() => undefined)
@@ -482,7 +524,7 @@ const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "ste
 const landedResult = async (options: SupersedeOptions,
   check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
   if (!options.landedFrom) return undefined
-  const key = checkKey(check)
+  const key = checkKey(options, check)
   const proven = await options.landedFrom.latest(key, check.run)
   if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit) return undefined
   const id = `${check.run}\n${key}`
@@ -496,7 +538,7 @@ export const reusedResult = async (options: SupersedeOptions,
   check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
   const landed = await landedResult(options, check)
   if (landed) return landed
-  const earlier = await options.coordinator.latest(checkKey(check), check.run)
+  const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
   if (earlier?.state !== "passed" || !earlier.result) return undefined
   if (Supersede.changedInput(earlier.reads, await options.changes(earlier.commit, check.commit)) !== undefined) return undefined
   await options.coordinator.update(earlier.id, { countFor: check.commit })
@@ -506,7 +548,7 @@ export const reusedResult = async (options: SupersedeOptions,
 
 export const runSuperseded = async (options: SupersedeRun, check: SupersededCommand): Promise<CheckResult> => {
   const { coordinator } = options
-  const key = checkKey(check)
+  const key = checkKey(options, check)
   const label = checkLabel(check)
   const say = checkLog(options, check)
 

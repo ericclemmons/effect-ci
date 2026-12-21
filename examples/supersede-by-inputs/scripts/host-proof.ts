@@ -113,7 +113,7 @@ class EventedState extends BranchState {
 const branches = { main: new EventedState(memory()), feature: new EventedState(memory()) }
 const changes = async (from: string, to: string) => Supersede.commitChanges(directory, from, to)
 const supersede = (branch: "main" | "feature"): SupersedeRun => ({
-  coordinator: branches[branch], branch, protected: branch === "main", changes, check: isCheckRun,
+  coordinator: branches[branch], branch, protected: branch === "main", changes, check: isCheckRun, environment: "local",
   ...(branch === "main" ? {} : { fallback: branches.main }),
   subscribe: async listener => {
     branches[branch].listeners.add(listener)

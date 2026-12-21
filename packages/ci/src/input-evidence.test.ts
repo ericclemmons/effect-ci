@@ -54,11 +54,8 @@ test("node_modules is covered by the lockfile and package manager, not by its fi
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ packageManager: "pnpm@10.18.0" }))
   const evidence: InputEvidence = {
     root: ".",
-    // As traced on macOS: a darwin-arm64 native package, absent from a Linux install.
-    inputs: {
-      "node_modules/.pnpm/@oxlint+darwin-arm64@1.0.0/node_modules/@oxlint/darwin-arm64/oxlint": { type: "file", sha256: "0".repeat(64) },
-      "node_modules/.pnpm": { type: "dir", entries: ["@oxlint+darwin-arm64@1.0.0"] },
-    },
+    // Installed files are left out: a macOS and a Linux install of one lockfile differ.
+    inputs: {},
     env: {},
     lockfile: { path: "pnpm-lock.yaml", sha256: createHash("sha256").update("lockfileVersion: '9.0'\n").digest("hex"), packageManager: "pnpm@10.18.0" },
   }
@@ -68,7 +65,8 @@ test("node_modules is covered by the lockfile and package manager, not by its fi
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ packageManager: "pnpm@10.18.0" }))
   writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n")
   assert.equal(inputEvidenceMismatchAt(cwd, evidence), "lockfile pnpm-lock.yaml changed")
-  // Without lockfile evidence, node_modules files are still compared one by one.
-  const { lockfile: _, ...uncovered } = evidence
-  assert.match(inputEvidenceMismatchAt(cwd, uncovered) ?? "", /node_modules/)
+  // A listed one is one Git tracks: no install brings it back.
+  writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  const fixture = { ...evidence, inputs: { "test/node_modules/dep/index.js": { type: "file" as const, sha256: "0".repeat(64) } } }
+  assert.equal(inputEvidenceMismatchAt(cwd, fixture), "test/node_modules/dep/index.js is missing")
 })

@@ -349,6 +349,16 @@ const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): Identifi
     path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path, name } : undefined;
 };
 
+/** What a run's checks execute in besides the checkout: the image, by content, and the CLI installed
+ * in it. A check can read any file there, so its pass counts only in the same one. */
+const checkEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<string> => {
+  const { image } = hostContainer(environment, parameters);
+  const identity = await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+    .getByName("image-probe").getImageIdentity({ image }).catch(() => undefined);
+  // An image nobody can name by content proves nothing for another commit.
+  return JSON.stringify([identity ?? `${image} at ${parameters.revision}`, environment.EFFECT_CI_CLI_VERSION ?? null, environment.EFFECT_CI_CLI_PACKAGE ?? null]);
+};
+
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
@@ -361,7 +371,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     ...(queue ? { queue } : {}),
     namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
-    changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
+    changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: await checkEnvironment(host, parameters), check: isCheckRun,
   });
 };
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).

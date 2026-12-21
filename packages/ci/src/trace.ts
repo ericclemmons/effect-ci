@@ -8,12 +8,12 @@
  * (step-replay.ts); a command's own record also predicts what a new commit supersedes.
  */
 import { execFileSync, spawnSync } from "node:child_process"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import {
   copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles } from "./input-evidence-match.ts"
 
@@ -30,14 +30,20 @@ export interface RawTrace {
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  readonly version: 1
+  /** 3: Git data, files outside the checkout and every listed folder are recorded. Older records may
+   * hide an input, so they never match. */
+  readonly version: 3
   readonly command: string
-  /** File digest, or null when the command looked for it and it was missing. */
+  /** File digest, or null when the command looked for it and it was missing. A file outside the
+   * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
   readonly files: Readonly<Record<string, string | null>>
-  /** Digest of the sorted entry names, or null when missing. */
-  readonly dirs: Readonly<Record<string, string | null>>
+  /** The sorted entry names, or null when missing. `""` is the root. */
+  readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   /** Written file → blob digest. */
   readonly outputs: Readonly<Record<string, string>>
+  /** The outputs that were there before the command ran. One that Git tracks, or the command also
+   * read, is in `files` too, as the command found it: what it left there never stands for that. */
+  readonly replaced: ReadonlyArray<string>
   /** Folders the command made. A hit makes them again, empty ones too. */
   readonly folders?: ReadonlyArray<string>
 }
@@ -113,6 +119,12 @@ export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
 
 /** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
 const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)
+
+/** The outermost `node_modules` folder an installed path is in. */
+export const packagesFolder = (path: string): string => {
+  const parts = path.split("/")
+  return parts.slice(0, parts.indexOf("node_modules") + 1).join("/")
+}
 
 /** Every folder above `path`, nearest first. */
 const ancestors = function* (path: string) {
@@ -204,13 +216,16 @@ export const insideTrace = (tracer: string | undefined, env: NodeJS.ProcessEnv =
  */
 export const cacheRoot = (cwd: string, launched: string = process.cwd()): string => {
   const real = (path: string) => { try { return realpathSync(path) } catch { return resolve(path) } }
-  try {
-    return real(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim())
-  } catch {
-    const [directory, start] = [real(cwd), real(launched)]
-    const fromStart = relative(start, directory)
-    return fromStart.startsWith("..") || isAbsolute(fromStart) ? directory : start
+  const directory = real(cwd)
+  // Found without starting Git: a host traces this process too, and Git reading HEAD would make
+  // every check depend on the commit.
+  for (let at = directory; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at
+    if (dirname(at) === at) break
   }
+  const start = real(launched)
+  const fromStart = relative(start, directory)
+  return fromStart.startsWith("..") || isAbsolute(fromStart) ? directory : start
 }
 
 /**
@@ -254,62 +269,155 @@ const inside = (root: string, path: string): string | undefined => {
   return relativePath
 }
 
-const fileDigest = (path: string): string | null => {
+/**
+ * Git's own data a command read, named from the checkout: `.git/HEAD`, `.git/refs/heads/main`. In a
+ * linked worktree the shared folder is `.git/common/`. Objects are named by their content, so what
+ * points at them (HEAD, refs, the index, `shallow`) is what counts.
+ */
+const gitPaths = (root: string) => {
+  const dot = join(root, ".git")
+  let own = dot, common = dot
   try {
-    return statSync(path).isFile() ? sha256(readFileSync(path)) : `dir`
+    if (statSync(dot).isFile()) own = resolve(root, readFileSync(dot, "utf8").replace(/^gitdir:\s*/, "").trim())
+    common = existsSync(join(own, "commondir")) ? resolve(own, readFileSync(join(own, "commondir"), "utf8").trim()) : own
+  } catch { /* Not a Git checkout. */ }
+  const below = (folder: string, path: string) => {
+    const inner = relative(folder, path)
+    return inner.startsWith("..") || isAbsolute(inner) ? undefined : inner
+  }
+  return {
+    /** `.git/…` for a path in Git's folders, "" for one that says nothing by itself, undefined for any other. */
+    name: (path: string): string | undefined => {
+      const mine = below(own, path)
+      const inner = mine ?? below(common, path)
+      if (inner === undefined) return path === dot ? "" : undefined
+      if (inner === "" || inner === "refs" || inner === "objects" || inner.startsWith("objects/")) return ""
+      return mine !== undefined ? `.git/${inner}` : `.git/common/${inner}`
+    },
+    path: (name: string) => name.startsWith(".git/common/") ? join(common, name.slice(12)) : join(own, name.slice(5)),
+  }
+}
+
+/** The staged tree. The index file also holds each checkout's own file times, which say nothing. */
+const stagedTree = (root: string): Buffer | null => {
+  try {
+    return execFileSync("git", ["ls-files", "-s", "-v", "-z"], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 * 1024 })
+  } catch {
+    return null
+  }
+}
+const indexDigest = (root: string): string | null => {
+  const staged = stagedTree(root)
+  return staged && sha256(staged)
+}
+/** The paths of `stagedTree`: each entry is its flags, a tab, then the path. */
+const stagedPaths = (staged: Buffer): ReadonlyArray<string> =>
+  new TextDecoder().decode(staged).split("\0").filter(Boolean).map(entry => entry.slice(entry.indexOf("\t") + 1))
+
+/** A file's content and whether it can be executed. */
+const contentDigest = (path: string, mode: number) => sha256(readFileSync(path)) + (mode & 0o100 ? "x" : "")
+
+const isIndex = (path: string) => path === ".git/index"
+
+/** A path as a record names it: from the root, or absolute outside the checkout. */
+const recordPath = (root: string, path: string) => path.startsWith(".git/") ? gitPaths(root).path(path) : isAbsolute(path) ? path : join(root, path)
+
+/** Digests of big files outside the checkout (a runtime's binary), kept while the file is untouched. */
+const outsideDigests = new Map<string, string>()
+
+const fileDigest = (root: string, path: string): string | null => {
+  if (isIndex(path)) return indexDigest(root)
+  const at = recordPath(root, path)
+  try {
+    const stat = statSync(at)
+    if (!stat.isFile()) return "dir"
+    if (!isAbsolute(path)) return contentDigest(at, stat.mode)
+    const stamp = `${at} ${stat.ino} ${stat.mode} ${stat.size} ${stat.mtimeMs} ${stat.ctimeMs}`
+    const digest = outsideDigests.get(stamp) ?? contentDigest(at, stat.mode)
+    outsideDigests.set(stamp, digest)
+    return digest
+  } catch (error) {
+    // There, but not readable by this user: it never matches.
+    return (error as NodeJS.ErrnoException).code === "EACCES" ? `unreadable ${randomUUID()}` : null
+  }
+}
+
+/** Entries of the root that are Git's, Effect CI's or the package manager's, not the project's. */
+const ownEntries = new Set([".git", ".effect-ci", "node_modules"])
+
+const listing = (root: string, path: string): ReadonlyArray<string> | null => {
+  try {
+    return readdirSync(recordPath(root, path)).filter(name => path !== "" || !ownEntries.has(name)).sort()
   } catch {
     return null
   }
 }
 
-const dirDigest = (path: string): string | null => {
-  try {
-    return sha256(readdirSync(path).sort().join("\0"))
-  } catch {
-    return null
-  }
-}
-
-/** Whether a path is written, or a folder holding a written path. */
-const coverage = (written: Iterable<string>) => {
-  const covered = new Set<string>()
-  for (const path of written) {
-    covered.add(path)
-    for (const folder of ancestors(path)) covered.add(folder)
-  }
-  return (path: string) => covered.has(path)
-}
+/** The machine itself: devices and kernel state, never a file someone edits. */
+const machine = /^\/(dev|proc|sys)(\/|$)/
 
 /**
- * The checkout paths a traced run read (files) and listed (folders), relative to `root`. What it
- * wrote or made is an output, not an input, even when it read it back or checked its folder: a
- * fresh checkout doesn't have it. Installed
- * dependencies stand in as their lockfiles, from `cwd` up to `root`: the same lockfile installs
- * the same files. Paths only: a runner that can't read the checkout (a Cloudflare Container)
- * uses these as they are.
+ * What a traced run read (files) and listed (folders), relative to `root`. Installed dependencies
+ * stand in as their lockfiles, from `cwd` up to `root`: the same lockfile installs the same files.
+ *
+ * With `before`, what the run made is left out: it is an output, even when the run read it back.
+ * Without it (a runner that can't read the checkout, such as a Cloudflare Container), every path
+ * stays: one that was in the checkout first is an input, and one that wasn't matches no commit.
  */
-export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
+export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">, before?: Before) => {
   const written = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
-  // A tool's cache is written, so its folders are no input, but it is no output either.
-  const cache = notInstalls(written)
+  const installs = notInstalls(written)
+  const tracked = (path: string) => before?.tracked.has(path) === true
+  const cache = (path: string) => !tracked(path) && installs(path)
   const writes = new Set([...written].filter(path => !cache(path)))
-  const covers = coverage(written)
+  const git = gitPaths(root)
   let installed = false
-  // A path inside a folder the command made didn't exist before it ran: the command wrote it, even
-  // when the tracer saw only a read (macOS `cp` copies with a call fspy doesn't see as a write).
+  const wasThere = (path: string) => !before || before.files.has(path) || before.folders.has(path)
+  // Not there before: the run wrote it, or it is inside a folder the run made (the tracer misses
+  // some writes, such as macOS `cp`).
   const made = (path: string) => {
-    for (const folder of ancestors(path)) if (writes.has(folder)) return true
+    if (wasThere(path)) return false
+    if (writes.has(path)) return true
+    for (const folder of ancestors(path)) if (writes.has(folder) && !wasThere(folder)) return true
     return false
   }
+  // A folder that only exists because the run wrote below it.
+  const parents = new Set<string>()
+  if (before) for (const path of writes) for (const folder of ancestors(path)) if (!wasThere(folder)) parents.add(folder)
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
-    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath) || made(relativePath)) return undefined
+    if (relativePath === undefined || made(relativePath) || parents.has(relativePath)) return undefined
+    // Whatever its folder is called: no install brings back a file Git tracks.
+    if (tracked(relativePath)) return relativePath
+    if (toolCache(relativePath)) return undefined
     if (!isInstalledDependency(relativePath)) return relativePath
+    if (!before) packages.add(packagesFolder(relativePath))
     installed = true
     return undefined
   }
-  const files = new Set(trace.reads.map(input).filter(path => path !== undefined))
-  const dirs = new Set(trace.readDirs.map(input).filter(path => path !== undefined))
+  // The node_modules folders it read. Without `before`, nothing says which of their files Git tracks.
+  const packages = new Set<string>()
+  const files = new Set<string>(), dirs = new Set<string>(), outside = new Set<string>(), outsideDirs = new Set<string>()
+  const sort = (inner: Set<string>, outer: Set<string>, listed: boolean) => (path: string) => {
+    const absolute = isAbsolute(path) ? resolve(path) : resolve(root, path)
+    if (listed && absolute === root) return void inner.add("")
+    // Most paths: in the checkout, and not Git's.
+    if (absolute.startsWith(`${root}/`) && !absolute.startsWith(`${root}/.git`)) {
+      const found = input(absolute)
+      return void (found !== undefined && inner.add(found))
+    }
+    const data = git.name(absolute)
+    if (data !== undefined) return void (data && inner.add(data))
+    const below = relative(root, absolute)
+    if (below === "" || !(below.startsWith("..") || isAbsolute(below))) {
+      const found = input(absolute)
+      if (found !== undefined) inner.add(found)
+    } else if (!machine.test(absolute)) outer.add(absolute)
+  }
+  trace.reads.forEach(sort(files, outside, false))
+  trace.readDirs.forEach(sort(dirs, outsideDirs, true))
+  // It was there and the run wrote it: an input too when Git tracks it, or the run also read it.
+  if (before) for (const path of writes) if (before.files.has(path) && tracked(path)) files.add(path)
   const lockfilePaths: Array<string> = []
   if (installed) for (let directory = cwd; ; directory = dirname(directory)) {
     for (const lockfile of Object.keys(lockfiles)) {
@@ -318,7 +426,44 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
     }
     if (relative(root, directory) === "" || dirname(directory) === directory) break
   }
-  return { files: [...files], dirs: [...dirs], lockfiles: lockfilePaths, writes }
+  return { files: [...files], dirs: [...dirs], outside: [...outside], outsideDirs: [...outsideDirs], lockfiles: lockfilePaths, writes, packages: [...packages] }
+}
+
+/** Git state a run changed besides its index and objects: a replay wouldn't change it again. */
+const changedGit = (root: string, trace: RawTrace): string | undefined => {
+  const git = gitPaths(root)
+  return trace.writes.map(path => git.name(isAbsolute(path) ? resolve(path) : resolve(root, path)))
+    .find(name => name && !isIndex(name) && !name.endsWith(".lock"))
+}
+
+/** The macOS system programs fspy swaps for ones it can trace (its spawn/macos.rs). */
+const tracedSystemPrograms = new Set(`
+  sh bash [ arch b2sum base32 base64 basename basenc cat chgrp chmod chown chroot cksum comm cp csplit cut date dd
+  df dir dircolors dirname du echo env expand expr factor false fmt fold groups hashsum head hostid hostname id
+  install join kill link ln logname ls md5sum mkdir mkfifo mknod mktemp more mv nice nl nohup nproc numfmt od paste
+  pathchk pinky pr printenv printf ptx pwd readlink realpath rm rmdir seq sha1sum sha224sum sha256sum sha384sum
+  sha512sum shred shuf sleep sort split stat stdbuf stty sum sync tac tail tee test timeout touch tr true truncate
+  tsort tty uname unexpand uniq unlink uptime users vdir wc who whoami yes`.trim().split(/\s+/))
+
+/** The one use of `sed` in every bin shim npm and pnpm write: it turns the shim's own path around. */
+const shimSed = "sed -e 's,\\\\,/,g'"
+
+/**
+ * A program the run started that macOS hides from the tracer: it strips the tracer from its own
+ * programs (`git`, `grep`, `tar`), so what one read is unknown. Linux traces system calls and hides none.
+ */
+const hiddenProgram = (trace: RawTrace): string | undefined => {
+  if (process.platform !== "darwin") return undefined
+  const hidden = trace.reads.filter(path => {
+    const program = /^\/(?:usr\/)?(?:bin|sbin|libexec)\/(.+)$/.exec(path)?.[1]
+    if (program === undefined || (tracedSystemPrograms.has(program) && !path.includes("sbin/"))) return false
+    // A shell looks for a program in every folder of PATH: only the one that exists ran.
+    try { return statSync(path).isFile() } catch { return false }
+  })
+  const shim = () => trace.reads.some(path => /\/(node_modules\/\.bin|bin)\/[^/]+$/.test(path) && (() => {
+    try { return statSync(path).size < 65_536 && readFileSync(path, "utf8").includes(shimSed) } catch { return false }
+  })())
+  return hidden.find(path => path !== "/usr/bin/sed" || !shim())
 }
 
 /** Why a finished run can't be cached, or undefined when it can. */
@@ -329,23 +474,125 @@ export const uncacheable = (root: string, trace: RawTrace): string | undefined =
   const written = trace.writes.map(path => inside(root, path) ?? "")
   const cache = notInstalls(written)
   if (written.some(path => isInstalledDependency(path) && !cache(path))) return "it installs dependencies"
+  const hidden = hiddenProgram(trace)
+  if (hidden) return `it ran ${hidden}, whose reads macOS hides (one from Homebrew is traced)`
+  const git = changedGit(root, trace)
+  if (git) return `it changes Git's '${git}'`
   return undefined
 }
+
+/** What was in the checkout just before a command ran (see `beforeRun`). */
+export interface Before {
+  /** Every file and its digest, relative to the root; one too costly to read never matches. Installed
+   * dependencies, Git's and Effect CI's own state are left out, unless Git tracks the file. */
+  readonly files: ReadonlyMap<string, string | null>
+  readonly folders: ReadonlySet<string>
+  /** What Git tracks, and the folders that hold it. Without Git, every file counts as tracked. */
+  readonly tracked: ReadonlySet<string>
+  /** Git's staged tree. */
+  readonly index: string | null
+  /** The file system's time then, in ms. */
+  readonly at: number
+}
+
+/**
+ * Looks at the checkout just before a command runs. A trace says which files the command wrote, not
+ * whether they were there first, and a file that was is an input: the command may have read it,
+ * appended to it or replaced it.
+ */
+export const beforeRun = (root: string): Before => {
+  const found = new Set<string>(), folders = new Set<string>()
+  const visit = (folder: string) => {
+    let entries
+    try { entries = readdirSync(join(root, folder), { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue
+      const path = folder ? `${folder}/${entry.name}` : entry.name
+      if (path === ".effect-ci/cache") continue
+      if (entry.isDirectory()) {
+        folders.add(path)
+        visit(path)
+      } else found.add(path)
+    }
+  }
+  visit("")
+  const staged = stagedTree(root)
+  const tracked = new Set<string>()
+  for (const path of staged ? stagedPaths(staged) : found) {
+    tracked.add(path)
+    for (const folder of ancestors(path)) tracked.add(folder)
+    if (existsSync(join(root, path))) {
+      found.add(path)
+      for (const folder of ancestors(path)) folders.add(folder)
+    }
+  }
+  const files = new Map<string, string | null>()
+  // A large build output is not worth reading before every command: a run that reads and rewrites such a
+  // file isn't recorded.
+  let unread = 256 * 1024 * 1024
+  for (const path of found) files.set(path, tracked.has(path) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
+  const clock = join(ensureCacheDirectory(root), `clock-${randomUUID()}`)
+  writeFileSync(clock, "")
+  const at = statSync(clock).ctimeMs
+  rmSync(clock)
+  return { files, folders, tracked, index: staged && sha256(staged), at }
+}
+
+const sizeOf = (path: string): number => { try { return statSync(path).size } catch { return 0 } }
+
+const contents = new Map<string, { readonly stamp: string; readonly digest: string | null }>()
+/** A file's digest, remembered while its times, size and mode stay the same. */
+const remembered = (root: string, path: string): string | null => {
+  const at = join(root, path)
+  let stamp: string
+  try {
+    const { ino, size, mode, mtimeMs, ctimeMs } = statSync(at)
+    stamp = `${ino} ${size} ${mode} ${mtimeMs} ${ctimeMs}`
+    // Changed just now: another write in the same clock tick would look the same.
+    if (Date.now() - ctimeMs < 2000) return fileDigest(root, path)
+  } catch { return fileDigest(root, path) }
+  const known = contents.get(at)
+  if (known?.stamp === stamp) return known.digest
+  const digest = fileDigest(root, path)
+  contents.set(at, { stamp, digest })
+  return digest
+}
+
+/**
+ * The first input that changed while the command ran, or undefined. The command may have read it
+ * before the change, so the run never stands for the checkout it left.
+ */
+export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "files" | "outputs">, before: Before): string | undefined => Object.keys(record.files).find(path => {
+  if (isIndex(path)) return record.files[path] !== before.index
+  // The run changed it itself.
+  if (path in record.outputs) return false
+  try {
+    const stat = statSync(recordPath(root, path))
+    return !stat.isDirectory() && stat.ctimeMs > before.at
+  } catch {
+    // Gone. Outside the checkout nothing says whether it was there: a run's own temporary files come and go.
+    return before.files.has(path)
+  }
+})
 
 /**
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
-export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before): TraceRecord | undefined => {
   if (uncacheable(root, trace)) return undefined
-  const inputs = tracedInputs(root, cwd, trace)
+  const inputs = tracedInputs(root, cwd, trace, before)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
-  const dirs: Record<string, string | null> = {}
-  for (const path of inputs.files) files[path] = fileDigest(join(root, path))
-  for (const path of inputs.dirs) dirs[path] = dirDigest(join(root, path))
-  for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(join(root, path))
-  if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
+  const dirs: Record<string, ReadonlyArray<string> | null> = {}
+  // One the run rewrote is what it was before.
+  for (const path of inputs.files) files[path] = writes.has(path) && before.files.has(path) ? before.files.get(path)! : fileDigest(root, path)
+  for (const path of inputs.dirs) dirs[path] = listing(root, path)
+  for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
+  // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.
+  const read = Object.keys(files).length > 0 || Object.keys(dirs).length > 0
+  for (const path of inputs.outside) files[path] = fileDigest(root, path)
+  for (const path of inputs.outsideDirs) dirs[path] = listing(root, path)
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
@@ -362,20 +609,43 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     if (!existsSync(absolute)) continue
     if (lstatSync(absolute).isDirectory()) folders.push(path)
     if (!lstatSync(absolute).isFile()) continue
-    const digest = sha256(readFileSync(absolute))
+    const digest = contentDigest(absolute, lstatSync(absolute).mode)
     mkdirSync(blobs, { recursive: true })
     if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
     outputs[path] = digest
   }
-  return { version: 1, command, files, dirs, outputs, folders }
+  // A path through a linked folder is listed under the real one.
+  const wasThere = (path: string) => {
+    if (before.files.has(path)) return true
+    try { return before.files.has(relative(root, join(realpathSync(dirname(join(root, path))), basename(path)))) } catch { return true }
+  }
+  const replaced = Object.keys(outputs).filter(wasThere)
+  if (!read && replaced.length === 0) return undefined
+  return { version: 3, command, files, dirs, outputs, folders, replaced }
 }
 
-/** The first input that changed since `record` ran, or undefined when every input matches. */
-export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs">): string | undefined => {
+/**
+ * The first input that changed since `record` ran, or undefined when every input matches. A file the
+ * run wrote must be as the run found it when Git tracks it or the run read it (it is in `files`).
+ * Any other must hold what the run left there, or be missing as it was before the run: anything else
+ * is someone's change, which a replay would overwrite.
+ */
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders">): string | undefined => {
+  const replaced = new Set(record.replaced)
+  for (const [path, digest] of Object.entries(record.outputs)) {
+    // An input too: what the step found there is checked below.
+    if (path in record.files) continue
+    const now = fileDigest(root, path)
+    if (now !== digest && (now !== null || replaced.has(path))) return path
+  }
   for (const [path, digest] of Object.entries(record.files))
-    if (fileDigest(join(root, path)) !== digest) return path
-  for (const [path, digest] of Object.entries(record.dirs))
-    if (dirDigest(join(root, path)) !== digest) return `${path}/`
+    if (fileDigest(root, path) !== digest) return path
+  // What the run itself put in a folder it listed is its output, there or not.
+  const own = new Set([...Object.keys(record.outputs), ...record.folders ?? []])
+  for (const [path, names] of Object.entries(record.dirs)) {
+    const others = (list: ReadonlyArray<string> | null) => list?.filter(name => !own.has(path ? `${path}/${name}` : name)).join("\0")
+    if (others(listing(root, path)) !== others(names)) return `${path}/`
+  }
   return undefined
 }
 
@@ -394,7 +664,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 1 ? record : undefined
+    return record.version === 3 ? record : undefined
   } catch {
     return undefined
   }

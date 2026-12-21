@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, artifactsReadsChanged, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -77,7 +77,7 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
 const newState = () => new EventedState(storage())
 
 const branch = (state: EventedState, name: string, fallback?: EventedState): SupersedeRun => ({
-  coordinator: state, branch: name, protected: name === "main", changes, ...(fallback ? { fallback } : {}),
+  coordinator: state, branch: name, protected: name === "main", changes, environment: "image", ...(fallback ? { fallback } : {}),
   subscribe: async (listener: (event: BranchEvent) => void) => {
     state.listeners.add(listener)
     return async () => { state.listeners.delete(listener) }
@@ -178,6 +178,29 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   // A folder the plan looked up that appeared: changed (the full diff lists only its files).
   assert.equal(await readsChanged({ files: { d: true }, dirs: {} }, from, to), "d")
   assert.equal(await readsChanged({ files: { "b/input.txt": true }, dirs: {} }, from, from), undefined)
+  // Every file below a folder.
+  assert.equal(await readsChanged({ files: {}, dirs: { "d/**": true } }, from, to), "d/**")
+  assert.equal(await readsChanged({ files: {}, dirs: { "node_modules/**": true } }, from, to), undefined)
+})
+
+test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
+  const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
+  const after = (trace: object, path: string, status = "M") => Supersede.changedInput(of(trace)!, Supersede.changesOf("c0", "c1", [[status, path]]))
+  // Git may track a fixture there; an install is in no commit.
+  const fixture = "test/fixtures/node_modules/dep/index.js"
+  assert.equal(after({ reads: [`${root}/${fixture}`] }, fixture), "test/fixtures/node_modules/**")
+  assert.equal(after({ writes: [`${root}/${fixture}`] }, fixture), "test/fixtures/node_modules/**")
+  // A build that writes too many files to list keeps its reads, and still sees a commit to one of them.
+  const built = Array.from({ length: 20_000 }, (_, i) => `${root}/packages/app/dist/assets/generated/module-${i % 90}/chunk-${i}.js`)
+  assert.equal(after({ writes: built }, "README.md"), undefined)
+  assert.equal(after({ writes: built }, "package.json"), "package.json")
+  assert.equal(after({ writes: built }, "packages/app/dist/assets/generated/module-1/chunk-1.js"), "packages/app/dist/assets/generated/module-1/**")
+  // A folder of its own for each file: their parents stand in.
+  const spread = Array.from({ length: 20_000 }, (_, i) => `${root}/${i % 2 ? "out" : "dist"}/${"generated-".repeat(4)}${i}/index.js`)
+  assert.equal(after({ writes: spread }, "README.md"), undefined)
+  assert.equal(after({ writes: spread }, "out/new.js", "A"), "out/**")
+  // A listed folder counts even when the check writes into it.
+  assert.equal(after({ readDirs: [`${root}/src`], writes: [`${root}/src/gen.txt`] }, "src/new.test.ts", "A"), "src/")
 })
 
 // COST-GUARD: each check builds its own diff, so trees (content-addressed) are read once per isolate, not once per check.
@@ -233,7 +256,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
-  const attempt = (await feature.latest(JSON.stringify(["check-b", "node check.mjs b", root]), "run2"))!
+  const attempt = (await feature.latest(JSON.stringify(["reads-2", "image", "check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -321,7 +344,7 @@ test("only main's run of the exact commit its queue landed may borrow the queue 
   // Which coordinators a run gets (branchSupersede): a name per Durable Object.
   const namespace = { getByName: (name: string) => name } as unknown as DurableObjectNamespace
   const options = (ref: string, queue = false, revision = "c".repeat(40)) =>
-    branchSupersede({ namespace, repository: "repo", ref, revision, ...(queue ? { queue: { base: "main" } } : {}), defaultBranch: "main", changes })!
+    branchSupersede({ namespace, repository: "repo", ref, revision, ...(queue ? { queue: { base: "main" } } : {}), defaultBranch: "main", environment: "image", changes })!
   const sha = "c".repeat(40)
   const candidate = JSON.stringify(["queue", "repo", "main", sha])
   assert.equal(options("refs/heads/main").landedFrom as unknown, candidate, "main's run of c borrows from c's candidate only")
@@ -331,7 +354,7 @@ test("only main's run of the exact commit its queue landed may borrow the queue 
   // Only the host queues a commit. No branch's name, and no ref a run was started with, reaches a candidate's records.
   for (const name of [`queue/main/${sha}`, `main/${sha}`, `effect-ci/queue/main/${sha}`, candidate, `","${sha}`])
     assert.equal(options(`refs/heads/${name}`).coordinator as unknown, JSON.stringify(["branch", "repo", name]))
-  assert.equal(branchSupersede({ namespace, repository: "repo", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, defaultBranch: "main", changes }), undefined)
+  assert.equal(branchSupersede({ namespace, repository: "repo", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, defaultBranch: "main", environment: "image", changes }), undefined)
   assert.equal(options(`refs/effect-ci/queue/main/${sha}`, true).protected, true, "nothing supersedes a candidate")
 
   // A candidate's attempt that did not pass is not borrowed.
@@ -362,7 +385,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
-  assert.equal((await main.latest(JSON.stringify([check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  assert.equal((await main.latest(JSON.stringify(["reads-2", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")

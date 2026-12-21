@@ -89,6 +89,16 @@ const packageManager = (root: string): string | undefined => {
   }
 }
 
+/** The files under `node_modules` folders that Git tracks, and the folders that hold them. */
+const trackedPackages = (root: string): ReadonlySet<string> => {
+  const tracked = new Set<string>()
+  let files: string
+  try { files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024 }) } catch { return tracked }
+  for (const file of files.split("\0")) if (isInstalledDependency(file))
+    for (let path = file; path.includes("/"); path = path.slice(0, path.lastIndexOf("/"))) tracked.add(path)
+  return tracked
+}
+
 /** The lockfile that stands for `node_modules`: trust a frozen-lockfile install. */
 const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
   for (const [path, manager] of Object.entries(lockfiles)) {
@@ -101,7 +111,7 @@ const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
 
 /**
  * Ask Vite+ what the run it just cached read. Undefined when any step is not cached.
- * Reads inside `node_modules` are replaced by the lockfile's digest and the package
+ * Reads inside `node_modules` of files Git doesn't track are replaced by the lockfile's digest and the package
  * manager, so evidence from macOS matches a Linux install of the same lockfile.
  */
 export const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
@@ -146,10 +156,13 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   const inputs: Record<string, PathEvidence> = {}
   const env: Record<string, string | null> = {}
   let dependencies = false
+  // What Git tracks under node_modules folders, such as a fixture: no install brings it back.
+  let known: ReadonlySet<string> | undefined
+  const tracked = () => known ??= trackedPackages(plan.workspaceRoot)
   for (const step of steps) {
     const fingerprint = step.cache?.baseline?.fingerprint
     for (const [path, input] of Object.entries(fingerprint?.inputs ?? {})) {
-      if (isInstalledDependency(path)) { dependencies = true; continue }
+      if (isInstalledDependency(path) && !tracked().has(path)) { dependencies = true; continue }
       const absolute = resolve(plan.workspaceRoot, path)
       if (input.type === "file") {
         // A rebuildable file the run deleted is fine to be missing next time.
