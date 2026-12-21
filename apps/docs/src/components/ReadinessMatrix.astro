@@ -38,7 +38,7 @@ const results = groups.map(group => ({ ...group, id: group.title.toLowerCase().r
     environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
     cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
 })) }))
-const checkedAt = new Date(snapshot.fetchedAt).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
+const utc = (date) => new Date(date).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
 const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(path) ? "yaml" : "ts"
 const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted"]
 ---
@@ -66,6 +66,7 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
               {row.results.map((result, index) => (index === 0) === (product.id === "github") && result &&
                 <a href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
                   {result.passing ? "🟢" : result.failing ? "🔴" : "—"} {environmentLabels[index]}
+                  {environmentLabels[index] === "Hosted" && hosted && <> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt).slice(0, 10)}</time></>}
                 </a>)}
             </div>
             <Tabs class="source-tabs">
@@ -80,8 +81,8 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
       </details>)}
     </>)}
   </div>
-  <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{checkedAt}</time>.
-    Hosted: {hosted ? <a href={`${repository}/commit/${hosted.sha}`}>{hosted.sha.slice(0, 7)}</a> : "not collected"}.</p>
+  <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>.
+    Hosted: {hosted ? <><a href={`${repository}/commit/${hosted.sha}`}>{hosted.sha.slice(0, 7)}</a> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt)}</time></> : "not collected"}.</p>
 </section>
 <style>
   :global(#main-content > div:has([data-readiness])) { max-width: min(100%, 110rem); }
