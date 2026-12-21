@@ -22,7 +22,7 @@ import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts
 import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
-import { readProjectRemote, resolveRemote } from "./remote-config.ts"
+import { cloneHost, readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
@@ -135,7 +135,7 @@ const cloneUrl = (value: string): string => {
 const remoteConnection = (root: string) => {
   const configuredRepository = gitOptional(root, "config", "--get", "remote.origin.url")
   const profile = configuredRepository ? readRemoteProfile(cloneUrl(configuredRepository)) : undefined
-  const configured = resolveRemote(process.env, profile, readProjectRemote(root), readUserConfig())
+  const configured = resolveRemote(process.env, profile, readProjectRemote(root), readUserConfig(), cloneHost(configuredRepository))
   const remoteUrl = configured.url
 
   if (!remoteUrl) {
