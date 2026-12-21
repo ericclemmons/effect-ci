@@ -52,6 +52,8 @@ export interface HmdProgressPolicy {
   readonly samplingIntervalSeconds?: number
   /** Fence old buttons before collecting new evidence. False means a click is in flight. */
   readonly onRefresh?: (observation: HmdObservation) => Promise<boolean>
+  /** Test-only: multiplies every wall-clock wait (deadline, sampling, ingestion). Default 1. */
+  readonly timeScale?: number
 }
 
 // Copy before freezing: observers cannot mutate the checkpoint result or later release decisions.
@@ -89,6 +91,9 @@ export async function runHumanReviewedHmd(
     }
     if (progress?.samplingIntervalSeconds !== undefined && (!Number.isInteger(progress.samplingIntervalSeconds) ||
       progress.samplingIntervalSeconds < 15 || progress.samplingIntervalSeconds > 60 || !progress.onRefresh)) throw terminal("Invalid HMD sampling interval")
+    const scale = progress?.timeScale ?? 1
+    if (!(scale > 0 && scale <= 1)) throw terminal("Invalid HMD time scale")
+    const minute = 60_000 * scale
     const claimed = await step.do("release:claim", once, () => broker.begin(owner, candidateVersion))
     const observations = []
     const history: HmdObservation[] = []
@@ -114,7 +119,7 @@ export async function runHumanReviewedHmd(
         let result = await readNative("health:native-baseline-0", [batch], [baselineVersion], from, to)
         for (let attempt = 1; !result.complete && attempt < 4; attempt++) {
           await step.do(`release:renew-baseline-${attempt}`, once, () => broker.renew(owner))
-          await step.sleep(`health:baseline-ingestion-${attempt}`, "30 seconds")
+          await step.sleep(`health:baseline-ingestion-${attempt}`, scale === 1 ? "30 seconds" : 30_000 * scale)
           result = await readNative(`health:native-baseline-${attempt}`, [batch], [baselineVersion], from, to)
         }
         // Pin one complete previous cohort before promotion. Do not replace a
@@ -175,7 +180,7 @@ export async function runHumanReviewedHmd(
               ...(progress?.samplingIntervalSeconds ? { sample, regressionDetected: detected } : {}) }
             const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(evidence)))
             return { ...evidence, snapshot: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-              expiresAt: deadline ?? observedAt + (progress?.autoProgressMinutes ?? 5) * 60_000,
+              expiresAt: deadline ?? observedAt + (progress?.autoProgressMinutes ?? 5) * minute,
               chart: healthChart([{ elapsedSeconds: (observedAt - phaseStartedAt) / 1000, decision }],
                 { baseline: baselineVersion, candidate: candidateVersion, maxErrorRate: margins.maxErrorRate }) }
           })
@@ -208,12 +213,12 @@ export async function runHumanReviewedHmd(
             increaseBounds: snapshot.decision.increase, margins, evidenceSource, ...(native ? { earlyRegression: true } : {}), ...(snapshot.telemetry ? { telemetry: snapshot.telemetry } : {}) }))
           await step.do(`release:renew-before-review-${phase}-${waitIndex}`, once, () => broker.renew(owner))
           const window = progress?.samplingIntervalSeconds ? await step.do(`review:window-${phase}-${waitIndex}`, once, async () => ({
-            milliseconds: Math.max(1, Math.min(progress.samplingIntervalSeconds! * 1000, snapshot.expiresAt - Date.now())),
+            milliseconds: Math.max(1, Math.min(progress.samplingIntervalSeconds! * 1000 * scale, snapshot.expiresAt - Date.now())),
           })) : undefined
           let response: { payload: unknown } | undefined
           try {
             response = await step.waitForEvent(window ? `review:phase-${phase}-poll-${waitIndex}` : `review:phase-${phase}`,
-              { type: `hmd-review-${phase}`, timeout: window ? window.milliseconds : `${progress?.autoProgressMinutes ?? 5} minutes` })
+              { type: `hmd-review-${phase}`, timeout: window ? window.milliseconds : scale === 1 ? `${progress?.autoProgressMinutes ?? 5} minutes` : (progress?.autoProgressMinutes ?? 5) * minute })
           } catch (error) {
             await step.do(`review:wait-error-${phase}-${waitIndex}`, once, async () => ({ waitError: {
               name: error instanceof Error ? error.name : typeof error,
@@ -224,7 +229,7 @@ export async function runHumanReviewedHmd(
             // Native local RPC drops the custom Error.name but preserves this
             // exact timeout message. Require the configured duration, elapsed
             // snapshot deadline and atomic review fence as independent checks.
-            const timeoutMessage = `Execution timed out after ${window?.milliseconds ?? (progress?.autoProgressMinutes ?? 5) * 60_000}ms`
+            const timeoutMessage = `Execution timed out after ${window?.milliseconds ?? (progress?.autoProgressMinutes ?? 5) * minute}ms`
             const timedOut = error instanceof Error && (error.name === "WorkflowTimeoutError" ||
               (error.name === "Error" && [timeoutMessage, `WorkflowTimeoutError: ${timeoutMessage}`].includes(error.message)))
             if (!progress || !timedOut) throw error

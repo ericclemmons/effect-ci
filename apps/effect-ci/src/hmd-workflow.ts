@@ -14,7 +14,7 @@ import { hmdFailureReason } from "../../../test/apps/example-runner/src/hmd-fail
 import type { OwnedCardResult } from "../../../packages/github-cloudflare/src/owned-slack-card.ts"
 
 export interface HmdParameters { readonly intent: "hmd-review-lab"; readonly revision: string; readonly profile?: "healthy" | "regression"; readonly telemetry?: "experimental-native-wobs" }
-interface Environment extends WorkerEnvironment { RELEASE_MANAGER: Pick<ReleaseManager, "begin" | "renew" | "promote" | "rollback">; ANALYTICS_SQL?: AnalyticsSQLBinding; HMD_REQUIRE_RATIONALE?: string; HMD_AUTO_PROGRESS_MINUTES?: string }
+interface Environment extends WorkerEnvironment { RELEASE_MANAGER: Pick<ReleaseManager, "begin" | "renew" | "promote" | "rollback">; ANALYTICS_SQL?: AnalyticsSQLBinding; HMD_REQUIRE_RATIONALE?: string; HMD_AUTO_PROGRESS_MINUTES?: string; HMD_TIME_SCALE?: string }
 const once = { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" } as const
 
 /** Dedicated fixed-target administrative lab, never dispatched by normal GitHub CI. */
@@ -161,6 +161,7 @@ export class HmdReviewWorkflow extends WorkflowEntrypoint<Environment, HmdParame
     try {
       return await runHumanReviewedHmd(owner, step, this.env.RELEASE_MANAGER, undefined,
         (message) => new NonRetryableError(message), observe, { autoProgressMinutes, allowRegressionOverride: true,
+          ...(this.env.HMD_TIME_SCALE ? { timeScale: Number(this.env.HMD_TIME_SCALE) } : {}),
           samplingIntervalSeconds: 30,
           onRefresh: (observation) => reviews.refresh(owner, observation.phase, observation.snapshot),
           onDeadline: async (observation) => {

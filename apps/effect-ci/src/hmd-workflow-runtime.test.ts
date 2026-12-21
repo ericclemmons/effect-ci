@@ -11,6 +11,8 @@ const { build } = require(require.resolve("esbuild", { paths: [pluginPath] }))
 /** Native local Workflow+RPC/SQLite/WASM composition, mocked external systems.
  * Automated fixture decisions are NOT human approval or live Slack/Cloudflare deployment proof.
  */
+// Real waits (1–2 minute deadlines, 30 s sampling and ingestion) run at 1/20 speed.
+const timeScale = 0.05
 for (const scenario of ["approve", "force-regression", "deadline", "reject", "native-reject", "claim-failure", "delivery-unavailable", "delivery-identity"] as const) {
 test(`native hosted HMD composition keeps one card: ${scenario}`, { timeout: 90_000 }, async () => {
   const output = await build({ stdin: { contents: `
@@ -149,7 +151,8 @@ test(`native hosted HMD composition keeps one card: ${scenario}`, { timeout: 90_
       PrivateSlackCards: { type: "durable-object", storage: "sqlite" }, HmdApprovals: { type: "durable-object", storage: "sqlite" } },
     env: { RELEASE_MANAGER: { type: "worker", worker: name, exportName: "Broker" }, ANALYTICS_SQL: { type: "worker", worker: name, exportName: "Analytics" }, SLACK_BOT_TOKEN: json("test-token"),
       SLACK_APP_ID: json("A1"), SLACK_TEAM_ID: json("T1"), SLACK_CHANNEL_ID: json("C1"), SLACK_SIGNING_SECRET: json("test-secret"), SLACK_APPROVER_IDS: json("U1"),
-      HMD_AUTO_PROGRESS_MINUTES: json(["deadline", "delivery-unavailable"].includes(scenario) ? "1" : "2") },
+      HMD_AUTO_PROGRESS_MINUTES: json(["deadline", "delivery-unavailable"].includes(scenario) ? "1" : "2"),
+      HMD_TIME_SCALE: json(String(timeScale)) },
   } }] })
   const state = async () => (await runtime.dispatchFetch("https://probe.invalid/state")).json()
   const wait = async (predicate: (s: any) => boolean) => {
@@ -189,12 +192,12 @@ test(`native hosted HMD composition keeps one card: ${scenario}`, { timeout: 90_
       assert.equal(failed.status.error.name, "WorkflowFatalError")
       assert.match(failed.status.error.message, /NonRetryableError/)
       assert.equal(failed.posts, 1); assert.equal(failed.updates, 1)
-      assert.ok(Date.now() - started < 45_000, "wrong owned identity must fail before the two-minute review wait")
+      assert.ok(Date.now() - started < 45_000 * timeScale, "wrong owned identity must fail before the two-minute review wait")
       return
     }
     if (scenario === "delivery-unavailable") {
       const failed = await wait((s) => s.status.status === "errored")
-      assert.ok(Date.now() - started >= 55_000, "presentation outage cannot initiate immediate rollback; actual configured wait must elapse")
+      assert.ok(Date.now() - started >= 55_000 * timeScale, "presentation outage cannot initiate immediate rollback; actual configured wait must elapse")
       assert.equal(failed.posts, 1); assert.equal(failed.updates, 1, "pending acknowledgement prevents another update or post")
       assert.equal(failed.threadPosts, 1, "unavailable parent never creates orphan replies")
       assert.equal(failed.restores, 1); assert.deepEqual(failed.promotions, [10]); assert.equal(failed.phase, 0)
