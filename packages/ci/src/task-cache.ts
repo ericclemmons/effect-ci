@@ -49,7 +49,7 @@ let visited = 0
 const walk = (directory) => {
   if (++visited > 10_000) throw Error("Cache discovery directory limit exceeded")
   for (const entry of inspect(directory)) {
-    if (entry.isDirectory() && ![".git", "node_modules", ".effect-ci", ".turbo", ".wrangler", "dist"].includes(entry.name)) {
+    if (entry.isDirectory() && ![".git", "node_modules", ".effect-ci", ".turbo", "dist"].includes(entry.name)) {
       walk(path.join(directory, entry.name))
     }
   }

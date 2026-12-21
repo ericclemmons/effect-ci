@@ -9,7 +9,7 @@ choose the integration you need:
 | Keep GitHub Actions; run the same authored workflow | [npm](./node-npm) or [pnpm](./node-pnpm), with comparison YAML beside the workflow. |
 | Move execution to an enrolled Effect CI host | [GitHub CI on Cloudflare](./github-cloudflare-ci). The App receives events and reports checks. |
 | Run checks on your host without the GitHub App | [GitHub Actions bridge](./github-actions-bridge): the job runs `effect-ci push` and fails when a check fails. |
-| Keep deployment tools; remove a stored Cloudflare token | [cf OIDC](./oidc-cf) or [Wrangler OIDC](./oidc-wrangler). |
+| Keep deployment tools; remove a stored Cloudflare token | [cf OIDC](./oidc-cf). |
 | Approve a safe diff | [Safe-change approval](./small-change). |
 
 ## Run the same checks on your host

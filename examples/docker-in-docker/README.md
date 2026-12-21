@@ -64,9 +64,9 @@ Create the outer image. It supplies Docker and the Sandbox shim:
 
 [`Dockerfile`](./Dockerfile "source {1,6-8}")
 
-Add the container, its Durable Object, and the Workflow to `wrangler.jsonc`:
+Add the container, its Durable Object, and the Workflow to `cloudflare.config.ts`:
 
-[`wrangler.jsonc`](./wrangler.jsonc#L7-L38 "source")
+[`cloudflare.config.ts`](./cloudflare.config.ts "source")
 
 Create the Worker. Its Workflow entrypoint starts the nested Docker daemon and
 waits until `docker info` succeeds before running actions:

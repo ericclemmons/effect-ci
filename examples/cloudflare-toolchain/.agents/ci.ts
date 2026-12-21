@@ -12,7 +12,7 @@ export default CI.workflow("cloudflare-toolchain", function* ({ event }) {
 })
 
 function* build() {
-  // A Worker runner has no import.meta.url; wrangler.jsonc names the same Dockerfile.
+  // A Worker runner has no import.meta.url; cloudflare.config.ts names the same Dockerfile.
   if (import.meta.url) yield* CI.image(new URL("./Dockerfile", import.meta.url))
   return yield* actions.build
 }

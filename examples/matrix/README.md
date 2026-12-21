@@ -86,14 +86,14 @@ same workflow in a Cloudflare Workflow entrypoint:
 
 [`src/worker.ts`](./src/worker.ts "source {7-11}")
 
-[`wrangler.jsonc`](./wrangler.jsonc "source")
+[`cloudflare.config.ts`](./cloudflare.config.ts "source")
 
-From this recipe's directory, with Docker running and Wrangler authenticated:
+From this recipe's directory, with Docker running and `cf` signed in:
 
 ```sh
-pnpm exec wrangler deploy
-pnpm exec wrangler workflows trigger effect-ci-matrix '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}' --id matrix-1
-pnpm exec wrangler workflows instances describe effect-ci-matrix matrix-1 --json
+pnpm exec cf deploy
+pnpm exec cf workflows instances create effect-ci-matrix --instance-id matrix-1 --params '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"COMMIT_SHA"}'
+pnpm exec cf workflows instances get matrix-1 --workflow-name effect-ci-matrix
 ```
 
 Use a pushed, full commit SHA. The hosted runner checks out that immutable source;

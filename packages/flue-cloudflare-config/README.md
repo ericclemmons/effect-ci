@@ -3,7 +3,7 @@
 Flue 2.2.2 generates real agent Durable Objects, but its public worker-config
 customizer uses legacy keys. This small bridge maps that **actual generated
 configuration** to the pinned modern Cloudflare Vite plugin. It does not copy a
-runtime, invent agent classes or call Wrangler.
+runtime or invent agent classes.
 
 ```ts
 import { cloudflare } from "@cloudflare/vite-plugin";

@@ -42,7 +42,7 @@ const workers = command(process.env.CF_BIN ?? "cf", ["workers", "list"]);
 const groups = command(process.env.CF_BIN ?? "cf", ["accounts", "tokens", "permission-groups", "list", "--name", "Individual Workers Editor"]);
 const group = groups.find((item: any) => item.name === "Individual Workers Editor");
 if (!group?.id) throw Error("Cloudflare did not return Individual Workers Editor; authorize cf with account_api_tokens:create");
-const targets = values.worker ?? ["effect-ci-oidc-wrangler", "effect-ci-oidc-cf"];
+const targets = values.worker ?? ["effect-ci-oidc-cf"];
 const grants = targets.flatMap((target) => {
   const worker = workers.find((item: any) => item.name === target);
   if (!worker || !/^[a-f0-9]{32}$/.test(worker.id)) throw Error(`Bootstrap Worker ${target} in the selected account first`);

@@ -139,7 +139,7 @@ test("Vite+ config tasks and arbitrary scripts are actions without executing the
       plugins: lazyPlugins(() => { throw new Error("discovery must not instantiate plugins") }),
       run: { tasks: {
         build: { command: "tsc -b && vp build" },
-        deploy: { command: "wrangler deploy", dependsOn: ["build", "lint"] },
+        deploy: { command: "cf deploy", dependsOn: ["build", "lint"] },
         lint: { command: "vp lint" },
         "release:preview": { command: "do-not-run" }
       } }

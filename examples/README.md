@@ -129,7 +129,6 @@ yourself with `workspace.exec(…)`.
 - [Choose which folders CI caches or turn caching off](./cache-policy)
 - [Deploy the backend before the frontend](./ordered-deploy)
 - [Deploy with cf without storing a Cloudflare token](./oidc-cf)
-- [Deploy with Wrangler without storing a Cloudflare token](./oidc-wrangler)
 - [Format code in a Cloudflare Worker](./dynamic-worker-checks)
 - [Give one workflow its own Dockerfile](./customize-container)
 - [Keep unaffected checks running after a push](./supersede-by-inputs)

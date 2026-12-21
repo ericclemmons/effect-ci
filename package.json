@@ -5,7 +5,7 @@
   "scripts": {
     "ci:changed-outputs": "effect-ci run --workflow examples/conditional-deploy/.agents/ci/output-changes.ts --format=text",
     "build": "pnpm --filter @effect-ci/ci build",
-    "check": "pnpm check:effect && pnpm --filter './packages/*' --filter './apps/*' --filter './test/apps/*' check && node node_modules/typescript/bin/tsc -p .agents/tsconfig.json --noEmit && node scripts/check-examples.ts && pnpm --filter effect-ci-demo check && node scripts/check-example-plans.ts && node --test scripts/example-ergonomics.test.ts",
+    "check": "pnpm check:effect && pnpm --filter './packages/*' --filter './apps/*' --filter './test/apps/*' check && node node_modules/typescript/bin/tsc -p .agents/tsconfig.json --noEmit && node scripts/check-examples.ts && pnpm --filter effect-ci-demo check && node scripts/check-example-plans.ts && node --test scripts/example-ergonomics.test.ts scripts/cf-only.test.ts",
     "ci:hitl-deploy": "EFFECT_CI_APPROVAL=approved EFFECT_CI_EVENT=workflow_dispatch effect-ci run --workflow examples/hitl-deploy/.agents/ci.ts",
     "ci:hitl-deploy:dry-run": "EFFECT_CI_EVENT=workflow_dispatch effect-ci --workflow examples/hitl-deploy/.agents/ci.ts plan",
     "ci:cloudflare-runner": "EFFECT_CI_EVENT=workflow_dispatch effect-ci run --workflow examples/cloudflare-runner/.agents/ci.ts",

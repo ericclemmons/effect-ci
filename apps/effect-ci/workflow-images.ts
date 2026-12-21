@@ -9,7 +9,7 @@ export interface WorkflowImage {
   readonly dockerfile: string
 }
 
-const skipped = new Set(["node_modules", ".git", ".alchemy", "dist", ".turbo", ".wrangler", ".standalone-runtime"])
+const skipped = new Set(["node_modules", ".git", ".alchemy", "dist", ".turbo", ".standalone-runtime"])
 // `CI.image(new URL("<path>", import.meta.url))`: the path is relative to the workflow file.
 const call = /\bCI\.image\(\s*new URL\(\s*(["'`])([^"'`\n]{1,300})\1\s*,\s*import\.meta\.url\s*\)\s*\)/g
 

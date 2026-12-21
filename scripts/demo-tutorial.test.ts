@@ -9,7 +9,7 @@ const template = resolve("examples/demo");
 
 test("outside the monorepo: README skips CI, shared TS changes publish once, failed build keeps baseline", { timeout: 120_000 }, () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-tutorial-test-")));
-  cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci|\.wrangler)(?:\/|$)/.test(path) });
+  cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci)(?:\/|$)/.test(path) });
   // Install into this copy's own real node_modules. pnpm deliberately refuses
   // a symlinked hoist directory; no app source or install state is inherited.
   mkdirSync(join(root, ".agents"), { recursive: true });

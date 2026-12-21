@@ -39,7 +39,5 @@ jobs:
       - run: pnpm --dir apps/github-actions-runner build
         env:
           EFFECT_CI_OIDC_ONLY: "true"
-      - run: pnpm --dir examples/oidc-wrangler check
-      - run: pnpm --dir examples/oidc-wrangler build
       - run: pnpm --dir examples/oidc-cf check
       - run: pnpm --dir examples/oidc-cf build

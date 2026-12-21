@@ -17,8 +17,8 @@ const cli = (args: string[]) => {
 test("transport-cache recipes explicitly select their digest-resolved configured image", () => {
   for (const recipe of ["vite-plus-cache", "turborepo-cache", "cache-policy", "package-manager-cache"]) {
     const worker = readFileSync(new URL(`../examples/${recipe}/src/worker.ts`, import.meta.url), "utf8")
-    const config = JSON.parse(readFileSync(new URL(`../examples/${recipe}/wrangler.jsonc`, import.meta.url), "utf8"))
-    assert.ok(config.containers.some((container: any) => container.images?.workspace?.dockerfile), recipe)
+    const config = readFileSync(new URL(`../examples/${recipe}/cloudflare.config.ts`, import.meta.url), "utf8")
+    assert.match(config, /images:\s*\{\s*workspace:\s*\{\s*dockerfile:/, recipe)
     assert.match(worker, /container:\s*\{\s*image:\s*"workspace"\s*\}/, recipe)
   }
 })
