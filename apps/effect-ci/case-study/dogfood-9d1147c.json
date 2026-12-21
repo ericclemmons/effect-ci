@@ -3005,5 +3005,114 @@
   "seconds": 5,
   "usd": 0,
   "note": "the host answered with the existing run; no Workflow or Container started"
+ },
+ "sameTreeCommit": {
+  "about": "A new commit with the same tree (an empty commit, as an amend or rebase makes) pushed to the branch that ran 9d1147c (dogfood/after-8). #762 made a check without a trace (trace: false: test and oracles) count a pass for a commit with the same tree.",
+  "runs": [
+   {
+    "run": "artifacts-effect-ci-02a688133a77ca2893e65119dc47f65bb396246c",
+    "commit": "02a688133a77ca2893e65119dc47f65bb396246c",
+    "host": {
+     "version": "1e70c40c"
+    },
+    "before": "#762",
+    "result": "passed",
+    "pushToGreenS": 439,
+    "reused": [
+     "plan",
+     "check",
+     "build",
+     "test and build tutorial"
+    ],
+    "reran": [
+     "test",
+     "oracles"
+    ],
+    "profile": {
+     "runId": "artifacts-effect-ci-02a688133a77ca2893e65119dc47f65bb396246c",
+     "totalS": 435.9,
+     "phases": [
+      {
+       "name": "checkout",
+       "startS": 4,
+       "prepareS": 0,
+       "runS": 6.5,
+       "endS": 10.5
+      },
+      {
+       "name": "test",
+       "startS": 10.7,
+       "prepareS": 16.4,
+       "runS": 408.1,
+       "endS": 435.2
+      },
+      {
+       "name": "oracles",
+       "startS": 16.6,
+       "prepareS": 16.4,
+       "runS": 190.9,
+       "endS": 223.8
+      }
+     ]
+    },
+    "containers": [
+     {
+      "wallS": 210.0,
+      "cpuS": 312.3,
+      "memoryGiB": 4.0
+     },
+     {
+      "wallS": 440.0,
+      "cpuS": 644.0,
+      "memoryGiB": 4.0
+     }
+    ],
+    "cost": {
+     "containerSeconds": 650.0,
+     "vcpuSeconds": 956.3,
+     "usd": {
+      "memory": 0.0065,
+      "disk": 0.0005,
+      "cpu": 0.0191,
+      "total": 0.0261
+     }
+    }
+   },
+   {
+    "run": "artifacts-effect-ci-1cf85bc2b2c3278fe0db6e1729d833f6e4703479",
+    "commit": "1cf85bc2b2c3278fe0db6e1729d833f6e4703479",
+    "host": {
+     "version": "25048792"
+    },
+    "after": "#762",
+    "result": "passed",
+    "pushToGreenS": 9,
+    "reused": [
+     "plan",
+     "check",
+     "build",
+     "test and build tutorial",
+     "test",
+     "oracles"
+    ],
+    "reran": [],
+    "profile": {
+     "runId": "artifacts-effect-ci-1cf85bc2b2c3278fe0db6e1729d833f6e4703479",
+     "totalS": 4.7,
+     "phases": []
+    },
+    "containers": [],
+    "cost": {
+     "containerSeconds": 0,
+     "vcpuSeconds": 0,
+     "usd": {
+      "memory": 0,
+      "disk": 0,
+      "cpu": 0,
+      "total": 0
+     }
+    }
+   }
+  ]
  }
 }
