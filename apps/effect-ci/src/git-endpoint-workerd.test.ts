@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { landedRunId } from "./artifacts-push.ts";
 import { pkt, readPkts } from "./git-endpoint.ts";
 
 const require = createRequire(import.meta.url);
@@ -206,7 +207,7 @@ test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, 
   assert.doesNotMatch(shown.slice(0, landing), /Push on refs\/heads\/main/, "nothing ran as main before it landed");
   // Then the push follows main's own run, so what only runs on main (a deploy, its approvals) shows here.
   assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed$`), shown);
-  const landed = `artifacts-app-${after}-main`;
+  const landed = landedRunId("app", "main", after);
   let status: { status: string; output?: { seen?: string } } = { status: "missing" };
   for (let tries = 0; tries < 100 && status.status !== "complete"; tries++) {
     status = await (await host.dispatchFetch(`https://host.invalid/runs/${landed}/status`)).json() as typeof status;

@@ -328,9 +328,9 @@ test("a run waiting for approval at the front: pushes behind it hear why they wa
   for (const result of [a, b, c]) assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
   assert.deepEqual(history(), ["next", "fresh", "base"]);
   const landed = refs.get("refs/heads/main")!;
-  assert.deepEqual(created.filter(id => !id.endsWith("-main")), [queueRunId("walkthrough", fresh), queueRunId("walkthrough", landed)],
+  assert.deepEqual(created.filter(id => !id.startsWith("artifacts-landed-")), [queueRunId("walkthrough", fresh), queueRunId("walkthrough", landed)],
     "the re-push started no run of its own");
-  assert.deepEqual(created.filter(id => id.endsWith("-main")).sort(),
+  assert.deepEqual(created.filter(id => id.startsWith("artifacts-landed-")).sort(),
     [landedRunId("walkthrough", "main", fresh), landedRunId("walkthrough", "main", landed)].sort(), "each landed commit gets main's own run");
   assert.deepEqual(b.progress.filter(line => line.includes("queued for main")), ["effect-ci: queued for main: first in line"], b.progress.join("\n"));
   const waiting = `effect-ci: waiting: ${fresh.slice(0, 7)} ahead waits for approval at https://host.invalid/runs/${queueRunId("walkthrough", fresh)}`;
