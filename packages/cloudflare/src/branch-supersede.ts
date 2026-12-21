@@ -16,6 +16,7 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
+import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
@@ -424,7 +425,8 @@ const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undef
   const inputs = tracedInputs(root, cwd, trace)
   const reads: CheckReads = {
     // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have read it.
-    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...inputs.writes].map(path => [path, true] as const)),
+    // Installed files don't: their lockfile stands in for them.
+    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...[...inputs.writes].filter(path => !isInstalledDependency(path))].map(path => [path, true] as const)),
     dirs: Object.fromEntries(inputs.dirs.map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? undefined : reads
