@@ -652,14 +652,25 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   private async ensureRunning(options: WorkspaceContainerOptions = {}): Promise<void> {
     const { fallbackImage, ...first } = options
     if (!fallbackImage) return this.startWorkspace(first)
+    // As the image's user, so the project can't take it away.
+    const mark = async () => {
+      const { exitCode } = await (await this.container().exec(["touch", CIInternal.otherImageFile])).output()
+      if (exitCode !== 0) throw new Error("Could not mark this Container's image")
+    }
+    if (this.container().running) {
+      // The Object may have restarted between the fallback's start and its mark.
+      if (await this.ctx.storage.get("otherImage")) await mark()
+      return
+    }
+    await this.ctx.storage.delete("otherImage")
     try { return await this.startWorkspace(first) }
     catch (error) {
       console.warn("[workspace] image didn't start: starting the default one", { image: first.image, error: String(error) })
       if (this.container().running) await this.container().destroy("image didn't start")
+      await this.ctx.storage.put("otherImage", true)
+      await this.ctx.storage.sync()
       await this.startWorkspace({ ...first, image: fallbackImage })
-      // As the image's user, so the project can't take it away.
-      const { exitCode } = await (await this.container().exec(["touch", CIInternal.otherImageFile])).output()
-      if (exitCode !== 0) throw new Error("Could not mark this Container's image")
+      await mark()
     }
   }
 
