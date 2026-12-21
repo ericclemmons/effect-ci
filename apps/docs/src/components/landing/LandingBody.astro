@@ -331,6 +331,24 @@ const matrix = [
   { name: "Trusted results", href: "#trusted-checks", typical: "Rerun on main to be sure", effect: "Signed receipts: a pass on a branch counts on main" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
+// Every real-world example links its proof: a run, the commit that recorded the data, the
+// results file. effect-ci's own CI joins once its host runs are green (DOG-1): no numbers
+// until then.
+const blob = (commit: string, path: string) => `${repo}/blob/${commit}/${path}`
+const repo = "https://github.com/ericclemmons/effect-ci"
+const replayCommit = "96cd6360fb7dc4b69905c36c7f7d3a4956da5295", weekCommit = "5e3f7f084522c8f1712dc5ec6669243aff36c25f"
+const vitePlusProofs = [
+  { label: "GitHub run (merge)", href: replay.scenes.find(scene => scene.id === "merge")!.github.url! },
+  { label: `Commit ${replayCommit.slice(0, 7)}`, href: `${repo}/commit/${replayCommit}` },
+  { label: "Results file", href: blob(replayCommit, "apps/docs/src/run-replay.json") },
+  { label: "Protocol", href: "https://github.com/ericclemmons/effect-ci-github-baseline/blob/main/EXPERIMENT.md" },
+]
+const effectProofs = [
+  { label: "GitHub check runs", href: blob(weekCommit, "examples/effect-replay/data/github-check-runs.jsonl.gz") },
+  { label: `Commit ${weekCommit.slice(0, 7)}`, href: `${repo}/commit/${weekCommit}` },
+  { label: "Results file", href: blob(weekCommit, "apps/docs/src/effect-week.json") },
+  { label: "Script", href: blob(weekCommit, "examples/effect-replay/scripts/effect-week.ts") },
+]
 // The case study leads with its numbers, each tagged predicted, measured or simulated.
 // Sources: the effect-replay example's report; the last two from the pilot week (effect-week.json).
 const stats = [
@@ -658,13 +676,14 @@ const stats = [
 
 <section class="case" aria-labelledby="vite-app">
   <h3 id="vite-app">A Vite+ app, both ways</h3>
-  <p><a href="https://github.com/ericclemmons/effect-ci-github-baseline">Repository</a> · <a href="https://github.com/ericclemmons/effect-ci-github-baseline/blob/main/EXPERIMENT.md">Protocol</a></p>
+  <p class="proofs">{vitePlusProofs.map(proof => <a href={proof.href}>{proof.label} ↗</a>)}</p>
   <RunReplay />
 </section>
 
 <section class="case" id="case-study" aria-labelledby="effect-case">
   <h3 id="effect-case">Case study: a week of <a href="https://github.com/Effect-TS/effect">Effect-TS/effect</a>'s CI</h3>
   <p>1,684 <code>Check</code> runs, 108,000 runner minutes. <a href="/examples/effect-replay/">Full case study →</a></p>
+  <p class="proofs">{effectProofs.map(proof => <a href={proof.href}>{proof.label} ↗</a>)}</p>
   <div class="stats">
     {stats.map(stat => <a class="stat" href={stat.href}>
       <b>{stat.big}</b>
@@ -676,6 +695,11 @@ const stats = [
   <Window title="Effect-TS/effect · December 3–10, 2026 · every push" light class="case-window" source={{ kind: "recorded", note: "GitHub runs measured; Effect CI simulated from traced reads", href: "/examples/effect-replay/" }}>
     <CaseFlow />
   </Window>
+</section>
+
+<section class="case" id="dogfood" aria-labelledby="dogfood-case">
+  <h3 id="dogfood-case">effect-ci on its own host</h3>
+  <p class="pending">Next: effect-ci's own CI, run on its host. Numbers appear here once those runs are green, with their run links.</p>
 </section>
 
 </div>
@@ -728,6 +752,10 @@ const stats = [
   .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
   .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
   .case { padding-top: 2.5rem; }
+  .proofs { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .proofs a { padding: .15rem .55rem; border: 1px solid var(--nb-border); border-radius: 999px; font: .74rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); text-decoration: none; }
+  .proofs a:hover { border-color: #f38020; }
+  .pending { padding: .8rem 1rem; border: 1px dashed var(--nb-border); border-radius: 10px; color: var(--nb-muted-foreground); }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .7rem; margin: 0 0 .9rem; }
   .stat { display: grid; gap: .35rem; align-content: start; padding: .8rem .9rem; border: 1px solid var(--nb-border); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; }
   .stat:hover { border-color: #f38020; }
