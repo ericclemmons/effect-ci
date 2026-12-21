@@ -15,7 +15,8 @@
 // The CLI runs as the image user (`node`) and asks the daemon for each command over a
 // Unix socket in a directory only that user can open (`EFFECT_CI_STEP_SPAWNER`). Step
 // uids share the image user's group, and files are group-writable (umask 002), so steps
-// share the checkout and HOME as before.
+// share the checkout and HOME as before. A step whose `sudo` fails (there is none) is told
+// to install system packages with `CI.image`.
 //
 // Protocol: one connection per command. The CLI sends one JSON line,
 // `{ session, step, command, cwd, env }`; the daemon answers with JSON lines `{ o }`
@@ -168,10 +169,19 @@ const server = createServer(connection => {
     share(String(request.session))
     child = spawn(String(request.command), { shell: true, cwd: request.cwd, env: request.env,
       uid: uidOf(String(request.step)), gid: owner.gid, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+    let sudo = false
     child.stdout.setEncoding("utf8").on("data", data => send({ o: data }))
-    child.stderr.setEncoding("utf8").on("data", data => send({ e: data }))
+    child.stderr.setEncoding("utf8").on("data", data => {
+      if (/(^|\s)sudo: /m.test(data)) sudo = true
+      send({ e: data })
+    })
     child.once("error", error => { send({ error: error.message }); connection.end() })
-    child.once("close", (exit, signal) => { send({ exit, signal }); connection.end() })
+    child.once("close", (exit, signal) => {
+      if (sudo && exit !== 0) send({ e: "\neffect-ci: this host has no sudo: Cloudflare runs containers with no_new_privs, and each" +
+        " step runs as a user of its own. Install system packages with CI.image(...), a Dockerfile for the workflow.\n" })
+      send({ exit, signal })
+      connection.end()
+    })
   })
   connection.on("close", () => { if (child?.pid && child.exitCode === null && child.signalCode === null) stop(child.pid) })
 })
