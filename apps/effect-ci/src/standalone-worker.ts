@@ -9,7 +9,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, queueRef, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -289,7 +289,7 @@ async function route(request: Request, environment: Environment, context: Execut
       verified.headers.get("authorization") === `Bearer ${auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN}` &&
       !await mainRunAllowed(verified, environment, context)
         ? new Response("A run as the default branch is only for a commit the host landed there: push it to the host instead.\n", { status: 403 })
-        : projectCapabilities(verified, await ci.fetch(verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+        : projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
     if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
@@ -385,6 +385,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
+    ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
   });
 };
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).

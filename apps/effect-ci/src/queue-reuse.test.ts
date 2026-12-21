@@ -5,6 +5,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { BranchState, branchSupersede, artifactsChanges, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
+import { forcedRun } from "./artifacts-push.ts";
 import { run } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
@@ -150,4 +151,52 @@ for (const [name, how] of [
   assert.match(await push({ ...files, "app.txt": "2" }, { ...plain, ...how }), /asked 0, shipped [1-9]/);
   assert.equal(await push(files, plain), shipped, "the older files are live again");
   assert.equal(await push({ ...files, "readme.txt": "2" }, plain), "passed: asked 0, shipped 0", "and an unchanged deploy is still reused");
+});
+
+test("POST /runs forces its run, whatever its body asks", async () => {
+  const post = (body: string) => forcedRun(new Request("https://host.invalid/runs", { method: "POST", headers: { authorization: "Bearer token" }, body }));
+  const forced = await post(JSON.stringify({ repository: "r", revision: "a" }));
+  assert.deepEqual([await forced.json(), forced.headers.get("authorization")], [{ repository: "r", revision: "a", force: true }, "Bearer token"]);
+  assert.equal(await (await post("not json")).text(), "not json", "the run route refuses it");
+});
+
+test("a run started by hand ships again, though its commit's own pass still matches, and its result replaces that pass", async () => {
+  const { commit, artifacts } = repository();
+  const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
+  const branches = new Map<string, BranchState>(), landed: string[] = [];
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
+  let runs = 0;
+  /** Which checks ran on `revision`: in the queue, or on main as its push or a run by hand. */
+  const start = async (revision: string, how: "queue" | "push" | "hand", fails = false) => {
+    const ran: string[] = [];
+    await run({ repository: url, revision, ...(how === "queue" ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref: "refs/heads/main" }), ...(how === "hand" ? { force: true } : {}) }, {
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts },
+      store: { landed: async (_repo: string, _branch: string, commit: string) => landed.includes(commit) },
+      object: (name, id) => name === "Branch" ? branch(id) : undefined,
+      onLaunch: async ({ stepId, command, root, cwd, supersede }) => {
+        if (!supersede) return;
+        const { imageContents, queue, ref, force } = supersede.context;
+        const options = branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: url, ref, revision, ...(queue ? { queue } : {}),
+          defaultBranch: "main", changes: artifactsChanges(artifacts, "app"), environment: imageContents, ...(force ? { forced: true } : {}) })!;
+        const exitCode = fails ? 1 : 0;
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, interrupt: async () => {},
+          execute: async () => { ran.push(stepId); return { exitCode, stdout: "", stderr: "" }; },
+          readFile: async () => JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+      },
+    }, `hand-${++runs}`);
+    if (how === "queue") landed.unshift(revision);
+    return ran.sort();
+  };
+  const both = ["check-a", "check-b"];
+  const [a, b] = [commit({ "app.txt": "A" }), commit({ "app.txt": "B" })];
+  for (const revision of [a, b]) {
+    assert.deepEqual(await start(revision, "queue"), both);
+    assert.deepEqual(await start(revision, "push"), [], "the queue's pass of this commit");
+  }
+  assert.deepEqual(await start(a, "hand"), both, "A ships again");
+  assert.deepEqual(await start(a, "hand"), both, "and each time it is asked");
+  const same = commit({ "app.txt": "A", "readme.txt": "" });
+  assert.deepEqual(await start(same, "push"), [], "its pass counts like any other");
+  assert.deepEqual(await start(same, "hand", true), both);
+  assert.deepEqual(await start(commit({ "app.txt": "A" }), "push"), both, "a forced failure replaces the older pass");
 });
