@@ -220,16 +220,19 @@ start from it:
 - **To build it now:** run `effect-ci setup` in your project. It builds from the last landed commit
   and needs no Docker on your machine.
 
-- **What makes a new image:** the lockfile, a workspace manifest's dependencies or install scripts,
-  `.npmrc`, pnpm settings, patches, or the package manager's version.
-- **Your own `postinstall` and `prepare`** still run in each check, on its own checkout.
+- **What makes a new image:** the lockfile, a workspace manifest, `.npmrc`, pnpm settings, patches,
+  `file:` dependencies, a workspace package's programs, or a new host version. The build sees only
+  these files.
+- **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
+  its own checkout.
 - **Each check says which it did:** `dependencies: from the project's image, no install`, or
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
-- **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
-  hosts with their own workspace image, and projects in a subdirectory.
+- **These install in each check:** Yarn and Bun projects, projects in a subdirectory, hosts with their
+  own workspace image, an `.npmrc` that needs a credential, and installs that depend on more than those
+  files: a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package.
 
 `effect-ci teardown` deletes the images.
 
