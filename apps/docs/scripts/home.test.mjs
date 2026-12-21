@@ -165,13 +165,12 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })
 
-// Docs pages that still mention Wrangler (2026-12-21), to be rewritten for cf. Remove a
-// page from this list when it is; never add one.
-const wranglerPages = ["apps/effect-ci/index.html", "apps/effect-ci/self-host/index.html", "apps/github-actions-runner/oidc/index.html", "examples/cloudflare-toolchain/index.html", "examples/containerless-site/index.html", "examples/coverage/index.html", "examples/docker-in-docker/index.html", "examples/dynamic-worker-checks/index.html", "examples/github/index.html", "examples/index.html", "examples/matrix/index.html", "examples/oidc-cf/index.html", "examples/oidc-wrangler/index.html", "examples/secret-outbound/index.html", "examples/test-splitting/index.html", "examples/timing-aware-splitting/index.html", "examples/turbo-distributed/index.html", "examples/vite-react-cloudflare/index.html", "examples/workers-deploy/index.html", "packages/flue-cloudflare-config/index.html"]
+// The one docs page allowed to say Wrangler: the host page embeds the allowlisted receipt
+// oidc-shared-app.json (NOWRANGLER-1, #703; scripts/cf-only.test.ts guards the rest of the repo).
+const wranglerPages = ["apps/effect-ci/index.html"]
 
 test("Wrangler is dead: never on the landing page, and no new docs page mentions it", () => {
   assert.doesNotMatch(homepage, /wrangler/i, "deploys use cf deploy")
-  // Pages that still mention it, to be rewritten; this list only shrinks.
   const allowed = new Set(wranglerPages)
   const pages = readdirSync(output, { recursive: true }).filter(file => String(file).endsWith("index.html"))
   // The page's own content, not the sidebar.
