@@ -457,10 +457,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             containerBudget(exports).release(instanceId, stepId),
           ]);
         },
-        installedWorkspace: async () => await hostLandedRun(environment as unknown as Environment, exports, parameters) &&
-          await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-            .getByName(Cloudflare.forkedWorkspaceName(instanceId, "installed workspace"))
-            .installedWorkspaceMissing(parameters.repository, parameters.revision, hostContainer(environment, parameters)),
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
