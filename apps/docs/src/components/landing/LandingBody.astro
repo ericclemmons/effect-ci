@@ -48,7 +48,7 @@ const supersedeLanes: Lane[] = [
     { label: "▸ test · 6219377", start: 4.32, end: 7.68, track: 1 },
     { label: "▸ build", start: 7.75, end: 7.95, track: 0 },
   ] },
-  { name: "GitHub Actions", tone: "github", total: { at: 8.31, text: "lint ×3" }, steps: [
+  { name: "Today's CI", tone: "github", total: { at: 8.31, text: "lint ×3" }, steps: [
     { label: "▸ lint", start: 0.54, end: 0.67, track: 0 },
     { label: "▸ test", start: 0.54, end: 2.05, state: "cancelled", track: 1 },
     { label: "▸ lint · f64f34d", start: 2.59, end: 2.72, track: 0 },
@@ -391,9 +391,9 @@ const stats = [
 </ul>
 
 <section class="matrix" id="feature-matrix" aria-labelledby="feature-matrix-title">
-  <h2 id="feature-matrix-title">Typical CI makes you build it. Effect CI does it by default.</h2>
-  <div class="rows" role="table" aria-label="Typical CI vs Effect CI">
-    <div class="row head" role="row"><span role="columnheader"></span><span role="columnheader">Typical CI</span><span role="columnheader">Effect CI</span></div>
+  <h2 id="feature-matrix-title">Today's CI makes you build it. Effect CI does it by default.</h2>
+  <div class="rows" role="table" aria-label="Today's CI vs Effect CI">
+    <div class="row head" role="row"><span role="columnheader"></span><span role="columnheader">Today's CI</span><span role="columnheader">Effect CI</span></div>
     {matrix.map(row => <a class="row" role="row" href={row.href}>
       <b role="rowheader">{row.name}</b>
       <span class="typical" role="cell"><i>✗</i>{row.typical}</span>
@@ -429,9 +429,9 @@ const stats = [
     <li><b>↺</b>Effect CI restarts test and never reruns lint: lint doesn't read <code>test/</code>.</li>
     <li><b>%</b>In <a href="/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces">Effect's week</a>, 31% of cancelled runner minutes were checks the next push didn't touch (predicted from traces).</li>
   </ul>
-  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Effect CI: recorded ci run -v. GitHub Actions: modeled from cancel-in-progress with the same step times." }} panes={[
+  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Effect CI: recorded ci run -v. Today's CI: modeled from GitHub Actions' cancel-in-progress with the same step times." }} panes={[
     { lines: supersedeEffect, label: "Effect CI", done: 7949 },
-    { lines: supersedeGithub, label: "GitHub Actions (modeled)", done: 8310 },
+    { lines: supersedeGithub, label: "Today's CI (modeled)", done: 8310 },
   ]}>
     <Timeline lanes={supersedeLanes} max={supersede.max} tick={{ every: 2, unit: "s" }}
       marker={commits.map(commit => ({ at: commit.at, label: commit.sha }))} />
@@ -485,7 +485,7 @@ const stats = [
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
-  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. GitHub: illustration; required reviewers on private repos need Enterprise (GitHub docs)", href: "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers" }}
+  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. Today's CI: illustration; required reviewers on private repos need Enterprise (GitHub docs)", href: "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers" }}
     effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: approvedRun }}
     github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
       "$ git push origin main",
@@ -634,7 +634,7 @@ const stats = [
 
 <Section id="zero-config" wide kicker="package.json" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="the same app, no ci.ts" source={{ kind: "recorded", note: "Effect CI: real ci list output. GitHub: illustration" }}
+  <Ide title="the same app, no ci.ts" source={{ kind: "recorded", note: "Effect CI: real ci list output. Today's CI: illustration" }}
     effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
       "$ ci list",
       "Workflow: my-app",
@@ -698,7 +698,7 @@ const stats = [
 
 <Section id="automatic-caching" wide kicker="Caching" title="Same inputs, same result. A cache miss says why."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Ide title="touch, then change" source={{ kind: "recorded", note: "Effect CI: real ci run output. GitHub: illustration" }}
+  <Ide title="touch, then change" source={{ kind: "recorded", note: "Effect CI: real ci run output. Today's CI: illustration" }}
     effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
       "$ touch src/port.ts",
       "$ ci run build",

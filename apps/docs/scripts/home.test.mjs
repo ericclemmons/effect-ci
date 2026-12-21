@@ -57,8 +57,8 @@ test("About is separate from Getting started and Install keeps the setup instruc
   assert.match(homepage, /href="\/install\/"/)
 })
 
-test("Effect CI vs GitHub breaks each run into the same steps, each with its reason", () => {
-  assert.match(homepage, /id="run-replay"[^>]*>Effect CI vs GitHub</)
+test("Before and after: the replay breaks each run into the same steps, each with its reason", () => {
+  assert.match(homepage, /id="run-replay"[^>]*>Before and after: the same app</)
   for (const scene of replay.scenes) {
     const panel = homepage.match(new RegExp(`id="replay-${scene.id}"[^]*?class="terms"`))?.[0]
     assert.ok(panel, scene.id)
@@ -100,7 +100,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const hero = landing.slice(landing.indexOf('id="reused-checks"'), landing.indexOf('id="supersede"'))
   assert.match(hero, /aria-selected="true"[^>]*>\s*Merge commit/, "reuse opens on the merge commit")
   assert.match(hero, /median of \d+/, "tabs print medians and n")
-  assert.match(hero, /class="dots"[^]*?data-replay-btn[^]*?data-pane[^]*?data-pane[^]*?class="timeline[^]*?class="axis"[^]*?class="lane [^]*?Effect CI[^]*?GitHub Actions/, "the terminal's title bar, the dark terminal, then the timeline: its time axis, one compact lane per CI")
+  assert.match(hero, /class="dots"[^]*?data-replay-btn[^]*?data-pane[^]*?data-pane[^]*?class="timeline[^]*?class="axis"[^]*?class="lane [^]*?After[^]*?Before/, "the terminal's title bar, the dark terminal, then the timeline: its time axis, one compact lane per CI")
   // Both panes highlight their running line, then their result: each knows when its run is done.
   const merge = hero.slice(hero.indexOf('data-tab-panel="merge"'), hero.indexOf('data-tab-panel="squash"'))
   assert.equal([...merge.matchAll(/data-pane data-done="\d+"/g)].length, 2, "each pane knows when its run finishes")

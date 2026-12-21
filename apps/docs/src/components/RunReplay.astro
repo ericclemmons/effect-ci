@@ -17,8 +17,8 @@ type Scene = { id: string; title: string; sample: string; n: number; median: { g
 const tidySide = (side: Side): Side => ({ ...side, lines: side.lines.map(([at, text, kind]) => [at, tidy(text), kind] as Line) })
 const scenes = (data.scenes as Scene[]).map(scene => ({ ...scene, effect: tidySide(scene.effect), github: tidySide(scene.github) }))
 const sides = [
-  ["effect", "Effect CI", "ci push"],
-  ["github", "GitHub Actions", "ubuntu-latest"],
+  ["effect", "After · Effect CI", "ci push"],
+  ["github", "Before · GitHub Actions", "ubuntu-latest"],
 ] as const
 // One row per step, the same commands on both sides. Each reason is read from that side's
 // own log lines or names the real mechanism (workspace snapshot, check reuse by tree).
@@ -69,7 +69,7 @@ const kindOf = (kind: string): Kind | undefined => kind === "group" ? "dim" : ki
 ---
 <section class="replay" aria-labelledby="run-replay" data-replay>
   <div class="top">
-    <h2 id="run-replay">Effect CI vs GitHub</h2>
+    <h2 id="run-replay">Before and after: the same app</h2>
     <div class="tabs" role="tablist" aria-label="Scenario">
       {scenes.map((scene, index) => <button type="button" role="tab" id={`replay-tab-${scene.id}`} aria-controls={`replay-${scene.id}`}
         aria-selected={index === 0 ? "true" : "false"} tabindex={index === 0 ? 0 : -1} data-tab={scene.id}>
@@ -90,7 +90,7 @@ const kindOf = (kind: string): Kind | undefined => kind === "group" ? "dim" : ki
               marker={{ at: scene.effect.total }} />
             <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: move to see what each CI was doing" />
           </span>
-          {sides.map(([id, name]) => <span role="columnheader" class="cell" data-side={id}><span><i class="swatch"></i>{id === "github" ? "GitHub" : name}</span><b data-total={scene[id].total}>{s(scene[id].total)}</b></span>)}
+          {sides.map(([id, name]) => <span role="columnheader" class="cell" data-side={id}><span><i class="swatch"></i>{id === "github" ? "Before" : "After"}</span><b data-total={scene[id].total}>{s(scene[id].total)}</b></span>)}
         </div>
         {STEPS.map(step => {
           const why = reasons(scene)
