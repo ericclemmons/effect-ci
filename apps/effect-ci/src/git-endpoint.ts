@@ -585,7 +585,9 @@ export const eventLines = (event: RunEvent): string[] => {
     // The run's own error (no event type) still shows, should the host fail to ask.
     if (event.type && event.error.message.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker))) return [];
     // A failed command's error is a JSON line (stepId, command, output): show its output, not the JSON.
-    const message = event.error.message.trim().split("\n").map(line => {
+    // Before that line comes the command's own text (the host's install is a 20-line script) and its stderr again.
+    const failed = event.error.message.trim(), encoded = failed.indexOf("[effect-ci-command-error-v1]{");
+    const message = (failed.startsWith("Command failed (") && encoded > 0 ? failed.slice(encoded) : failed).split("\n").map(line => {
       const json = line.match(/\[effect-ci-command-error-v1\](\{.*\})\s*$/)?.[1];
       if (!json) return line;
       try {

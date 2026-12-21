@@ -490,6 +490,13 @@ test("a failed command streams its output to the pusher, not its JSON or npm's c
   assert.deepEqual(lines, ["project workflow failed (exit 1)", "Error [CI_COMMAND_FAILED]: vp run test", "✔ counter works", "✖ queue race: broken on purpose", "ℹ fail 1", "    at run (worker.js:1)"]);
 });
 
+test("a failed command shows its output, not the text of its script", () => {
+  const error = { version: 1, stepId: "test", command: "(\nif [ -d node_modules ]; then\n  exit 0\nfi\npnpm install\n)", exitCode: 1,
+    output: { stdout: "", stderr: "ERR_PNPM_OUTDATED_LOCKFILE\n" } };
+  const message = `Command failed (1): ${error.command}\n${error.output.stderr}\n[effect-ci-command-error-v1]${JSON.stringify(error)}`;
+  assert.deepEqual(eventLines({ type: "step_errored", error: { message } }), ["test failed (exit 1)", "ERR_PNPM_OUTDATED_LOCKFILE"]);
+});
+
 test("a command that stopped to ask the host for approval prints nothing: the host's request follows", () => {
   const stderr = `${CIInternal.approvalRequestMarker}{"stepId":"deploy","title":"Ship it?","summary":"Lint and build passed.","key":"b4ae37692372b243"}\n` +
     "Error [CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy\n";
