@@ -275,7 +275,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly origin: string
   readonly headers: () => Promise<HeadersInit>
   readonly signal: AbortSignal
-  /** Another request's prompt was open when this one came: name it again, with its run. */
+  /** Other output came after the lines that introduced it: name it again, with its run. */
   readonly waited?: boolean
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch

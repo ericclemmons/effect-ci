@@ -576,22 +576,21 @@ test("a run whose event stream has nothing yet: the push waits for it and hears 
   assert.ok(progress.some(line => line.includes("feature 3333333: checks passed")), progress.join("\n"));
 });
 
-test("a quiet push stream says it's still running, so idle networks don't cut it", async () => {
+test("a quiet push stream says it's still running, so idle networks don't cut it", t => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  // A step at a time: one long tick runs every timer with the clock already at its end.
+  const pass = (seconds: number) => { for (let at = 0; at < seconds; at += 10) t.mock.timers.tick(10_000); };
   const lines: string[] = [];
-  const quiet = keepalive(line => lines.push(line), 40);
-  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const quiet = keepalive(line => lines.push(line), 30_000);
   // Talking keeps it quiet: no keepalive while lines come faster than `every`.
-  for (let i = 0; i < 5; i++) { quiet.progress(`line ${i}`); await sleep(15); }
+  for (let i = 0; i < 5; i++) { quiet.progress(`line ${i}`); pass(20); }
   assert.deepEqual(lines, ["line 0", "line 1", "line 2", "line 3", "line 4"]);
-  // Silence: a "still running" line at least every `every` ms (plus the tick).
-  await sleep(200);
-  const keep = lines.slice(5);
-  assert.ok(keep.length >= 3 && keep.length <= 6, `keepalives: ${keep.join(", ")}`);
-  assert.ok(keep.every(line => /^still running \(\d+s\)$/.test(line)), keep.join(", "));
+  // Silence: a "still running" line every `every` ms.
+  pass(70);
+  assert.deepEqual(lines.slice(5), ["still running (1m50s)", "still running (2m20s)", "still running (2m50s)"]);
   quiet.stop();
-  const stopped = lines.length;
-  await sleep(120);
-  assert.equal(lines.length, stopped, "stop() ends the keepalives");
+  pass(120);
+  assert.equal(lines.length, 8, "stop() ends the keepalives");
 });
 
 test("a pushed approval with no summary still prompts, with the title alone", () => {

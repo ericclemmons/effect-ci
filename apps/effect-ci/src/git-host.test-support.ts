@@ -120,9 +120,11 @@ export const setup = async (options: StorageOptions = {}) => {
   const artifactsStorage = await storage(bare, { artifacts: true, ...options });
   const plainStorage = await storage(bare);
   const repoPath = (name: string) => join(bare, `${name}.git`);
+  const repositoryUrl = (name: string) => `http://127.0.0.1:${artifactsStorage.port}/${name}.git`;
   const states = new Map<string, string>();
   const started: string[] = [];
-  const has = (revision: string, word: string) => spawnSync("git", ["grep", "-qI", word, revision], { cwd: repoPath("app") }).status === 0;
+  const storageOf = (repository: string) => repoPath(new URL(repository).pathname.slice(1, -".git".length));
+  const has = (cwd: string, revision: string, word: string) => spawnSync("git", ["grep", "-qI", word, revision], { cwd }).status === 0;
   // Text files only (-I): a random 16 MB blob says "ship" once in ~256 pushes, and its push then waits for an approval.
   // A run fails when any text file of its commit says "broken"; one that says "ship" waits
   // for approval of its deploy step, and passes when approved.
@@ -130,14 +132,14 @@ export const setup = async (options: StorageOptions = {}) => {
     create: async ({ id, params }: { id: string; params: RunParameters }) => {
       if (states.has(id)) throw Error("exists");
       started.push(id);
+      const storage = storageOf(params.repository);
       if (options.checks) {
         states.set(id, "running");
-        const storage = repoPath(new URL(params.repository).pathname.slice(1, -".git".length));
         void options.checks({ id, params, storage }).then(passed => { states.set(id, passed ? "complete" : "errored"); },
           error => { console.error(error); states.set(id, "errored"); });
         return;
       }
-      states.set(id, has(params.revision, "broken") ? "errored" : has(params.revision, "ship") ? "waiting" : "complete");
+      states.set(id, has(storage, params.revision, "broken") ? "errored" : has(storage, params.revision, "ship") ? "waiting" : "complete");
     },
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
@@ -149,7 +151,7 @@ export const setup = async (options: StorageOptions = {}) => {
     get: async (name: string) => {
       const path = repoPath(name);
       return {
-        info: async () => { git(path, "rev-parse", "--git-dir"); return { remote: `http://127.0.0.1:${artifactsStorage.port}/${name}.git`, defaultBranch: "main" }; },
+        info: async () => { git(path, "rev-parse", "--git-dir"); return { remote: repositoryUrl(name), defaultBranch: "main" }; },
         log: async ({ ref }: { ref: string }) => { try { return [{ hash: git(path, "rev-parse", "--verify", `${ref}^{commit}`) }]; } catch { return []; } },
         ...gitReader(path),
         createToken: async () => ({ plaintext: "token" }),
@@ -191,7 +193,7 @@ export const setup = async (options: StorageOptions = {}) => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();
         if (!main) return { message: "nothing has landed yet" };
         const instanceId = `dependencies-${main}`;
-        await workflow.create({ id: instanceId, params: { revision: main } as never });
+        await workflow.create({ id: instanceId, params: { repository: repositoryUrl(repo), revision: main } as never });
         return { message: "building the project's image", instanceId };
       },
       runUrl: id => `http://127.0.0.1:${port}/runs/${id}`, events,
@@ -201,7 +203,8 @@ export const setup = async (options: StorageOptions = {}) => {
     response.end();
   });
   const port = await listen(host);
-  const remote = `http://127.0.0.1:${port}/git/app.git`;
+  const hostRemote = (name: string) => `http://127.0.0.1:${port}/git/${name}.git`;
+  const remote = hostRemote("app");
   const work = join(dir, "work");
   execFileSync("git", ["init", "--quiet", "-b", "main", work]);
   for (const [key, value] of [["user.name", "agent"], ["user.email", "agent@example.invalid"], ["commit.gpgsign", "false"]]) git(work, "config", key!, value!);
@@ -218,7 +221,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
   /** A plain Git server over the same storage: what `git` does without the host. */
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
-  return { dir, work, remote, port, repository: `http://127.0.0.1:${artifactsStorage.port}/app.git`, storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, decisions, plainRemote, seen: artifactsStorage.seen,
+  return { dir, work, remote, port, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
     // Everything ends: a push still following a waiting run would keep this process alive after its tests.
     close: () => {
       for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");

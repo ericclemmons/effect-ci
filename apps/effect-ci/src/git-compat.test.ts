@@ -22,11 +22,12 @@ test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host 
   const plain = context.plainRemote("plain");
   const select = (_: unknown, index: number) => index % parts === part;
   const [server, host] = await Promise.all([
-    // A bare repository per case against plain Git: its http-backend races itself when one case deletes a ref
-    // another case's push is reading ("remote: fatal: bad object refs/heads/…" on a loaded machine).
+    // A repository per case: http-backend races itself when one case deletes or moves a ref another case's push or
+    // clone is reading ("bad object refs/heads/…", or "not our ref" on a protocol v0 clone, on a loaded machine).
     runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 8, timeoutMs, select,
       perCase: slug => { const remote = context.plainRemote(`plain-${slug}`); return { name: "plain git", remote, seed: remote }; } }),
-    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8, timeoutMs, select }),
+    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8, timeoutMs, select,
+      perCase: slug => { const seed = context.plainRemote(`host-${slug}`); return { name: "host", remote: context.hostRemote(`host-${slug}`), seed, host: "green" }; } }),
   ]);
   t.diagnostic(`\n${matrixTable([{ title: "plain git", results: server }, { title: "host", results: host }])}`);
   assert.equal(report(server), "", "the cases hold against plain Git");
