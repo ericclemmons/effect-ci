@@ -259,7 +259,7 @@ export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
  * npm and pnpm start every script with the shell this names. */
 const traceInstallScripts = (install: string) => [
   "t=/workspace/.effect-ci-install; rm -rf $t $t.json; mkdir -p $t",
-  "cat > $t/sh <<'EFFECT_CI_SCRIPT_SHELL'",
+  "cat > $t/sh <<'SCRIPT_SHELL_END'",
   "#!/bin/sh",
   // A script that starts another: the outer trace sees both.
   "[ -z \"${EFFECT_CI_TRACED:-}\" ] || exec /bin/sh \"$@\"",
@@ -271,7 +271,7 @@ const traceInstallScripts = (install: string) => [
   // It failed, or can't run under a tracer (it starts its own): as the package manager runs it.
   "rm -f $o/trace.json",
   "exec /bin/sh \"$@\"",
-  "EFFECT_CI_SCRIPT_SHELL",
+  "SCRIPT_SHELL_END",
   "chmod +x $t/sh",
   ...(/^(npm|pnpm) /.test(install) ? [
     // The project's own choice of shell stays.
@@ -280,7 +280,7 @@ const traceInstallScripts = (install: string) => [
   ] : [`echo 'only npm and pnpm install scripts are traced' > $t/untraced`]),
 ].join("\n");
 
-const describeInstall = ["cat > $t/describe.mjs <<'EFFECT_CI_DESCRIBE'",
+const describeInstall = ["cat > $t/describe.mjs <<'DESCRIBE_END'",
   `import fs from "node:fs"; import path from "node:path"; import { execFileSync } from "node:child_process"
 const [folder, out] = process.argv.slice(2), read = file => { try { return fs.readFileSync(file, "utf8") } catch { return undefined } }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
@@ -309,7 +309,7 @@ for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--
     else link(file)
   }
 fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), scripts, local: [...local].filter(file => file && !file.startsWith("..")), links }) + "\\n")`,
-  "EFFECT_CI_DESCRIBE",
+  "DESCRIBE_END",
   // Without it, no check that reads an installed or generated file counts for another commit.
   "node $t/describe.mjs $t $t.json >&2 || rm -f $t.json"].join("\n");
 

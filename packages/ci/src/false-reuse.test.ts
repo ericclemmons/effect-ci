@@ -110,8 +110,8 @@ test("a rewritten file that was there before the step and is gone now runs the s
 
 test("an input edited while the step runs doesn't stand for the old result", { skip }, () => {
   // The edit lands after the step read the file, as a person's save would (not one of its own writes).
-  using at = project([node("console.log('saw '+f.readFileSync('in.txt','utf8'));while(!f.existsSync('go'));") ], { "in.txt": "one" })
-  const editor = spawnSync("sh", ["-c", `(sleep 4; printf two > in.txt; sleep 0.2; touch go) >/dev/null 2>&1 &`], { cwd: at.root })
+  using at = project([node("console.log('saw '+f.readFileSync('in.txt','utf8'));f.writeFileSync('seen','');while(!f.existsSync('go'));") ], { "in.txt": "one" })
+  const editor = spawnSync("sh", ["-c", `(until [ -e seen ]; do sleep 0.1; done; sleep 0.2; printf two > in.txt; sleep 0.2; touch go) >/dev/null 2>&1 &`], { cwd: at.root })
   assert.equal(editor.status, 0)
   assert.match(at.run().output, /saw one/)
   const second = at.run()

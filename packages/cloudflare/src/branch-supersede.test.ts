@@ -356,7 +356,7 @@ test("main's own run of a commit the merge queue landed reuses the queue run's p
   const run = (options: SupersedeRun, name: string, commit: string) => runSuperseded(options, {
     stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit,
     execute: async () => { executed.push(`${name}@${commit}`); return { exitCode: 0, stdout: `checked ${commit}\n`, stderr: "" } },
-    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+    readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
     interrupt: async () => {},
   })
   await queue.push("c2")
@@ -463,7 +463,7 @@ const mergeQueue = () => {
     const before = executed.length
     await runSuperseded(options(commit, queue, environment), { ...check, root,
       execute: async () => { executed.push(name); return { exitCode, stdout: "", stderr: "" } },
-      readFile: async () => JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
       interrupt: async () => {} })
     return executed.length > before ? "ran" : "reused"
   }

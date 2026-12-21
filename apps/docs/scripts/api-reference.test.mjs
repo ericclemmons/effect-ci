@@ -113,6 +113,7 @@ const internalEnvironment = {
   EFFECT_CI_SHA: "set by the repository's GitHub workflows for packages/github/run.run.ts",
   EFFECT_CI_TRACED: "marks commands already under the file tracer",
   EFFECT_CI_UNTRACED_CHECK: "marks a host check whose command runs untraced (trace: false)",
+  EFFECT_CI_ALWAYS_CHECK: "marks a host check that runs a CI.always step",
   EFFECT_CI_TRUSTED_EVIDENCE: "set by the host for trusted check evidence",
   EFFECT_CI_VITE_TASKS: "output marker the CLI parses from its Vite+ probe, not a variable",
   EFFECT_CI_WORKFLOW: "set by the repository's GitHub workflows for packages/github/run.run.ts",
