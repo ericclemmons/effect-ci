@@ -3116,7 +3116,7 @@
   ]
  },
  "landing": {
-  "about": "What landing a pushed commit on main costs after the merge queue passed it. The queue runs every check on the candidate commit; landing then starts main's run for that same commit. Before #767 main's run re-ran every check; after, it borrows the queue's passes for that exact commit (a commit the queue didn't land can't). Container numbers count only containers that did work in the landed run's window (the queue run's idle containers are left out). After #772 the host asks before it starts a check's Container, so main's run of a landed commit starts only its plan's Container.",
+  "about": "What landing a pushed commit on main costs after the merge queue passed it. The queue runs every check on the candidate commit; landing then starts main's run for that same commit. Before #767 main's run re-ran every check; after, it borrows the queue's passes for that exact commit (a commit the queue didn't land can't). Container numbers count only containers that did work in the landed run's window (the queue run's idle containers are left out). After #772 the host asks before it starts a check's Container, so main's run of a landed commit starts only its plan's Container. After #779 it also reuses the checks its queue run planned for main's push: landing starts no Container.",
   "runs": [
    {
     "run": "artifacts-effect-ci-a8debb7db3c13297bec0a55098ec3b0fd7b41841-main",
@@ -3407,6 +3407,41 @@
       "disk": 0.0,
       "cpu": 0.001,
       "total": 0.0014
+     }
+    }
+   },
+   {
+    "run": "artifacts-effect-ci-58f1fdaa9361bdcd4d887d61002e7f1a2e91cea7-main",
+    "commit": "58f1fdaa9361bdcd4d887d61002e7f1a2e91cea7",
+    "queueRun": "artifacts-queue-effect-ci-58f1fdaa9361bdcd4d887d61002e7f1a2e91cea7",
+    "host": {
+     "version": "3d4cce2b"
+    },
+    "after": "#779",
+    "result": "passed",
+    "reused": [
+     "plan",
+     "check",
+     "build",
+     "test and build tutorial",
+     "test",
+     "oracles"
+    ],
+    "reran": [],
+    "profile": {
+     "runId": "artifacts-effect-ci-58f1fdaa9361bdcd4d887d61002e7f1a2e91cea7-main",
+     "totalS": 2.6,
+     "phases": []
+    },
+    "containers": [],
+    "cost": {
+     "containerSeconds": 0,
+     "vcpuSeconds": 0,
+     "usd": {
+      "memory": 0,
+      "disk": 0,
+      "cpu": 0,
+      "total": 0
      }
     }
    }
