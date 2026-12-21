@@ -1,5 +1,6 @@
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 // App runtime deployments of the GitHub App enrollment. Test hosts in test/apps
 // and the copy-out tutorial in examples/demo are not CD targets.
@@ -66,9 +67,21 @@ export const deploy = CI.step<void>("deploy", function* () {
   for (const deployment of deployments) yield* deployment;
 });
 
-// What every push runs, on the Effect CI host too (.github/workflows/monorepo.yml
-// pushes each PR and main there). Deploys aren't part of it: host.yml deploys the
-// host, and the GitHub App enrollment adds `deploy` on main (ci/app-cd.ts).
-export default CI.workflow("monorepo", function* () {
-  yield* validate;
+// A flag going live is announced, with no checkout: its step never needs the tree.
+// The topic is the host secret NTFY_TOPIC, granted to this step only.
+const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
+  const topic = Redacted.value(yield* CI.secret("NTFY_TOPIC"));
+  yield* Effect.promise(() => fetch(`https://ntfy.sh/${topic}`, { method: "POST", body: `🚩 ${flag} is live` }));
+});
+
+// Each event runs its own handler; any other event runs nothing. Pushes, PRs and
+// merge-queue candidates run the checks, on the Effect CI host too
+// (.github/workflows/monorepo.yml pushes each PR and main there). Deploys aren't
+// part of it: host.yml deploys the host, and the GitHub App enrollment adds
+// `deploy` on main (ci/app-cd.ts).
+export default CI.on({
+  Push: () => validate,
+  PullRequest: () => validate,
+  MergeQueue: () => validate,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
 });
