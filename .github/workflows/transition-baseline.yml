@@ -4,9 +4,11 @@
 # scripts/case-study-pairs.ts.
 name: GitHub Actions baseline (transition)
 
-# Pull requests, and main at release (publish.yml dispatches it) or by hand: not every main push.
+# Main's check on push (tests + check), pull requests, releases (publish.yml dispatches it) and by hand.
 on:
   pull_request:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -14,9 +16,11 @@ on:
 permissions:
   contents: read
 
+# A burst of merges to main checks only the newest (main-check); a pull request cancels its older
+# runs; a release or manual run is never cancelled by a push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'push' && 'main-check' || format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   ci:
