@@ -88,3 +88,16 @@ test("Docker bearer exchanges also retain real tokens outside the container", as
     headers: { authorization: `Bearer ${deploymentToken}` },
   }))).text(), "published");
 });
+
+test("a registry login the host already holds authenticates Docker's dummy one, and never leaves the proxy", async () => {
+  const calls: Request[] = [];
+  const proxy = new DeploymentProxy("account", "", async request => { calls.push(request); return new Response("ok"); },
+    { username: "v1", password: "private-push-password" });
+  const dummy = `Basic ${btoa(`${deploymentToken}:${deploymentToken}`)}`;
+  const response = await proxy.fetch(new Request("https://registry.cloudflare.com/v2/account/image/blobs/uploads/",
+    { method: "POST", headers: { authorization: dummy } }));
+  assert.equal(await response.text(), "ok");
+  assert.equal(calls[0]!.headers.get("authorization"), `Basic ${btoa("v1:private-push-password")}`);
+  assert.equal((await proxy.fetch(new Request("https://example.com/", { headers: { authorization: dummy } }))).status, 403,
+    "the login is added only for Cloudflare's registry");
+});
