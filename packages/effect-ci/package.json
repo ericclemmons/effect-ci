@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.201",
+  "version": "0.1.203",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
