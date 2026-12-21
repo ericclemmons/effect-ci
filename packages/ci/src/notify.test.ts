@@ -131,13 +131,13 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   // While it waits: the step list, the question and its buttons.
   assert.equal(updates.length, 1)
   const shown = updates[0]!.split("\n")
-  for (const line of ["3. ⏳ Ship it? — waiting", "Ship it?", "Lint and build passed.", "Approve: Ship it? Reject"])
+  for (const line of ["3. ⏳ Ship it? — waiting", "Ship it?", "Lint and build passed.", "Approve Reject"])
     assert.ok(shown.includes(line), `${line} in\n${updates[0]}`)
   assert.ok(shown.some(line => line.endsWith("✅ lint")) && shown.some(line => line.endsWith("✅ build")))
   const waiting = calls.find(({ body }) => body.blocks?.some((block: any) => block.type === "actions"))!
   assert.deepEqual(waiting.body.blocks.find((block: any) => block.type === "actions"), {
     type: "actions", block_id: "approval:deploy", elements: [
-      { type: "button", text: { type: "plain_text", text: "Approve: Ship it?" }, style: "primary", url: "https://approve.example/approvals/yes?via=slack" },
+      { type: "button", text: { type: "plain_text", text: "Approve" }, style: "primary", url: "https://approve.example/approvals/yes?via=slack" },
       { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: "https://approve.example/approvals/no?via=slack" },
     ] })
   const last = thread.at(-1)!.body
