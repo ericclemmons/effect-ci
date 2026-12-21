@@ -10,6 +10,7 @@
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
 import type { IdentifiedImage } from "./host-images.ts";
+import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { dependencyMarker, dependencyScripts, managedImage, needsInstall, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -27,7 +28,7 @@ export interface Dependencies {
   readonly inputs: ReadonlyArray<string>;
   /** Programs of workspace packages that aren't in the commit: no image links them (see projectScripts). */
   readonly builtPrograms: ReadonlyArray<string>;
-  /** The CLI the image holds. Not in the key: it changes no install. */
+  /** The CLI the image is built with. Not in the key: it changes no install. */
   readonly cliVersion: string;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
   readonly base?: IdentifiedImage;
@@ -273,10 +274,11 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
       ...wanted.filter(path => !missing.has(path) && !wanted.some(other => path.startsWith(`${other}/`)))] };
 };
 
-/** The image's name and registry tag, one per repository, key and CLI version: repositories never share an image.
+/** The image's name and registry tag, one per repository, key and set of CLI dependencies: repositories never share an image.
+ * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
  * Never `image-…`: those are CI.image names. */
-export const dependencyImageName = async (repo: string, { key, base, cliVersion }: Pick<Dependencies, "key" | "base" | "cliVersion">) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliVersion, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
+export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
@@ -393,7 +395,7 @@ export const chooseDependencies = async (options: {
   })]).finally(() => clearTimeout(timer));
   if ("reason" in dependencies) return { reason: dependencies.reason };
   const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
-  // The same dependencies with an older CLI: used while a landed run builds the one with this host's.
+  // The same dependencies, with a CLI that has others: used while a landed run builds the one with this host's.
   if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
