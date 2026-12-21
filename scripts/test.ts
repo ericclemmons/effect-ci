@@ -26,6 +26,7 @@ const concurrency = Number(process.env.TEST_CONCURRENCY ?? 8)
 /** A file slower than this many seconds splits into parts of about this long. */
 const partSeconds = 8
 const maxParts = 6
+const unitTimeoutSeconds = 300
 
 export const files = (): string[] => patterns.flatMap(pattern => globSync(pattern)).sort()
 
@@ -78,7 +79,10 @@ const run = (unit: Unit) => new Promise<boolean>(resolve => {
   let output = ""
   child.stdout.on("data", chunk => { output += chunk })
   child.stderr.on("data", chunk => { output += chunk })
+  // A process that outlives its tests (a handle left open) fails here rather than hanging the shard.
+  const deadline = setTimeout(() => { output += `\n[killed: still running after ${unitTimeoutSeconds} s]`; child.kill("SIGKILL") }, unitTimeoutSeconds * 1000)
   child.on("close", status => {
+    clearTimeout(deadline)
     const seconds = ((Date.now() - started) / 1000).toFixed(1)
     const name = `${unit.file}${unit.part ? ` (part ${unit.part})` : ""}`
     process.stdout.write(status === 0 ? `✔ ${name} ${seconds} s\n` : `✖ ${name} failed (${status}) in ${seconds} s\n${output}\n`)
