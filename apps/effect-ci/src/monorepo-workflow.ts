@@ -1,8 +1,12 @@
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { platformApps } from "../../../.agents/ci.ts";
+import * as CIInternal from "@effect-ci/ci/internal";
 import workflow from "../../../.agents/ci/app-cd.ts";
 import { monorepoAllowed } from "./monorepo-policy.ts";
+
+// CI.on has no name: this run is the repository's, as the CLI names a default export.
+CIInternal.nameWorkflow(workflow, "effect-ci-monorepo");
 
 // Run the root workflow directly, exactly like the consumer examples.
 // No second publication graph, HMD finalizer, version broker or demo release.

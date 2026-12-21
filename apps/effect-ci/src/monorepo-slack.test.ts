@@ -4,7 +4,11 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal";
 import workflow from "../../../.agents/ci/app-cd.ts";
+
+// As monorepo-workflow.ts names it.
+CIInternal.nameWorkflow(workflow, "effect-ci-monorepo");
 import { RunCard } from "../../../packages/github-cloudflare/src/run-card.ts";
 
 // Capture the actual host's presentation options, without starting a Workflow.
@@ -95,7 +99,7 @@ test("failed monorepo validation retains the bar without claiming a successful d
     onEvent: event => { card.update(event); },
   }), /Command failed/);
   const parent = card.render({ statusOnly: true }).text;
-  assert.match(parent, /^✗ monorepo/);
+  assert.match(parent, /^✗ effect-ci-monorepo/);
   assert.match(parent, /[▰▱].*\/10$/);
   assert.doesNotMatch(parent, /steps? done/);
   assert.ok(commands.every(command => !command.includes("cf deploy")));
