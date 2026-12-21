@@ -87,8 +87,9 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
   ]);
 });
 
+// CI empty: under it the stack leaves EFFECT_CI_GITHUB_REPOSITORY to the deploy that set the environment up.
 const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
-  encoding: "utf8", env: { ...process.env, EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
+  encoding: "utf8", env: { ...process.env, CI: "", EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
   stdio: ["ignore", "pipe", "pipe"],
 }).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string> };
 
