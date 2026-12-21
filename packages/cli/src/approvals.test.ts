@@ -51,7 +51,8 @@ test("without a decision the request fails unavailable, and a hosted run reports
   assert.ok(writes[0]!.startsWith(approvalRequestMarker))
   assert.deepEqual(JSON.parse(writes[0]!.slice(approvalRequestMarker.length)), { stepId: "approve PR", title: "Approve?", summary: "Build passed", key: "0123456789abcdef" })
   const approved = await Effect.runPromise(environmentApprovalHandler({ EFFECT_CI_APPROVAL_APPROVE_PR: "true" }).request(request))
-  assert.deepEqual(approved, { decision: "approved" })
+  // The variable that answered it, for the run's output.
+  assert.deepEqual(approved, { decision: "approved", via: "EFFECT_CI_APPROVAL_APPROVE_PR" })
   assert.ok(CIInternal.approvalRequestMarker === approvalRequestMarker)
 })
 
@@ -62,7 +63,7 @@ test("F4: a host's step decision answers only the request it showed; a different
   const hosted = (key: string) => environmentApprovalHandler({ EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_APPROVAL_APPROVE_PR: "true",
     [CIInternal.approvedRequestEnvironmentName("approve PR")]: key })
   try {
-    assert.deepEqual(await Effect.runPromise(hosted(request.key).request(request)), { decision: "approved" })
+    assert.deepEqual(await Effect.runPromise(hosted(request.key).request(request)), { decision: "approved", via: "EFFECT_CI_APPROVAL_APPROVE_PR" })
     const changed = { ...request, summary: "Build passed, and 3 more packages", key: "fedcba9876543210" }
     assert.ok(Exit.isFailure(await Effect.runPromiseExit(hosted(request.key).request(changed))), "the approver never saw this one")
   } finally { process.stderr.write = write }
@@ -91,7 +92,7 @@ test("a local terminal answers one request at a time; environment decisions and 
   assert.deepEqual(deploy, Exit.succeed({ decision: "approved" }))
   assert.deepEqual(migrate, Exit.succeed({ decision: "rejected" }))
 
-  assert.deepEqual(await Effect.runPromise(environmentApprovalHandler({ EFFECT_CI_APPROVAL: "true" }, prompt).request(request)), { decision: "approved" })
+  assert.deepEqual(await Effect.runPromise(environmentApprovalHandler({ EFFECT_CI_APPROVAL: "true" }, prompt).request(request)), { decision: "approved", via: "EFFECT_CI_APPROVAL" })
   const write = process.stderr.write
   process.stderr.write = (() => true) as typeof process.stderr.write
   try {
