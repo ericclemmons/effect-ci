@@ -13,7 +13,7 @@ import {
 } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
-import { cleanCheckoutCommand } from "./source-checkout.ts"
+import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { capturedCommand, readCapturedCommand } from "./captured-command.ts"
 import { makeHostAttemptHandler, type HostAttemptHandler } from "./host-attempt.ts"
@@ -60,6 +60,10 @@ const installedSnapshotRequest = "/tmp/effect-ci-installed-snapshot"
  * ~18.5 s to ~3.3 s, but its Container took 26-52 s to start instead of ~1 s; the run took 30 s
  * longer. */
 const installedSnapshotLimitKiB = 1024 * 1024
+/** The provisioned slot's decline reason when the image itself holds the setup's tools. */
+const provisionedByImage = "image provides the setup"
+/** A setup this fast installed nothing: the image is already provisioned. */
+const provisionedByImageMs = 3_000
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
@@ -634,7 +638,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const installedKey = this.installedKey = provisioned && source
       ? await this.installedSnapshotKey(source.repository, source.revision).catch(() => undefined) : undefined
     const installed = installedKey ? await provisioned?.installed(installedKey).get() : undefined
-    for (const [snapshot, kind] of [[installed, "installed workspace"], [installed ? undefined : await provisioned?.get(), "provisioned image"]] as const) {
+    // An image that already holds everything the setup installs starts faster than any
+    // snapshot of it: a cached image starts in ~0.1 s, a snapshot restore took 7–50 s (PERF-START).
+    const imageProvisioned = !installed && provisioned ? await provisioned.declined() === provisionedByImage : false
+    for (const [snapshot, kind] of [[installed, "installed workspace"], [installed || imageProvisioned ? undefined : await provisioned?.get(), "provisioned image"]] as const) {
       if (!snapshot) continue
       try {
         container.start({
@@ -662,11 +669,17 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       enableInternet: true,
     })
     if (options.setupCommand) {
+      const setupStarted = Date.now()
       const setup = await (await container.exec(["/bin/sh", "-c", options.setupCommand])).output()
       if (setup.exitCode !== 0)
         throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
+      const setupMs = Date.now() - setupStarted
+      console.info("[workspace] setup", { ms: setupMs, image: imageProvisioned ? "provisioned" : "fresh" })
+      // The image already had everything (a baked image): starting it beats restoring a snapshot.
+      if (provisioned && setupMs < provisionedByImageMs) {
+        if (!imageProvisioned) await provisioned.decline(provisionedByImage).catch(() => undefined)
       // Taken before any checkout or project command, so it holds only the host's own provisioning.
-      if (provisioned) {
+      } else if (provisioned) {
         try {
           const snapshot = await container.snapshotContainer({ name: "provisioned" })
           await provisioned.put(snapshot)
@@ -1120,7 +1133,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       lap("checkout")
       // A cache snapshot is transport, not the next run's source workspace. Keep
       // only the declared cache directories; stale outputs and dependencies go away.
-      const clean = await this.run(cleanCheckoutCommand(targetDirectory, this.installedRestored ? [...cachePaths, "node_modules"] : cachePaths))
+      // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
+      // kept only when this checkout has that exact lockfile, so its install has nothing to do.
+      const baked = !this.installedRestored && (await this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker])).exitCode === 0
+      if (baked) ms.baked = 1
+      const clean = await this.run(cleanCheckoutCommand(targetDirectory, this.installedRestored || baked ? [...cachePaths, "node_modules"] : cachePaths))
       if (clean.exitCode !== 0) {
         throw new Error(clean.stderr || clean.stdout || "git clean failed")
       }
