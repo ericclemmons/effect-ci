@@ -563,25 +563,23 @@ test("a zero-config project's scripts run as checks of their own on the host", a
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
-// Since #772/#779 a landed run reuses every check and starts no Container, so nothing saved the
-// installed workspace any more and every check installed again (~15 s each). A landed run whose
-// lockfile has none leaves one: one install, in a step of its own, after its checks.
-test("a landed run whose checks all reused installs once, for the installed workspace; one that has it installs nothing", async () => {
+// A landed run with nothing to run starts no Container: it used to spend ~21 s on a `pnpm install`
+// of its own (#821), to leave a snapshot that a large node_modules never even gets.
+test("a landed run whose checks all reused installs nothing; one that runs a check installs only for it", async () => {
   const project = mkdtempSync(join(tmpdir(), "effect-ci-host-installed-"));
   try {
     const example = fileURLToPath(new URL("../../../examples/zero-config/", import.meta.url));
     mkdirSync(join(project, ".git"));
     mkdirSync(join(project, "app"));
     for (const file of ["package.json", "package-lock.json", "app/index.js"]) writeFileSync(join(project, file), readFileSync(join(example, file)));
-    const landed = (missing: boolean) => runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
-      containers: 20, reuse: async () => true, installedWorkspace: async () => missing }));
-    const missing = await landed(true);
-    assert.equal(missing.failure, undefined, String(missing.failure));
-    const ran = (commands: typeof missing.commands) => commands.filter(({ stepId }) => stepId !== "project workflow")
-      .map(({ stepId, command }) => `${stepId}: ${command.startsWith("# effect-ci install") ? "install" : "other"}`);
-    assert.deepEqual(ran(missing.commands), ["installed workspace: install"]);
-    const saved = await landed(false);
-    assert.deepEqual(ran(saved.commands), [], "every check reused, the installed workspace saved: no Container at all");
+    const installs = async (reused: (stepId: string) => boolean) => {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined,
+        { containers: 20, reuse: async ({ stepId }) => reused(stepId) }));
+      assert.equal(failure, undefined, String(failure));
+      return commands.filter(({ stepId, command }) => stepId !== "project workflow" && command.startsWith("# effect-ci install")).map(({ stepId }) => stepId);
+    };
+    assert.deepEqual(await installs(() => true), []);
+    assert.deepEqual(await installs(stepId => stepId !== "test"), ["test"]);
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
