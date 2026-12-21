@@ -260,3 +260,25 @@ test("an untraced check that passed counts for a later commit with the same tree
   await run("run3", "c1")
   assert.deepEqual(executed, ["c2", "c1"], "no trace says what it reads, so any change reruns it")
 })
+
+test("main's own run of a commit the merge queue landed reuses the queue run's pass of that exact commit, not of another", async () => {
+  const queue = newState(), main = newState()
+  const executed: Array<string> = []
+  const run = (options: SupersedeRun, name: string, commit: string) => runSuperseded(options, {
+    stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit,
+    execute: async () => { executed.push(`${name}@${commit}`); return { exitCode: 0, stdout: `checked ${commit}\n`, stderr: "" } },
+    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+    interrupt: async () => {},
+  })
+  await queue.push("c2")
+  await run({ ...branch(queue, "queue/main/c2"), protected: true }, "queue-run", "c2")
+  await main.push("c2")
+  const landed = { ...branch(main, "main"), landedFrom: queue }
+  assert.equal((await run(landed, "main-run", "c2")).stdout, "checked c2\n", "the queue run's pass is what landed c2")
+  assert.deepEqual(executed, ["queue-run@c2"])
+  assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
+  // Another commit (even with c2's tree) is not what the queue run proved.
+  await main.push("c3")
+  await run({ ...branch(newState(), "main"), landedFrom: queue }, "main-run-2", "c3")
+  assert.deepEqual(executed, ["queue-run@c2", "main-run-2@c3"])
+})

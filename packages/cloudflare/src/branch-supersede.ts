@@ -241,6 +241,9 @@ export interface SupersedeOptions {
   readonly changes: (from: string, to: string) => Promise<Supersede.CommitChanges>
   /** Another branch's coordinator to predict from when this branch has no trace yet (the default branch). */
   readonly fallback?: BranchCoordinatorApi
+  /** The default branch's own run of a commit its merge queue landed: the queue candidate's
+   * coordinator. Its pass of exactly this commit is what landed it, so it counts here. */
+  readonly landedFrom?: BranchCoordinatorApi
   /** `effect-ci-trace` in the workspace image. Default `/usr/local/bin/effect-ci-trace`; without it a
    * check has no trace, so it counts as changed. */
   readonly tracer?: string
@@ -275,18 +278,27 @@ export const branchSupersede = (options: {
   readonly namespace: DurableObjectNamespace
   readonly repository: string
   readonly ref: string | undefined
+  /** The run's commit: on the default branch, it may be one its merge queue landed. */
+  readonly revision?: string
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
   readonly tracer?: string
   readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
-  const branch = options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
+  // A merge queue candidate (refs/effect-ci/queue/<branch>/<commit>) has a coordinator of its own:
+  // only the branch's run of that commit, once it landed, reuses its passes (landedFrom).
+  const queued = options.ref?.match(/^refs\/effect-ci\/queue\/(.+)\/([0-9a-f]{40})$/)
+  const queueOf = (base: string, commit: string) => `queue/${base}/${commit}`
+  const branch = queued ? queueOf(queued[1]!, queued[2]!)
+    : options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
   const isDefault = branch === options.defaultBranch
   return {
     coordinator: branchCoordinator(options.namespace, options.repository, branch),
-    branch, protected: isDefault, changes: options.changes,
+    // A queue candidate is one commit: nothing supersedes it.
+    branch, protected: isDefault || !!queued, changes: options.changes,
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
+    ...(isDefault && options.revision ? { landedFrom: branchCoordinator(options.namespace, options.repository, queueOf(branch, options.revision)) } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {}),
     ...(options.check ? { check: options.check } : {}),
   }
@@ -378,6 +390,16 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const key = checkKey(check)
   const label = checkLabel(check)
   const say = checkLog(options, check)
+
+  // The merge queue passed this exact commit and landed it: that pass is this run's.
+  const proven = options.landedFrom ? await options.landedFrom.latest(key, check.run) : undefined
+  if (proven?.state === "passed" && proven.result && proven.commit === check.commit) {
+    const id = `${check.run}\n${key}`
+    await coordinator.start({ ...proven, id, run: check.run, state: "running", countsFor: [] })
+    await coordinator.update(id, { state: "passed", result: proven.result, ...(proven.reads ? { reads: proven.reads } : {}) })
+    await say(`passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
+    return proven.result
+  }
 
   // An earlier run's attempt that counts for this commit.
   const earlier = await coordinator.latest(key, check.run)

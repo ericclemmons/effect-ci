@@ -315,7 +315,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const { defaultBranch } = await artifacts.info();
   return Cloudflare.branchSupersede({
     namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
-    repository: parameters.repository, ref: parameters.ref, defaultBranch: defaultBranch || "main",
+    repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
   });
 };
