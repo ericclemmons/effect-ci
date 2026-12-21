@@ -149,6 +149,8 @@ export interface GitHost {
   readonly setupImage?: (repo: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
+  /** How long a Container may take to start before the push says so. */
+  readonly containerWaitMs?: number;
 }
 
 const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack)$/;
@@ -432,6 +434,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   const shown = new Set<string>();
   const errorLines = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
   const quietMs = context.pollMs ?? 2000;
+  using waits = containerWaits(progress, context.containerWaitMs);
   /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the
    * run does, so whenever it is quiet `stop` decides whether to keep reading. Returns how many it read. */
   const read = async (stop: () => Promise<boolean>): Promise<number> => {
@@ -462,6 +465,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         let event: RunEvent & { eventId?: number };
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
+        waits.saw(event);
         for (const text of event.error ? errorLines(event) : eventLines(event)) progress(text);
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
@@ -478,6 +482,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     const outcome = await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
     if (outcome !== "running") {
+      waits.stop();
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
       await read(async () => true);
@@ -496,6 +501,41 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   }
   return "running" as const;
 }
+
+/** Says once that a Container is still starting after `ms`: until then a push only shows silence.
+ * Containers that wait together share a line. Nothing here tells why one is slow, so it doesn't guess. */
+export const containerWaits = (progress: (line: string) => void, ms = 2000) => {
+  const waiting = new Map<string, { readonly check: string; readonly since: number; said: boolean }>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const say = () => {
+    timer = undefined;
+    const late = [...waiting.values()].filter(wait => !wait.said && Date.now() - wait.since >= ms);
+    if (late.length) {
+      for (const wait of late) wait.said = true;
+      const names = late.slice(0, 3).map(wait => wait.check).join(", ") + (late.length > 3 ? ` and ${late.length - 3} more` : "");
+      progress(late.length === 1 ? `Container starting: ${names}` : `${late.length} Containers starting: ${names}`);
+    }
+    if ([...waiting.values()].some(wait => !wait.said)) wake();
+  };
+  // A little past the limit, so Containers that started together are said together.
+  const wake = () => { timer ??= setTimeout(say, ms * 1.1); };
+  const stop = () => { stopped = true; clearTimeout(timer); };
+  return {
+    saw(event: RunEvent) {
+      if (stopped || typeof event.stepName !== "string") return;
+      // `start:"<check>"-1`, after `<image>:` in a project's own image (packages/cloudflare's startFork).
+      const name = event.stepName.match(/^(?:[^:["]+:)?start:("(?:[^"\\]|\\.)*")/)?.[1];
+      if (!name) return;
+      if (event.type === "step_started") {
+        waiting.set(event.stepName, { check: JSON.parse(name), since: Date.now(), said: false });
+        wake();
+      } else if (event.type === "step_completed" || event.type === "step_errored") waiting.delete(event.stepName);
+    },
+    stop,
+    [Symbol.dispose]: stop,
+  };
+};
 
 interface RunEvent { readonly type?: string; readonly stepName?: unknown; readonly output?: unknown; readonly error?: { readonly message?: unknown } }
 

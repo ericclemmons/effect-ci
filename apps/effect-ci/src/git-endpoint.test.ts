@@ -157,7 +157,7 @@ const host = () => {
       new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
-      events: (id, cursor) => events(id, cursor), queue, pollMs: 5,
+      events: (id, cursor) => events(id, cursor), queue, pollMs: 5, containerWaitMs: 100,
     });
     let bytes = new Uint8Array();
     const reader = response.body!.getReader();
@@ -508,6 +508,31 @@ test("git push of a run that already ended before the push followed it still pri
   const passed = progress.findIndex(line => line.includes("checks passed"));
   assert.ok(passed > 0, progress.join("\n"));
   assert.ok(progress.slice(0, passed).some(line => line.endsWith("MergeQueue into main")), progress.join("\n"));
+});
+
+test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {
+  const { push, holdRuns, release, setEvents, restore } = host();
+  t.after(restore);
+  holdRuns();
+  let n = 0;
+  const event = (type: string, stepName: string) => `${JSON.stringify({ eventId: ++n, type, stepName })}\n`;
+  let later: ReturnType<typeof setTimeout> | undefined;
+  const slow = ["lint", "test 1 of 2", "test 2 of 2", "build"].map(check => `image-0a1b:start:${JSON.stringify(check)}-1`);
+  setEvents(async () => new Response(new ReadableStream<Uint8Array>({
+    cancel() { clearTimeout(later); },
+    start(controller) {
+      const send = (...lines: string[]) => controller.enqueue(new TextEncoder().encode(lines.join("")));
+      send(event("step_started", 'start:"quick"-1'), event("step_completed", 'start:"quick"-1'), event("step_started", 'command:["lint",1]-1'),
+        ...slow.map(name => event("step_started", name)));
+      later = setTimeout(() => send(event("step_started", 'start:"docs"-1')), 300);
+    },
+  })));
+  const pushing = push("refs/heads/feature", zero, fresh);
+  await new Promise(resolve => setTimeout(resolve, 900));
+  release();
+  const { progress } = await pushing;
+  assert.deepEqual(progress.filter(line => /Containers? starting/.test(line)).map(line => line.replace(/^effect-ci: /, "")),
+    ["4 Containers starting: lint, test 1 of 2, test 2 of 2 and 1 more", "Container starting: docs"]);
 });
 
 /** The host's /runs/<id>/events while a run is held: one step's output at a time, until it ends. */
