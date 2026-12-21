@@ -92,7 +92,6 @@ const internalEnvironment = {
   EFFECT_CI_PLAN: "heredoc delimiter in the host's plan command, not a variable",
   EFFECT_CI_EVENT_FD: "pipe the CLI opens for runtime events to its child",
   EFFECT_CI_EXTERNAL_ID: "set by the repository's GitHub workflows to name a check run",
-  EFFECT_CI_HOST_NAME: "set on the host Worker by its deploy: names its registry repository for images runs build",
   EFFECT_CI_HOST_WORKSPACE: "set by the host on workspace commands",
   EFFECT_CI_HOST_CHECK: "marks the host command that runs one planned check, which the host supersedes by inputs",
   EFFECT_CI_HOST_EVIDENCE: "set by the host: where a hosted run reports its passing checks for receipts",

@@ -86,7 +86,7 @@ export const deploy = CI.step<void>("deploy", function* () {
 // landed main runs. It runs in an image with Docker, so a changed CI.image deploys from the host too.
 // Reused like any step when its inputs are unchanged; when a host deploy restarts the run, the
 // relaunched step's deploy finds nothing to change.
-const hostSecrets = ["HOST_DEPLOY_TOKEN", "HOST_TOKEN_ISSUER", "HOST_OPERATOR_EMAILS", "HOST_NAME", "HOST_ACCOUNT_ID"];
+const hostSecrets = ["HOST_DEPLOY_TOKEN", "HOST_TOKEN_ISSUER", "HOST_OPERATOR_EMAILS"];
 // Not `yield* validate` here: the Push handler runs it first, so the host checks it once, as its own
 // checks, and this step's Container runs only the deploy (a dependency would rerun every untraced test in it).
 export const deployHost = CI.step("deploy host", function* () {
@@ -98,8 +98,8 @@ export const deployHost = CI.step("deploy host", function* () {
   return yield* workspace.exec([
     'CI=true EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare',
     'CLOUDFLARE_API_TOKEN="$HOST_DEPLOY_TOKEN" EFFECT_CI_TOKEN_ISSUER="$HOST_TOKEN_ISSUER"',
-    'EFFECT_CI_OPERATOR_EMAILS="$HOST_OPERATOR_EMAILS" CLOUDFLARE_ACCOUNT_ID="$HOST_ACCOUNT_ID" EFFECT_CI_WORKER_NAME="$HOST_NAME"',
-    'pnpm exec alchemy deploy --stage "$HOST_NAME" --yes',
+    'EFFECT_CI_OPERATOR_EMAILS="$HOST_OPERATOR_EMAILS" CLOUDFLARE_ACCOUNT_ID="$EFFECT_CI_DEPLOY_ACCOUNT_ID" EFFECT_CI_WORKER_NAME="$EFFECT_CI_HOST_NAME"',
+    'pnpm exec alchemy deploy --stage "$EFFECT_CI_HOST_NAME" --yes',
   ].join(" "));
   // The deploy builds the repository browser and bundles the Worker: in the default 4 GiB it peaked
   // at 3.99 GiB and the Container killed it (effect-ci-checks, 2026-12-21).
