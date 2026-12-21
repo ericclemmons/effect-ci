@@ -605,13 +605,13 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | --- | --- |
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
 | Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once. Each check in its own Container |
-| Snapshot ledger alarm (no cron) | Keeps a Container snapshot only while runs reuse it. The ledger, the `WorkspaceContainer` named `snapshots:v1`, wakes only for its next due snapshot: one not restored in 24 hours, or one a newer snapshot replaced. It deletes those by id. An idle host never wakes. An approval's checkpoint goes when the approval is answered ([`snapshot-sweep.ts`](./src/snapshot-sweep.ts "source")) |
+| Snapshot ledger alarm (no cron) | Keeps a Container snapshot only while runs reuse it. The ledger, the `WorkspaceContainer` named `snapshots:v1`, wakes only for its next due snapshot: one not restored in 24 hours, or one a newer snapshot replaced. It deletes those by id. Main's latest installed workspace and the provisioned image it starts from are kept until a newer one replaces them. An idle host never wakes. An approval's checkpoint goes when the approval is answered ([`snapshot-sweep.ts`](./src/snapshot-sweep.ts "source")) |
 | Durable Object `BranchCoordinator` | One per repository and branch: a new commit supersedes only the checks whose inputs it changed |
 | Workflow `<worker>-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run, and on a default-branch push re-reads `export const schedule` |
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Each run writes its own branch's namespace and reads its own and the default branch's; merge-queue runs only read. Objects expire 30 days after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
+| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Each run writes its own branch's namespace and reads its own and the default branch's; merge-queue runs only read. Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 

@@ -362,3 +362,26 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")
 })
+
+// RETENTION: snapshots go after ~1 day idle (the snapshot ledger's alarm). Reuse never reads
+// one: a branch's pass lives in its BranchCoordinator (and receipts in CheckReceipts), both
+// Durable Object storage with no expiry. Only the first push after the sweep starts colder.
+test("a branch idle past the snapshot sweep still reuses its pass, before any Container", async () => {
+  const feature = newState()
+  const executed: Array<string> = []
+  const check = { stepId: "test", command: `${untracedCheckMarker} node --test`, cwd: root }
+  await feature.push("c2")
+  await runSuperseded(branch(feature, "feature"), {
+    ...check, root, run: "run1", commit: "c2",
+    execute: async () => { executed.push("c2"); return { exitCode: 0, stdout: "tested c2\n", stderr: "" } },
+    readFile: async () => undefined, interrupt: async () => {},
+  })
+  const now = Date.now
+  Date.now = () => now() + 25 * 60 * 60 * 1000 // a day later: every snapshot of the branch swept
+  try {
+    await feature.push("c3") // c2's tree
+    assert.equal((await reusedResult(branch(feature, "feature"), { ...check, run: "run2", commit: "c3" }))?.stdout, "tested c2\n",
+      "the pass, found before any Container or snapshot")
+  } finally { Date.now = now }
+  assert.deepEqual(executed, ["c2"])
+})

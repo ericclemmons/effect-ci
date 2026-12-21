@@ -32,6 +32,9 @@ test("the snapshot ledger arms an alarm only for its next due snapshot, and swee
         await ledger.recordSnapshot('b',{slot:'s'});log.push(['replaced',at()]);
         alarm=null;await ledger.alarm();log.push(['swept',at(),[...deleted],[...data.keys()].filter(k=>k.startsWith('snapshot:'))]);
         await ledger.forgetSnapshots(['b']);alarm=null;await ledger.alarm();log.push(['empty',at()]);
+        await ledger.recordSnapshot('main1',{slot:'installed:demo',keepMs:Infinity});log.push(['main kept',at()]);
+        await ledger.recordSnapshot('main2',{slot:'installed:demo',keepMs:Infinity});log.push(['main replaced',at()]);
+        alarm=null;deleted.length=0;await ledger.alarm();log.push(['main swept',at(),[...deleted],[...data.keys()].filter(k=>k.startsWith('snapshot:'))]);
         return Response.json(log);
       }};` },
     bundle: true, write: false, format: "esm", target: "esnext",
@@ -55,6 +58,9 @@ test("the snapshot ledger arms an alarm only for its next due snapshot, and swee
       ["replaced", 1], // `a` is due now: batched a minute out
       ["swept", day, ["a"], ["snapshot:b"]], // only the due id; next wake is `b`'s
       ["empty", null], // nothing left: no alarm
+      ["main kept", null], // main's latest is kept until replaced: nothing to wake for
+      ["main replaced", 1], // main's previous one is due now
+      ["main swept", null, ["main1"], ["snapshot:main2"]], // main's latest stays, with no alarm
     ])
     // Storage refused `a` (409): kept, and retried in 10 minutes, not every minute.
     const refused = await call({ canDelete: true, refuse: "a" })

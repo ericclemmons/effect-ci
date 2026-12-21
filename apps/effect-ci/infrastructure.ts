@@ -272,10 +272,10 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       ContainerBudget: Cloudflare.DurableObject("ContainerBudget", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
-      // writes it, for default-branch runs; every object expires 30 days after upload.
+      // writes it, for default-branch runs; every object expires a day after upload.
       ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
-        lifecycleRules: [{ id: "expire-30-days", deleteObjectsTransition: { condition: { type: "Age", maxAge: 30 * 24 * 60 * 60 } },
+        lifecycleRules: [{ id: "expire-1-day", deleteObjectsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } },
           abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } } }],
       }) } : {}),
       EFFECT_CI_PROJECT_ROOT: profile.root, ...(profile.instance ? { EFFECT_CI_INSTANCE_TYPE: profile.instance } : {}),

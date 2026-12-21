@@ -542,6 +542,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   private installedRestored = false
   /** The installed-workspace key this container's checkout resolved, if the host has one. */
   private installedKey: string | undefined
+  private installedRepository: string | undefined
   private workingCheckpointId: string | undefined
 
   // Memory alone cannot distinguish a clean ancestor from command output after
@@ -597,6 +598,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const entries = await this.ctx.storage.list<LedgerEntry>({ prefix: "snapshot:" })
     if (!entries.size) return
     const due = Math.min(...[...entries.values()].map(entry => entry.at + entry.keepMs))
+    // Only kept-until-replaced snapshots (main's latest): nothing to wake for.
+    if (!Number.isFinite(due)) return
     const next = Math.max(Date.now() + floor, due)
     const armed = await this.ctx.storage.getAlarm()
     if (armed === null || armed > next) await this.ctx.storage.setAlarm(next)
@@ -677,6 +680,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const configuredImage = container.images[imageName]
     const provisioned = options.setupCommand ? await this.provisionedImage(configuredImage ?? imageName, options.setupCommand) : undefined
     // Only a container provisioned from the image or its snapshots may use or save one.
+    this.installedRepository = source?.repository
     const installedKey = this.installedKey = provisioned && source
       ? await this.installedSnapshotKey(source.repository, source.revision).catch(() => undefined) : undefined
     const installed = installedKey ? await provisioned?.installed(installedKey).get() : undefined
@@ -728,7 +732,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         try {
           const snapshot = await container.snapshotContainer({ name: "provisioned" })
           await provisioned.put(snapshot)
-          await this.tookSnapshot(snapshot, { slot: provisioned.slot })
+          // Kept until a newer one replaces it: every push, main's included, starts from it.
+          await this.tookSnapshot(snapshot, { slot: provisioned.slot, keepMs: Infinity })
         }
         catch (error) { console.warn("[workspace] provisioned image not saved", String(error)) }
       }
@@ -803,7 +808,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const started = Date.now()
       const snapshot = await this.container().snapshotContainer({ name: "installed" })
       await store.put(snapshot)
-      await this.tookSnapshot(snapshot)
+      // Main's latest installed workspace (only default-branch runs save one) is kept until main's
+      // next one replaces it; branches' snapshots go after a day unused.
+      await this.tookSnapshot(snapshot, { slot: `installed:${this.installedRepository}`, keepMs: Infinity })
       console.info("[workspace] installed workspace saved", { key: this.installedKey, ms: Date.now() - started })
     } catch (error) { console.warn("[workspace] installed workspace not saved", String(error)) }
   }
