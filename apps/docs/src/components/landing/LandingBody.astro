@@ -36,7 +36,7 @@ const slowest = Math.max(...events.map(event => event.scene.median.github))
 const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
   .map(line => line.replace(/^\[(check-\w)\] node check\.mjs \w: /, "$1: "))
 // The walkthrough's deploy (examples/demo/tutorial/ci.conditional.ts), written for intent.
-// The workflow's `event` and `event.branch` merged in #663, release pending; the shipped form is CI.when(CI.Condition.ref(…)).
+// The workflow's `event` and `event.branch` shipped in 0.1.98 (#663); CI.always landed in #664.
 const conditional = `import * as CI from "effect-ci"
 
 export default CI.workflow("ci", function* ({ event }) {
@@ -129,7 +129,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
     <p>Every step is cached, signed and reused by default when its traced inputs are unchanged, <code>package.json</code> scripts included, on any branch. A pass that wrote nothing is skipped on its host-signed receipt. A pass that wrote files, like a build, runs through the Vite+ task cache, which restores its outputs without running it. The only opt-out is <code>CI.always</code>, for a step that must run every time.</p>
-    <p class="note">Merged in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, release pending. In the released CLI, only steps marked <code>CI.check</code> are reused across branches; zero-config scripts run again on main.</p>
+    <p class="note">Landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, after effect-ci 0.1.98; it ships in the next release. Until then, only steps marked <code>CI.check</code> are reused across branches.</p>
   </Fragment>
   <div class="matrix">
     <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
@@ -230,7 +230,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
     <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time, since its target account isn't one of its traced inputs.</p>
-    <p class="note"><code>CI.always</code> (<a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>) and <code>event.branch</code> (<a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>) are merged, release pending. In the released CLI, the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
+    <p class="note"><code>event.branch</code> shipped in effect-ci 0.1.98 (<a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>). <code>CI.always</code> landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a> and ships in the next release.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />
@@ -395,7 +395,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     <div class="github-bridge">
       <p><b>Already on GitHub?</b> Keep your pull-request flow. One Actions job runs <code>npx effect-ci push</code>: the host runs the checks, streams them into the job log, and the job goes red when one fails. No GitHub App.</p>
       <Code code={githubBridge} lang="yaml" meta='title=".github/workflows/ci.yml: the step"' />
-      <p class="note">Trimmed to intent: <a href="https://github.com/ericclemmons/effect-ci/blob/main/examples/github-actions-bridge/.github/workflows/ci.yml">the full example</a> also fetches full history and names a pull request's branch. Its CLI fix is merged (<a href="https://github.com/ericclemmons/effect-ci/pull/665">#665</a>) but not released yet; until it is, run it as <code>GITHUB_ACTIONS=false npx effect-ci push</code>. One result per pull request; per-check results need the GitHub App on the <a href="/apps/effect-ci/demo-host/">complete demo host</a>.</p>
+      <p class="note">Trimmed to intent: <a href="https://github.com/ericclemmons/effect-ci/blob/main/examples/github-actions-bridge/.github/workflows/ci.yml">the full example</a> also fetches full history and names a pull request's branch. One result per pull request; per-check results need the GitHub App on the <a href="/apps/effect-ci/demo-host/">complete demo host</a>.</p>
     </div>
   </Fragment>
   <Fragment slot="typical">
