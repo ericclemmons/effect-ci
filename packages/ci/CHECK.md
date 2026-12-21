@@ -1,69 +1,48 @@
 # CI.check
 
-Pipe a step through `CI.check` for an assertion that returns no workspace or
-domain result: `CI.step("lint", body).pipe(CI.check)`. It succeeds or fails.
-Dependencies belong in the body, just as they do in any step.
+Every step is cached, signed and reused by default. When a step's traced inputs
+are unchanged since a pass, the step is not run again, and the files it wrote
+come back:
 
-Its body may end with `workspace.exec(...)`. The check discards that
-workspace, so a runner never commits or snapshots it after the command passes.
-A long hosted test step then has no post-command snapshot that can fail when its
-container is replaced.
-
-[Inspect required files](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
-
-A check has no side effects, so a trusted runner may reuse its pass instead of
-running it again. The runner's check cache decides which evidence it trusts: a
-signed pass for the same commit, or for the same traced inputs on any commit.
-Missing or invalid evidence runs the check normally.
-
-[Reusable check](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
-
-Use a plain step for builds and deployments. Use [CI.optional](./WORKFLOW.md#optional)
-when a failed assertion may be reported as a warning.
-
-## Every step is reusable by default
-
-You rarely need `CI.check`. Every step is reusable unless it has a side effect:
-
-| Step | Reused when the inputs match |
+| Step on main, same inputs as a branch pass | What happens |
 | --- | --- |
-| `ci run lint` (zero-config package.json script) | any pass: each script is a check |
-| `CI.step("lint", …)` | a pass that wrote no files |
-| `CI.step("build", …)` writing `dist/` | never: a later step reads `dist/` (Vite+ still replays it) |
-| `CI.step("lint", …).pipe(CI.check)` | any pass, even one that wrote files |
-| `deploy`, `release:npm`, `"ci": "wrangler deploy"` | never |
-| `CI.step(…).pipe(CI.sideEffect)` | never |
+| `ci run lint` (wrote nothing) | `◆ lint … verified by the receipt for host-run:…`: skipped |
+| `ci run build` (wrote `dist/`) | `$ node scripts/build.js ⚡ cached`: the Vite+ cache restores `dist/` |
+| an approved step | reuses its pass and replays its approval: `⚡ previously approved` |
+| `CI.step(…).pipe(CI.always)` | runs |
 
-A step always runs when any of these is true:
+A pass that wrote nothing is skipped on its host receipt (or signed Git notes).
+A pass that wrote files runs through Vite+, whose cache restores what it wrote
+without running it. Any changed input runs the step, and the run prints the
+first difference. `effect-ci run --force` runs everything.
 
-- Its name has a side-effect word: deploy, release, publish, ship, push, upload,
-  promote, rollback, migrate, seed, provision, apply, destroy, teardown, tag,
-  version, changeset, notify, sync, install, prepare. npm hooks count too, such
-  as `prepublishOnly` or `postversion`.
-- A zero-config script's command deploys, publishes, releases, pushes, uploads,
-  promotes, rolls back or migrates (`"ci": "wrangler deploy"`).
-- It has a `CI.rollback`.
-- It is piped through `CI.sideEffect`:
+Only traced commands are reused: a package.json script run through Vite+ with
+`workspace.exec("pnpm build")`. A command Vite+ doesn't trace always runs.
+
+## CI.always
+
+The one opt-out. A step that must run every time, such as a smoke test against
+production, opts out of receipts, the Vite+ cache and step replay:
 
 ```ts
-export const warm = CI.step("warm cache", function* () {
+export const smoke = CI.step("smoke", function* () {
   const workspace = yield* CI.workspace
-  yield* workspace.exec("pnpm warm") // writes to a remote cache
-}).pipe(CI.sideEffect)
+  yield* workspace.exec("pnpm smoke")
+}).pipe(CI.always)
 ```
 
-An approval, a `CI.secret`, a `concurrency` group or a published `CI.Artifact`
-does not stop reuse, just as it does not stop step replay: an approved step with
-the same inputs reuses its pass and its approval. A step that writes the files it
-publishes wrote files, so it runs.
+A deploy reuses like any step: with the same inputs, it already deployed them.
+When its target is not one of its traced inputs, such as a token or account in
+the environment that differs between a branch and main, pipe it through
+`CI.always`.
 
-A step is reused only through a host receipt or signed evidence for a traced
-command (a package.json script run through Vite+). `effect-ci run --force` runs
-everything.
+## CI.check (deprecated)
 
-The word lists are `CI.sideEffectWords` and `CI.sideEffectCommandWords`.
-`CI.looksLikeSideEffect("release:npm")` applies them to a name and an optional
-command, and `CI.reusableBy` gives a step's rule: `"check"`, `"step"` or
-`undefined` (always runs).
+`CI.step("lint", body).pipe(CI.check)` is now the same as `CI.step<void>("lint", body)`:
+a step that returns no workspace, so a runner never snapshots it. A check cache
+without `reusesSteps`, such as commit-keyed notes, is still asked only about
+`CI.check` steps.
 
+[Inspect required files](../../examples/workspace/.agents/ci/actions.ts#symbol=inspect "source")
+[Reusable check](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
 [Reuse](../../examples/verification-evidence)

@@ -63,8 +63,8 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
     const { repo: _, ...check } = subject
     for (const entry of entries) {
       if (canonical(entry.subject) !== canonical(check)) continue
-      if (request.onlyWithoutWrites && !writesNothing(entry.evidence)) {
-        yield* Effect.logInfo(`${request.stepId}: the receipt for ${entry.agent} (${entry.issuedAt}) wrote files, so the step runs`)
+      if (!writesNothing(entry.evidence)) {
+        yield* Effect.logWarning(`${request.stepId}: the receipt for ${entry.agent} (${entry.issuedAt}) wrote files: Vite+ restores them from its cache`)
         continue
       }
       const mismatch = inputEvidenceMismatchAt(request.workspace.cwd, entry.evidence)

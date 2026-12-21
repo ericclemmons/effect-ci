@@ -29,9 +29,8 @@ export interface InputEvidence {
   readonly env: Readonly<Record<string, string | null>>
   /** Present when the run read `node_modules`: those reads are covered by this instead. */
   readonly lockfile?: LockfileEvidence
-  /** The files the run wrote, as Vite+ recorded them. Absent: unknown. A step that is reusable by
-   * default (not an explicit `CI.check`) reuses only a pass that wrote nothing, since a later step
-   * may read what it writes. */
+  /** The files the run wrote, as Vite+ recorded them. Absent: unknown. Only a pass that wrote
+   * nothing is skipped on its receipt; one that wrote files runs through Vite+, which restores them. */
   readonly writes?: ReadonlyArray<string>
 }
 

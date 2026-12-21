@@ -240,7 +240,8 @@ export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions)
   lookup: (request) => Effect.sync(() => {
     if (!request.trace || request.workspace.kind !== "local") return false
     return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>
-      (!request.onlyWithoutWrites || writesNothing(evidence)) &&
+      // A pass that wrote files runs again: Vite+ restores what it wrote from its cache.
+      writesNothing(evidence) &&
       verify(null, Buffer.from(canonical(evidence)), options.publicKey, Buffer.from(signature, "base64url")) &&
       matchesInputEvidence(request.workspace.cwd, evidence))
   }),
