@@ -248,9 +248,9 @@ const pushThroughHost = async (options: {
   const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
   const began = Date.now()
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal) => answerPushApproval(approval, {
+  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal, waited) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal,
+    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
   })))
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
