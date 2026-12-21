@@ -53,8 +53,9 @@ receipts. Build-output caching and PR approval are separate decisions.
 ## Survive rebases and squashes
 
 Commit evidence stops matching once a PR is rebased or squashed. Input evidence
-reuses a check run through Vite+ (a package.json script) when the files and
-env vars its trace saw are unchanged, on any commit.
+reuses a check run through Vite+ (a package.json script) when the files its
+trace saw are unchanged, on any commit. A check whose Vite+ task declares an env
+var that is set, or that reads an untracked `.env` file, leaves no evidence.
 
 [Source](./.agents/ci/actions.ts#symbol=inputsLint "source")
 

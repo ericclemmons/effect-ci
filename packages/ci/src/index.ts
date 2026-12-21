@@ -2139,6 +2139,9 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     // Only explicit bindings can restore a marked name.
     const commandEnvironment = inheritedEnvironment()
     for (const [name, value] of bindings ?? []) commandEnvironment[name] = Redacted.value(value)
+    // Vite+ keys a task's cache by a plain hash of each variable the task declares, and sends it to the
+    // remote cache: a command given a secret never uses that cache.
+    if (bindings?.size) commandEnvironment.VP_REMOTE_CACHE = "off"
     const colorDepth = output === "inherit"
       && process.env.FORCE_COLOR === undefined
       && process.env.NO_COLOR === undefined

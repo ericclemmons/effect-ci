@@ -3,6 +3,7 @@ import { createHash, sign, verify } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { CheckCache, CheckCacheRequest } from "./index.ts"
+import * as Trace from "./trace.ts"
 import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
@@ -99,6 +100,12 @@ const trackedPackages = (root: string): ReadonlySet<string> => {
   return tracked
 }
 
+/** A file that holds variables and Git doesn't track: like a set variable, its hash is never published. */
+const holdsVariables = (root: string, path: string): boolean => {
+  if (!Trace.variablesFile(path)) return false
+  try { return execFileSync("git", ["ls-files", "--", path], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) === "" } catch { return true }
+}
+
 /** The lockfile that stands for `node_modules`: trust a frozen-lockfile install. */
 const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
   for (const [path, manager] of Object.entries(lockfiles)) {
@@ -110,13 +117,17 @@ const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
 }
 
 /**
- * Ask Vite+ what the run it just cached read. Undefined when any step is not cached.
+ * Ask Vite+ what the run it just cached read. Undefined when any step is not cached, or read a
+ * variable that is set (its cache key includes it) or an untracked `.env` file.
  * Reads inside `node_modules` of files Git doesn't track are replaced by the lockfile's digest and the package
  * manager, so evidence from macOS matches a Linux install of the same lockfile.
  */
 export const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
   const body = execFileSync("sh", ["-c", 'PATH="$PATH:$PWD/node_modules/.bin" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
     cwd,
+    // The CLI's own environment holds secrets its commands never get, and Vite+ sends the remote cache a
+    // plain hash of each variable a task declares. The run it just cached is in the local cache.
+    env: { ...process.env, VP_REMOTE_CACHE: "off" },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     maxBuffer: 16 * 1024 * 1024,
@@ -154,7 +165,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   const writes = steps.every(step => step.cache?.baseline?.outputs === undefined || Array.isArray(step.cache.baseline.outputs))
     ? [...new Set(steps.flatMap(step => step.cache?.baseline?.outputs ?? []))].sort() : undefined
   const inputs: Record<string, PathEvidence> = {}
-  const env: Record<string, string | null> = {}
+  const env: Record<string, null> = {}
   let dependencies = false
   // What Git tracks under node_modules folders, such as a fixture: no install brings it back.
   let known: ReadonlySet<string> | undefined
@@ -169,12 +180,13 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
         if (!existsSync(absolute)) {
           if (!input.mayBeMissing) return undefined
           inputs[path] = { type: "missing" }
-        } else inputs[path] = { type: "file", sha256: digestFile(absolute), ...(input.mayBeMissing ? { mayBeMissing: true } : {}) }
+        } else if (holdsVariables(plan.workspaceRoot, path)) return undefined
+        else inputs[path] = { type: "file", sha256: digestFile(absolute), ...(input.mayBeMissing ? { mayBeMissing: true } : {}) }
       } else inputs[path] = input
     }
     for (const name of fingerprint?.env ?? []) {
-      const value = process.env[name]
-      env[name] = value === undefined ? null : sha256(value)
+      if (process.env[name] !== undefined) return undefined
+      env[name] = null
     }
   }
   // Without a lockfile, nothing stands for what was installed: no evidence.
@@ -198,7 +210,7 @@ export const localEvidenceFileSystem = (root: string): EvidenceFileSystem => ({
   },
   sha256: path => digestFile(resolve(root, path)),
   entries: path => readdirSync(resolve(root, path)),
-  env: name => process.env[name] === undefined ? null : sha256(process.env[name]!),
+  env: name => process.env[name] !== undefined,
   packageManager: () => packageManager(root),
 })
 
@@ -244,8 +256,8 @@ export const writeInputEvidenceRecords = (
 }
 
 /**
- * Reuses a passing Vite+ check when every file and env var it read is unchanged, on any
- * commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
+ * Reuses a passing Vite+ check when every file it read is unchanged and no env var it
+ * declares is set, on any commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
  * Commands without a Vite+ trace always run.
  */
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({

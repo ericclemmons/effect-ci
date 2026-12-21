@@ -25,8 +25,9 @@ export interface InputEvidence {
    * monorepo package. A sibling package's check never matches it. */
   readonly directory?: string
   readonly inputs: Readonly<Record<string, PathEvidence>>
-  /** SHA-256 of each env var value the run's cache key includes. */
-  readonly env: Readonly<Record<string, string | null>>
+  /** The env vars the run's cache key includes, each unset (null). A run with one set leaves no
+   * evidence: evidence is published, and even a hash lets anyone guess a short value. */
+  readonly env: Readonly<Record<string, null>>
   /** Present when the run read `node_modules`: those reads are covered by this instead. */
   readonly lockfile?: LockfileEvidence
   /** The files the run wrote, as Vite+ recorded them. Absent: unknown. Only a pass that wrote
@@ -48,8 +49,8 @@ export interface EvidenceFileSystem {
   readonly kind: (path: string) => "file" | "dir" | "missing" | "other"
   readonly sha256: (path: string) => string
   readonly entries: (path: string) => ReadonlyArray<string>
-  /** SHA-256 of the env var's value, or null when it is unset. */
-  readonly env: (name: string) => string | null
+  /** Whether the env var is set. */
+  readonly env: (name: string) => boolean
   readonly packageManager: () => string | undefined
 }
 
@@ -103,8 +104,9 @@ export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileS
       }
     }
   }
-  for (const [name, digest] of Object.entries(evidence.env)) {
-    if (fs.env(name) !== digest) return `env ${name} changed`
+  for (const [name, recorded] of Object.entries(evidence.env)) {
+    // An older version recorded a hash of the value: it never counts.
+    if (recorded !== null || fs.env(name)) return `env ${name} is set, or was when it passed`
   }
   return undefined
 }
