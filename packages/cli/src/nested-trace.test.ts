@@ -57,10 +57,10 @@ export default CI.workflow("nested", () => build)
     rmSync(root, { force: true, recursive: true })
   }})
 
-// A command's own script can start a cached `vp run`. Vite+ 1.9 and earlier can't spawn its task
-// inside our trace on macOS or Linux ("os error 22"; fixed by voidzero-dev/vite-task#1045).
-// effect-ci sees the cached `vp run` in the script before it runs, and runs it once untraced.
-test("a traced command that starts a cached vp run still runs its task", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
+// A command's own script can start a cached `vp run`. The repo's Vite+ (1.10 and later, after
+// voidzero-dev/vite-task#1045) starts the task inside our trace, so the command is traced and cached.
+// Vite+ 1.9 and earlier can't ("os error 22"): untraceable.oracle.ts covers that path by version.
+test("a traced command that starts a cached vp run still runs its task, traced", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-vite-plus-"))
   try {
     mkdirSync(join(root, ".agents"), { recursive: true })
@@ -94,7 +94,7 @@ export default CI.workflow("nested", () => check)
     const output = result.stdout + result.stderr
     assert.equal(result.status, 0, output)
     assert.doesNotMatch(output, /os error 22/)
-    assert.match(output, /not cached \(untraceable\): Vite\+ 1\.8\.0 can.t start a cached task/)
+    assert.doesNotMatch(output, /not cached/)
     assert.equal(readFileSync(join(root, "linted.txt"), "utf8"), "linted")
   } finally {
     rmSync(root, { force: true, recursive: true })
