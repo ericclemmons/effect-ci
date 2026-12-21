@@ -55,8 +55,8 @@ const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | u
   if (line) {
     try {
       const value = JSON.parse(line.slice(CIInternal.approvalRequestMarker.length)) as Record<string, unknown>;
-      const stepId = text(value.stepId, 128), title = text(value.title, 200), summary = text(value.summary, 2000);
-      if (stepId && title && summary && CIInternal.approvalEnvironmentName(stepId) !== "EFFECT_CI_APPROVAL_") {
+      const stepId = text(value.stepId, 128), title = text(value.title, 200), summary = text(value.summary, 2000) ?? "";
+      if (stepId && title && CIInternal.approvalEnvironmentName(stepId) !== "EFFECT_CI_APPROVAL_") {
         const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
         // From the workspace: only a short hex hash reaches the rerun's command line.
         const key = typeof value.key === "string" && /^[a-f0-9]{8,64}$/.test(value.key) ? value.key : undefined;

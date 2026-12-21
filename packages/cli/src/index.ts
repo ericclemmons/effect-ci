@@ -347,6 +347,8 @@ interface ParsedInvocation {
   /** Number of `-v` flags: 1 logs step details, 2 or more also logs debug details. */
   readonly verbose: number
   readonly force: boolean
+  /** How concurrent steps read: each line named by its step (default), or one step at a time. */
+  readonly log: "prefixed" | "grouped"
 }
 
 interface StepLog {
@@ -398,6 +400,7 @@ const parseInvocation = (
         help: { short: "h", type: "boolean" },
         verbose: { short: "v", type: "boolean", multiple: true },
         force: { type: "boolean" },
+        log: { type: "string" },
       },
       strict: true,
     })
@@ -418,6 +421,10 @@ const parseInvocation = (
       `Unknown output format: ${format}. Expected text, json, mermaid, or dot.`,
     )
   }
+
+  const log = parsed.values.log ?? "prefixed"
+  if (log !== "prefixed" && log !== "grouped")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Unknown --log: ${log}. Expected prefixed or grouped.`)
 
   // Retain an explicit output contract even if later semantic validation fails.
   onFormat?.(format)
@@ -455,6 +462,7 @@ const parseInvocation = (
     targets,
     verbose: (parsed.values.verbose as boolean[] | undefined)?.length ?? 0,
     force: parsed.values.force === true,
+    log,
     ...(target ? { target } : {}),
   }
 }
@@ -474,7 +482,7 @@ Usage:
   ci oidc -- <deploy command>
   ci                            Show this help and project targets
   ci --version [-v]             Print the running effect-ci version (-v: which install runs)
-  ci run [targets...] [--force] [--format=text|json]
+  ci run [targets...] [--force] [--log=prefixed|grouped] [--format=text|json]
   ci plan [targets...] [--format=text|json|mermaid|dot]
   ci list [--format=text|json]
   ci doctor [--format=text|json]  Check host access without starting a run
@@ -992,6 +1000,7 @@ export const main = async (
       ? program.local({ root, workflowPath })
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(workflow).length > 0, overrides.source), ...overrides }
+    if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
@@ -1015,6 +1024,7 @@ export const main = async (
           },
           mode: invocation.command === "plan" ? "plan" : "execute",
           ...(invocation.force ? { force: true } : {}),
+          log: invocation.log,
           ...(format === "json" || format === "mermaid" || format === "dot"
             ? { output: "silent" as const }
             : configured.output

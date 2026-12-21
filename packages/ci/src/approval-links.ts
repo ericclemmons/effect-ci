@@ -129,7 +129,7 @@ export const handleApprovalLink = async (request: Request, options: {
   const label = claims.decision === "approved" ? waiting.approveLabel ?? "Approve" : waiting.rejectLabel ?? "Reject"
   if (request.method === "GET" || request.method === "HEAD") {
     return page(200, waiting.title, `<p class="run">${escape(waiting.workflowId)} · ${escape(waiting.stepId)}</p>` +
-      `<p class="summary">${escape(waiting.summary)}</p>` +
+      (waiting.summary ? `<p class="summary">${escape(waiting.summary)}</p>` : "") +
       `<form method="post"><button${claims.decision === "rejected" ? ` class="reject"` : ""}>${escape(label)}</button></form>`)
   }
   if (request.method !== "POST") {

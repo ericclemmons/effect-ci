@@ -274,7 +274,7 @@ function* approveBodyV2() {
 const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const root = mkdtempSync(join(tmpdir(), "oracle-approval-replay-"))
   const project = join(root, "project"), log = join(root, "log"), counter = join(root, "counter")
-  const approvals = join(project, ".effect-ci/cache/approvals")
+  const approvals = join(project, ".effect-ci/cache/node_modules/approvals")
   const trace = await import("./trace.ts") as typeof Trace
   const arch = Object.getOwnPropertyDescriptor(process, "arch")!
   const saved = { account: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_API_TOKEN }
@@ -326,7 +326,7 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
           ...(r.force ? { force: true } : {}),
           approval: {
             request: (request: CI.ApprovalRequest) =>
-              Effect.sync(() => (asked.push(request.summary), { decision: r.approve ? "approved" as const : "rejected" as const })),
+              Effect.sync(() => (asked.push(request.summary ?? ""), { decision: r.approve ? "approved" as const : "rejected" as const })),
           },
           onEvent: event => {
             if (event.type === "step.status") statuses[event.stepId] = event.status

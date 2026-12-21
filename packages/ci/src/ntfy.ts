@@ -29,7 +29,8 @@ export const layer = (options: {
         StepFinished: () => undefined,
         ApprovalRequested: ({ workflow, title, summary, links }) => ({
           title: `⏸ ${workflow}: ${title}`,
-          message: summary,
+          // ntfy needs a body: without a summary, the title.
+          message: summary || title,
           priority: 4,
           ...(links ? {
             actions: [

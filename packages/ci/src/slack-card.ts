@@ -95,7 +95,7 @@ export const checklistLine = (index: number, status: CardStatus, label: string):
   `${index + 1}. ${symbols[status]} ${label}${status === "complete" ? "" : ` — ${status}`}`
 
 /** The question a run waits on, and its buttons. */
-export const approvalBlocks = (request: { readonly title: string; readonly summary: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [
-  { type: "section", text: { type: "plain_text", text: `${request.title}\n${request.summary}`.slice(0, 3000) } },
+export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [
+  { type: "section", text: { type: "plain_text", text: [request.title, request.summary].filter(Boolean).join("\n").slice(0, 3000) } },
   ...(buttons.length ? [{ type: "actions", ...(blockId ? { block_id: blockId.slice(0, 255) } : {}), elements: buttons }] : []),
 ]

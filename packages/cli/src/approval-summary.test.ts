@@ -1,0 +1,42 @@
+// An approval needs only a title: every prompt shows the title alone when there is no summary.
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import test from "node:test"
+import * as CIInternal from "@effect-ci/ci/internal"
+import { agentApprovalHint, pushApprovalOf, pushApprovalText } from "./approvals.ts"
+
+const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
+const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+
+test("a workflow may ask with a title alone; an agent sees the title and how to answer", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-approval-summary-"))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      export default CI.workflow("ship", function* () {
+        const approval = yield* CI.Approval
+        yield* approval.request({ title: "Ship it?" })
+      })`)
+    const run = (env: Record<string, string>) => spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts"), "--format=text"],
+      { cwd: root, encoding: "utf8", timeout: 30000, env: { ...process.env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", ...env } })
+    const waiting = run({})
+    assert.notEqual(waiting.status, 0)
+    assert.match(waiting.stderr + waiting.stdout, /Ship it\?/)
+    assert.doesNotMatch(waiting.stderr + waiting.stdout, /undefined/)
+    const approved = run({ EFFECT_CI_APPROVAL: "approved" })
+    assert.equal(approved.status, 0, approved.stderr)
+    assert.match(approved.stdout, /✓ Ship it\?/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("the agent hint, a pushed run's prompt and its answer line need no summary", () => {
+  assert.equal(agentApprovalHint({ stepId: "deploy", title: "Ship it?", summary: "" }, "ci run").split("\n")[1]?.startsWith("🤖"), true)
+  const line = `${CIInternal.pushApprovalMarker}${JSON.stringify({ requestId: "r1", stepId: "deploy", title: "Ship it?", summary: "",
+    url: "https://host.example/runs/1/approvals/r1", runUrl: "https://host.example/runs/1" })}`
+  const approval = pushApprovalOf(line)
+  assert.ok(approval, "an empty summary still parses")
+  assert.equal(pushApprovalText(approval).split("\n")[1], "  Run: https://host.example/runs/1")
+})
