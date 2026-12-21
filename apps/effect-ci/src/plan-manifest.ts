@@ -1,4 +1,5 @@
-import { planInIsolate, type IsolatePlan } from "./plan-isolate.ts";
+import { planInIsolate, type IsolatePlan, type PlanRefused } from "./plan-isolate.ts";
+import type { CommitEntry } from "./plan-files.ts";
 import { planSdkVersion } from "./plan-sdk.generated.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
@@ -21,36 +22,39 @@ export interface ManifestStore {
   readonly setManifest: (repo: string, key: string, manifest: WorkflowManifest) => Promise<void>;
 }
 
-const making = new Map<string, Promise<WorkflowManifest | undefined>>();
+const making = new Map<string, Promise<WorkflowManifest | PlanRefused>>();
+const refused = (plan: object): plan is PlanRefused => "refused" in plan;
 
 /** The pushed commit's files, read from its Artifacts repository. */
 const artifactsFiles = async (repository: ArtifactsRepo, revision: string) => {
   const commit = await repository.readCommit(revision);
-  if (!commit) return undefined;
+  if (!commit) throw new Error(`Artifacts has no commit ${revision}`);
   const trees = new Map<string, Promise<ReadonlyArray<{ name: string; type: string; hash: string }> | undefined>>();
   const tree = (hash: string) => {
     let entries = trees.get(hash);
     if (!entries) trees.set(hash, entries = repository.readTree(hash).then(value => value ?? undefined));
     return entries;
   };
-  return async (path: string) => {
-    let hash = commit.treeHash;
-    const parts = path.split("/");
-    for (const name of parts.slice(0, -1)) {
-      const entry = (await tree(hash))?.find(item => item.name === name && item.type === "tree");
-      if (!entry) return undefined;
-      hash = entry.hash;
+  return async (path: string): Promise<CommitEntry> => {
+    let entry = { type: "tree", hash: commit.treeHash };
+    for (const name of path === "" ? [] : path.split("/")) {
+      const next = entry.type === "tree" ? (await tree(entry.hash))?.find(item => item.name === name) : undefined;
+      if (!next) return { absent: true };
+      if (next.type !== "tree" && next.type !== "blob" && next.type !== "exec") throw new Error(`${path} goes through a ${next.type} (${name}), which the sandbox doesn't follow`);
+      entry = next;
     }
-    const file = (await tree(hash))?.find(item => item.name === parts.at(-1) && (item.type === "blob" || item.type === "exec"));
-    const blob = file && await repository.readBlob(file.hash);
-    if (!blob || blob.size > 256 * 1024) return undefined;
-    return new TextDecoder().decode(await blob.arrayBuffer());
+    if (entry.type === "tree") return { dir: ((await tree(entry.hash)) ?? []).map(item => item.name) };
+    const blob = await repository.readBlob(entry.hash);
+    if (!blob) throw new Error(`Artifacts has no content for ${path}`);
+    if (blob.size > maxFileBytes) throw new Error(`${path} is over ${maxFileBytes / 1024 / 1024} MiB`);
+    return { file: new Uint8Array(await blob.arrayBuffer()) };
   };
 };
+const maxFileBytes = 4 * 1024 * 1024;
 
 /**
  * The commit's manifest for `goals` and `workflowPath`: stored, being made in this isolate, or
- * made now. Undefined when it can't be made with no Container (an npm import, the limits).
+ * made now; or why it can't be made with no Container (an npm import, the limits).
  */
 export const workflowManifest = (options: {
   readonly loader: WorkerLoader;
@@ -63,8 +67,10 @@ export const workflowManifest = (options: {
   readonly cwd: string;
   /** The run's event: a CI.on workflow's plan is its handler's for this event. */
   readonly event?: EventSpec;
-}): Promise<WorkflowManifest | undefined> => {
-  const key = JSON.stringify(["manifest-v2", planSdkVersion, options.revision, options.workflowPath, options.goals, options.cwd, options.event ?? null]);
+  /** The CI.image the run is in; none is the host's default. */
+  readonly image?: string;
+}): Promise<WorkflowManifest | PlanRefused> => {
+  const key = JSON.stringify(["manifest-v3", options.image ?? "default", planSdkVersion, options.revision, options.workflowPath, options.goals, options.cwd, options.event ?? null]);
   const memo = `${options.repo}\n${key}`;
   let made = making.get(memo);
   if (made) return made;
@@ -76,19 +82,20 @@ export const workflowManifest = (options: {
       return stored;
     }
     using repository = await options.artifacts.get(options.repo);
-    const readFile = await artifactsFiles(repository, options.revision);
-    if (!readFile) return undefined;
-    const plan = await planInIsolate({ loader: options.loader, readFile, workflowPath: options.workflowPath, goals: options.goals, cwd: options.cwd,
-      ...(options.event ? { event: options.event } : {}) });
-    const manifest = plan && { ...plan, on: (plan.planned as { on?: WorkflowManifest["on"] }).on ?? {} };
-    if (manifest) await options.store.setManifest(options.repo, key, manifest).catch(error => console.warn("[phase] manifest not stored", String(error)));
-    console.info("[phase] manifest", { revision: options.revision, stored: false, ms: Date.now() - started, made: !!manifest,
-      reads: plan?.reads.length, ...plan?.timings });
+    const plan = await planInIsolate({ loader: options.loader, read: await artifactsFiles(repository, options.revision), workflowPath: options.workflowPath,
+      goals: options.goals, cwd: options.cwd, ...(options.event ? { event: options.event } : {}), ...(options.image ? { image: options.image } : {}) });
+    if (refused(plan)) {
+      console.warn("[phase] manifest refused", { revision: options.revision, ms: Date.now() - started, reason: plan.refused });
+      return plan;
+    }
+    const manifest = { ...plan, on: (plan.planned as { on?: WorkflowManifest["on"] }).on ?? {} };
+    await options.store.setManifest(options.repo, key, manifest).catch(error => console.warn("[phase] manifest not stored", String(error)));
+    console.info("[phase] manifest", { revision: options.revision, stored: false, ms: Date.now() - started, reads: plan.reads.length, ...plan.timings });
     return manifest;
   })();
   making.set(memo, made);
   // A failure or a miss is made again next time; a made manifest stays memoized for this isolate.
-  made.then(value => { if (!value) making.delete(memo); }, () => making.delete(memo));
+  made.then(value => { if (refused(value)) making.delete(memo); }, () => making.delete(memo));
   if (making.size > 64) making.delete(making.keys().next().value!);
   return made;
 };

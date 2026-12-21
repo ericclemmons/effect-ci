@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { workflowManifest, type WorkflowManifest } from "./plan-manifest.ts";
 
-const stored: WorkflowManifest = { planned: { plan: { plan: { nodes: [] } }, targets: {} }, reads: [".agents/ci.ts"], on: { default: ["Push"] } };
+const stored: WorkflowManifest = { planned: { plan: { plan: { nodes: [] } }, targets: {} }, reads: [".agents/ci.ts"], dirs: [], goals: [], on: { default: ["Push"] } };
 const unused = new Proxy({}, { get: () => { throw new Error("made again"); } }) as never;
 
 test("a stored manifest is read, not made again, and keyed by the commit's own revision", async () => {

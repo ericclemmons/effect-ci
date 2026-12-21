@@ -34,21 +34,34 @@ export interface EventSpec { readonly name: string; readonly ref?: string; reado
 
 /** The host plans as its Container did: the host workspace, the run's own event (CI.on plans its
  * handler for it; none is an unnamed push, as a plain run), the checkout directory. */
-const planOf = (workflow: CI.Workflow<unknown>, cwd: string, event: EventSpec | undefined) => Effect.runPromise(CI.run(workflow, {
-  mode: "plan", output: "silent", ci: true, env: "development",
-  event: event
-    ? CIInternal.eventFromName(event.name, { provider: "cloudflare", ...(event.ref ? { ref: event.ref } : {}), ...(event.payload !== undefined ? { payload: event.payload } : {}) })
-    : CIInternal.eventFromName("push", { unnamed: true, provider: "cloudflare" }),
-  source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) },
-})).then(({ plan }) => plan);
+const planOf = async (workflow: CI.Workflow<unknown>, cwd: string, event: EventSpec | undefined): Promise<{ readonly plan: CI.WorkflowPlan; readonly error?: unknown }> => {
+  // A workflow that fails still planned what it reached: the CLI reports that plan with its error.
+  let failed: CI.WorkflowPlan | undefined;
+  try {
+    return { plan: (await Effect.runPromise(CI.run(workflow, {
+      mode: "plan", output: "silent", ci: true, env: "development",
+      onEvent: seen => { if (seen.type === "workflow.plan") failed = seen.plan; },
+      event: event
+        ? CIInternal.eventFromName(event.name, { provider: "cloudflare", ...(event.ref ? { ref: event.ref } : {}), ...(event.payload !== undefined ? { payload: event.payload } : {}) })
+        : CIInternal.eventFromName("push", { unnamed: true, provider: "cloudflare" }),
+      source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) },
+    }))).plan };
+  } catch (error) {
+    if (!failed) throw error;
+    return { plan: failed, error };
+  }
+};
 
 export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string, event?: EventSpec) => {
   const workflow = module.default;
   if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
   const targets = runTargets(module);
-  const plan = await planOf(selected(workflow as CI.Workflow<unknown>, targets, goals), cwd, event);
+  const { plan, error } = await planOf(selected(workflow as CI.Workflow<unknown>, targets, goals), cwd, event);
+  // Another CI.image is an answer: the host runs again in it (host-images.ts). Any other failure isn't a plan.
+  const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
+  if (message !== undefined && !message.includes("CI_IMAGE_REQUIRED:")) throw error;
   const roots = await Promise.all(Object.keys(targets).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name)).map(async name => {
-    const nodes = (await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd, event)).nodes;
+    const nodes = (await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd, event)).plan.nodes;
     const consumed = new Set(nodes.flatMap(node => node.dependencies));
     const rootNodes = nodes.filter(node => !consumed.has(node.id));
     return [name, rootNodes.length === 1 ? rootNodes[0]!.id : undefined] as const;
@@ -56,5 +69,5 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   // Which events each exported workflow handles (EVENTS-1 routing): its CI.on keys, or every event.
   const on = Object.fromEntries(Object.entries(module).flatMap(([name, value]) => CIInternal.isWorkflow(value)
     ? [[name, CIInternal.routesOf(value as CI.Workflow<unknown>).length ? [...CIInternal.routesOf(value as CI.Workflow<unknown>)] : "all"] as const] : []));
-  return { plan: { plan }, targets: Object.fromEntries(roots.filter(([, id]) => id)), on };
+  return { plan: { plan, ...(message === undefined ? {} : { error: { message } }) }, targets: Object.fromEntries(roots.filter(([, id]) => id)), on };
 };
