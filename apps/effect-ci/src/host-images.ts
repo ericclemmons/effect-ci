@@ -1,9 +1,11 @@
 /** Runs in a workflow's own image (CI.image), built in the run when the host lacks it.
  *
  * A run starts in the host's image. When its workflow asks for another image
- * (CI_IMAGE_REQUIRED, named after its Dockerfile's content), the host:
+ * (CI_IMAGE_REQUIRED, naming its Dockerfile), the host reads that Dockerfile and its build context
+ * from the run's commit (image-source.ts), then:
  *
- * 1. starts it at once if a host deploy bound that image, or a run built it before;
+ * 1. starts the image at once if a host deploy, or an earlier run of this repository, built it from
+ *    exactly that content. The name the project gives it is a label: a branch can claim any;
  * 2. otherwise adds steps to the run: `build image-<hash>` (docker build, from
  *    the run's own checkout, with no credentials) and `push image-<hash>` (to
  *    the account's registry, with a short-lived push credential);
@@ -21,18 +23,24 @@ export interface ImageSteps {
 }
 
 export interface RequiredImage {
-  /** `image-<sha256[:12]>` of the Dockerfile. */
+  /** The project's own name for it, `image-<sha256[:12]>`: a label, chosen by the commit. */
   readonly image: string
   /** The Dockerfile, relative to the repository root (the checkout). */
   readonly path: string
 }
 
+/** An image as the host knows it. */
+export interface IdentifiedImage extends RequiredImage {
+  /** Its record and registry tag, from the repository and the content the host read (image-source.ts). */
+  readonly name: string
+}
+
 /** Builds the images runs ask for, in the run. */
 export interface ImageBuilder {
   /** The run's `build image-<hash>` and `push image-<hash>` steps. */
-  readonly build: (required: RequiredImage) => Promise<void>
+  readonly build: (required: IdentifiedImage) => Promise<void>
   /** Prepare the pushed image; returns the digest-pinned reference to start. */
-  readonly publish: (image: string) => Promise<string>
+  readonly publish: (name: string) => Promise<string>
   /** Delete images no run used in the retention window, except `keep`. Returns their names. */
   readonly prune: (keep: string) => Promise<ReadonlyArray<string>>
 }
@@ -40,9 +48,9 @@ export interface ImageBuilder {
 export interface ImageHost {
   /** The image a run was started again in, if it already was. */
   readonly current: (parameters: unknown) => string | undefined
-  /** What a container starts for `image`: its deploy-bound name, or the digest
-   * a run built (recording the use). Undefined when the host has neither. */
-  readonly resolve: (image: string) => Promise<string | undefined>
+  /** The image's identity, and what a container starts for it: its deploy-bound name, or the digest
+   * a run built (recording the use). No `ref` when the host has neither. */
+  readonly resolve: (required: RequiredImage) => Promise<{ readonly name: string; readonly ref?: string }>
   /** Undefined when this host cannot build images in a run. */
   readonly builder: ImageBuilder | undefined
 }
@@ -79,14 +87,16 @@ export const inRequiredImage = async <P, R>(
   /** `image` is set on the run again in a CI.image; it needs step names of its own. */
   run: (event: { readonly payload: P }, image: string | undefined) => Promise<R>,
   /** The project's dependencies on top of that image (dependency-image.ts), and the image to start instead of it. */
-  dependencies: (image: RequiredImage) => Promise<{ readonly imageRef?: string }>,
+  dependencies: (image: IdentifiedImage) => Promise<{ readonly imageRef?: string }>,
 ): Promise<R> => {
   try { return await run(event, undefined) }
   catch (error) {
-    const needed = requiredImage(error, root)
-    if (!needed || host.current(event.payload)) throw error
-    const { image, path } = needed
-    let ref = await step.do(`${image}: available`, () => host.resolve(image))
+    const asked = requiredImage(error, root)
+    if (!asked || host.current(event.payload)) throw error
+    const { image, path } = asked
+    const found = await step.do(`${image}: available`, () => host.resolve(asked))
+    const needed: IdentifiedImage = { ...asked, name: found.name }
+    let ref = found.ref
     if (!ref) {
       const builder = host.builder
       if (!builder) throw new Error(missingImage(needed,
@@ -94,13 +104,13 @@ export const inRequiredImage = async <P, R>(
         `then retry: \`${retryCommand}\`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.`))
       try {
         await builder.build(needed)
-        ref = await step.do(`${image}: prepare`, () => builder.publish(image))
+        ref = await step.do(`${image}: prepare`, () => builder.publish(needed.name))
       } catch (error) {
         throw new Error(`Building ${image} from ${path} failed: ${error instanceof Error ? error.message : String(error)}\n` +
           `Retry: ${retryCommand}`)
       }
       // Best effort: a failed cleanup never fails the run; the next build tries again.
-      await step.do(`${image}: clean up images`, () => builder.prune(image).catch(error => {
+      await step.do(`${image}: clean up images`, () => builder.prune(needed.name).catch(error => {
         console.warn("[images] cleanup failed", String(error))
         return []
       }))
@@ -225,13 +235,13 @@ export const writtenBuildCommand = (image: string, dockerfile: string, base?: Re
 /** The push step's command: log in with the short-lived credential in its own
  * Docker config (removed after), tag the built image, push it. The credential
  * reaches only this command, never the build. */
-export const pushCommand = (image: string) => [
+export const pushCommand = (image: string, tag: string) => [
   "set -eu",
   'export DOCKER_CONFIG="$(mktemp -d)"',
   'trap \'rm -rf "$DOCKER_CONFIG"\' EXIT',
   'printf %s "$EFFECT_CI_REGISTRY_PASSWORD" | docker login registry.cloudflare.com --username "$EFFECT_CI_REGISTRY_USER" --password-stdin >/dev/null',
-  `docker tag effect-ci/${image} "$EFFECT_CI_REGISTRY_REPOSITORY:${image}"`,
-  `docker push "$EFFECT_CI_REGISTRY_REPOSITORY:${image}"`,
+  `docker tag effect-ci/${image} "$EFFECT_CI_REGISTRY_REPOSITORY:${tag}"`,
+  `docker push "$EFFECT_CI_REGISTRY_REPOSITORY:${tag}"`,
 ].join("\n")
 
 /** Ends a build step: fails unless every process its image build started is gone. Each `RUN` has a pid

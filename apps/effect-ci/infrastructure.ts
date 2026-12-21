@@ -31,7 +31,7 @@ import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
-import { buildContext, setupProject, workflowImages } from "./workflow-images.ts"
+import { buildContext, setupProject, deployedContent, workflowImages } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
 import { deleteRepositoryImages, hostImageRepositories, registryCatalog, registryCredential } from "./src/host-images.ts"
 import { deleteSnapshotTree, hostSnapshots } from "./src/snapshot-sweep.ts"
@@ -273,7 +273,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // one more image of the workspace Durable Object, named after its content.
   const project = source.kind === "source" ? join(source.app, "../..", profile.root) : setupProject(process.cwd(), profile.root)
   // A Dockerfile no deploy has built yet (a pull request's) is built by its run.
-  const found = workflowImages(project)
+  // So is one whose build would read uncommitted files: no run's commit can name that content.
+  const found = (yield* Effect.promise(() => Promise.all(workflowImages(project).map(async image => ({ ...image, content: await deployedContent(image) })))))
+    .filter(image => image.content !== undefined)
   const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
@@ -316,7 +318,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
-      EFFECT_CI_IMAGES: found.map(image => image.name).join(","),
+      EFFECT_CI_IMAGES: found.map(image => `${image.name}=${image.content}`).join(","),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
       // Testing an unreleased CLI: runs use this npm spec (a tarball URL) instead of the published release.

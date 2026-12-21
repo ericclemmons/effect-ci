@@ -574,9 +574,11 @@ export default CI.on({ Push: runImage, MergeQueue: runImage })
 ```
 
 The path resolves from the workflow file; a missing Dockerfile fails the plan,
-locally too. Each image is named after its Dockerfile's content
-(`image-<sha256[:12]>`), so identical Dockerfiles share one image and an
-unchanged one is never rebuilt. A run starts in the host's image; `CI.image`
+locally too. A run starts only in an image built from its own commit's
+Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
+never rebuilt, and a branch can't choose the image `main` runs in. Give the
+Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
+A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.

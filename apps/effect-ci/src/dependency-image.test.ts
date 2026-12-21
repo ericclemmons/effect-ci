@@ -114,7 +114,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {
   const dependencies = await built(project());
-  const base = { image: "image-aaaaaaaaaaaa", path: ".agents/ci/Dockerfile" };
+  const base = { image: "image-aaaaaaaaaaaa", path: ".agents/ci/Dockerfile", name: "one" };
   const plain = await dependencyImageName("app", dependencies.key);
   const choose = (current: DependencyImage | undefined, own?: typeof base) => chooseDependencies({ repo: "app", ...(own ? { base: own } : {}),
     landed: async () => true, key: async () => dependencies, current: async () => current });
@@ -124,8 +124,8 @@ test("a CI.image gets an image of its own, on top of that image and never in pla
   assert.equal((await choose({ image: { name: build.name, ref: "own" } }, base)).imageRef, "own");
   assert.equal((await choose({ image: { name: build.name, ref: "own" } })).imageRef, undefined);
   // A changed Dockerfile is another image, recorded where the old one was, so the old one is deleted.
-  assert.ok((await choose({ image: { name: build.name, ref: "own" } }, { ...base, image: "image-bbbbbbbbbbbb" })).build);
-  assert.equal(dependencySlot("app", base), dependencySlot("app", { ...base, image: "image-bbbbbbbbbbbb" }));
+  assert.ok((await choose({ image: { name: build.name, ref: "own" } }, { ...base, name: "two" })).build);
+  assert.equal(dependencySlot("app", base), dependencySlot("app", { ...base, name: "two" }));
   assert.notEqual(dependencySlot("app", base), dependencySlot("app"));
   const dockerfile = dependencyDockerfile({ ...build.dependencies, cliVersion: "1.2.3" });
   assert.match(dockerfile, /^FROM effect-ci\/image-aaaaaaaaaaaa\nUSER root\n/);
