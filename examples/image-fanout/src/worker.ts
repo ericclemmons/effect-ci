@@ -93,7 +93,7 @@ export class ImageFanoutWorkflow extends WorkflowEntrypoint<unknown, ImageFanout
       } : {} } : {}),
     })
     // The host's own in-run image build: docker build from the checkout, then push.
-    const definition = building ? imageBuildProgram({ image: parameters.image!, path: `${root}/Dockerfile` })
+    const definition = building ? imageBuildProgram({ image: parameters.image!, name: parameters.image!, path: `${root}/Dockerfile` })
       : imageFanout(parameters.shape ?? "image")
     const runEvent = CI.Event.Dispatch({ sha: parameters.revision, raw: { provider: "cloudflare" },
       source: { kind: "git", repository: parameters.repository, revision: parameters.revision } })
