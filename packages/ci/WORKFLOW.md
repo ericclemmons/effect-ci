@@ -47,7 +47,7 @@ is missing:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source")
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-10}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-7}")
 
 | Kind | When | Extra fields |
 | --- | --- | --- |
@@ -56,7 +56,14 @@ is missing:
 | `MergeQueue` | A commit waiting in a merge queue to land on `base`: GitHub's `merge_group`, or a push to the host's protected branch. Its `ref` is the queue's (`refs/effect-ci/queue/main/<sha>`), never the branch's; once it lands, the branch runs it as a `Push` | `base` |
 | `Dispatch` | `effect-ci run` on your machine, or a manual run on the host | |
 | `Schedule` | A [nightly run](#nightly-runs) | `cron`, `scheduledTime` |
+| `FlagChanged` | A feature flag changed ([`CI.on`](#on)) | `flag`, `enabled`, `environment`, `delivery` |
+| `WorkersAlert` | A Cloudflare Workers alert | `worker`, `alert`, `url`, `delivery` |
+| `SlackReaction` | A reaction to a Slack message | `reaction`, `user`, `message`, `delivery` |
+| `Webhook` | Any other signed POST to the host's events endpoint | `name`, `body`, `delivery` |
 | `Other` | Any other provider event, such as `release` | `name` |
+
+`FlagChanged`, `WorkersAlert`, `SlackReaction` and `Webhook` are not about Git:
+they run the default branch's landed code with no `ref`.
 
 Every event has `ref` (the branch or tag), `sha` (the commit), `source`,
 `comparison` and `raw`, the provider's own event. A local run reads the
@@ -166,6 +173,23 @@ $ effect-ci plan
 `any(...)` and `not(...)`. `event(...)` takes tags, such as `"Push"`, or the
 name of an `Other` event, such as `"release"`.
 
+## on
+
+`CI.on` gives each event its own handler, like `Effect.catchTags`. A push runs
+the checks; a flag going live runs only `announce`, with no checkout:
+
+[`.agents/ci.ts`](../../examples/event-routing/.agents/ci.ts "source")
+
+```console
+$ EFFECT_CI_EVENT=flag_changed EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true}' effect-ci run
+✓ announce new-checkout
+$ EFFECT_CI_EVENT=push effect-ci run
+✓ test
+```
+
+An event with no handler runs nothing. `CI.ignore` skips one from inside a
+handler. On a host, an event with no handler starts no run at all.
+
 ## Nightly runs
 
 Export a five-field UTC cron string and the workflow to run on it. The default
@@ -175,7 +199,7 @@ workflow yields `nightly` when the event is a `Schedule`:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=nightly "source")
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {6}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {7}")
 
 A workflow can `yield*` another workflow, and every exported workflow runs by
 name. On your machine, `schedule` does nothing; run the nightly work yourself:

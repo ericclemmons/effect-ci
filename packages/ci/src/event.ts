@@ -38,6 +38,22 @@ export type Event = Data.TaggedEnum<{
   MergeQueue: EventFields & { readonly base?: string }
   Dispatch: EventFields
   Schedule: EventFields & { readonly cron?: string; readonly scheduledTime?: number }
+  /**
+   * A feature flag changed: `enabled` is whether it is now live. Like every event
+   * that is not a push, it runs the default branch's landed head, with no `ref`.
+   */
+  FlagChanged: EventFields & { readonly flag: string; readonly enabled: boolean; readonly environment?: string; readonly delivery?: string }
+  /** A Cloudflare Workers alert, such as an error-rate notification, about `worker`. */
+  WorkersAlert: EventFields & { readonly worker: string; readonly alert: string; readonly url?: string; readonly delivery?: string }
+  /** Someone reacted to a Slack message: `reaction` is the emoji name, such as `"repeat"`. */
+  SlackReaction: EventFields & {
+    readonly reaction: string
+    readonly user?: string
+    readonly message: { readonly channel: string; readonly ts: string; readonly run?: string }
+    readonly delivery?: string
+  }
+  /** A signed POST to the host's events endpoint. Decode `body` with Schema. */
+  Webhook: EventFields & { readonly name: string; readonly body: unknown; readonly delivery?: string }
   Other: EventFields & { readonly name: string }
 }>
 
@@ -97,6 +113,32 @@ export const eventFromName = (
       const cron = text(body.cron) ?? text(body.schedule)
       const scheduledTime = count(body.scheduledTime)
       return Event.Schedule({ ...shared, ...(cron ? { cron } : {}), ...(scheduledTime === undefined ? {} : { scheduledTime }) })
+    }
+    case "flag_changed": {
+      const flag = text(body.flag)
+      if (!flag || typeof body.enabled !== "boolean") return Event.Other({ ...shared, name })
+      const environment = text(body.environment), delivery = text(body.delivery)
+      return Event.FlagChanged({ ...shared, flag, enabled: body.enabled, ...(environment ? { environment } : {}), ...(delivery ? { delivery } : {}) })
+    }
+    case "workers_alert": {
+      const worker = text(body.worker), alert = text(body.alert)
+      if (!worker || !alert) return Event.Other({ ...shared, name })
+      const url = text(body.url), delivery = text(body.delivery)
+      return Event.WorkersAlert({ ...shared, worker, alert, ...(url ? { url } : {}), ...(delivery ? { delivery } : {}) })
+    }
+    case "slack_reaction": {
+      const message = record(body.message)
+      const reaction = text(body.reaction), channel = text(message.channel), ts = text(message.ts)
+      if (!reaction || !channel || !ts) return Event.Other({ ...shared, name })
+      const user = text(body.user), run = text(message.run), delivery = text(body.delivery)
+      return Event.SlackReaction({ ...shared, reaction, ...(user ? { user } : {}), message: { channel, ts, ...(run ? { run } : {}) },
+        ...(delivery ? { delivery } : {}) })
+    }
+    case "webhook": {
+      const hook = text(body.name)
+      if (!hook) return Event.Other({ ...shared, name })
+      const delivery = text(body.delivery)
+      return Event.Webhook({ ...shared, name: hook, body: body.body, ...(delivery ? { delivery } : {}) })
     }
     default:
       return Event.Other({ ...shared, name })

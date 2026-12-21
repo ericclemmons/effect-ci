@@ -1,0 +1,40 @@
+# A workflow for any event
+
+A push runs checks. A Workers alert pages, and a flag going live posts to ntfy.
+Every other event runs nothing.
+
+[`.agents/ci.ts`](./.agents/ci.ts "source")
+
+## Run it
+
+```console
+$ EFFECT_CI_EVENT=push effect-ci run
+✓ test
+$ NTFY_TOPIC=my-topic EFFECT_CI_EVENT=flag_changed \
+  EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true,"delivery":"d1"}' effect-ci run
+✓ announce new-checkout
+$ EFFECT_CI_EVENT=slack_reaction EFFECT_CI_EVENT_PAYLOAD='{"reaction":"eyes","message":{"channel":"C1","ts":"1"}}' effect-ci run
+CI execution summary: event-routing
+```
+
+## Send it to a host
+
+Sign the body with the host's `EFFECT_CI_EVENTS_SECRET`:
+
+```sh
+body='{"type":"flag_changed","flag":"new-checkout","enabled":true}'
+t=$(date +%s)
+sig=$(printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac "$EFFECT_CI_EVENTS_SECRET" -hex | sed 's/.* //')
+curl -X POST "$HOST/events/<repo>" -H "x-effect-ci-signature: t=$t,v1=$sig" -H "x-effect-ci-delivery: $(uuidgen)" -d "$body"
+```
+
+```console
+{"status":"started","instanceId":"event-<repo>-…","tag":"FlagChanged","url":"…/runs/event-<repo>-…"}
+```
+
+The host reads the handler keys from the landed default branch's `.agents/ci.ts`
+without starting a Container. An event with no handler answers
+`{"status":"ignored"}`.
+
+- The run has no ref. It gets no deploy token, and it writes no receipts.
+- Each step's replay key includes the event, so each delivery runs once. A retried delivery is the same run.

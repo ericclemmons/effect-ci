@@ -25,7 +25,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  stepDefinitions, workflowDefinitions, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -1737,6 +1737,15 @@ const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): 
   if (!existing) runtime.definitions.set(definition.id, definition)
 }
 
+/** Events that are not about Git: their payload, not the tree, is what a handler's steps act on. */
+const payloadEvents: ReadonlySet<EventTag> = new Set(["FlagChanged", "WorkersAlert", "SlackReaction", "Webhook"])
+/** A payload event as a step input (StepReplay.stepKey); undefined for Git events, whose tree is the input. */
+const eventInput = (event: Event): string | undefined => {
+  if (!payloadEvents.has(event._tag)) return undefined
+  const { raw: _raw, ...fields } = event as Event & { readonly raw: unknown }
+  return JSON.stringify(fields)
+}
+
 const bodyToEffect = <A>(body: StepBody<A>): Effect.Effect<A, unknown, any> => {
   if (Effect.isEffect(body)) return body as Effect.Effect<A, unknown, any>
 
@@ -2028,6 +2037,41 @@ export const workflow = <A>(
     ? bodyToEffect(body as StepBody<A>)
     : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event })))
   return defineWorkflow(id, effect, [])
+}
+
+/** One handler per event tag: each gets its own event, narrowed by `_tag`. */
+export type EventHandlers = {
+  readonly [K in EventTag]?: (event: Extract<Event, { readonly _tag: K }>) =>
+    | void
+    | Generator<any, any, any>
+    | Effect.Effect<any, any, any>
+    | Workflow<any>
+    | Promise<unknown>
+}
+
+
+/** Does nothing: what a `CI.on` handler returns for an event it chooses to skip. */
+export const ignore: Effect.Effect<void> = Effect.void
+
+/**
+ * Routes each event to its own handler, like `Effect.catchTags`:
+ * `CI.on("app", { Push: () => checks, FlagChanged: ({ flag }) => announce(flag) })`.
+ * An event with no handler runs nothing. On a host it starts no run at all, so
+ * push-only work (checkout, install, checks) never runs for an alert or a flag.
+ */
+export const on = (id: string, handlers: EventHandlers): Workflow<void> => {
+  const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, event => {
+    const handler = handlers[event._tag] as ((event: Event) => unknown) | undefined
+    if (!handler) return Effect.void
+    // A handler may return another workflow (`Push: () => checks`): run it, as `yield*` would.
+    return Effect.asVoid(bodyToEffect(() => {
+      const result = handler(event)
+      return workflowDefinitions.has(result as never) ? (result as Workflow<unknown>).effect : result as never
+    }))
+  })
+  const definition = defineWorkflow(id, effect, []) as Workflow<void>
+  workflowRoutes.set(definition, Object.keys(handlers).filter(tag => handlers[tag as EventTag]) as Array<EventTag>)
+  return definition
 }
 
 const defineWorkflow = <A>(
@@ -2351,7 +2395,8 @@ const makeRuntime = (
           if (mode !== "execute" || definition.source === undefined || definition.always || !directory || !workflowFile) return undefined
           const root = Trace.cacheRoot(directory)
           // The whole environment, not the command's: which secrets are marked changes as steps run.
-          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env)
+          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env,
+            eventInput(yield* WorkflowEvent))
           if (key === undefined) {
             yield* Effect.logInfo("not cached: a Cloudflare credential is set without CLOUDFLARE_ACCOUNT_ID, so its account is unknown")
             return undefined

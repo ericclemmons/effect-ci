@@ -90,7 +90,6 @@ const internalEnvironment = {
   EFFECT_CI_EOF: "heredoc delimiter in host commands, not a variable",
   EFFECT_CI_PLAN: "heredoc delimiter in the host's plan command, not a variable",
   EFFECT_CI_EVENT_FD: "pipe the CLI opens for runtime events to its child",
-  EFFECT_CI_EVENT_PAYLOAD: "set by the shared host for a scheduled run (deploy-credentials.ts): the Schedule event's cron and scheduledTime",
   EFFECT_CI_EXTERNAL_ID: "set by the repository's GitHub workflows to name a check run",
   EFFECT_CI_HOST_NAME: "set on the host Worker by its deploy: names its registry repository for images runs build",
   EFFECT_CI_HOST_WORKSPACE: "set by the host on workspace commands",

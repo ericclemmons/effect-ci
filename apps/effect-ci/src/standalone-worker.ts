@@ -21,6 +21,7 @@ import { hostHome } from "./host-home.ts";
 import { planCacheOf } from "./plan-cache.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
+import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken } from "./secret-grants.ts";
@@ -52,6 +53,8 @@ const ci = GitHubCloudflare.worker({
 });
 
 type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & {
+  /** Signs `POST /events/<repo>` (event-ingest.ts). Unset: the host takes no events. */
+  readonly EFFECT_CI_EVENTS_SECRET?: string;
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
@@ -213,6 +216,17 @@ async function route(request: Request, environment: Environment, context: Execut
         },
       });
     }
+    // Events that are not pushes (event-ingest.ts). Access skips /events/*, as it does /git/*:
+    // providers can't sign in, so the host verifies each event's signature itself.
+    if (isEventsRoute(path)) {
+      if (request.method !== "POST") return new Response("POST a signed event\n", { status: 405 });
+      const index = runIndex(context.exports);
+      const result = await ingestEvent(request, environment, effectCIWorkflow(context), (repo, branch, revision) => index.landed!(repo, branch, revision));
+      console.info("[events]", result);
+      const origin = new URL(request.url).origin;
+      return Response.json(result.status === "started" ? { ...result, url: `${origin}/runs/${result.instanceId}` } : result,
+        { status: result.status === "rejected" ? result.code : result.status === "started" ? 201 : 202 });
+    }
     // Fail closed: without Access in front (or an explicitly configured API
     // token), this host serves nothing, rather than an open CI endpoint.
     if (!access && !environment.EFFECT_CI_API_TOKEN)
@@ -329,7 +343,8 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   root: string, targets: ReadonlyArray<string>, workflow: string | undefined) => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const artifacts = environment.ARTIFACTS;
-  if (!repo || !artifacts || GitHubCloudflare.runBuild(parameters)) return undefined;
+  // An event's payload shapes its plan (`enabled ? announce : CI.ignore`), and the key has no payload.
+  if (!repo || !artifacts || GitHubCloudflare.runBuild(parameters) || (parameters.trigger === "remote" && parameters.event)) return undefined;
   const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
   // The event too: which checks a plan forks depends on its CI.when conditions (a main push
   // forks deploy; a queue candidate reading main's plans must not).
@@ -349,8 +364,9 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
 const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readonly event?: CI.Event } => {
   if (parameters.trigger !== "remote") return {};
   const event = runEventName({ ...(parameters.ref ? { ref: parameters.ref } : {}), ...(parameters.queue ? { queue: parameters.queue } : {}),
-    ...(parameters.schedule ? { schedule: parameters.schedule } : {}) });
-  return event ? { event: CIInternal.eventFromName(event.name, { provider: "cloudflare", ref: event.ref }) } : {};
+    ...(parameters.schedule ? { schedule: parameters.schedule } : {}), ...(parameters.event ? { event: parameters.event } : {}) });
+  return event ? { event: CIInternal.eventFromName(event.name, { provider: "cloudflare", ...(event.ref ? { ref: event.ref } : {}),
+    ...(parameters.event ? { payload: parameters.event.payload } : {}) }) } : {};
 };
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
@@ -443,6 +459,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
               landed: grantsDeployToken(run.secrets) && await hostLandedRun(environment as unknown as Environment, run.exports, parameters),
               ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
+              ...(parameters.trigger === "remote" && parameters.event ? { event: parameters.event } : {}),
               ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) });
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...hostSecrets(environment), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };

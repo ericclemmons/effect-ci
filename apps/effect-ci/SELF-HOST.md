@@ -451,6 +451,7 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 | --- | --- |
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` for the checks that declare it (`CI.env("<NAME>")` or `CI.secret("<NAME>")` in the check or a step it depends on), and only in their `effect-ci run`. `CI.env` passes it to the commands after it in its own step. Checkout, install, planning and every other check never see it. |
 | `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. |
+| `EFFECT_CI_EVENTS_SECRET` | Not given to runs. Signs `POST /events/<repo>`, which runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
 List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw

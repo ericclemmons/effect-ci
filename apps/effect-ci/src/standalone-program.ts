@@ -572,7 +572,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planIn = (workspace: CI.Workspace) => Effect.gen(function* () {
         yield* workspace.exec(traced, { [CIInternal.uncached]: true });
         const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
-        try { return text ? JSON.parse(text) as unknown : undefined; } catch { return undefined; }
+        return text ? yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
       });
       // The CLI brings its own @effect-ci/ci and effect, so most workflows plan before any
       // install (seconds, not the install's minute). One that imports the project's own

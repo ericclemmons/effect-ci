@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { eventRoutes, ingestEvent, signature, verifySignature } from "./event-ingest.ts";
+import { runEnvironment } from "./deploy-credentials.ts";
+import { reuseNamespacesOf } from "./check-receipts.ts";
+
+const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/app.git";
+const head = "1".repeat(40);
+const secret = "test-events-secret";
+
+const ciTs = `import * as CI from "@effect-ci/ci"
+import { checks, announce } from "./ci/actions.ts"
+
+export default CI.on("app", {
+  Push: () => checks,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
+})
+`;
+
+/** An Artifacts repository whose default branch head holds `ci.ts`. */
+const repository = (source: string) => {
+  const ARTIFACTS = {
+    get: async (name: string) => {
+      if (name !== "app") throw new Error("not found");
+      return {
+        info: async () => ({ remote, defaultBranch: "main" }),
+        log: async () => [{ hash: head }],
+        readCommit: async () => ({ hash: head, treeHash: "root" }),
+        readTree: async (hash: string) => hash === "root" ? [{ name: ".agents", type: "tree", hash: "agents" }] : [{ name: "ci.ts", type: "blob", hash: "file" }],
+        readBlob: async () => ({ size: source.length, arrayBuffer: async () => new TextEncoder().encode(source).buffer }),
+        [Symbol.dispose]() {},
+      };
+    },
+  } as unknown as Artifacts;
+  return { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci", EFFECT_CI_EVENTS_SECRET: secret };
+};
+
+const runs = () => {
+  const created: Array<{ id: string; params: unknown }> = [];
+  const ids = new Set<string>();
+  const workflow = {
+    create: async (options: { id: string; params: unknown }) => {
+      if (ids.has(options.id)) throw new Error("exists");
+      ids.add(options.id); created.push(options);
+    },
+    get: async (id: string) => { if (!ids.has(id)) throw new Error("missing"); return {}; },
+  } as unknown as Workflow;
+  return { created, workflow };
+};
+
+const post = async (body: object, sign = secret, headers: Record<string, string> = {}) => {
+  const text = JSON.stringify(body);
+  return new Request("https://host.example/events/app", { method: "POST", body: text,
+    headers: { "x-effect-ci-signature": await signature(sign, text), ...headers } });
+};
+const landed = async () => true;
+
+test("the host reads CI.on's handler keys as text", () => {
+  assert.deepEqual([...eventRoutes(ciTs)].sort(), ["FlagChanged", "Push"]);
+  assert.deepEqual([...eventRoutes(`export default CI.workflow("ci", function* () {})`)], []);
+});
+
+test("a signature is HMAC-SHA256 of '<t>.<body>' and expires after 5 minutes", async () => {
+  const header = await signature(secret, "{}", 1_000_000_000);
+  assert.equal(await verifySignature(secret, header, "{}", 1_000_000_000), true);
+  assert.equal(await verifySignature(secret, header, "{ }", 1_000_000_000), false);
+  assert.equal(await verifySignature("other", header, "{}", 1_000_000_000), false);
+  assert.equal(await verifySignature(secret, header, "{}", 1_000_000_000 + 301_000), false);
+  assert.equal(await verifySignature(secret, null, "{}"), false);
+});
+
+test("a handled event starts one run of the landed head, with the event and no ref; a retry is the same run", async () => {
+  const { created, workflow } = runs();
+  const environment = repository(ciTs);
+  const body = { type: "flag_changed", flag: "new-checkout", enabled: true };
+  const first = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d1" }), environment, workflow, landed);
+  const retry = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d1" }), environment, workflow, landed);
+  const next = await ingestEvent(await post(body, secret, { "x-effect-ci-delivery": "d2" }), environment, workflow, landed);
+  assert.equal(first.status, "started");
+  assert.deepEqual(retry, first);
+  assert.notDeepEqual(next, first);
+  assert.equal(created.length, 2);
+  assert.deepEqual(created[0]!.params, { trigger: "remote", repository: remote, revision: head,
+    event: { type: "flag_changed", payload: { flag: "new-checkout", enabled: true, delivery: "d1" } } });
+});
+
+test("an event with no handler, a bad signature, or an unlanded head starts nothing", async () => {
+  const { created, workflow } = runs();
+  const environment = repository(ciTs);
+  assert.deepEqual(await ingestEvent(await post({ type: "workers_alert", worker: "app", alert: "errors" }), environment, workflow, landed),
+    { status: "ignored", reason: "no WorkersAlert handler in main's .agents/ci.ts" });
+  assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }, "wrong"), environment, workflow, landed)).status, "rejected");
+  assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }), environment, workflow, async () => false)).status, "ignored");
+  assert.equal((await ingestEvent(await post({ type: "push" }), environment, workflow, landed)).status, "rejected");
+  assert.equal(created.length, 0);
+});
+
+test("an event run gets no deploy token and writes no receipts, even when landed is claimed", async () => {
+  const issuer = { CLOUDFLARE_TOKEN_ISSUER: "issuer", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32), EFFECT_CI_DEPLOY_REFS: "refs/heads/main" };
+  const environment = await runEnvironment(issuer as never,
+    { instanceId: "event-app-1", landed: true, event: { type: "flag_changed", payload: { flag: "x", enabled: true } } },
+    (() => { throw new Error("no token is minted"); }) as never);
+  assert.deepEqual(environment, { EFFECT_CI_EVENT: "flag_changed", EFFECT_CI_EVENT_PAYLOAD: '{"flag":"x","enabled":true}' });
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", revision: head }, "refs/heads/main", false), { reads: ["refs/heads/main"] });
+});

@@ -60,12 +60,14 @@ const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEn
 };
 
 type RunEventSource = { readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
-  readonly queue?: { readonly base: string } };
+  readonly queue?: { readonly base: string }; readonly event?: { readonly type: string; readonly payload: unknown } };
 
 /** The event a run's project sees (EFFECT_CI_EVENT and GITHUB_REF below): a merge-queue
- * candidate is GitHub's merge_group, a repository schedule a schedule, a branch a push. */
-export const runEventName = (run: RunEventSource): { readonly name: string; readonly ref: string } | undefined =>
-  run.queue ? (run.ref ? { name: "merge_group", ref: run.ref } : undefined)
+ * candidate is GitHub's merge_group, a repository schedule a schedule, a branch a push, and an
+ * event from the events endpoint its own name, with no ref. */
+export const runEventName = (run: RunEventSource): { readonly name: string; readonly ref?: string } | undefined =>
+  run.event ? { name: run.event.type }
+  : run.queue ? (run.ref ? { name: "merge_group", ref: run.ref } : undefined)
   : !run.ref?.startsWith("refs/heads/") ? undefined
   : { name: run.schedule ? "schedule" : "push", ref: run.ref };
 
@@ -75,6 +77,7 @@ export const runEnvironment = async (
   environment: DeployCredentialsEnvironment,
   run: { readonly instanceId: string; readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
     readonly queue?: { readonly base: string }; readonly revision?: string;
+    readonly event?: { readonly type: string; readonly payload: unknown };
     /** The host landed this commit on this ref, its default branch, after its MergeQueue run passed
      * (artifacts-push.ts landedRun). Nothing else deploys: not a raw push, not `POST /runs`. */
     readonly landed?: boolean },
@@ -82,6 +85,9 @@ export const runEnvironment = async (
 ): Promise<Record<string, string>> => {
   // A commit waiting in a merge queue has not landed: a MergeQueue event (GitHub's
   // merge_group) on its queue ref, and never a deploy token, whatever its base.
+  // An event that is not a push (a flag, an alert, a webhook): its name and payload, no ref, and
+  // never a deploy token. It runs the landed head's code, but not as the branch.
+  if (run.event) return { EFFECT_CI_EVENT: run.event.type, EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.event.payload ?? {}) };
   if (run.queue) return {
     EFFECT_CI_EVENT: "merge_group", ...(run.ref ? { GITHUB_REF: run.ref } : {}),
     EFFECT_CI_EVENT_PAYLOAD: JSON.stringify({ merge_group: { base_ref: `refs/heads/${run.queue.base}`,
@@ -92,7 +98,7 @@ export const runEnvironment = async (
   // as `CI.WorkflowEvent` (`CI.Condition.event("Push")`, `.ref(...)`).
   const named = runEventName(run);
   const event: Record<string, string> = !named ? {}
-    : { EFFECT_CI_EVENT: named.name, GITHUB_REF: named.ref, ...(run.schedule ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) } : {}) };
+    : { EFFECT_CI_EVENT: named.name, ...(named.ref ? { GITHUB_REF: named.ref } : {}), ...(run.schedule ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) } : {}) };
   if (run.landed !== true || !accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
   const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
   if (!environment.CLOUDFLARE_TOKEN_ISSUER)

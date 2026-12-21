@@ -11,6 +11,10 @@ import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
 import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
+/** The event tags a `CI.on` workflow handles: the host starts a run only for these. Empty for `CI.workflow` (every event). */
+export const routesOf = (workflow: Workflow<unknown>): ReadonlyArray<Event["_tag"]> => workflowRoutes.get(workflow) ?? []
+/** The event tags each `CI.on` workflow handles. */
+export const workflowRoutes = new WeakMap<object, ReadonlyArray<Event["_tag"]>>()
 export { grantedSecrets, uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
