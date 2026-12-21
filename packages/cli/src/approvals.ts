@@ -287,8 +287,11 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   headers.set("origin", route.origin)
   const response = await (options.fetch ?? fetch)(route, { method: "POST", headers, body: JSON.stringify({ decision }),
     redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
+  // A late answer (409): the host says why, such as a run that already ended.
+  const reason = response?.status === 409 ? (await response.text().catch(() => "")).trim() : ""
   await response?.body?.cancel().catch(() => {})
   console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
+    : reason ? `  ${reason}`
     : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting. Answer it from the Run link.`)
   return response?.ok ? decision : undefined
 }

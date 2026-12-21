@@ -422,15 +422,22 @@ const resolveApproval = async (
     return new Response("Invalid decision", { status: 400 })
   }
 
-  const instance = await workflow.get(instanceId)
+  const instance = await runInstance(workflow, instanceId)
+  if (!instance) return noSuchRun()
+  // A late answer: approved elsewhere, rejected, or expired. Nothing waits for it any more.
+  const { status } = await instance.status()
+  if (status === "complete" || status === "errored" || status === "terminated") {
+    return new Response(`This run already ended (${status}); the approval was not recorded.\n`, { status: 409 })
+  }
   const actor = request.headers.get("cf-access-authenticated-user-email")
-  await instance.sendEvent({
+  const sent = await instance.sendEvent({
     type: approvalEventType(requestId),
     payload: {
       decision,
       ...(actor ? { actor } : {}),
     },
-  })
+  }).then(() => undefined, (error: unknown) => String(error))
+  if (sent !== undefined) return new Response(`Could not record the decision: ${sent}\n`, { status: 503 })
 
   return new Response(`Release ${decision}. You can close this tab.`, {
     headers: { "content-type": "text/plain; charset=utf-8" },
