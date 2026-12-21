@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
 import { sidebar } from "../src/repository.mjs"
@@ -70,7 +70,8 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
     else assert.match(panel, /check reuse by tree: these files already passed in \w{7}/)
     assert.match(panel, /waiting for a runner VM/)
     // The same terminal pane and timeline header as the rest of the page.
-    assert.match(panel, /class="timeline[^"]*axis-only[^]*?Effect CI done/, `${scene.id}: the shared timeline header`)
+    assert.match(panel, /class="timeline[^"]*axis-only[^]*?class="flag"/, `${scene.id}: the shared timeline header`)
+    assert.doesNotMatch(panel, /Effect CI done/, `${scene.id}: no label that repeats the terminal`)
   }
   assert.match(homepage, /id="run-replay"[^]*?class="pane[^"]*stamps[^]*?class="ts"[^>]*>0:00\.00</, "the replay's terminals are the shared pane with a timestamp gutter")
   assert.doesNotMatch(homepage.slice(homepage.indexOf('id="run-replay"')), /nb-success|#3fb950/, "orange and gray, no green")
@@ -86,16 +87,26 @@ test("the hero leads straight into the features; the walkthrough stays on Effect
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof and sourced numbers", () => {
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
   assert.match(landing, /Prototype[^]*?Effect Days[^]*?December 2026/, "the prototype banner leads")
-  const race = landing.indexOf('class="race')
-  assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
-  // The hero runs one merge commit on both CIs and names the checks.
-  const hero = landing.slice(race, landing.indexOf('id="cloudflare"'))
+  // The page leads with the agent demo (push, failure, fix, land), then trying it locally.
+  const top = landing.slice(0, landing.indexOf('id="feature-matrix"'))
+  assert.ok(top.indexOf("Effect Days") < top.indexOf('id="push-errors"'), "the banner comes before the demo")
+  assert.match(top, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →[^]*?id="try-it"[^]*?no server[^]*?pnpm add --global effect-ci cf[^]*?ci list[^]*?ci run build/i, "agent demo, then try it locally")
+  // The feature matrix ranks what typical CI leaves to you; every row links to its proof.
+  const matrix = landing.slice(landing.indexOf('id="feature-matrix"'), landing.indexOf('id="speed"'))
+  const rows = [...matrix.matchAll(/<a class="row"[^>]*href="#([^"]+)"/g)].map(([, id]) => id)
+  assert.deepEqual(rows.slice(0, 5), ["speed", "push-errors", "planning", "approvals", "green-main"], "ranked: fast, git push, plan, approvals, protected main")
+  for (const id of rows) assert.ok(homepage.includes(`id="${id}"`), id)
+  // The reuse race runs one merge commit on both CIs and names the checks.
+  const hero = landing.slice(landing.indexOf('id="reused-checks"'), landing.indexOf('id="supersede"'))
+  assert.match(hero, /aria-selected="true"[^>]*>\s*Merge commit/, "reuse opens on the merge commit")
+  assert.match(hero, /median of \d+/, "tabs print medians and n")
   assert.match(hero, /class="dots"[^]*?data-replay-btn[^]*?data-pane[^]*?data-pane[^]*?class="timeline[^]*?class="axis"[^]*?class="lane [^]*?Effect CI[^]*?GitHub Actions/, "the terminal's title bar, the dark terminal, then the timeline: its time axis, one compact lane per CI")
   // Both panes highlight their running line, then their result: each knows when its run is done.
-  assert.equal([...hero.matchAll(/data-pane data-done="\d+"/g)].length, 2, "each pane knows when its run finishes")
-  assert.equal([...hero.matchAll(/class="lane /g)].length, 2, "one lane per CI")
-  assert.equal([...hero.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
-  assert.match(hero, /class="flag"[^>]*>Effect CI done/, "a finish line marks when Effect CI is done")
+  const merge = hero.slice(hero.indexOf('data-tab-panel="merge"'), hero.indexOf('data-tab-panel="squash"'))
+  assert.equal([...merge.matchAll(/data-pane data-done="\d+"/g)].length, 2, "each pane knows when its run finishes")
+  assert.equal([...merge.matchAll(/class="lane /g)].length, 2, "one lane per CI")
+  assert.equal([...merge.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
+  assert.match(merge, /class="flag"[^>]*><\/b>/, "a finish line marks when Effect CI is done, without a label")
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
   assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?✓ checks succeeded/)
   // Effect CI names each check it reused: ↺ reused from a signed receipt, ⚡ cached.
@@ -121,8 +132,8 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const split = /class="panes[^"]*\btwo\b|class="window[^"]*\bide\b/
   assert.ok(sections.filter(([html]) => split.test(html)).length >= 7, "features are split-window comparisons")
   assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
-  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="swappable-layers"')), split, "planning has no GitHub equivalent")
-  for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="window|astro-code/, `${id} shows its proof`)
+  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="approvals"')), split, "planning has no GitHub equivalent")
+  for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)
   // Every number links to where it was measured.
   for (const [, href] of landing.matchAll(/<a class="stat" href="([^"]+)"/g)) {
     const url = new URL(href, "https://docs.example")
@@ -135,7 +146,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
-  const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agents"'))
+  const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agent-output"'))
   for (const tab of ["Terminal", "Slack", "Phone"]) assert.match(approvals, new RegExp(`data-tab-for="[a-z]+"[^>]*>${tab.replace(/[()]/g, "\\$&")}<`), tab)
   assert.match(approvals, /Approve: Ship it\?[^]*?Reject/, "Slack shows the real Approve and Reject buttons")
   assert.doesNotMatch(approvals, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
@@ -143,4 +154,19 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const stats = [...landing.matchAll(/<a class="stat"[^]*?<\/a>/g), ...homepage.matchAll(/<ul class="stats"[^]*?<\/ul>/g)]
   for (const [html] of stats) for (const card of html.split(/<li>|<a class="stat"/).slice(1)) assert.match(card, /class="bars"/, card.slice(0, 120))
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
+})
+
+// Docs pages that still mention Wrangler (2026-12-21), to be rewritten for cf. Remove a
+// page from this list when it is; never add one.
+const wranglerPages = ["apps/effect-ci/index.html", "apps/effect-ci/self-host/index.html", "apps/github-actions-runner/oidc/index.html", "examples/cloudflare-toolchain/index.html", "examples/containerless-site/index.html", "examples/coverage/index.html", "examples/docker-in-docker/index.html", "examples/dynamic-worker-checks/index.html", "examples/github/index.html", "examples/index.html", "examples/matrix/index.html", "examples/oidc-cf/index.html", "examples/oidc-wrangler/index.html", "examples/secret-outbound/index.html", "examples/test-splitting/index.html", "examples/timing-aware-splitting/index.html", "examples/turbo-distributed/index.html", "examples/vite-react-cloudflare/index.html", "examples/workers-deploy/index.html", "packages/flue-cloudflare-config/index.html"]
+
+test("Wrangler is dead: never on the landing page, and no new docs page mentions it", () => {
+  assert.doesNotMatch(homepage, /wrangler/i, "deploys use cf deploy")
+  // Pages that still mention it, to be rewritten; this list only shrinks.
+  const allowed = new Set(wranglerPages)
+  const pages = readdirSync(output, { recursive: true }).filter(file => String(file).endsWith("index.html"))
+  // The page's own content, not the sidebar.
+  const main = (html) => (html.match(/<main[^]*?<\/main>/)?.[0] ?? "").replace(/<script[^]*?<\/script>/g, "")
+  const mentions = pages.filter(file => /wrangler/i.test(main(readFileSync(resolve(output, String(file)), "utf8"))))
+  for (const file of mentions) assert.ok(allowed.has(String(file)), `${file} mentions Wrangler: use cf (agent symptom: deploy docs still say wrangler)`)
 })

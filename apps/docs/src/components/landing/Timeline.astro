@@ -18,12 +18,13 @@ const clear = (t: number) => !marker?.label || Math.abs(t - marker.at) > max * 0
 const ticks = tick ? Array.from({ length: Math.floor(max / tick.every) + 1 }, (_, i) => Number((i * tick.every).toFixed(4))) : []
 const style = [Astro.props.label && `--lane-label:${Astro.props.label}`, Astro.props.tail && `--lane-tail:${Astro.props.tail}`].filter(Boolean).join(";") || undefined
 ---
-<div class:list={["timeline", Astro.props.class]} style={style}>
-  {(tick || marker?.label) && <div class="head" aria-hidden="true">
+<div class:list={["timeline", Astro.props.class]} style={style} data-span={Math.round(max * ms)}>
+  <b class="scrub" aria-hidden="true"></b>
+  {(tick || marker) && <div class="head" aria-hidden="true">
     <span></span>
     <span class="axis">
       {ticks.map((t, i) => clear(t) && <em class:list={["t", { odd: i % 2 === 1 }]} style={`--x:${pct(t)}`}>{t}{tick!.unit}</em>)}
-      {marker?.label && <b class="flag" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}>{marker.label}</b>}
+      {marker && <b class="flag" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}>{marker.label}</b>}
     </span>
     <span></span>
   </div>}
@@ -81,6 +82,11 @@ const style = [Astro.props.label && `--lane-label:${Astro.props.label}`, Astro.p
   .total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; transition: opacity .2s; }
   .marker { position: absolute; top: -.35rem; bottom: -.35rem; left: var(--x); border-left: 2px dashed #f38020; transition: opacity .2s; z-index: 1; pointer-events: none; }
   [data-pending] { opacity: 0; }
+  /* Hover scrubbing (play.client.ts): a line follows the pointer across the lanes. */
+  .timeline { position: relative; }
+  .scrub { display: none; position: absolute; top: 0; bottom: 0; left: var(--scrub-x, 0); border-left: 1px solid var(--nb-foreground); opacity: .5; pointer-events: none; z-index: 2; }
+  .timeline.scrubbing .scrub { display: block; }
+  .timeline:not(.axis-only) .track { cursor: col-resize; }
   .done em { display: none; font-style: normal; }
   @media (max-width: 760px) {
     .timeline { --lane-label: 7.5rem; --lane-tail: 1.6rem; }

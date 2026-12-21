@@ -2,12 +2,12 @@
 // Both runs of one recorded paired run, racing in one trace: the dark terminal prints each
 // line at its recorded time, the running line highlighted on both sides, then each run's
 // real result line; the timeline below fills in each step as it runs, with a dashed line
-// through both lanes when Effect CI is done.
+// through both lanes when Effect CI is done (no label: the terminal's last line says it).
 import Terminal from "./Terminal.astro"
 import Timeline, { type Lane } from "./Timeline.astro"
 import { signalLines, withReceipts } from "./recorded"
 type Scene = { effect: { total: number; lines: unknown[][] }; github: { total: number; lines: unknown[][] } }
-interface Props { title: string; scene: Scene; max?: number; hidden?: boolean; panel?: string }
+interface Props { title: string; scene: Scene; max?: number; hidden?: boolean; panel?: string; source?: import("./Window.astro").Source }
 const { title, scene, hidden, panel } = Astro.props
 const max = (Astro.props.max ?? scene.github.total) * 1.02
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
@@ -23,12 +23,12 @@ const lanes: Lane[] = [
 ]
 ---
 <div class="race-wrap" data-tab-panel={panel} hidden={hidden}>
-  <Terminal title={title} panes={[
+  <Terminal title={title} source={Astro.props.source} panes={[
     { lines: effect, label: "Effect CI", done: Math.round(scene.effect.total * 1000) },
     { lines: github, label: "GitHub Actions", done: Math.round(scene.github.total * 1000) },
   ]}>
     <Timeline lanes={lanes} max={max} tick={{ every: max > 20 ? 5 : 2, unit: "s" }}
-      marker={{ at: scene.effect.total, label: `Effect CI done · ${s(scene.effect.total)}` }} />
+      marker={{ at: scene.effect.total }} />
   </Terminal>
 </div>
 

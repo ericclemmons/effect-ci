@@ -7,6 +7,8 @@ import Bars, { type Bar } from "./Bars.astro"
 type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
 interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
 const { id, kicker, title, stat, docs } = Astro.props
+// `main` in a title is a branch name: backticks render as code.
+const parts = title.split("`")
 const compare = Astro.slots.has("typical")
 const wide = Astro.props.wide || compare
 ---
@@ -14,7 +16,7 @@ const wide = Astro.props.wide || compare
   <div class="copy">
     <p class="kicker">{kicker}</p>
     <div class="head">
-      <h3 id={`${id}-title`}>{title}</h3>
+      <h3 id={`${id}-title`}>{parts.map((part, i) => i % 2 ? <code>{part}</code> : part)}</h3>
       {docs && <a class="docs" href={docs.href} title={docs.label} aria-label={`Docs: ${docs.label}`}>Docs →</a>}
     </div>
     <div class="pitch"><slot name="pitch" /></div>
@@ -45,6 +47,7 @@ const wide = Astro.props.wide || compare
   .side :global(.note) { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
   .kicker { margin: 0 0 .4rem; font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--nb-muted-foreground); }
   h3 { margin: 0 0 .75rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
+  h3 code { font-size: .9em; padding: .02em .25em; border-radius: 6px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
   .pitch { color: var(--nb-muted-foreground); font-size: 1rem; line-height: 1.65; text-wrap: pretty; }
   .pitch :global(p) { margin: 0 0 .6rem; }
   .pitch :global(code) { font-size: .85em; padding: .05rem .3rem; border-radius: 4px; background: var(--nb-muted, rgb(127 127 127 / .12)); color: var(--nb-foreground); }

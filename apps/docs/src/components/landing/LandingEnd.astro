@@ -1,31 +1,18 @@
 ---
-// The way into the docs.
+// The way into the docs. Trying it lives at the top of the page (LandingHero's #try-it).
 ---
-<section class="end" aria-labelledby="try-it">
-  <div class="final">
-    <h2 id="try-it">Try it on your own repository.</h2>
-    <pre><span class="dim">$</span> pnpm add --global effect-ci cf
-<span class="dim">$</span> ci list
-<span class="dim">$</span> ci run build</pre>
-    <div class="cta">
-      <a class="primary" href="/walkthrough/">Start the walkthrough</a>
-      <a href="/examples/features/">Every feature</a>
-      <a href="https://github.com/ericclemmons/effect-ci">GitHub</a>
-    </div>
+<section class="end" aria-label="Next steps">
+  <div class="cta">
+    <a class="primary" href="/walkthrough/">Start the walkthrough</a>
+    <a href="/examples/features/">Every feature</a>
+    <a href="https://github.com/ericclemmons/effect-ci">GitHub</a>
   </div>
 </section>
 
 <style>
-  .end { margin-top: 3rem; }
-  .end h2 { margin: 0 0 1.25rem; font-size: 1.6rem; letter-spacing: -.02em; font-weight: 700; color: var(--nb-foreground); }
-  .final { margin: 0 0 2rem; padding: 2.5rem; border-radius: 14px; border: 1px solid var(--nb-border); background: var(--nb-card); text-align: center; }
-  .final p { margin: 0 0 1rem; color: var(--nb-muted-foreground); }
-  .final code { font-size: .9em; }
-  .final pre { display: inline-block; text-align: left; margin: 0 0 1.5rem; padding: .9rem 1.2rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .85rem/1.7 var(--nb-font-mono, ui-monospace, monospace); }
-  .final .dim { color: #5d6776; }
+  .end { margin: 3rem 0 2rem; }
   .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }
   .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
   .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
   .cta a:hover { border-color: var(--nb-foreground); }
-  @media (max-width: 860px) { .final { padding: 1.75rem 1.1rem; } }
 </style>

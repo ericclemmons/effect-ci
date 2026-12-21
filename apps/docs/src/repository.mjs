@@ -66,6 +66,7 @@ export function sidebar() {
     ] },
     { label: "Guides", items: [
       { label: "GitHub", link: href("examples/github") },
+      { label: "Migrate from GitHub Actions", link: href("examples/migrate") },
       { label: "Self-hosting", link: href("apps/effect-ci/self-host") },
       { label: "Demo host", link: href("apps/effect-ci/demo-host") },
       { label: "Ecosystem", link: href("examples/ecosystem") },

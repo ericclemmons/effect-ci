@@ -87,7 +87,7 @@ const kindOf = (kind: string): Kind | undefined => kind === "group" ? "dim" : ki
           <span role="columnheader">Step</span>
           <span role="columnheader" class="legend track scrubber">
             <Timeline class="axis-only" lanes={[]} max={max} label="0px" tail="0px" tick={{ every: max > 20 ? 5 : 2, unit: "s" }}
-              marker={{ at: scene.effect.total, label: `Effect CI done · ${s(scene.effect.total)}` }} />
+              marker={{ at: scene.effect.total }} />
             <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the push: move to see what each CI was doing" />
           </span>
           {sides.map(([id, name]) => <span role="columnheader" class="cell" data-side={id}><span><i class="swatch"></i>{id === "github" ? "GitHub" : name}</span><b data-total={scene[id].total}>{s(scene[id].total)}</b></span>)}
