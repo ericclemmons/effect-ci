@@ -219,6 +219,9 @@ test("git push of an unchecked commit to main: the run decides, and Git hears wh
   assert.match(red.report[1]!, /^ng refs\/heads\/main checks failed/);
   assert.equal(refs.get("refs/heads/main"), base, "a failing commit never reaches main");
   assert.equal(refs.has(queueRef("main", broken)), false);
+  // What failed, not only that it did: the queue's run error carries the failed command's output (#751's tail).
+  const refused = red.progress.findIndex(line => line.includes("was not updated"));
+  assert.ok(refused > 0 && red.progress.slice(0, refused).some(line => line.includes("✖ queue race: broken on purpose")), red.progress.join("\n"));
   const green = await push("refs/heads/main", base, fresh);
   assert.deepEqual(green.report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
@@ -384,6 +387,31 @@ test("git push of a failing branch prints what failed, not only that it failed",
   const failed = progress.findIndex(line => line.includes("checks failed"));
   assert.ok(failed > 0, progress.join("\n"));
   assert.ok(progress.slice(0, failed).some(line => line.includes("✖ queue race: broken on purpose")), progress.join("\n"));
+});
+
+// The bridge's main push on 58f1fda printed only "✗ main was not updated": a busy run's event stream
+// never goes quiet, so the queue heard the failure first and stopped the push's follower before it
+// read the run's error.
+test("git push to main of a commit that fails while its run streams: Git hears what failed before 'not updated'", async t => {
+  const { push, release, holdRuns, setEvents, restore } = host();
+  t.after(restore);
+  let n = 0;
+  setEvents(async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      const timer = setInterval(() => {
+        try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: ++n, type: "step_started", stepName: "busy" })}\n`)); }
+        catch { clearInterval(timer); }
+      }, 1);
+    },
+    cancel() {},
+  })));
+  holdRuns();
+  const pushed = push("refs/heads/main", base, broken);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  release();
+  const { progress } = await pushed;
+  const refused = progress.findIndex(line => line.includes("was not updated"));
+  assert.ok(refused > 0 && progress.slice(0, refused).some(line => line.includes("✖ queue race: broken on purpose")), progress.join("\n"));
 });
 
 test("a failed command streams its output to the pusher, not its JSON or npm's chatter", () => {

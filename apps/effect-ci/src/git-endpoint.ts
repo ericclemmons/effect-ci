@@ -353,6 +353,9 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {
     const status = await queue.poll(id, seen);
+    // The run it follows failed: let the follower print what failed (the run's error) before the
+    // queue says so. A busy run's events never go quiet, so the queue often hears it first.
+    if (following && status.done && "error" in status.done && status.done.runId === following.runId) await following.done;
     status.lines.forEach(line => progress(line));
     seen = status.seen;
     // Stream the run that decides this push now; a rebuild behind a failed entry starts another.
