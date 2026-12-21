@@ -377,6 +377,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       return true
     })
     if (!fresh) return
+    this.launching.add(key)
+    if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
     const { command, cwd, stepId, root } = launch
     const execute = (text: string) => this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment)
     const work = (async (): Promise<CheckOutcome> => {
@@ -407,6 +409,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.ctx.waitUntil(work.then(async outcome => {
       // Kept until it is sent, so a new incarnation of this Object can send it (resumeLaunches).
       await this.ctx.storage.put(key, { instance: launch.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
+      this.launching.delete(key)
       await this.reportLaunch(key, launch.instance, outcome)
     }))
   }
@@ -452,7 +455,19 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!container) {
       throw new Error("No Container is configured for this Durable Object")
     }
-    void this.resumeLaunches()
+    this.resumed = this.resumeLaunches()
+  }
+
+  /** Launches this incarnation is running: a launch record without one is lost. */
+  private readonly launching = new Set<string>()
+  private resumed: Promise<void> = Promise.resolve()
+  /** How often a running launch wakes this Object. A reset Object (over its CPU limit, a deploy)
+   * runs no code until something calls it: this alarm does, and its constructor reports the lost launch. */
+  protected launchHeartbeat = 60_000
+
+  override async alarm(): Promise<void> {
+    await this.resumed
+    if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
   }
 
   private container() {
