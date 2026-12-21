@@ -46,7 +46,7 @@ test("actual authenticated checkout never passes a credential to VM commands and
       return { async output() { return { exitCode, stdout: new Uint8Array(), stderr: new TextEncoder().encode(exitCode ? token : "") } } }
     },
   }
-  workspace = new WorkspaceContainer({ container, id: { toString: () => "workspace-id" }, storage: { put(key: string, value: unknown) {
+  workspace = new WorkspaceContainer({ container, id: { toString: () => "workspace-id" }, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: { list: async () => new Map(), put(key: string, value: unknown) {
     assert.equal(key, "workingMutation", "checkout may persist only its credential-free mutation marker")
     assert.deepEqual(value, { stepId: undefined, revisionId: undefined }, "no token, host capability or extra field may be persisted")
     storageWrites.push({ key, value })
