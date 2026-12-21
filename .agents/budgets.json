@@ -1,0 +1,12 @@
+{
+  "planContainer": false,
+  "phases": {
+    "run start": { "owner": "COST-1", "budget": 1.5, "hold": 2.6 },
+    "plan": { "owner": "PERF-PLAN", "budget": 0.5, "hold": 1.0 },
+    "checkout": { "owner": "PERF-FETCH", "budget": 0.8, "hold": 7.8 },
+    "container start": { "owner": "PERF-START", "budget": 1.7, "hold": 21.4 },
+    "install": { "owner": "PERF-START", "budget": 0.4, "hold": 34.5 },
+    "finish": { "owner": "COST-1", "budget": 1.0, "hold": 4.4 },
+    "land": { "owner": "COST-1", "budget": 2.5, "hold": 31.3 }
+  }
+}

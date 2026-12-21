@@ -219,6 +219,8 @@ const pushTarget = (root: string, name: string, connection: ReturnType<typeof re
   return target
 }
 
+const budgetsFile = ".agents/budgets.json"
+
 /** The host's Git remote: `origin` when it already points at the host, else `cloudflare`. */
 const hostRemoteName = (root: string, connection: ReturnType<typeof hostConnection>) =>
   hostRemote(root, "origin", new URL(connection.remoteUrl).origin) ? "origin" : "cloudflare"
@@ -259,8 +261,10 @@ const pushThroughHost = async (options: {
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
       result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, ...approvals, timings })
   }
+  const overBudget = await budgetsAfterPush(root, connection, result.lines)
+  if (format === "text") for (const failure of overBudget ?? []) console.error(`effect-ci: ✗ budget: ${failure}`)
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision,
-    timings, lines: result.lines, ...approvals }))
+    timings, lines: result.lines, ...approvals, ...(overBudget ? { overBudget } : {}) }))
 }
 
 /** `ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
@@ -292,7 +296,42 @@ amended branch, or a mirror of one). --env-file loads host settings from a file.
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
-/** `ci profile <run> [<after run>]`: where a host run's wall clock went, per phase; two runs compare before → after. */
+/** A host run's events: its Workflow steps' own timings, never this machine's clock. */
+const runEvents = async (connection: ReturnType<typeof hostConnection>, id: string, signal?: AbortSignal) => {
+  const response = await fetch(`${new URL(connection.remoteUrl).origin}/runs/${encodeURIComponent(id)}/events`,
+    { headers: await connection.requestHeaders(), ...(signal ? { signal } : {}) })
+  if (!response.ok) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Run ${id}: the host answered ${response.status}`)
+  return (await import("./profile.ts")).parseEvents(await response.text())
+}
+
+/** The project's time budgets, when it has any. */
+const projectBudgets = async (path: string) => {
+  if (!existsSync(path)) return undefined
+  try { return (await import("./budgets.ts")).parseBudgets(readFileSync(path, "utf8")) }
+  catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${path}: ${error instanceof Error ? error.message : String(error)}`) }
+}
+
+/** After a push: the runs it followed against the project's budgets. Said, never fatal: the commit
+ * already landed, and one run's times are noisy. `ci profile <runs> --budgets` is the check that fails. */
+const budgetsAfterPush = async (root: string, connection: ReturnType<typeof hostConnection>, lines: ReadonlyArray<string>) => {
+  try {
+    const budgets = await projectBudgets(join(root, budgetsFile))
+    if (!budgets) return undefined
+    const { runIdOf } = await import("./profile.ts")
+    const { checkBudgets, phasesOf } = await import("./budgets.ts")
+    const ids = [...new Set(lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []).map(runIdOf))]
+    const failures: string[] = []
+    for (const id of ids) {
+      // A run still going (its event stream stays open), or one the host can't read: not judged.
+      const events = await runEvents(connection, id, AbortSignal.timeout(10_000)).catch(() => undefined)
+      if (events) failures.push(...checkBudgets(budgets, [phasesOf(id, events)]).failures.map(failure => failure.includes(id) ? failure : `${failure} (${id})`))
+    }
+    return failures
+  } catch { return undefined }
+}
+
+/** `ci profile <run> [<after run>]`: where a host run's wall clock went, per phase; two runs compare before → after.
+ * `--budgets` checks the runs' median phase times against `.agents/budgets.json` instead, and fails over them. */
 const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
   if (requested !== undefined && requested !== "text" && requested !== "json")
@@ -300,21 +339,30 @@ const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: O
   const format: OutputFormat = requested ?? detected
   const runs = input.filter(arg => !arg.startsWith("-"))
   if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile <run> [<after run>] [--format=text|json]
+       ci [--env-file <path>] profile <run>... --budgets[=<file>] [--format=text|json]
 
 Show where a host run's time went: checkout, plan, and each check's preparation
 (its Container's start, clone and install) and its own command. A run is its id
-or its URL (ci push prints it). With two runs, compare them before → after.`)
-  if (runs.length < 1 || runs.length > 2) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile <run> [<after run>]")
-  const { profileOf, renderProfile, runIdOf, parseEvents } = await import("./profile.ts")
+or its URL (ci push prints it). With two runs, compare them before → after.
+--budgets fails when the runs' median time in a phase is over its budget in
+.agents/budgets.json. Give three runs, so one cold Container fails nothing.`)
+  const budgetsFlag = input.find(arg => arg === "--budgets" || arg.startsWith("--budgets="))
+  if (runs.length < 1 || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile <run> [<after run>], or ci profile <run>... --budgets")
+  const { profileOf, renderProfile, runIdOf } = await import("./profile.ts")
+  if (budgetsFlag) {
+    const path = budgetsFlag.includes("=") ? resolve(cwd, budgetsFlag.slice("--budgets=".length)) : join(gitOptional(cwd, "rev-parse", "--show-toplevel") ?? cwd, budgetsFile)
+    const budgets = await projectBudgets(path)
+    if (!budgets) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `No budgets at ${path}`)
+    const { checkBudgets, phasesOf, renderBudgets } = await import("./budgets.ts")
+    const connection = hostConnection(cwd)
+    const report = checkBudgets(budgets, await Promise.all(runs.map(async run => phasesOf(runIdOf(run), await runEvents(connection, runIdOf(run))))))
+    if (format === "text") console.log(renderBudgets(report))
+    if (!report.ok) throw new CliFailure("CI_WORKFLOW_FAILED", ExitCode.workflowFailure, `Over budget: ${report.failures.join("; ")}`, report)
+    if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", budgets: report }))
+    return
+  }
   const connection = hostConnection(cwd)
-  const origin = new URL(connection.remoteUrl).origin
-  const headers = await connection.requestHeaders()
-  const profiles = await Promise.all(runs.map(async run => {
-    const id = runIdOf(run)
-    const response = await fetch(`${origin}/runs/${encodeURIComponent(id)}/events`, { headers })
-    if (!response.ok) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Run ${id}: the host answered ${response.status}`)
-    return profileOf(id, parseEvents(await response.text()))
-  }))
+  const profiles = await Promise.all(runs.map(async run => profileOf(runIdOf(run), await runEvents(connection, runIdOf(run)))))
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
   else console.log(renderProfile(profiles[0]!, profiles[1]))
 }
