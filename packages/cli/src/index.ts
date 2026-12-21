@@ -1126,11 +1126,17 @@ export const main = async (
       }
     })()
 
+    // A `CI.on` workflow with no handler for this event passes with an empty plan: say so.
+    const event = configured.event
+    const unhandled = event && CIInternal.workflowRoutes.has(workflow) && !CIInternal.routesOf(workflow).includes(event._tag)
+      ? event.raw.name ?? "push" : undefined
+
     if (format === "json") {
       printJson({
         schemaVersion: 1,
         ok: true,
         command: invocation.command,
+        ...(unhandled ? { nothingRan: { event: unhandled, handled: CIInternal.routesOf(workflow) } } : {}),
         ...(invocation.target ? { target: invocation.target } : {}),
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
@@ -1142,6 +1148,8 @@ export const main = async (
       console.log(formatPlanMermaid(result.plan))
     } else if (format === "dot") {
       console.log(formatPlanDot(result.plan))
+    } else if (unhandled) {
+      console.log(`${invocation.command === "plan" ? "Nothing to run" : "Nothing ran"}: no workflow handles ${unhandled}.`)
     }
 
     return ExitCode.success

@@ -197,10 +197,8 @@ older Vite+ aborted it (exit 134, `oxc_allocator … fixed_size.rs` panic). See
 The host plans a run in one Container: it checks the commit out, installs, and
 asks the project's workflow which checks it has (`effect-ci plan`). It then
 starts each check in a Container of its own, from the run's image. Each check
-checks the commit out itself. A landed run on `main` saves the installed
-workspace for its lockfile, and later checks start from that snapshot instead of
-installing. Put what every
-check needs (tools, a prefetched dependency store) in the image: a `CI.image`
+checks the commit out itself and starts with the project's [dependencies](#dependencies),
+or installs them. Put what every check needs (tools, a prefetched dependency store) in the image: a `CI.image`
 Dockerfile that copies `pnpm-lock.yaml` builds a new image when the lockfile
 changes. If a container is lost mid-run, the run fails and you rerun it.
 
@@ -229,7 +227,7 @@ start from it:
   lockfile installs until it lands.
 - **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
 - **These install in each check:** Yarn and Bun projects, projects in a subdirectory, hosts with their
-  own workspace image, an `.npmrc` that needs a credential, and installs that depend on more than those
+  own workspace image or without a Containers token, an `.npmrc` that needs a credential, and installs that depend on more than those
   files: a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package.
 
 `effect-ci teardown` deletes the images.
@@ -660,7 +658,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | --- | --- |
 | Worker [`standalone-worker.ts`](./src/standalone-worker.ts "source") | `/capabilities`, `/runs/:id[/events]`, `POST /artifacts/runs`, all behind Access |
 | Workflow `<worker>` | One run per commit; `EFFECT_CI_MAX_RUNS` at once. Each check in its own Container |
-| Snapshot ledger alarm (no cron) | Keeps a Container snapshot only while runs reuse it. The ledger, the `WorkspaceContainer` named `snapshots:v1`, wakes only for its next due snapshot: one not restored in 24 hours, or one a newer snapshot replaced. It deletes those by id. Main's latest installed workspace and the provisioned image it starts from are kept until a newer one replaces them. An idle host never wakes. An approval's checkpoint goes when the approval is answered ([`snapshot-sweep.ts`](./src/snapshot-sweep.ts "source")) |
+| Snapshot ledger alarm (no cron) | Keeps a Container snapshot only while runs reuse it. The ledger, the `WorkspaceContainer` named `snapshots:v1`, wakes only for its next due snapshot: one not restored in 24 hours, or one a newer snapshot replaced. It deletes those by id. The provisioned image is kept until a newer one replaces it. An idle host never wakes. An approval's checkpoint goes when the approval is answered ([`snapshot-sweep.ts`](./src/snapshot-sweep.ts "source")) |
 | Durable Object `BranchCoordinator` | One per repository and branch: a new commit supersedes only the checks whose inputs it changed |
 | Workflow `<worker>-push` | Started by Artifacts `cf.artifacts.repo.pushed` events for the namespace; starts the commit's run, and on a default-branch push re-reads `export const schedule` |
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |

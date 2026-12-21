@@ -10,7 +10,8 @@
 // CLI that reports it, so a run can forge it. Receipts are therefore namespaced: a run signs
 // only into its own branch's namespace and reads its own and the default branch's. A branch
 // can fool only itself; the default branch's namespace holds only what landed there (see
-// ReuseNamespaces). Across branches, reuse is by identical commit instead (the run index).
+// ReuseNamespaces). A receipt also names the image its check ran in, by content (run-image.ts):
+// it counts only for a run in the same one. Across branches, reuse is by identical commit instead (the run index).
 import {
   canonical, type CheckReceipt, type InputEvidence, type ReceiptClaim, type ReceiptSubject, type TrustedEvidence,
 } from "@effect-ci/ci/input-evidence-match";
@@ -126,7 +127,7 @@ export const reuseNamespacesOf = (parameters: {
  * (a deploy on main) report nothing and still run. Returns the receipts signed.
  */
 export const issueHostReceipts = async (environment: ReceiptEnvironment, exports: unknown,
-  parameters: { readonly repository: string }, instanceId: string, report: string, namespace: string | undefined): Promise<number> => {
+  parameters: { readonly repository: string }, instanceId: string, report: string, namespace: string | undefined, image: string): Promise<number> => {
   const repo = artifactsRepoName(parameters.repository, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
   if (!repo || !namespace || !environment.EFFECT_CI_RECEIPT_KEY || report.length > 16 * maximumBody) return 0;
   let signed = 0;
@@ -136,7 +137,7 @@ export const issueHostReceipts = async (environment: ReceiptEnvironment, exports
     if (!isSubject(input.subject) || !isEvidence(input.evidence)) continue;
     const { subject } = input;
     const bound: ReceiptSubject = { repo, workflowId: subject.workflowId, stepId: subject.stepId, task: subject.task,
-      command: subject.command, scope: "inputs", namespace };
+      command: subject.command, scope: "inputs", namespace, image };
     await store(exports).add(repo, await subjectKey(bound), await signReceipt(environment, bound, input.evidence, `host-run:${instanceId}`));
     signed++;
   }
@@ -160,16 +161,16 @@ export const artifactsRepoName = (repository: string, namespace: string | undefi
  * list (see standalone-program.ts), never a receipt or the key.
  */
 export const trustedEvidence = async (environment: ReceiptEnvironment, exports: unknown,
-  parameters: { readonly repository: string }, namespaces: ReuseNamespaces): Promise<ReadonlyArray<TrustedEvidence>> => {
+  parameters: { readonly repository: string }, namespaces: ReuseNamespaces, image: string): Promise<ReadonlyArray<TrustedEvidence>> => {
   const repo = artifactsRepoName(parameters.repository, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
   if (!repo || !environment.EFFECT_CI_RECEIPT_KEY) return [];
   const trusted: TrustedEvidence[] = [];
   for (const receipt of await store(exports).forRepository(repo)) {
     const subject = receipt.claim?.subject;
-    // A receipt from before namespaces has none, and counts nowhere.
-    if (subject?.repo !== repo || !subject.namespace || !namespaces.reads.includes(subject.namespace) ||
+    // A receipt from before namespaces or images has none, and counts nowhere.
+    if (subject?.repo !== repo || subject.image !== image || !subject.namespace || !namespaces.reads.includes(subject.namespace) ||
       !receipt.claim.agent?.startsWith("host-run:") || !await verifyReceipt(environment, subject, receipt)) continue;
-    const { repo: _, namespace: __, ...check } = subject;
+    const { repo: _, namespace: __, image: ___, ...check } = subject;
     trusted.push({ subject: check, evidence: receipt.evidence, agent: receipt.claim.agent, issuedAt: receipt.claim.issuedAt });
   }
   return trusted;

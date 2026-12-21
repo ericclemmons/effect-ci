@@ -50,16 +50,6 @@ export { SourceRevisions, readDurableSource } from "./durable-source.ts"
 
 const decoder = new TextDecoder()
 const defaultImage = "cloudflare/debian-trixie"
-/** The first line of the host's install command (installed-workspace snapshots). */
-export const installCommandMarker = "# effect-ci install\n"
-/** The install command creates this file when it installed and the result may be saved. */
-const installedSnapshotRequest = "/tmp/effect-ci-installed-snapshot"
-/** The largest node_modules (KiB, every directory of the install) saved as a snapshot. #638 found
- * a 1.2 GB install restored about as slowly as `pnpm install` ran on the bench host. effect-ci's
- * own (~2.4 GB, measured 2026-12-21 on effect-ci-checks): restored, a check's install fell from
- * ~18.5 s to ~3.3 s, but its Container took 26-52 s to start instead of ~1 s; the run took 30 s
- * longer. */
-const installedSnapshotLimitKiB = 1024 * 1024
 /** The provisioned slot's decline reason when the image itself holds the setup's tools. */
 const provisionedByImage = "image provides the setup"
 /** A setup this fast installed nothing: the image is already provisioned. */
@@ -554,12 +544,6 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
   private activeStepId: string | undefined
   private dirty = false
-  /** This container started from an installed-workspace snapshot (installedSnapshotKey):
-   * its checkout keeps the snapshot's node_modules, which the install command then checks. */
-  private installedRestored = false
-  /** The installed-workspace key this container's checkout resolved, if the host has one. */
-  private installedKey: string | undefined
-  private installedRepository: string | undefined
   private workingCheckpointId: string | undefined
 
   // Memory alone cannot distinguish a clean ancestor from command output after
@@ -665,27 +649,26 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (started) void this.container().exec(["true"]).then(run => run.output()).then(() => started(), () => undefined)
   }
 
-  private async ensureRunning(options: WorkspaceContainerOptions = {},
-    source?: { readonly repository: string; readonly revision: string }): Promise<void> {
+  private async ensureRunning(options: WorkspaceContainerOptions = {}): Promise<void> {
     const { fallbackImage, ...first } = options
-    if (!fallbackImage) return this.startWorkspace(first, source)
-    try { return await this.startWorkspace(first, source) }
+    if (!fallbackImage) return this.startWorkspace(first)
+    try { return await this.startWorkspace(first) }
     catch (error) {
       console.warn("[workspace] image didn't start: starting the default one", { image: first.image, error: String(error) })
       if (this.container().running) await this.container().destroy("image didn't start")
-      return this.startWorkspace({ ...first, image: fallbackImage }, source)
+      await this.startWorkspace({ ...first, image: fallbackImage })
+      // As the image's user, so the project can't take it away.
+      const { exitCode } = await (await this.container().exec(["touch", CIInternal.otherImageFile])).output()
+      if (exitCode !== 0) throw new Error("Could not mark this Container's image")
     }
   }
 
-  private async startWorkspace(options: WorkspaceContainerOptions,
-    source?: { readonly repository: string; readonly revision: string }): Promise<void> {
+  private async startWorkspace(options: WorkspaceContainerOptions): Promise<void> {
     const container = this.container()
 
     if (container.running) {
       return
     }
-    this.installedRestored = false
-    this.installedKey = undefined
 
     if (await this.workingMutation()) {
       throw new Error(uncheckpointedContainerLost)
@@ -717,16 +700,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const imageName = options.image ?? defaultImage
     const configuredImage = container.images[imageName]
     const provisioned = options.setupCommand ? await this.provisionedImage(configuredImage ?? imageName, options.setupCommand) : undefined
-    // Only a container provisioned from the image or its snapshots may use or save one.
-    this.installedRepository = source?.repository
-    const installedKey = this.installedKey = provisioned && source
-      ? await this.installedSnapshotKey(source.repository, source.revision).catch(() => undefined) : undefined
-    const installed = installedKey ? await provisioned?.installed(installedKey).get() : undefined
     // An image that already holds everything the setup installs starts faster than any
     // snapshot of it: a cached image starts in ~0.1 s, a snapshot restore took 7–50 s (PERF-START).
-    const imageProvisioned = !installed && provisioned ? await provisioned.declined() === provisionedByImage : false
-    for (const [snapshot, kind] of [[installed, "installed workspace"], [installed || imageProvisioned ? undefined : await provisioned?.get(), "provisioned image"]] as const) {
-      if (!snapshot) continue
+    const imageProvisioned = provisioned ? await provisioned.declined() === provisionedByImage : false
+    const snapshot = imageProvisioned ? undefined : await provisioned?.get()
+    if (snapshot) {
       try {
         container.start({
           containerSnapshot: snapshot,
@@ -736,15 +714,14 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         })
         this.answers()
         await this.waitUntilReady(options)
-        this.installedRestored = snapshot === installed
-        console.info("[workspace] started from snapshot", { kind, installedKey })
+        console.info("[workspace] started from snapshot", { kind: "provisioned image" })
         // Bookkeeping (when it was last used), not on the start's path.
         this.ctx.waitUntil(this.restoredSnapshot(snapshot))
         return
       } catch (error) {
         // A deleted or broken snapshot is only a missed shortcut: provision from the image.
-        console.warn(`[workspace] ${kind} unavailable`, String(error))
-        if (container.running) await container.destroy(`${kind} unavailable`)
+        console.warn("[workspace] provisioned image unavailable", String(error))
+        if (container.running) await container.destroy("provisioned image unavailable")
       }
     }
 
@@ -806,46 +783,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         save: (options: WorkspaceContainerOptions) => store.saveProvisionedImage(options).catch(error => console.warn("[workspace] provisioned image not saved", String(error))),
       }
     }
-    // An installed workspace is the provisioned image plus one lockfile's install, so it
-    // lives and expires with that provisioned image.
     // Next week's snapshot of the same image and setup replaces this one.
-    return { ...cached(`provisioned:v1:${digest}`), slot: `provisioned:${await sha256([image, setupCommand])}`, installed: (key: string) => cached(`installed:v1:${digest}:${key}`) }
-  }
-
-  /** The installed-workspace key of `revision`, from the host's own read of its lockfiles,
-   * before the container starts. Undefined: no installed-workspace snapshot. */
-  protected async installedSnapshotKey(_repository: string, _revision: string): Promise<string | undefined> { return undefined }
-
-  /** After the host's install command (it starts with `installCommandMarker`) succeeded in a
-   * container provisioned without an installed workspace, and the host allowed it for this
-   * command (`EFFECT_CI_INSTALLED_SNAPSHOT=write`, default-branch runs only), save the
-   * container as the installed workspace for its key. Before any project command runs. */
-  private async saveInstalledWorkspace(command: string, exitCode: number, options: WorkspaceContainerOptions,
-    environment: Record<string, string> | undefined): Promise<void> {
-    if (!this.installedKey || this.installedRestored || exitCode !== 0 || !command.startsWith(installCommandMarker) ||
-      environment?.EFFECT_CI_INSTALLED_SNAPSHOT !== "write" || !options.setupCommand) return
-    const request = await this.run(["sh", "-c", `cat ${installedSnapshotRequest} && rm ${installedSnapshotRequest}`])
-    if (request.exitCode !== 0) return
-    const imageName = options.image ?? defaultImage
-    const store = (await this.provisionedImage(this.container().images[imageName] ?? imageName, options.setupCommand))?.installed(this.installedKey)
-    if (!store || await store.get() || await store.declined()) return
-    // A large node_modules restores slower than it installs (files load on first read):
-    // record the decision, so the key stays on plain installs.
-    const kib = Number(request.stdout.trim())
-    if (!Number.isSafeInteger(kib) || kib > installedSnapshotLimitKiB) {
-      await store.decline(`too large: ${request.stdout.trim()} KiB`)
-      console.info("[workspace] installed workspace declined", { key: this.installedKey, kib })
-      return
-    }
-    try {
-      const started = Date.now()
-      const snapshot = await this.container().snapshotContainer({ name: "installed" })
-      await store.put(snapshot)
-      // Main's latest installed workspace (only default-branch runs save one) is kept until main's
-      // next one replaces it; branches' snapshots go after a day unused.
-      await this.tookSnapshot(snapshot, { slot: `installed:${this.installedRepository}`, keepMs: Infinity })
-      console.info("[workspace] installed workspace saved", { key: this.installedKey, ms: Date.now() - started })
-    } catch (error) { console.warn("[workspace] installed workspace not saved", String(error)) }
+    return { ...cached(`provisioned:v1:${digest}`), slot: `provisioned:${await sha256([image, setupCommand])}` }
   }
 
   private async waitUntilReady(options: WorkspaceContainerOptions): Promise<void> {
@@ -1083,6 +1022,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.armSnapshotSweep()
   }
 
+  /** Every snapshot kept in a slot named `prefix…` is due now: nothing starts from it any more. */
+  async retireSlots(prefix: string): Promise<void> {
+    const slots = await this.ctx.storage.list<string>({ prefix: `slot:${prefix}` })
+    if (!slots.size) return
+    await this.ctx.storage.put<unknown>(Object.fromEntries([...slots.values()].map(id => [`snapshot:${id}`, { at: 0, keepMs: 0 }])))
+    await this.ctx.storage.delete([...slots.keys()])
+    await this.armSnapshotSweep()
+  }
+
   async touchSnapshot(id: string): Promise<void> {
     const entry = await this.ctx.storage.get<LedgerEntry>(`snapshot:${id}`)
     if (entry?.keepMs) await this.ctx.storage.put(`snapshot:${id}`, { ...entry, at: Date.now() })
@@ -1182,7 +1130,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const prefetch = packs && baselineChoice.then(baseline => prefetchCheckout(repository, revision, token!, packs, fetch, baseline))
       .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
     void prefetch
-    await this.ensureRunning(options, { repository, revision })
+    await this.ensureRunning(options)
     const running = Date.now()
     await this.markMutation()
 
@@ -1236,7 +1184,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       lap("init")
       // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
       const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit])
-      // A restored workspace (the installed snapshot of landed main) already holds an ancestor:
+      // A restored workspace (a snapshot with a checkout) already holds an ancestor:
       // pinned as the baseline ref, the fetch below brings only the commits after it.
       const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
       const baseline = !existing ? await baselineChoice : undefined
@@ -1276,9 +1224,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // only the declared cache directories; stale outputs and dependencies go away.
       // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
       // kept only when this checkout has that exact lockfile, so its install has nothing to do.
-      const baked = !this.installedRestored && (await this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker])).exitCode === 0
+      const baked = (await this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker])).exitCode === 0
       if (baked) ms.baked = 1
-      const clean = await this.run(cleanCheckoutCommand(targetDirectory, this.installedRestored || baked ? [...cachePaths, "node_modules"] : cachePaths))
+      const clean = await this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths))
       if (clean.exitCode !== 0) {
         throw new Error(clean.stderr || clean.stdout || "git clean failed")
       }
@@ -1287,7 +1235,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // Failure, timeout/restart, and cache re-checkout all fail closed. State is
       // deliberately memory-only: snapshots and durable storage contain no token.
       this.gitCheckout = undefined
-      console.info("[phase] checkout", { container: running - started, git: Date.now() - running, ...ms, installed: this.installedRestored })
+      console.info("[phase] checkout", { container: running - started, git: Date.now() - running, ...ms })
     }
   }
 
@@ -1376,7 +1324,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (this.container().running) return
       await this.ctx.storage.delete(["workingMutation", "forkCheckout", "stopBy"])
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
-      const done = this.ensureRunning(options, { repository, revision }).finally(() => { this.onStarted = undefined })
+      const done = this.ensureRunning(options).finally(() => { this.onStarted = undefined })
       this.ctx.waitUntil(done.catch(() => undefined))
       this.forking = { revisionId, started, done }
     }
@@ -1472,7 +1420,6 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
     const result = await this.run(containerShell(command, options), cwd, options, true,
       { ...CIInternal.packageCacheEnvironment, ...processEnvironment }, bindings)
-    await this.saveInstalledWorkspace(command, result.exitCode, options, processEnvironment)
 
     for (const [index, path] of paths.entries()) {
       const exists = await this.run(["test", "-e", path])

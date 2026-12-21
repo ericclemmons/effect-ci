@@ -60,7 +60,7 @@ test("a run in its CI.image starts from its dependencies on top of that image, a
     if (!event.payload.image) throw required;
   }, async needed => { asked.push(needed); return { key: "k", imageRef: baked }; });
   assert.deepEqual(asked, [{ image, path: ".agents/ci/Dockerfile", name: "own" }]);
-  assert.deepEqual(payloads[1], { image, imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });
+  assert.deepEqual(payloads[1], { image, imageName: "own", imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });
 });
 
 test("a failed build fails the run and prints the command that retries it", async () => {

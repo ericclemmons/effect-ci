@@ -76,8 +76,8 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
 
 const newState = () => new EventedState(storage())
 
-const branch = (state: EventedState, name: string, fallback?: EventedState): SupersedeRun => ({
-  coordinator: state, branch: name, protected: name === "main", changes, environment: "image", ...(fallback ? { fallback } : {}),
+const branch = (state: EventedState, name: string, fallback?: EventedState, environment = "image"): SupersedeRun => ({
+  coordinator: state, branch: name, protected: name === "main", changes, environment, ...(fallback ? { fallback } : {}),
   subscribe: async (listener: (event: BranchEvent) => void) => {
     state.listeners.add(listener)
     return async () => { state.listeners.delete(listener) }
@@ -122,6 +122,34 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
   const again = check(options, "run3", "c2", "b", 0.05)
   assert.deepEqual(await again.result, await b1.result)
   assert.equal(again.executed(), 0)
+})
+
+test("a check's pass counts only in the image it ran in", async () => {
+  const state = newState()
+  await state.push("c0")
+  const node24 = branch(state, "main", undefined, "node:24"), node26 = branch(state, "main", undefined, "node:26")
+  const first = check(node24, "run0", "c0", "a", 0)
+  assert.equal((await first.result).exitCode, 0)
+  for (const [options, run, executed] of [[node26, "run1", 1], [node24, "run2", 0], [node26, "run3", 0]] as const) {
+    const next = check(options, run, "c0", "a", 0)
+    assert.equal((await next.result).exitCode, 0)
+    assert.equal(next.executed(), executed, `${run} in ${options.environment}`)
+  }
+})
+
+test("a pass in the fallback image, not the one the host chose, counts for no other run", async () => {
+  const state = newState()
+  await state.push("c0")
+  let executed = 0
+  const run = (name: string) => runSuperseded(branch(state, "main"), {
+    stepId: "test", command: "node --test", root, cwd: root, run: name, commit: "c0",
+    execute: async () => { executed++; return { exitCode: 0, stdout: "", stderr: "" } },
+    // What the command leaves where `CIInternal.otherImageFile` exists.
+    readFile: async () => JSON.stringify({ incomplete: "ran in another image" }), interrupt: async () => {},
+  })
+  assert.equal((await run("run0")).exitCode, 0)
+  assert.equal((await run("run1")).exitCode, 0)
+  assert.equal(executed, 2)
 })
 
 test("on the protected default branch, a new commit never cancels a running check", async () => {
@@ -294,7 +322,8 @@ test("a check that can't run under a tracer (trace: false) runs as is, and passe
   })
   await run(`${untracedCheckMarker} node --test`)
   await run("node check.mjs a")
-  assert.equal(executed[0], `/bin/sh -c '${untracedCheckMarker} node --test'`, "no tracer around it")
+  assert.ok(executed[0]!.endsWith(`; /bin/sh -c '${untracedCheckMarker} node --test'`), "no tracer around it")
+  assert.doesNotMatch(executed[0]!, /effect-ci-trace/)
   assert.match(executed[1]!, /effect-ci-trace/, "every other check is traced")
   const timeline = (await feature.timeline()).map(line => line.slice(25))
   assert.ok(timeline.some(line => line.endsWith("passed untraced: no trace")), timeline.join("\n"))

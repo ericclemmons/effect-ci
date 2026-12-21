@@ -46,17 +46,23 @@ test("only a host run's own passing checks become receipts the next run of the s
   const parameters = { repository: "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/effect-ci/app.git" };
   const { repo: _, ...check } = subject;
   const report = [JSON.stringify({ subject: check, evidence }), "not json", JSON.stringify({ subject: { scope: "other" }, evidence }), ""].join("\n");
-  assert.equal(await issueHostReceipts(environment, exports, parameters, "artifacts-app-abc", report, main), 1, "only well-formed lines are signed");
+  assert.equal(await issueHostReceipts(environment, exports, parameters, "artifacts-app-abc", report, main, "image-a"), 1, "only well-formed lines are signed");
   // A receipt an older host signed for an agent's pass is never trusted, nor one from before namespaces.
   added.push(await signReceipt(environment, { ...subject, repo: "app", namespace: main }, evidence, "service-token:abc.access"));
   added.push(await signReceipt(environment, { ...subject, repo: "app" }, evidence, "host-run:before-namespaces"));
-  const trusted = await trustedEvidence(environment, exports, parameters, { own: main, reads: [main] });
+  const trusted = await trustedEvidence(environment, exports, parameters, { own: main, reads: [main] }, "image-a");
   assert.deepEqual(trusted.map(entry => [entry.agent, entry.subject.stepId]), [["host-run:artifacts-app-abc", "lint"]]);
   assert.equal("namespace" in trusted[0]!.subject, false, "the CLI gets the check, not the host's namespace");
+  // It passed in one image: no other image's run gets it, nor does a receipt from before images count.
+  added.push(await signReceipt(environment, { ...subject, repo: "app", namespace: main }, evidence, "host-run:before-images"));
+  assert.deepEqual(await trustedEvidence(environment, exports, parameters, { own: main, reads: [main] }, "image-b"), []);
+  // The image is the host's to say, never the report's.
+  await issueHostReceipts(environment, exports, parameters, "forged", JSON.stringify({ subject: { ...check, image: "image-b" }, evidence }), main, "image-a");
+  assert.deepEqual(await trustedEvidence(environment, exports, parameters, { own: main, reads: [main] }, "image-b"), []);
   // Another repository's run, a host without a key, or a run with no namespace of its own signs nothing.
-  assert.equal(await issueHostReceipts(environment, exports, { repository: "https://example.com/acme/app" }, "x", report, main), 0);
-  assert.equal(await issueHostReceipts({ EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" }, exports, parameters, "x", report, main), 0);
-  assert.equal(await issueHostReceipts(environment, exports, parameters, "x", report, undefined), 0);
+  assert.equal(await issueHostReceipts(environment, exports, { repository: "https://example.com/acme/app" }, "x", report, main, "image-a"), 0);
+  assert.equal(await issueHostReceipts({ EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" }, exports, parameters, "x", report, main, "image-a"), 0);
+  assert.equal(await issueHostReceipts(environment, exports, parameters, "x", report, undefined, "image-a"), 0);
 });
 
 test("a branch's receipts count only on that branch; the default branch's count everywhere; a queue run's only once it lands", async () => {
@@ -69,11 +75,11 @@ test("a branch's receipts count only on that branch; the default branch's count 
   const parameters = { repository: "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/effect-ci/app.git" };
   const line = (stepId: string) => { const { repo: _, ...check } = { ...subject, stepId, task: stepId }; return JSON.stringify({ subject: check, evidence }); };
   const steps = async (namespaces: { own?: string; reads: string[] }) =>
-    (await trustedEvidence(environment, exports, parameters, namespaces)).map(entry => entry.subject.stepId).sort();
+    (await trustedEvidence(environment, exports, parameters, namespaces, "image-a")).map(entry => entry.subject.stepId).sort();
   const feature = "refs/heads/feature", other = "refs/heads/other", queue = "queue:" + "c".repeat(40);
-  await issueHostReceipts(environment, exports, parameters, "main-run", line("lint"), main);
-  await issueHostReceipts(environment, exports, parameters, "feature-run", line("test"), feature);
-  await issueHostReceipts(environment, exports, parameters, "queue-run", line("build"), queue);
+  await issueHostReceipts(environment, exports, parameters, "main-run", line("lint"), main, "image-a");
+  await issueHostReceipts(environment, exports, parameters, "feature-run", line("test"), feature, "image-a");
+  await issueHostReceipts(environment, exports, parameters, "queue-run", line("build"), queue, "image-a");
   assert.deepEqual(await steps({ own: main, reads: [main] }), ["lint"], "main trusts only main's own");
   assert.deepEqual(await steps({ own: feature, reads: [feature, main] }), ["lint", "test"], "a branch trusts its own and main's");
   assert.deepEqual(await steps({ own: other, reads: [other, main] }), ["lint"], "never another branch's");

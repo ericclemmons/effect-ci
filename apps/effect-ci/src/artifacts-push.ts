@@ -249,6 +249,19 @@ const pinBase = (repository: string, repo: string, revision: string) =>
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
+/** Hosts before #934 kept each repository's installed workspace until a newer one replaced it. None
+ * does now, so the snapshot ledger deletes what's left (a no-op once it has). Best effort. */
+const retireInstalledSnapshots = () => {
+  const work = (async () => {
+    const workers = await (workersModule() as Promise<{ readonly exports?: unknown }>).catch(() => undefined);
+    const containers = (workers?.exports as { readonly WorkspaceContainer?: { getByName(name: string): { retireSlots(prefix: string): Promise<void> } } } | undefined)?.WorkspaceContainer;
+    if (!containers) return;
+    const { snapshotLedgerName } = await import("@effect-ci/cloudflare");
+    await containers.getByName(snapshotLedgerName).retireSlots("installed:");
+  })().catch(error => console.warn("[snapshots] installed workspaces not retired", String(error)));
+  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
+};
+
 /** Workflow `events` delivery: the dispatcher instance Artifacts starts for each
  * push maps the event to the commit's run. Returns the run ID, or why it was skipped. */
 export async function dispatchArtifactsPush(
@@ -395,6 +408,7 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
     await workflow.create({ id, params });
     console.info("[artifacts-run] landed", { id, branch, revision });
     pinBase(remote, repo, revision);
+    retireInstalledSnapshots();
     return { instanceId: id, started: true };
   } catch (error) {
     if (await runState(workflow, id)) return { instanceId: id, started: false };

@@ -116,7 +116,7 @@ export const inRequiredImage = async <P, R>(
       }))
     }
     const chosen = await dependencies(needed)
-    return await run({ ...event, payload: { ...event.payload, image, imageRef: chosen.imageRef ?? ref,
+    return await run({ ...event, payload: { ...event.payload, image, imageName: needed.name, imageRef: chosen.imageRef ?? ref,
       dependencies: { ...chosen, fallback: ref } } as P }, image)
   }
 }
