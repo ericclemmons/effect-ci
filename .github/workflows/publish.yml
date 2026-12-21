@@ -72,6 +72,9 @@ jobs:
           mkdir "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty" && echo '{"private":true}' > package.json
           pnpm add --config.strict-dep-builds=true --config.minimum-release-age=0 "$RUNNER_TEMP"/effect-ci-*.tgz
           for chunk in node_modules/effect-ci/dist/chunks/infrastructure*.js; do node "$chunk"; done
+      # A package that can't start in a check's Container stops every push to every host that has it.
+      - name: The package starts the way a check's Container installs it
+        run: sh packages/effect-ci/starts-from-npm.sh "$(echo "$RUNNER_TEMP"/effect-ci-*.tgz)"
       - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public
       # The tag is the commit this package was built from plus its version, even when main has moved on:
       # deploying the tag runs the same code on the host as in the CLI.

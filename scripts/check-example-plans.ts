@@ -11,9 +11,10 @@ const examples = process.argv.length > 2 ? process.argv.slice(2) : readdirSync("
 const failures: Array<string> = []
 
 // These are the recipes' documented default plans, not plans for the enclosing
-// repository's push/ref. In native CI the checker itself runs inside effect-ci.
-const recipeEnvironment = Object.fromEntries(Object.entries(process.env)
-  .filter(([name]) => !name.startsWith("GITHUB_") && !name.startsWith("EFFECT_CI_")))
+// repository's push/ref. In native CI the checker itself runs inside effect-ci. They show
+// a run on main, whatever branch this is.
+const recipeEnvironment = { ...Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => !name.startsWith("GITHUB_") && !name.startsWith("EFFECT_CI_"))), GITHUB_REF: "refs/heads/main" }
 
 for (const example of examples) {
   const root = join("examples", example)

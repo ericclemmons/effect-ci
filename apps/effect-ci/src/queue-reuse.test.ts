@@ -1,9 +1,10 @@
 // Each queued commit reruns every check, and main's run takes the passes that landed it: the host's real
 // run (EffectCIWorkflow) of each candidate, with each check's real supersession in its Container.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { BranchState, branchSupersede, artifactsChanges, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import * as CIInternal from "@effect-ci/ci/internal";
 import { run } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
@@ -74,4 +75,79 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
   assert.deepEqual(await push(second), ["check-a", "check-b"]);
   assert.deepEqual(await push(second, { queue: false }), []);
   assert.deepEqual(await push(commit({ ...files, "b/input.txt": "2" })), ["check-a", "check-b"], "an empty commit too");
+});
+
+const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
+/** Main of one repository, whose `ship` asks for an approval, then ships. Its Containers answer as the CLI does. */
+const approvals = () => {
+  const { commit, artifacts } = repository();
+  const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
+  const branches = new Map<string, BranchState>(), landed: string[] = [];
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
+  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN"] }] } }, targets: { ship: "ship" } });
+  let runs = 0;
+  /** The run of `files`: how often a person was asked, and how often it shipped. */
+  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, asks = true,
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", signing = receiptKey } = {}) => {
+    const revision = commit(files);
+    let asked = 0, shipped = 0;
+    if (lands) landed.unshift(revision);
+    const { failure } = await run({ repository: url, revision, ref }, {
+      plan: () => plan,
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token,
+        ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
+      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), forRepository: async () => [] },
+      object: (name, id) => name === "Branch" ? branch(id) : undefined,
+      onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
+      onLaunch: async ({ stepId, command, root, cwd, supersede }) => {
+        if (!supersede) return;
+        const options = branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: url, ref: supersede.context.ref, revision,
+          defaultBranch: "main", changes: artifactsChanges(artifacts, "app"), environment: supersede.context.imageContents })!;
+        // As the CLI does: the decision counts only for the request it was given for.
+        const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
+        assert.ok(!command.includes(token), "a secret's value is never in a command");
+        const exitCode = !approved ? 4 : ends === "fails" ? 1 : 0;
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, interrupt: async () => {},
+          execute: async () => {
+            if (approved) shipped++;
+            if (approved && ends === "stops") throw Error("Container stopped");
+            return { exitCode, stdout: "", stderr: approved ? "" : `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId: "ship", title, summary: "", key })}\n` };
+          },
+          // Only what follows the approval reads ship.txt.
+          readFile: async () => JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
+          .catch(() => ({ error: "Container stopped" }));
+      },
+    }, `approval-${++runs}`);
+    return `${failure ? "failed" : "passed"}: asked ${asked}, shipped ${shipped}`;
+  };
+};
+const files = { "app.txt": "1", "readme.txt": "1", "ship.txt": "1", "pnpm-lock.yaml": "1" };
+const ran = "passed: asked 1, shipped 1";
+
+test("an approved step always runs: a yes never counts an older pass, from before something else shipped", async t => {
+  for (const [name, a, b] of [["the same question", "Ship it?", "Ship it?"], ["a question that names the version", "Ship A?", "Ship B?"]] as const) await t.test(name, async () => {
+    const push = approvals();
+    assert.equal(await push(files, { title: a }), ran);
+    assert.equal(await push({ ...files, "app.txt": "2" }, { title: b }), ran);
+    assert.equal(await push(files, { title: a }), ran, "B is what shipped last");
+  });
+  await t.test("a refusal in between", async () => {
+    const push = approvals();
+    assert.equal(await push(files), ran);
+    assert.equal(await push({ ...files, "app.txt": "2" }, { answer: "rejected" }), "failed: asked 1, shipped 0");
+    assert.equal(await push(files), ran);
+  });
+});
+
+for (const [name, how] of [
+  ["changes a file", {}],
+  ["also changes the image, its dependencies or the CLI", { version: "1.2.4" }],
+  ["fails halfway", { ends: "fails" }],
+  ["loses its Container halfway", { ends: "stops" }],
+] as const) test(`a revert deploys the older commit's files again, after a commit that ${name}`, async () => {
+  const push = approvals(), plain = { asks: false }, shipped = "passed: asked 0, shipped 1";
+  assert.equal(await push(files, plain), shipped);
+  assert.match(await push({ ...files, "app.txt": "2" }, { ...plain, ...how }), /asked 0, shipped [1-9]/);
+  assert.equal(await push(files, plain), shipped, "the older files are live again");
+  assert.equal(await push({ ...files, "readme.txt": "2" }, plain), "passed: asked 0, shipped 0", "and an unchanged deploy is still reused");
 });

@@ -423,6 +423,28 @@ export const imageRequired = (planned: unknown): Effect.Effect<void, PlanImageRe
   return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? Effect.fail(new PlanImageRequired({ message })) : Effect.void;
 };
 
+/** A run whose checks passed asks for its image with this line after the message: the steps that needn't run again there. */
+const checkedMarker = "\nCI_IMAGE_CHECKED: ";
+export const checkedBefore = (error: unknown): ReadonlyArray<string> => {
+  const message = error instanceof Error ? error.message : String(error), at = message.lastIndexOf(checkedMarker);
+  if (at < 0) return [];
+  try { return (JSON.parse(message.slice(at + checkedMarker.length).split("\n")[0]!) as ReadonlyArray<unknown>).filter(step => typeof step === "string"); } catch { return []; }
+};
+
+/** The checks that run in the run's first image although a later step asks for its own (`CI.image` inside a step): those
+ * every other check waits for, and no other check runs on its own way (its Container's image would have to match). What
+ * passed them in that image counts, as on any run. `planned` is the whole plan, made as if in the image asked for. */
+export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string>, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> => {
+  const all = plannedChecks(planned, goals, event) ?? [];
+  let before = all.filter(check => !imaged.includes(check.target));
+  for (let count = -1; count !== before.length;) {
+    count = before.length;
+    const others = all.filter(check => !before.includes(check));
+    before = before.filter(check => others.every(other => other.after.includes(check.stepId)) && check.after.every(id => before.some(item => item.stepId === id)));
+  }
+  return before.length === all.length ? [] : before;
+};
+
 /** Where the host checks a run's commit out (the runner's default target directory). */
 export const checkoutDirectory = "/workspace/repository";
 
@@ -451,14 +473,17 @@ export interface StandaloneOptions {
   /** The commit as each check checks it out, in its own Container: the run needs no checkout of its
    * own unless its plan falls back to a Container. Undefined: checks share the run's checkout. */
   readonly checkout?: CI.Workspace;
+  /** The checks that passed before the run started again in its CI.image (`checkedBefore`): they don't run again. */
+  readonly checked?: ReadonlyArray<string>;
   /** Frees the run's own Container once a plan that needed one is made. Never throws. */
   readonly releasePlan?: () => Promise<void>;
   /** Plans the project with no Container (plan-isolate.ts): planScript's output and what it read, or
-   * why it can't (the host then plans in a Container, and the run says so). */
-  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
+   * why it can't (the host then plans in a Container, and the run says so). `image`: as if in that one. */
+  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, image?: string) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
 }
 
 export interface SandboxPlan {
+  /** `planned.imaged`: the targets that ask for another image, when only some steps do. */
   readonly planned: unknown;
   readonly reads: ReadonlyArray<string>;
   readonly dirs: ReadonlyArray<string>;
@@ -629,7 +654,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
-  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string }>("project workflow", function* () {
+  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string; readonly image?: string }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // Planned with no Container: this commit's manifest (plan-manifest.ts), made for each run.
     const sandboxed: Promise<SandboxPlan | { readonly refused: string }> | undefined = !fanOut || planning ? undefined
@@ -638,7 +663,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         ?? Promise.resolve({ refused: "this host has no plan sandbox" });
     const isolated = sandboxed && (yield* Effect.promise(() => sandboxed));
     if (isolated && !("refused" in isolated)) {
-      // Its CI.image, first: the host starts the run again in it.
+      // Its CI.image: the host starts the run again in it, once the checks that come first and need no image have passed here.
+      const asked = planError(isolated.planned), imaged = (isolated.planned as { readonly imaged?: ReadonlyArray<string> }).imaged;
+      const image = typeof asked === "string" ? /"(image-[0-9a-f]{12})"/.exec(asked)?.[1] : undefined;
+      if (image && imaged) {
+        const whole = yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", image).catch(() => ({ refused: "" })));
+        const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, isolated.goals, options.event);
+        if (before.length) return { checks: before, image: asked as string };
+      }
       yield* imageRequired(isolated.planned);
       const checks = plannedChecks(isolated.planned, isolated.goals, options.event);
       if (!checks?.length) {
@@ -734,13 +766,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // No checks: the plan's Container ran the whole workflow, and is done too.
       if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       if (!planned.checks) return;
-      const all = new Map(planned.checks.map(check => [check.stepId, check] as const));
+      // Those that passed in the run's first image, before it started again in this one.
+      const passed = new Set(options.checked);
+      const checks = planned.checks.filter(check => !passed.has(check.stepId)).map(check => ({ ...check, after: check.after.filter(id => !passed.has(id)) }));
+      const all = new Map(checks.map(check => [check.stepId, check] as const));
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       // Then the run fails with the first check that failed.
-      yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)),
+      yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
-      yield* Effect.forEach(planned.checks, check => checkAction(check, all), { discard: true });
+      yield* Effect.forEach(checks, check => checkAction(check, all), { discard: true });
+      if (planned.image) yield* new PlanImageRequired({ message: `${planned.image}${checkedMarker}${JSON.stringify(checks.map(check => check.stepId))}` });
     }),
   };
 }

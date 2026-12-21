@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import type { InputEvidence, ReceiptSubject } from "@effect-ci/ci/input-evidence-match";
-import { artifactsRepoName, issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
+import { artifactsRepoName, issueHostReceipts, reuseNamespacesOf, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
 
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });
 const subject: ReceiptSubject = { repo: "app", workflowId: "walkthrough", stepId: "lint", task: "lint",
@@ -84,26 +84,19 @@ test("a branch's receipts count only on that branch; the default branch's count 
   assert.deepEqual(await steps({ own: feature, reads: [feature, main] }), ["lint", "test"], "a branch trusts its own and main's");
   assert.deepEqual(await steps({ own: other, reads: [other, main] }), ["lint"], "never another branch's");
   assert.deepEqual(await steps({ own: queue, reads: [queue, main] }), ["build", "lint"]);
-  // The candidate landed: main's run of that commit promotes what its queue run proved, re-signed for main.
-  assert.equal(await promoteHostReceipts(environment, exports, parameters, queue, main), 1);
-  assert.deepEqual(await steps({ own: main, reads: [main] }), ["build", "lint"]);
   // A receipt can't be moved between namespaces without the host re-signing it.
   const forged = added.find(receipt => receipt.claim.subject.namespace === feature)!;
   added.push({ ...forged, claim: { ...forged.claim, subject: { ...forged.claim.subject, namespace: main } } });
-  assert.deepEqual(await steps({ own: main, reads: [main] }), ["build", "lint"]);
+  assert.deepEqual(await steps({ reads: [main] }), ["lint"]);
 });
 
-test("each run writes its own namespace and reads its own and the default branch's", () => {
+test("receipts count for one commit: its queue run writes them, main's run of it reads them once it landed", () => {
   const sha = "c".repeat(40);
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: "refs/heads/feature", revision: sha }, main, false),
-    { own: "refs/heads/feature", reads: ["refs/heads/feature", main] });
-  // The default branch's run of a commit the host landed writes the default branch's, and takes over its commit's queue run.
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main, true), { own: main, reads: [main], promote: `queue:${sha}` });
-  // Any other run as the default branch (a raw push, POST /runs) only reads it.
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main, false), { reads: [main] });
-  // A queue candidate's ref is the queue's, never the default branch's: it writes only its own commit's namespace.
   assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, queue: { base: "main" } }, main, false),
-    { own: `queue:${sha}`, reads: [`queue:${sha}`, main] });
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: "refs/tags/v1", revision: sha }, main, false), { reads: [main] });
+    { own: `queue:${sha}`, reads: [] });
+  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main, true), { reads: [`queue:${sha}`] });
+  // A raw push, POST /runs, a branch, a tag: nothing.
+  for (const ref of [main, "refs/heads/feature", "refs/tags/v1"])
+    assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref, revision: sha }, main, false), { reads: [] });
   assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, undefined, true), { reads: [] });
 });

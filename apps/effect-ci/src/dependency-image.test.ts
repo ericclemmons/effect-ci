@@ -99,11 +99,33 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:../dep:\n    resolution: {directory: ../dep, type: directory}\n` }, /outside the repository/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
+  // A dependency's install script may read a file the image build isn't given (Puppeteer's .puppeteerrc.cjs).
+  const allows = (yaml: string) => ({ ...project(), "pnpm-workspace.yaml": `packages: ['packages/**']\n${yaml}` });
+  for (const [files, reason] of [
+    [allows("allowBuilds:\n  esbuild: true\n  puppeteer: true\n"), /puppeteer's install script/],
+    [allows("onlyBuiltDependencies:\n- esbuild\n- 'puppeteer'\n"), /puppeteer's install script/],
+    [allows("allowBuilds: { puppeteer: true }\n"), /doesn't read/],
+    [allows("onlyBuiltDependencies: [puppeteer]\n"), /doesn't read/],
+    [allows("dangerouslyAllowAllBuilds: true\n"), /doesn't read/],
+    [allows("neverBuiltDependencies:\n  - esbuild\n"), /doesn't read/],
+    [allows("configDependencies:\n  '@pnpm/plugin-trusted-deps': 0.1.0+sha512-x\n"), /doesn't read/],
+    [{ ...project(), ".npmrc": "dangerously-allow-all-builds=true\n" }, /doesn't read/],
+    [edit("package.json", manifest => { manifest.pnpm = { onlyBuiltDependencies: ["puppeteer"] }; }), /puppeteer's install script/],
+    [edit("package.json", manifest => { manifest.packageManager = "pnpm@9.15.0"; }), /before version 10/],
+  ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
+  await built(allows("allowBuilds:\n  # a comment\n  esbuild: true\n  '@swc/core@1.2.3': true\n  puppeteer: false\ncatalog:\n  x: 1\n"));
+  const { "packages/app/package.json": _manifest, ...unreadable } = project();
+  const behindLink = await keyOf(unreadable);
+  assert.match("reason" in behindLink ? behindLink.reason : "baked", /package.json isn't readable/);
   const linked = await keyOf({ ...project(), "config/npmrc": "save-exact=true\n" }, undefined, { ".npmrc": "config/npmrc" });
   assert.match("reason" in linked ? linked.reason : "baked", /symbolic link/);
   const { "pnpm-lock.yaml": _, ...rest } = project();
   const npm = { ...rest, "package-lock.json": JSON.stringify({ packages: { "": {}, "packages/app": {} } }), "packages/app/cli.js": "#!/usr/bin/env node\n",
     "packages/app/package.json": JSON.stringify({ name: "app", bin: "./cli.js" }) };
+  const locks = (path: string) => keyOf({ ...npm, "packages/app/package.json": JSON.stringify({ name: "app" }),
+    "package-lock.json": JSON.stringify({ packages: { "": { hasInstallScript: true }, "packages/app": {}, [path]: { hasInstallScript: true } } }) });
+  assert.deepEqual(await locks("node_modules/puppeteer"), { reason: "puppeteer's install script may read the project's own files" });
+  assert.ok("key" in await locks("packages/app/node_modules/@swc/core"));
   const program = await keyOf(npm);
   assert.match("reason" in program ? program.reason : "baked", /isn't committed as executable/);
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });
@@ -121,7 +143,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const name = await dependencyImageName("app", dependencies);
   const { key } = dependencies;
   const choose = (current: DependencyImage | undefined, landed: boolean) =>
-    chooseDependencies({ repo: "app", landed: async () => landed, key: async () => dependencies, current: async () => current });
+    chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => dependencies, current: async () => current });
   // An unlanded branch: never builds, installs, and says why.
   const branch = await choose(undefined, false);
   assert.equal(branch.build, undefined);
@@ -140,7 +162,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.equal((await choose({ image: { name, ref: "ref-a", key }, failed: { name: "y", run: "r" } }, false)).imageRef, "ref-a");
   // The host has a newer CLI: the image is used as it is, and a landed run builds the one with that CLI.
   const newer = { ...dependencies, cliVersion: "2.0.0" };
-  const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
+  const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
   assert.deepEqual(await upgraded(false), { key, imageRef: "ref-a" });
   assert.deepEqual(await upgraded(true), { key, imageRef: "ref-a", build: { name: await dependencyImageName("app", newer), dependencies: newer } });
 });
@@ -302,4 +324,11 @@ test("a check in its project's image installs nothing and runs the project's scr
     writeFileSync(dependencyScripts.replace("/workspace", root), "set -e\nfalse\n");
     assert.notEqual(run({ EFFECT_CI_DEPENDENCY_KEY: "key-1" }).status, 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a run that gave up on a slow read has no image and starts no build, and its landing agrees with it", async () => {
+  const image = { name: "dependencies-a", ref: "ref-a", key: "a" };
+  const queued = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
+  assert.deepEqual(queued, { reason: "the host took too long to read the commit's dependencies" });
+  assert.equal(landedDependencies({ key: "a", imageRef: "ref-a" }, queued).imageRef, undefined);
 });

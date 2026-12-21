@@ -13,13 +13,9 @@ export interface TaskCacheStore {
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
 
-/** What a run of `repo` may write and read, from its reuse namespaces (check-receipts.ts). The bucket
- * is the whole host's, so the repository is part of each name: another repository's `main` is not
- * this one's. A queue candidate only reads: nothing reuses its run's tasks. */
-export const taskCacheGrant = (repo: string, { own, reads }: ReuseNamespaces): { readonly write?: string; readonly reads: ReadonlyArray<string> } => {
-  const name = (namespace: string) => sharedDigest("task-cache", repo, namespace);
-  return { ...(own && !own.startsWith("queue:") ? { write: name(own) } : {}), reads: reads.map(name) };
-};
+/** The one namespace a run of `repo` reads and writes: its own (`run`, its instance). A task's result
+ * never counts in another run: an older one would replay a deploy that a revert must run again. */
+export const taskCacheNamespace = (repo: string, run: string): string => sharedDigest("task-cache", repo, run);
 
 /** A task cache store seen through namespaces: reads from the first of `reads` that has the
  * name, writes into `write` only. */
