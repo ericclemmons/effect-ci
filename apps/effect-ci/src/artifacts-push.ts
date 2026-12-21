@@ -201,7 +201,7 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
  * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
 const makeManifest = (repo: string, revision: string) => {
   const work = (async () => {
-    const workers = await import("cloudflare:workers").catch(() => undefined);
+    const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
     const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
     const receipts = (workers?.exports as unknown as { readonly CheckReceipts?: DurableObjectNamespace<import("./check-receipts-store.ts").CheckReceipts> } | undefined)?.CheckReceipts;
     if (!environment?.LOADER || !environment.ARTIFACTS || !receipts || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return;
@@ -211,7 +211,7 @@ const makeManifest = (repo: string, revision: string) => {
     await workflowManifest({ loader: environment.LOADER, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
       cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
   })().catch(error => console.warn("[phase] manifest failed", String(error)));
-  import("cloudflare:workers").then(workers => workers.waitUntil(work), () => undefined);
+  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
 };
 
 /** Workflow `events` delivery: the dispatcher instance Artifacts starts for each
