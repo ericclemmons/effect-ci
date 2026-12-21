@@ -356,9 +356,13 @@ const matrix = [
   { name: "Trusted results", href: "#trusted-checks", typical: "Rerun on main to be sure", effect: "Signed receipts: a pass on a branch counts on main" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
-// Cost from RESEARCH-1 (Cloudflare pricing read 2026-12-21). One full push of
-// this repo: 5 checks, 1,078 Container-seconds on standard-4 (4 vCPU, 12 GiB, 20 GB), CPU 50%
-// busy. A small app: the page's 13s run. GitHub's 2-core private rate is unverified.
+// Cost: Cloudflare list prices (RESEARCH-1, read 2026-12-21). One full push of this repo,
+// measured live by COST-1 on effect-ci-checks after #746 (run bdf76501): 6 Containers (plan,
+// check, test, oracles, build, tutorial) at 4 vCPU / 4 GiB / 10 GB, 966 Container-seconds,
+// CPU 1,334 vCPU-s from Cloudflare's containerMetrics (about 35% busy). The test check failed
+// one assertion unrelated to size; every Container did its full work. The $5 plan's included
+// usage covers ~16 such pushes (CPU binds first: 375 vCPU-min). A small app: the page's 13s
+// run, RESEARCH-1's estimate. GitHub: 1 billed Linux 2-core minute at $0.006 (docs.github.com).
 const cfPricing = [
   { label: "Workers", href: "https://developers.cloudflare.com/workers/platform/pricing/" },
   { label: "Containers", href: "https://developers.cloudflare.com/containers/platform/pricing/" },
@@ -366,11 +370,11 @@ const cfPricing = [
   { label: "Workflows", href: "https://developers.cloudflare.com/workflows/reference/pricing/" },
 ]
 const bill = [
-  "memory  12 GiB × 1,078 s × $0.0000025     $0.032",
-  "cpu      4 vCPU × 539 s  × $0.000020      $0.043",
-  "disk    20 GB  × 1,078 s × $0.00000007    $0.002",
-  "                                          $0.077",
-  "↺ reused push (Worker only)               $0.000",
+  "memory   4 GiB × 966 s   × $0.0000025      $0.0097",
+  "cpu      1,334 vCPU-s    × $0.000020       $0.0267",
+  "disk    10 GB  × 966 s   × $0.00000007     $0.0007",
+  "                                           $0.0370",
+  "↺ reused push (Worker only)                $0.0000",
 ]
 const whyNow = [
   { big: "25×", text: "CI jobs in 6 months at Anthropic", href: "https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" },
@@ -783,20 +787,20 @@ const stats = [
 <Section id="cost" wide kicker="Cost" title="$5/mo for small apps. Your Cloudflare bill, at cost."
   docs={{ label: "Containers pricing", href: "https://developers.cloudflare.com/containers/platform/pricing/" }}
   stat={{ value: "$5/mo", label: "for small apps: ≈575 pushes of a 13s run on Workers Paid",
-    href: "https://developers.cloudflare.com/containers/platform/pricing/", note: "Included Container usage", max: 0.08, rows: [
+    href: "https://developers.cloudflare.com/containers/platform/pricing/", note: "Included Container usage", max: 0.04, rows: [
       { label: "reused push", value: 0, text: "$0.00", tone: "effect" },
       { label: "small app · 13s", value: 0.0009, text: "$0.001", tone: "effect" },
       { label: "same app · GitHub Actions private", value: 0.006, text: "$0.006", tone: "muted" },
-      { label: "effect-ci · 5 checks · pending re-measure", value: 0.077, text: "≈$0.08", tone: "muted" },
+      { label: "effect-ci · 6 Containers · measured", value: 0.037, text: "$0.037", tone: "effect" },
     ] }}>
   <ul class="explain" slot="pitch">
     <li><b>✗</b>The free plan can't run checks: Containers are Paid-only.</li>
-    <li><b>$</b>A bigger repo costs more. effect-ci itself: an early estimate of $39–74/mo at 30 pushes a day, pending a re-measure of its own runs.</li>
+    <li><b>$</b>A bigger repo costs more. A full push of effect-ci itself, measured: $0.037. The $5 plan covers about 16 of them; each one after costs at most $0.037.</li>
     <li><b>↺</b>A reused check runs no Container, so it costs nothing.</li>
     <li><b>○</b>Before: the same app on GitHub Actions is one job under a minute, billed as 1 Linux 2-core minute at <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">$0.006</a> in a private repo. <a href="https://docs.github.com/en/billing/concepts/product-billing/github-actions">Free in public repos</a>.</li>
   </ul>
   <div class="events">
-    <Terminal title="one full push of effect-ci, billed (estimate, pending re-measure)" source={{ kind: "illustration", note: "Cloudflare list prices × early DOG-1 timings, pending re-measure; check, build and tutorial estimated at 60s" }} lines={bill} />
+    <Terminal title="one full push of effect-ci, billed" source={{ kind: "recorded", note: "Measured on effect-ci-checks after #746: 6 Containers, 4 GiB each; CPU from Cloudflare containerMetrics", href: "https://github.com/ericclemmons/effect-ci/pull/746" }} lines={bill} />
     <p class="proofs">{cfPricing.map(item => <a href={item.href}>{item.label} pricing ↗</a>)}</p>
   </div>
 </Section>
