@@ -10,6 +10,8 @@ import { traceBinary } from "@effect-ci/ci/trace"
 const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
 const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
 const tracer = traceBinary()
+// Vite+'s remote cache (the Effect CI host sets one) would outlive `vp cache clean` and these temp projects.
+const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, ...withoutRemoteCache } = process.env
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
 
 // fspy can't start a trace inside another one (macOS and Linux), so an effect-ci started by a
@@ -77,10 +79,17 @@ export const check = CI.step("check", function* () {
 })
 export default CI.workflow("nested", () => check)
 `)
-    // No global vp either.
-    const path = (process.env.PATH ?? "").split(":").filter(directory => !existsSync(join(directory, "vp"))).join(":")
+    // No global vp either: a folder with one (/usr/local/bin in the host's image) is stood in
+    // for by a copy of its links without vp, so npm and node beside it stay on the PATH.
+    const path = (process.env.PATH ?? "").split(":").map((directory, index) => {
+      if (!existsSync(join(directory, "vp"))) return directory
+      const copy = join(root, `.path-${index}`)
+      mkdirSync(copy)
+      for (const name of readdirSync(directory)) if (!/^vp[rx]?$/.test(name)) symlinkSync(join(directory, name), join(copy, name))
+      return copy
+    }).join(":")
     const result = spawnSync(process.execPath, [bin, "run", "check", "--format=text", "-v"], {
-      cwd: root, encoding: "utf8", env: { ...process.env, PATH: path, AI_AGENT: "", EFFECT_CI_TRACED: "", FSPY: "" }, timeout: 120_000,
+      cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, PATH: path, AI_AGENT: "", EFFECT_CI_TRACED: "", FSPY: "" }, timeout: 120_000,
     })
     const output = result.stdout + result.stderr
     assert.equal(result.status, 0, output)
