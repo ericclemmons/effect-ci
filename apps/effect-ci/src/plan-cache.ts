@@ -31,6 +31,13 @@ export const planCacheOf = <Event>(options: {
   readonly readsOf: (cwd: string, trace: unknown) => CheckReads | undefined;
 }) => {
   const { store, repo, revision } = options;
+  const saveReads = async (checks: ReadonlyArray<PlannedCheck>, reads: CheckReads, landing?: ReadonlyArray<PlannedCheck>) => {
+    const { own } = await options.namespaces;
+    if (!own) return;
+    await store.addPlan(repo, keyed(own, options.event), { commit: revision, reads, checks });
+    if (landing?.length && options.landingEvent !== undefined)
+      await store.addPlan(repo, keyed(own, options.landingEvent), { commit: revision, reads, checks: landing });
+  };
   let looked: Promise<ReadonlyArray<PlannedCheck> | undefined> | undefined;
   const keyed = (namespace: string, event: Event | undefined) => JSON.stringify([namespace, options.key(event)]);
   return {
@@ -48,12 +55,10 @@ export const planCacheOf = <Event>(options: {
       return entries.find((_, index) => unchanged[index])?.checks;
     })(),
     save: async (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string, landing?: ReadonlyArray<PlannedCheck>) => {
-      const { own } = await options.namespaces;
       const reads = options.readsOf(cwd, JSON.parse(trace));
-      if (!reads || !own) return;
-      await store.addPlan(repo, keyed(own, options.event), { commit: revision, reads, checks });
-      if (landing?.length && options.landingEvent !== undefined)
-        await store.addPlan(repo, keyed(own, options.landingEvent), { commit: revision, reads, checks: landing });
+      if (reads) await saveReads(checks, reads, landing);
     },
+    /** A plan made with no Container (plan-isolate.ts): its reads are the files it loaded. */
+    saveReads: (checks: ReadonlyArray<PlannedCheck>, reads: CheckReads, landing?: ReadonlyArray<PlannedCheck>) => saveReads(checks, reads, landing),
   };
 };

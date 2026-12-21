@@ -316,6 +316,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // Omit scriptName for same-Worker bindings so Cloudflare exposes ctx.exports.
   // The custom resources own registration; these bindings only link the classes.
   yield* worker.bind("EffectCIWorkflow", { bindings: [{ type: "workflow", name: "EffectCIWorkflow", workflowName: profile.name, className: "EffectCIWorkflow" }] })
+  // Plans a project with no Container (plan-isolate.ts): a sandboxed Dynamic Worker per workflow.
+  yield* worker.bind("LOADER", { bindings: [{ type: "worker_loader", name: "LOADER" }] })
   yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
   // The secrets runs get (host-secrets.ts), copied from the environment `ci setup` runs in,
   // e.g. `EFFECT_CI_SECRET_GITHUB_TOKEN=… ci setup`. Runs pin the version that holds them.
