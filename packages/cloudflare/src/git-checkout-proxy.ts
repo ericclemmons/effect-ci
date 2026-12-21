@@ -212,13 +212,17 @@ export async function prefetchCheckout(
     drain(new Request(`${root}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } })),
     drain(new Request(`${root}/git-upload-pack`, {
       method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
-      body: canonicalFetch({ wants: [revision], sidebandAll: false }),
+      body: canonicalFetch(checkoutFetch(revision)),
     })),
   ])
 }
 
+/** What a checkout's Git asks for: the host's images run a Git that sends `sideband-all` to
+ * Artifacts (live: the prefetched plain pack missed, the sidebanded one was asked for). */
+const checkoutFetch = (revision: string): ExactFetch => ({ wants: [revision], sidebandAll: true })
+
 /** The depth-1 pack key a checkout of `revision` reads (the form `prefetchCheckout` fills). */
-export const checkoutPackKey = (repository: string, revision: string) => gitPackKey(repository, { wants: [revision], sidebandAll: false })
+export const checkoutPackKey = (repository: string, revision: string) => gitPackKey(repository, checkoutFetch(revision))
 
 /** The nearest of `ancestors` (nearest first) whose depth-1 pack is stored, when `revision`'s own
  * isn't: a checkout fetches it from the store and only the commits after it from upstream

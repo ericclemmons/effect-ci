@@ -176,7 +176,7 @@ test("a prefetch started with the Container is what the checkout's fetch reads: 
   const caps = gitCheckoutRequest(new Request(`http://github-checkout.ci${path}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } }), repository, token, upstream, cache)
   const pack = gitCheckoutRequest(new Request(`http://github-checkout.ci${path}/git-upload-pack`, {
     method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
-    body: `${pkt("command=fetch\n")}${pkt("agent=git/2.39.5\n")}${pkt("object-format=sha1\n")}0001${["thin-pack", "no-progress", "ofs-delta", "deepen 1", `want ${sha}`, "done"].map(line => pkt(`${line}\n`)).join("")}0000`,
+    body: `${pkt("command=fetch\n")}${pkt("agent=git/2.39.5\n")}${pkt("object-format=sha1\n")}0001${["thin-pack", "no-progress", "ofs-delta", "sideband-all", "deepen 1", `want ${sha}`, "done"].map(line => pkt(`${line}\n`)).join("")}0000`,
   }), repository, token, upstream, cache)
   await new Promise(resolve => setTimeout(resolve, 5))
   arrive()
