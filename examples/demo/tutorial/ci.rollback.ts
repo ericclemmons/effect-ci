@@ -34,7 +34,10 @@ export const deploy = CI.step(
   { retries: { limit: 2, delay: 0 } },
 ).pipe(CI.rollback(deleteBuild));
 
-export default CI.workflow("walkthrough", function* () {
-  yield* announce;
-  yield* deploy;
+export default CI.on({
+  Push: function* () {
+    yield* announce;
+    yield* deploy;
+  },
+  MergeQueue: () => build,
 });

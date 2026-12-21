@@ -788,7 +788,7 @@ const selections = ["none", "explicit", "explicit with head"].flatMap(explicit =
 const resolveSelection = (h: typeof selections[number]): Plan => ({
   patterns: "**", query: "source", comparison: { kind: "provider-result", result: { status: "unknown", reason: "unavailable" } },
   ...(h.explicit === "none" ? {} : { explicit: h.explicit === "explicit" ? { base: "x" } : { base: "x", head: "y", mergeBase: true } }),
-  // No event at all is the default run event: a local Dispatch.
+  // No event at all is the default run event: a local Push.
   ...(h.event === "none" && !h.revision && h.local ? {} : { event: {
     ...(h.event === "event" ? { comparison: { base: "e", head: "h" } } : {}), ...(h.revision ? { sha: "r".repeat(40) } : {}),
     provider: h.local ? "local" as const : "github" as const } }),

@@ -29,10 +29,10 @@ const selected = (workflow: CI.Workflow<unknown>, targets: Readonly<Record<strin
     chosen.length === 1 ? goal(first!) : Effect.forEach(chosen, goal, { concurrency: "unbounded", discard: true }));
 };
 
-/** The host plans as its Container did: the host workspace, a dispatch event, the checkout directory. */
+/** The host plans as its Container did: the host workspace, an unnamed push event, the checkout directory. */
 const planOf = (workflow: CI.Workflow<unknown>, cwd: string) => Effect.runPromise(CI.run(workflow, {
   mode: "plan", output: "silent", ci: true, env: "development",
-  event: CIInternal.eventFromName("workflow_dispatch", { unnamed: true, provider: "cloudflare" }),
+  event: CIInternal.eventFromName("push", { unnamed: true, provider: "cloudflare" }),
   source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) },
 })).then(({ plan }) => plan);
 

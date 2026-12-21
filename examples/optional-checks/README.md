@@ -31,7 +31,7 @@ Nothing in the checks says which one is optional. The workflow decides that.
 Create `.agents/ci.ts`. The two checks are independent, so they run
 at once, and `CI.optional` turns a format failure into a warning:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {6}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6-8}")
 
 ## Run it
 

@@ -6,18 +6,21 @@
  
 +export const lint = CI.step("lint", function* () {
 +  const workspace = yield* CI.workspace;
-+  return () => workspace.exec("pnpm exec vp lint --deny-warnings");
++  yield* workspace.exec("pnpm exec vp lint --deny-warnings");
 +});
 +
- export const build = CI.action("build", function* () {
+ export const build = CI.step("build", function* () {
    const workspace = yield* CI.workspace;
-   return () => workspace.exec("pnpm build");
-@@ -40,7 +45,7 @@
-     changes.paths.every((path) => path.endsWith(".md"))
-   )
-     return;
--  const workspace = yield* build();
-+  const [, workspace] = yield* CI.all([lint(), build()]);
-   if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
-   return yield* deploy();
+   return yield* workspace.exec("pnpm build");
+@@ -36,9 +41,9 @@
+       changes.paths.every((path) => path.endsWith(".md"))
+     )
+       return;
+-    const workspace = yield* build;
++    const [, workspace] = yield* CI.all([lint, build]);
+     if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
+     return yield* deploy;
+   },
+-  MergeQueue: () => build,
++  MergeQueue: () => CI.all([lint, build]),
  });

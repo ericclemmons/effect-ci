@@ -58,7 +58,7 @@ Then ask Turbo for its graph. `turbo.tags(...labels)` selects a union of
 positive labels using Turbo's resolved-tag query, and turns each selected task
 into a dependency-linked CI action:
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {4-5}")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=turboCI "source {3-4}")
 
 Finally, export a `local` runner so the CLI can give each task its own
 snapshot. [Run it](#run-it) explains what it does.
@@ -111,7 +111,7 @@ Tag-to-task selection moves from the recipe bridge into the SDK adapter;
 local snapshot plumbing belongs to the reusable runner package.
 
 ```diff
- CI.workflow(id, body)
+ CI.on({ Push, MergeQueue })
    checkout() → workspace.exec("npm ci") → installed Workspace
 -  workspace.exec("npm run check") → recipe tag-selection bridge → one Turbo process/workspace
 +  inline CI.step("Turbo CI", body)

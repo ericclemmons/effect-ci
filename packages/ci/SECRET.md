@@ -4,7 +4,7 @@
 
 Use `CI.env` to pass a secret to commands. Only the second `exec` sees `DEMO_KEY`:
 
-[Before and after CI.env](../../examples/secure-secrets/need-22.ts#L6-L8 "source")
+[Before and after CI.env](../../examples/secure-secrets/need-22.ts#L5-L7 "source")
 
 ```text
 DEMO_KEY absent

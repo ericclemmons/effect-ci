@@ -9,7 +9,7 @@ const missing = CI.step<Redacted.Redacted<string>>("require unknown secret", () 
 const missingWorkflow = CI.workflow("missing-secret", () => missing)
 
 // The supplied value stays in trusted Worker memory. Neither variant starts a container.
-export const SecureSecretsWorkflow = Cloudflare.workflowEntrypoint<Redacted.Redacted<string>, Environment>(
+export const SecureSecretsWorkflow = Cloudflare.workflowEntrypoint<Redacted.Redacted<string> | void, Environment>(
   parameters => Promise.resolve(parameters.event?.payload && typeof parameters.event.payload === "object" &&
     "scenario" in parameters.event.payload && parameters.event.payload.scenario === "missing" ? missingWorkflow : workflow),
   { secrets: environment => demoSecretResolver(environment.CI_DEMO_SECRET) },

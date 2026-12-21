@@ -44,7 +44,7 @@ ci run build
 ```
 
 To write a workflow, add the SDK (`pnpm add -D effect-ci`) and default-export a
-`CI.workflow` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
+`CI.on({ Push, MergeQueue })` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
 live anywhere, such as `.agents/ci/actions.ts`.
 
 ## Run CI on your own Cloudflare host

@@ -16,7 +16,7 @@ source and runs the deploy command:
 Create a workflow that asks `CI.Source` whether the deployment's inputs changed,
 then deploys only in that branch:
 
-[`.agents/ci/if-else.ts`](./.agents/ci/if-else.ts "source {6-15}")
+[`.agents/ci/if-else.ts`](./.agents/ci/if-else.ts "source {7-16}")
 
 Paths are repository-relative. Include shared dependencies and configuration.
 Effect globs include dotfiles and support `*`, `**`, `?`, character classes, and brace alternatives such as `**/*.{ts,tsx,json}`.
@@ -48,7 +48,7 @@ Pass the destination's change comparison to the local run, then deploy only when
 
 [`.agents/ci/output-changes.ts`](./.agents/ci/output-changes.ts#symbol=local "source")
 
-[`.agents/ci/output-changes.ts`](./.agents/ci/output-changes.ts#symbol=default "source {3}")
+[`.agents/ci/output-changes.ts`](./.agents/ci/output-changes.ts#symbol=default "source {4}")
 
 ```sh
 effect-ci run .agents/ci/output-changes.ts
@@ -61,13 +61,13 @@ publishes again. Failed publication keeps the previous successful baseline.
 
 ## Condition on the event and branch
 
-Read the event the workflow callback receives and branch with plain JavaScript:
+Read the event the `Push` handler receives and branch with plain JavaScript:
 
 [`.agents/ci/if-event.ts`](./.agents/ci/if-event.ts "source")
 
 `event.branch` is the short name (`main`); `event.ref` is the full
-`refs/heads/main`. Pull requests and merge-queue checks have another branch, so
-they never deploy.
+`refs/heads/main`. A merge-queue check has its own handler, which only tests: the
+commit has not landed yet.
 
 A plan follows the event it is given, like a run. Preview the run on main:
 
@@ -76,7 +76,7 @@ EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main effect-ci --workflow .agents/ci/
 ```
 
 ```text
-CI plan: conditional-deploy-event
+CI plan: conditional-deploy
 ○ checkout
 ○ test
   $ echo test
@@ -98,4 +98,4 @@ command waits for the answer:
 To print the condition in every plan, whatever the event, use `CI.when`. It
 also marks the step skipped in the run summary:
 
-[`.agents/ci.ts`](./.agents/ci.ts#L5-L12 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L5-L13 "source")

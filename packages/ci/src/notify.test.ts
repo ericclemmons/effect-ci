@@ -13,7 +13,7 @@ const example = fileURLToPath(new URL("../../../examples/notifications", import.
 const cli = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
 
 const final = [
-  "notifications: ✓ passed",
+  "effect-ci-notifications-fixture: ✓ passed",
   "✓ lint",
   "✓ build",
   "✓ Ship it? approved",
@@ -116,14 +116,14 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   // One summary message, posted once and then updated.
   const root = calls.filter(({ body }) => !body.thread_ts && body.ts !== "1765900000.000200")
   assert.deepEqual({ method: root[0]?.method, channel: root[0]?.body.channel, text: root[0]?.body.text },
-    { method: "chat.postMessage", channel: "#deploys", text: "► notifications · Preparing" })
+    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing" })
   assert.ok(root.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
   assert.deepEqual(root.at(-1)?.body.blocks, [
-    { type: "section", text: { type: "mrkdwn", text: "*✓ notifications · deploy · 4 steps done*", verbatim: true } },
+    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · 4 steps done*", verbatim: true } },
     { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
       `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] },
   ])
-  assert.ok(root.some(({ body }) => body.text === "∗ notifications · Ship it? · Awaiting review · 2 steps done"))
+  assert.ok(root.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · 2 steps done"))
   // One thread reply under it, also updated in place.
   const thread = calls.filter(({ body }) => body.thread_ts || body.ts === "1765900000.000200")
   assert.equal(thread.filter(({ method }) => method === "chat.postMessage").length, 1)
@@ -141,7 +141,7 @@ test("Slack gets the run card: a summary with progress and source, and a threade
       { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: "https://approve.example/approvals/no?via=slack" },
     ] })
   const last = thread.at(-1)!.body
-  assert.deepEqual(lines(last.text), lines(final.replace("✓ Ship it? approved", "✓ Ship it? approved by eric")))
+  assert.deepEqual(lines(last.text), lines(final.replace("effect-ci-notifications-fixture:", "ci:").replace("✓ Ship it? approved", "✓ Ship it? approved by eric")))
   assert.deepEqual(last.blocks.map((block: any) => block.type), ["section"])
   // Lint and build finish in either order.
   assert.deepEqual(last.blocks[0].text.text.split("\n").filter(Boolean).map((line: string) => line.slice(3)).sort(),

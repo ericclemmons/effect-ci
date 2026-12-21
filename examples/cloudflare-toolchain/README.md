@@ -23,7 +23,8 @@ installs anything:
 
 ## Name the image from the workflow
 
-Create `.agents/ci.ts`. It builds on manual runs. `CI.image` runs it in the
+Create `.agents/ci.ts`. It builds on pushes, pull requests, merge-queue checks
+and manual runs. `CI.image` runs it in the
 Dockerfile's image on an Effect CI host, and the `local` export builds the same
 Dockerfile for `effect-ci run`'s local container:
 
@@ -43,7 +44,7 @@ $ cd examples/cloudflare-toolchain
 $ EFFECT_CI_EVENT=workflow_dispatch effect-ci run
 Successfully built effect_ci_toolchain-0.0.0.tar.gz and effect_ci_toolchain-0.0.0-py3-none-any.whl
 
-CI execution summary: cloudflare-toolchain
+CI execution summary: effect-ci-cloudflare-toolchain-fixture
 Environment: local-container
 
 ✓ checkout

@@ -31,6 +31,8 @@ Two commands show the two ways a trace can go wrong:
 
 On an Effect CI host, the workflow runs in an image with Bun:
 
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=checks "source")
+
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source")
 
 [`.agents/Dockerfile`](./.agents/Dockerfile "source")

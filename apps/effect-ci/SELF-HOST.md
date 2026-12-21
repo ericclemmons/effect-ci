@@ -370,12 +370,12 @@ the run ends. Runs on other branches get no token. You never copy a token.
      return yield* workspace.exec("pnpm exec cf deploy");
    });
 
-   export default CI.workflow("app", function* () {
-     yield* lint();
-     return yield* CI.when(
-       CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")),
-       deploy,
-     );
+   export default CI.on({
+     Push: function* ({ branch }) {
+       yield* lint();
+       if (branch === "main") return yield* deploy;
+     },
+     MergeQueue: () => lint(),
    });
    ```
 
@@ -523,10 +523,12 @@ A workflow that needs more than the host's image, such as Docker Engine or Bun,
 names its own Dockerfile, like `runs-on` or a job `container:`:
 
 ```ts
-const workflow = CI.workflow("docker-in-docker", function* () {
+function* runImage() {
   yield* CI.image(new URL("./Dockerfile", import.meta.url))
-  return yield* actions.runImage()
-})
+  return yield* actions.runImage
+}
+
+export default CI.on({ Push: runImage, MergeQueue: runImage })
 ```
 
 The path resolves from the workflow file; a missing Dockerfile fails the plan,

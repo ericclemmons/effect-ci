@@ -3,6 +3,7 @@ import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 
 import workflow from "../../ci.ts"
+import * as actions from "../actions.ts"
 
 const { plan } = await CI.runPromise(workflow, { mode: "plan", output: "silent" })
 
@@ -16,19 +17,20 @@ assert.deepEqual(
 )
 
 const commands: Array<string> = []
-const executed = await CI.runPromise(workflow, {
-  executor: {
-    execute: ({ command }) => {
-      commands.push(command)
+const executor: CI.CommandExecutor = {
+  execute: ({ command }) => {
+    commands.push(command)
 
-      return Effect.succeed({ exitCode: 0, stderr: "", stdout: "" })
-    },
+    return Effect.succeed({ exitCode: 0, stderr: "", stdout: "" })
   },
-  output: "silent",
-})
+}
+await CI.runPromise(workflow, { executor, output: "silent" })
 
 assert.deepEqual(commands, [
   "mkdir -p dist && echo worker > dist/worker.js",
   "test -f dist/worker.js",
 ])
-assert.equal(executed.value.kind, "local")
+
+// The restored build is a local workspace.
+const restored = await CI.runPromise(CI.workflow("restore build", () => actions.deploy), { executor, output: "silent" })
+assert.equal(restored.value.kind, "local")

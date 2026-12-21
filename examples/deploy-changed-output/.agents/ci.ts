@@ -20,8 +20,11 @@ const deploy = CI.step("deploy", function* () {
 })
 
 export const local: CI.RunConfiguration = { workspaceChanges: destination.changes }
-export default CI.workflow("deploy-changed-output", function* () {
-  const workspace = yield* build
-  if (yield* workspace.changed("dist/**")) return yield* deploy
-  return workspace
+export default CI.on({
+  Push: function* () {
+    const workspace = yield* build
+    if (yield* workspace.changed("dist/**")) return yield* deploy
+    return workspace
+  },
+  MergeQueue: () => build,
 })

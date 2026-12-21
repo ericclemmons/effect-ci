@@ -45,13 +45,13 @@ const runExample = async (environment: NodeJS.ProcessEnv) => {
 test("one tap on ntfy's Approve continues the run; a preview, a replay and a forged link never answer", async () => {
   const run = await runExample({})
   try {
-    assert.deepEqual(run.pushes.map(({ title }) => title), ["⏸ approve-from-phone: Ship it?"])
+    assert.deepEqual(run.pushes.map(({ title }) => title), ["⏸ ci: Ship it?"])
     assert.deepEqual([run.approve.label, run.approve.method, run.reject.label], ["Approve", "POST", "Reject"])
 
     // A link preview (or an unfurler) only sees the question.
     const preview = await fetch(run.approve.url)
     assert.equal(preview.status, 200)
-    assert.match(await preview.text(), /<h1>Ship it\?<\/h1>.*approve-from-phone · deploy.*<button>Approve<\/button>/s)
+    assert.match(await preview.text(), /<h1>Ship it\?<\/h1>.*ci · deploy.*<button>Approve<\/button>/s)
     assert.equal(run.events.some((event) => event._tag === "ApprovalResolved"), false)
 
     const [payload, signature] = new URL(run.approve.url).pathname.split("/").at(-1)!.split(".")
@@ -66,7 +66,7 @@ test("one tap on ntfy's Approve continues the run; a preview, a replay and a for
     assert.equal(await run.settled, "passed")
     assert.deepEqual(run.events.filter((event) => event._tag === "ApprovalResolved").map(({ decision, actor }) => ({ decision, actor })),
       [{ decision: "approved", actor: "ntfy" }])
-    assert.equal(run.pushes.at(-1)?.title, "approve-from-phone: ✓ passed")
+    assert.equal(run.pushes.at(-1)?.title, "ci: ✓ passed")
 
     // Replays: the same tap again, or the other button.
     assert.equal((await fetch(run.approve.url, { method: "POST" })).status, 410)

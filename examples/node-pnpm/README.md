@@ -13,8 +13,9 @@ checks call your existing scripts:
 
 ## Run on pull requests and pushes to main
 
-`effect-ci run` is a `Dispatch`, so it runs everything. The GitHub workflows only
-subscribe to pull requests and pushes to `main`.
+`effect-ci run` is a `Push` of your branch, so it runs everything. The GitHub
+workflows only subscribe to pull requests and pushes to `main`. `MergeQueue`
+checks a commit before the Effect CI host lands it on `main`.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 

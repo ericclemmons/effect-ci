@@ -65,7 +65,7 @@ test("run without a target still executes the default workflow", () => {
   assert.equal(result.status, 0, result.stderr)
   const output = JSON.parse(result.stdout)
   assert.equal(output.ok, true)
-  assert.equal(output.workflow, "exported-actions")
+  assert.equal(output.workflow, "effect-ci-exported-actions-fixture")
   assert.ok(output.plan.nodes.some((node: { id: string }) => node.id === "check"))
   // A run lists each command it ran once, as its plan does.
   const commands = (plan: { nodes: Array<{ id: string; commands: Array<{ command: string }> }> }) =>
@@ -80,7 +80,7 @@ test("explicit agent mode prints JSON while explicit format takes precedence", (
   assert.doesNotMatch(agent.stdout, /CI execution summary/)
   const human = run(["list", "--agent", "--format=text"], example)
   assert.equal(human.status, 0, human.stderr)
-  assert.match(human.stdout, /^Workflow: exported-actions/m)
+  assert.match(human.stdout, /^Workflow: effect-ci-exported-actions-fixture/m)
 })
 
 test("semantic usage errors honor explicit JSON in an ordinary non-agent environment", () => {
@@ -104,13 +104,13 @@ test("human defaults to text and direct-agent environment detection defaults to 
     cwd: example, encoding: "utf8", env: humanEnvironment,
   })
   assert.equal(human.status, 0, human.stderr)
-  assert.match(human.stdout, /^Workflow: exported-actions/m)
+  assert.match(human.stdout, /^Workflow: effect-ci-exported-actions-fixture/m)
   for (const signal of [{ AI_AGENT: "demo" }, { CODEX_THREAD_ID: "local-heuristic-test" }, { CLAUDECODE: "1" }]) {
     const agent = spawnSync(process.execPath, [bin, "list"], {
       cwd: example, encoding: "utf8", env: { ...humanEnvironment, ...signal },
     })
     assert.equal(agent.status, 0, agent.stderr)
-    assert.equal(JSON.parse(agent.stdout).workflow, "exported-actions")
+    assert.equal(JSON.parse(agent.stdout).workflow, "effect-ci-exported-actions-fixture")
     assert.deepEqual(JSON.parse(agent.stdout).commands, ["ci run", "ci run check"])
   }
 })
@@ -123,7 +123,7 @@ test("discovers workflow.ts and actions.ts from the current project", () => {
     readonly targets: ReadonlyArray<string>
     readonly workflow: string
   }
-  assert.equal(output.workflow, "exported-actions")
+  assert.equal(output.workflow, "effect-ci-exported-actions-fixture")
   assert.deepEqual(output.targets, ["check"])
 })
 
@@ -167,7 +167,7 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
 
   const dot = run(["plan", "--format=dot"], example)
   assert.equal(dot.status, 0, dot.stderr)
-  assert.match(dot.stdout, /^digraph "exported-actions" \{/)
+  assert.match(dot.stdout, /^digraph "effect-ci-exported-actions-fixture" \{/)
   assert.match(dot.stdout, /label="checkout"/)
   assert.match(dot.stdout, /label="check"/)
   const [, checkoutId] = dot.stdout.match(/"(\d+)" \[label="checkout"\]/) ?? []

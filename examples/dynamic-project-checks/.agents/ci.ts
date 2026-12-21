@@ -29,4 +29,7 @@ const check = CI.step<Awaited<ReturnType<typeof Dynamic.runProjectChecks>>>("iso
     { name: "unknown route", path: "/missing", status: 404, body: "not found" },
   ] })
 })
-export default CI.workflow("dynamic-project-checks", function* () { return yield* check })
+export default CI.on({
+  Push: () => check,
+  MergeQueue: () => check,
+})

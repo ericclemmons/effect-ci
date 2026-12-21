@@ -25,7 +25,10 @@ export const deploy = CI.step("deploy", function* () {
   yield* workspace.exec("pnpm exec cf deploy --prebuilt");
 });
 
-export default CI.workflow("walkthrough", function* () {
-  yield* CI.all([lint, build]);
-  yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy);
+export default CI.on({
+  Push: function* () {
+    yield* CI.all([lint, build]);
+    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy);
+  },
+  MergeQueue: () => CI.all([lint, build]),
 });

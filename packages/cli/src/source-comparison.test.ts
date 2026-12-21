@@ -58,14 +58,15 @@ test("local plans and runs see the selected checkout without an event file", () 
           throw new Error("wrong checkout")
         }
       })
-      export default CI.workflow("manual", function* () {
-        const event = yield* CI.WorkflowEvent
-        // A local run is a Dispatch on the checked-out branch and commit, with uncommitted changes.
-        if (event._tag === "Dispatch" && event.raw.provider === "local" && event.source?.kind === "local" &&
-            event.source.path === ${JSON.stringify(root)} && event.ref === "refs/heads/topic" &&
-            event.sha === ${JSON.stringify(head)} && event.dirty === true) {
-          yield* check
-        }
+      export default CI.on({
+        // A local run is a Push of the checked-out branch and commit, with uncommitted changes.
+        Push: function* (event) {
+          if (event.raw.provider === "local" && event.raw.name === undefined && event.source?.kind === "local" &&
+              event.source.path === ${JSON.stringify(root)} && event.ref === "refs/heads/topic" &&
+              event.branch === "topic" && event.sha === ${JSON.stringify(head)} && event.dirty === true) {
+            yield* check
+          }
+        },
       })`)
     for (const command of ["plan", "run"]) {
       const result = spawnSync(process.execPath, [bin, command, "--workflow", workflow, "--format=json"], {

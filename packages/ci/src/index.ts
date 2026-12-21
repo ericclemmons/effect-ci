@@ -2098,7 +2098,13 @@ const defineWorkflow = <A>(
  * Each notifier gets every event of a run. A notifier never fails the run.
  */
 export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
-  <A>(self: Workflow<A>): Workflow<A> => defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
+  <A>(self: Workflow<A>): Workflow<A> => {
+    const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
+    // A `CI.on` workflow keeps its handled events.
+    const routes = workflowRoutes.get(self)
+    if (routes) workflowRoutes.set(provided, routes)
+    return provided
+  }
 
 // What a host tells the CLI running its check (apps/effect-ci standalone-program.ts, standalone-worker.ts):
 // which image the run is in, that it is a host workspace. A command the check runs is
@@ -3080,6 +3086,7 @@ export interface RunOptions {
   readonly ci?: boolean
   readonly executor?: CommandExecutor
   readonly env?: string
+  /** What started the run. Defaults to a local `Push`, as a plain `effect-ci run` is. */
   readonly event?: Event
   readonly mode?: WorkflowPlan["mode"]
   readonly onAttempt?: WorkflowAttemptHandler
@@ -3181,7 +3188,7 @@ const interpret = <A>(
   const local = options.workspacePersistence ? undefined : makeLocalWorkspacePersistence()
   return Effect.gen(function* () {
     const environment = options.env ?? "development"
-    const event: Event = options.event ?? Event.Dispatch({ raw: { provider: "local" } })
+    const event: Event = options.event ?? Event.Push({ raw: { provider: "local" } })
     const secrets: SecretResolver = options.secrets ?? {
       allowEnv: options.executor || typeof process === "undefined" ? [] :
         process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],

@@ -46,8 +46,10 @@ manual runs:
 
 ```sh
 cd examples/d1-migration
-effect-ci run
+EFFECT_CI_EVENT=workflow_dispatch effect-ci run
 ```
+
+A plain `effect-ci run` is a push of your branch: off `main`, it skips the deploy.
 
 This applies the migration to local D1 and dry-runs deployment. No production
 database changes. Use `cf` 1.0.0-beta.24 or later: earlier versions can leave

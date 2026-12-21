@@ -683,7 +683,7 @@ replays the commands whose files didn't change (step 4). A condition is for a
 decision about the event, such as deploying only from main. Put it in the
 workflow, around the step:
 
-[`.agents/ci.ts`](./tutorial/ci.conditional.ts "source {29-30}")
+[`.agents/ci.ts`](./tutorial/ci.conditional.ts "source {30-31}")
 
 A plain `if` works too, but the plan can't see it: on a branch, the deploy
 disappears from the plan. `CI.when` keeps it in the plan with its condition, so
@@ -705,7 +705,7 @@ $ ci plan
   $ pnpm exec cf deploy --prebuilt
 ```
 
-```console frame="terminal" tab="if (event.ref === …)"
+```console frame="terminal" tab="if (ref === …)"
 $ ci plan
 ○ install
   $ pnpm install --frozen-lockfile

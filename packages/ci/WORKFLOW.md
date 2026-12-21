@@ -1,17 +1,18 @@
-# CI.workflow
+# CI.on
 
-`CI.workflow(id, body)` picks what a run does. Actions own their prerequisites;
-the workflow says which goals to reach and in what order. Export it as the
-default from `.agents/ci.ts`.
+`CI.on({ ... })` picks what a run does for each event. Actions own their
+prerequisites; each handler says which goals to reach and in what order. Export
+it as the default from `.agents/ci.ts`.
 
-This workflow tests and builds a Worker in parallel, then deploys the build:
+This workflow tests and builds a Worker in parallel, then deploys the build on a
+manual run:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
 
 ```console
-$ effect-ci plan
+$ EFFECT_CI_EVENT=workflow_dispatch effect-ci plan
 
-CI plan: ci
+CI plan: effect-ci-workers-deploy-fixture
 Environment: development
 
 ○ install
@@ -41,20 +42,29 @@ dotted edge is order: `deploy` waits for the `CI.all` before it.
 
 ## Choose work from the event
 
-The body gets `{ event }` each time the host plans or runs the workflow. It is a
-`CI.Event`. `CI.Event.$match` handles every kind, and TypeScript fails when one
-is missing:
+`CI.on` gives each event its own handler, like `Effect.catchTags`. Each key is a
+`CI.Event` tag, and its handler gets that event, narrowed to its kind. A
+handler returns an action, a generator, a workflow, or `CI.ignore`. An event
+with no handler runs nothing; on a host, it starts no run at all.
+
+The run's name is the project's: the `name` in its `package.json`.
+
+`CI.workflow(id, body)` names a workflow that a handler yields, here `release`:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source")
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-7}")
 
+Always handle `MergeQueue` with your checks. The host's protected `main` lands
+a commit only after its `MergeQueue` run passes, so without a handler nothing is
+checked before landing.
+
 | Kind | When | Extra fields |
 | --- | --- | --- |
-| `Push` | A push to a branch or tag | `before` |
+| `Push` | A push to a branch or tag, or a plain `effect-ci run` of your branch | `before` |
 | `PullRequest` | A pull request opens or updates | `number`, `base`, `action` |
 | `MergeQueue` | A commit waiting in a merge queue to land on `base`: GitHub's `merge_group`, or a push to the host's protected branch. Its `ref` is the queue's (`refs/effect-ci/queue/main/<sha>`), never the branch's; once it lands, the branch runs it as a `Push` | `base` |
-| `Dispatch` | `effect-ci run` on your machine, or a manual run on the host | |
+| `Dispatch` | A manual run: GitHub's `workflow_dispatch`, or `EFFECT_CI_EVENT=workflow_dispatch effect-ci run` | |
 | `Schedule` | A [nightly run](#nightly-runs) | `cron`, `scheduledTime` |
 | `FlagChanged` | A feature flag changed ([`CI.on`](#on)) | `flag`, `enabled`, `environment`, `delivery` |
 | `WorkersAlert` | A Cloudflare Workers alert | `worker`, `alert`, `url`, `delivery` |
@@ -66,13 +76,15 @@ is missing:
 they run the default branch's landed code with no `ref`.
 
 Every event has `ref` (the branch or tag), `sha` (the commit), `source`,
-`comparison` and `raw`, the provider's own event. A local run reads the
-branch and commit from Git and sets `dirty` when you have uncommitted changes:
+`comparison` and `raw`, the provider's own event. A plain `effect-ci run` is a
+`Push` of your branch: it reads the branch and commit from Git and sets `dirty`
+when you have uncommitted changes:
 
 ```json
 {
-  "_tag": "Dispatch",
+  "_tag": "Push",
   "ref": "refs/heads/feature",
+  "branch": "feature",
   "sha": "27528d02fdd8dcb1ee1980df94bea474da7064f1",
   "dirty": true,
   "source": { "kind": "local", "path": "/Users/you/my-app" },
@@ -80,9 +92,9 @@ branch and commit from Git and sets `dirty` when you have uncommitted changes:
 }
 ```
 
-A manual run on GitHub is the same `Dispatch` with `raw.provider: "github"`, so
-the `Dispatch` case covers both. For a single check, `CI.Event.$is` narrows
-the event:
+`raw.provider` tells a local push (`"local"`, with no `raw.name`) from one on
+GitHub or the host. A workflow that deploys only by hand handles `Dispatch`
+alone:
 
 [`.agents/ci.ts`](../../examples/hitl-deploy/.agents/ci.ts "source {6}")
 
@@ -100,7 +112,7 @@ after the first passes:
 ```console
 $ effect-ci --workflow .agents/ci/in-order.ts plan
 
-CI plan: in-order
+CI plan: effect-ci-workers-deploy-fixture
 Environment: development
 
 ○ install
@@ -160,13 +172,13 @@ filesystem depends on the runner.
 An `if` decides at run time, so the plan shows only the branch that was taken.
 `CI.when(condition, action())` puts the condition in the plan instead:
 
-[Deploy on main](../../examples/ordered-deploy/.agents/ci.ts "source {6-12}")
+[Deploy on main](../../examples/ordered-deploy/.agents/ci.ts "source {6}")
 
 ```console
 $ effect-ci plan
 …
 ○ deploy depends on deploy backend, deploy frontend
-  if: (event in [PullRequest, Dispatch] or event in [Push] and ref in [refs/heads/main])
+  if: ref in [refs/heads/main]
 ```
 
 `CI.Condition` builds the conditions: `event(...)`, `ref(...)`, `all(...)`,
@@ -175,8 +187,8 @@ name of an `Other` event, such as `"release"`.
 
 ## on
 
-`CI.on` gives each event its own handler, like `Effect.catchTags`. A push runs
-the checks; a flag going live runs only `announce`, with no checkout:
+A handler needs no checkout. A push runs the checks; a flag going live runs
+only `announce`, with no checkout:
 
 [`.agents/ci.ts`](../../examples/event-routing/.agents/ci.ts "source")
 
@@ -187,13 +199,13 @@ $ EFFECT_CI_EVENT=push effect-ci run
 ✓ test
 ```
 
-An event with no handler runs nothing. `CI.ignore` skips one from inside a
-handler. On a host, an event with no handler starts no run at all.
+`CI.ignore` skips an event from inside its handler, as `FlagChanged` does when
+a flag is turned off.
 
 ## Nightly runs
 
-Export a five-field UTC cron string and the workflow to run on it. The default
-workflow yields `nightly` when the event is a `Schedule`:
+Export a five-field UTC cron string and the workflow to run on it. The
+`Schedule` handler yields `nightly`:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=schedule "source")
 
@@ -206,7 +218,7 @@ name. On your machine, `schedule` does nothing; run the nightly work yourself:
 
 ```console
 $ effect-ci list
-Workflow: ci
+Workflow: effect-ci-workers-deploy-fixture
 Run commands:
   effect-ci run  (whole workflow)
   effect-ci run build
@@ -256,6 +268,7 @@ prerequisites are still required, so a failed install still fails the run:
 
 The CLI runs workflows for you. To run one from your own code, use
 `CI.run(workflow, options)` for an Effect or `CI.runPromise(workflow, options)`
-for a Promise. Both print the plan unless `output: "silent"`.
+for a Promise. Both print the plan unless `output: "silent"`. Without an
+`event`, the run is a local `Push`, as a plain `effect-ci run` is.
 
 [Run options](./src/index.ts#symbol=RunOptions "source")

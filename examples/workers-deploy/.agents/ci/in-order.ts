@@ -2,7 +2,12 @@ import * as CI from "@effect-ci/ci"
 
 import { build, test } from "../ci.ts"
 
-export default CI.workflow("in-order", function* () {
+function* inOrder() {
   yield* test
   yield* build
+}
+
+export default CI.on({
+  Push: inOrder,
+  MergeQueue: inOrder,
 })

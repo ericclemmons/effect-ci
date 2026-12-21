@@ -127,11 +127,16 @@ export const selectJobs = (only?: ReadonlyArray<string>): ReadonlyArray<Job> => 
 
 /** `effect-ci plan`: check.yml as one workflow, a check per GitHub job. The bench Worker
  * (src/worker.ts) doesn't run this; it starts `jobWorkflow` per job, each in its own Container. */
-export default CI.workflow("effect check.yml", function* () {
+function* checks() {
   for (const job of jobs) {
     yield* CI.step(job.name, function* () {
       const workspace = yield* (yield* CI.Source).checkout()
       return yield* Effect.asVoid(workspace.exec(command(job, installSteps)))
     }, { timeout })
   }
+}
+
+export default CI.on({
+  Push: checks,
+  MergeQueue: checks,
 })

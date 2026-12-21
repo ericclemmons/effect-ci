@@ -2,12 +2,10 @@ import * as CI from "@effect-ci/ci"
 
 import { commands } from "./ci/actions.ts"
 
-export default CI.workflow("node-pnpm", function* ({ event }) {
-  const main = CI.Event.$is("Push")(event) && event.ref === "refs/heads/main"
-
-  if (CI.Event.$is("PullRequest")(event) || CI.Event.$is("Dispatch")(event) || main) {
-    yield* run()
-  }
+export default CI.on({
+  Push: run,
+  PullRequest: run,
+  MergeQueue: run,
 })
 
 function* run() {

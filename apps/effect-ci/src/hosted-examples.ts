@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal";
 import { additionalRunId, detailsUrl, type WorkerEnvironment, type WorkerOptions, type WorkflowParameters } from "@effect-ci/github-cloudflare/worker";
 import cachePolicy from "../../../examples/cache-policy/.agents/ci.ts";
 import conditionalDeploy from "../../../examples/conditional-deploy/.agents/ci.ts";
@@ -85,6 +86,9 @@ export const hostedExamples: ReadonlyArray<HostedExample> = [
   { recipe: "mise-toolchain", workflow: miseToolchain },
   { recipe: "ordered-deploy", workflow: orderedDeploy },
 ];
+
+// A recipe's `CI.on` has no name of its own: it runs as its recipe.
+for (const { recipe, workflow } of hostedExamples) CIInternal.nameWorkflow(workflow, recipe);
 
 export const projectRoot = (example: HostedExample) => example.root ?? `examples/${example.recipe}`;
 

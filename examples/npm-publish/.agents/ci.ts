@@ -39,6 +39,7 @@ export const approve = CI.step("approve", function* () {
   })
 })
 
-export default CI.workflow("npm-publish", function* () {
-  yield* approve
+export default CI.on({
+  Push: () => approve,
+  MergeQueue: () => pack,
 })

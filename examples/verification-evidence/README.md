@@ -23,7 +23,7 @@ key only on a trusted runner, such as a GitHub Actions job with
 `id-token: write`; never on a developer's or agent's machine. Without a public
 key, the step always runs.
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {14-20}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {18-24}")
 
 Notes go under `refs/notes/effect-ci-inputs` unless you set `ref`.
 

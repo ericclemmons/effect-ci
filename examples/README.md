@@ -103,7 +103,7 @@ yourself with `workspace.exec(…)`.
 - [Run each Turborepo task as a separate CI job](./turbo-distributed)
 - [Run Node.js and Python versions set in Mise](./mise-toolchain)
 
-## CI.workflow
+## CI.on
 
 [API](../packages/ci/WORKFLOW.md)
 

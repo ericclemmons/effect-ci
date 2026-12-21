@@ -12,7 +12,7 @@ To bake tools into every run's image instead, see
 
 ## Name it from the workflow
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {6}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {6,13}")
 
 The path resolves from the workflow file, like an import. A typo fails the plan:
 
@@ -33,11 +33,11 @@ Error [CI_WORKFLOW_FAILED]: CI.image: no Dockerfile at …/.agents/ci/Dockerfil.
 
 ```console
 $ cd examples/customize-container
-$ effect-ci run
+$ EFFECT_CI_EVENT=workflow_dispatch effect-ci run
 1.4.5
 Hello from Bun 1.4.5
 
-CI execution summary: customize-container
+CI execution summary: effect-ci-customize-container-fixture
 Environment: development
 
 ✓ checkout

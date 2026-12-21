@@ -27,7 +27,7 @@ export const build = CI.step("build", function* () {
   const workspace = yield* (yield* CI.Source).checkout()
   yield* workspace.exec(\`node -e "require('fs').writeFileSync('out.txt', require('fs').readFileSync('input.txt'))"\`)
 })
-export default CI.workflow("nested", () => build)
+export default CI.on({ Push: () => build })
 `)
     const effectCi = `${JSON.stringify(process.execPath)} ${JSON.stringify(bin)} run build --format=text`
     const traced = (inner: string) => {
@@ -77,7 +77,7 @@ export const check = CI.step("check", function* () {
   const workspace = yield* (yield* CI.Source).checkout()
   yield* workspace.exec("npm run check")
 })
-export default CI.workflow("nested", () => check)
+export default CI.on({ Push: () => check })
 `)
     // No global vp either: a folder with one (/usr/local/bin in the host's image) is stood in
     // for by a copy of its links without vp, so npm and node beside it stay on the PATH.

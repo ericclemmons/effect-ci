@@ -106,8 +106,9 @@ git push cloudflare main        # with `protect`: queued, lands only if green
 
 ```ts
 // .agents/ci.ts
-export default CI.workflow(function* () {
-  yield* validate
+export default CI.on({
+  Push: () => validate,
+  MergeQueue: () => validate,
 }).pipe(CI.protect({ branch: "main", requires: validate }))   // a Layer the run provides
 ```
 

@@ -21,8 +21,11 @@ export const announce = CI.step("announce", function* () {
   yield* workspace.exec("echo announced")
 })
 
-export default CI.workflow("approval-split", function* () {
-  yield* deploy
-  yield* CI.approval({ title: "Announce it?", summary: "The deploy is live." })
-  yield* announce
+export default CI.on({
+  Push: function* () {
+    yield* deploy
+    yield* CI.approval({ title: "Announce it?", summary: "The deploy is live." })
+    yield* announce
+  },
+  MergeQueue: () => build,
 })

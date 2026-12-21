@@ -38,7 +38,7 @@ example checks the exact Node and Python versions:
 Create `.agents/ci.ts`. Local runs use the official mise image in a
 [local container](../local-container):
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {12-15}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {18-21}")
 
 ## Run it
 
