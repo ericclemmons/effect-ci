@@ -120,8 +120,8 @@ const runCard = () => {
       const blocks = [
         ...SlackCard.checklistBlocks([...lines.values()].map(({ label, status }, index) => SlackCard.checklistLine(index, status, label))),
         ...[...waiting].flatMap(([step, request]) => SlackCard.approvalBlocks(request, request.links ? [
-          { type: "button", text: { type: "plain_text", text: `Approve: ${request.title}`.slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },
-          { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: `${request.links.reject}?via=slack` },
+          { type: "button", text: { type: "plain_text", text: (request.approveLabel ?? "Approve").slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },
+          { type: "button", text: { type: "plain_text", text: (request.rejectLabel ?? "Reject").slice(0, 75) }, style: "danger", url: `${request.links.reject}?via=slack` },
         ] : [], `approval:${step}`)),
       ]
       return { text: latest, blocks }

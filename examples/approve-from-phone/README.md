@@ -96,7 +96,7 @@ while the approval waits. They open the confirm page:
   "type": "actions",
   "block_id": "approval:deploy",
   "elements": [
-    { "type": "button", "text": { "type": "plain_text", "text": "Approve: Ship it?" }, "style": "primary", "url": "https://<name>.trycloudflare.com/approvals/eyJydW4i…?via=slack" },
+    { "type": "button", "text": { "type": "plain_text", "text": "Approve" }, "style": "primary", "url": "https://<name>.trycloudflare.com/approvals/eyJydW4i…?via=slack" },
     { "type": "button", "text": { "type": "plain_text", "text": "Reject" }, "style": "danger", "url": "https://<name>.trycloudflare.com/approvals/eyJydW4i…?via=slack" }
   ]
 }

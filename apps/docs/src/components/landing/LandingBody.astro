@@ -72,9 +72,9 @@ const supersedeGithub = [
   { text: "✓ test", at: at(87) },
   { text: "✓ lint", at: at(112) },
 ]
-// Deploy on main after a human says yes, inline in the workflow
-// (examples/conditional-deploy/.agents/ci/if-approval.ts). The `ci plan` and `ci run`
-// output below is from this exact file, run locally.
+// The one example on this page: install → lint + test (at once) → build → cf deploy, which
+// asks a human first on main. Every Effect CI terminal below is real output of this file
+// (a Vite+ app, run locally; `cf deploy` ran with --dry-run, its own output trimmed).
 const conditional = `import * as CI from "effect-ci"
 
 const lint = CI.step("lint", function* () {
@@ -82,19 +82,45 @@ const lint = CI.step("lint", function* () {
   yield* workspace.exec("pnpm lint")
 })
 
+const test = CI.step("test", function* () {
+  const workspace = yield* CI.workspace
+  yield* workspace.exec("pnpm test")
+})
+
 const build = CI.step("build", function* () {
+  yield* CI.all([lint, test])
   const workspace = yield* CI.workspace
   return yield* workspace.exec("pnpm build")
 })
 
 export default CI.workflow("ci", function* ({ event }) {
-  const [, workspace] = yield* CI.all([lint, build])
+  const workspace = yield* build
   if (event.branch === "main") {
     const approval = yield* CI.Approval
-    yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
+    yield* approval.request({ title: "Ship it?", summary: "Deploys dist/ to production." })
     yield* workspace.exec("cf deploy")
   }
 })`
+// `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed.
+const approvedRun = [
+  { text: "$ ci run", at: 0 },
+  { text: "$ vp test run ○ cache miss: 'src/port.test.ts' modified, executing", at: 1096 },
+  { text: "$ vp lint src ○ cache miss: 'src/port.test.ts' modified, executing", at: 1098 },
+  { text: "Found 0 warnings and 0 errors.", at: 1229 },
+  { text: " ✓ src/port.test.ts (2 tests) 1ms", at: 1365 },
+  { text: "      Tests  2 passed (2)", at: 1368 },
+  { text: "$ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 1628 },
+  { text: "✓ built in 17ms", at: 1764 },
+  { text: "⏸ Approval requested: Ship it?", at: 1793 },
+  { text: "  Deploys dist/ to production.", at: 1793 },
+  { text: "Approve? [y/N] y", at: 2399 },
+  { text: "✓ install", at: 2893 },
+  { text: "✓ lint depends on install", at: 2893 },
+  { text: "✓ test depends on install", at: 2893 },
+  { text: "✓ build depends on install, lint, test", at: 2893 },
+  { text: "✓ Ship it? after build", at: 2893 },
+  { text: "✓ cf deploy if approved", at: 2893 },
+]
 const setup = `      - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -114,7 +140,13 @@ jobs:
     steps:
 ${setup}
       - run: pnpm lint
+  test:
+    runs-on: ubuntu-latest
+    steps:
+${setup}
+      - run: pnpm test
   build:
+    needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
 ${setup}
@@ -124,7 +156,7 @@ ${setup}
           name: dist
           path: dist
   deploy:
-    needs: [lint, build]
+    needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
@@ -136,37 +168,21 @@ ${setup}
           path: dist
       - run: cf deploy`
 
-// The GitHub Actions workflow the paired replay ran, from the baseline repository.
-const baselineYaml = `on:
-  pull_request:
-  push:
-    branches: [main]
+// The same app's scripts, and the GitHub workflow that runs them.
+const baselineYaml = `on: push
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run lint
-      - run: pnpm run typecheck
-      - run: pnpm run test
-      - run: pnpm run build`
+${setup}
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build`
 const baselineScripts = `{
   "scripts": {
-    "lint": "oxlint src",
-    "typecheck": "tsc -p tsconfig.app.json --noEmit",
-    "test": "node --test test/*.test.ts",
-    "build": "vite build"
-  }
-}`
-const cacheScripts = `{
-  "scripts": {
-    "build": "tsc -b && vp build"
+    "lint": "vp lint src",
+    "test": "vp test run",
+    "build": "vp build"
   }
 }`
 const typicalCache = `on: push
@@ -184,7 +200,6 @@ ${setup}
 const withLayer = (importLine: string, layer: string) =>
   conditional.replace(`import * as CI from "effect-ci"`, `import * as CI from "effect-ci"\n${importLine}`).replace(/\}\)$/, `}).pipe(CI.provide(${layer}))`)
 const approvalLayers = {
-  terminal: conditional,
   slack: withLayer(`import * as Slack from "effect-ci/slack"`, `Slack.layer({ channel: "#deploys" })`),
   phone: withLayer(`import * as Ntfy from "effect-ci/ntfy"`, `Ntfy.layer({ topic: "my-app-deploys" })`),
 }
@@ -361,24 +376,26 @@ const caseLanes: Lane[] = [
   <Graph title="ci plan" rows={2}
     nodes={[
       { id: "install", label: "install", col: 0, row: 0, at: 200 },
-      { id: "build", label: "build", col: 1, row: 0, at: 700 },
-      { id: "lint", label: "lint", col: 1, row: 1, at: 700 },
-      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait", note: "on main" },
-      { id: "deploy", label: "cf deploy", col: 3, row: 0, at: 1900, note: "if approved" },
+      { id: "lint", label: "lint", col: 1, row: 0, at: 700 },
+      { id: "test", label: "test", col: 1, row: 1, at: 700 },
+      { id: "build", label: "build", col: 2, row: 0, at: 1200 },
+      { id: "ship", label: "Ship it?", col: 3, row: 0, at: 1700, state: "wait", note: "on main" },
+      { id: "deploy", label: "cf deploy", col: 4, row: 0, at: 2200, note: "if approved" },
     ]}
-    edges={[["install", "build"], ["install", "lint"], ["build", "ship"], ["lint", "ship"], ["ship", "deploy"]]} />
-  <Terminal title="ci plan" source={{ kind: "recorded", note: "Real ci plan output" }} lines={[
+    edges={[["install", "lint"], ["install", "test"], ["lint", "build"], ["test", "build"], ["build", "ship"], ["ship", "deploy"]]} />
+  <Terminal title="ci plan" source={{ kind: "recorded", note: "Real ci plan output on main" }} lines={[
     "$ ci plan",
     "CI plan: ci",
-    "Environment: development",
     "",
     "○ install",
     "  $ pnpm install --frozen-lockfile",
-    "○ build depends on install",
-    "  $ pnpm build",
     "○ lint depends on install",
     "  $ pnpm lint",
-    "⏸ Ship it? after build, lint",
+    "○ test depends on install",
+    "  $ pnpm test",
+    "○ build depends on install, lint, test",
+    "  $ pnpm build",
+    "⏸ Ship it? after build",
     "○ cf deploy if approved",
     "  $ cf deploy",
   ]} />
@@ -388,20 +405,12 @@ const caseLanes: Lane[] = [
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
-  <Ide title="deploy on main, after approval"
-    effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: [
-      "$ ci run",
-      "$ vp lint",
-      "$ tsc -b && vp build",
-      "",
-      "⏸ Approval requested: Ship it?",
-      "  Lint and build passed.",
-      "Approve? [y/N] y",
-      "✓ cf deploy if approved",
-    ] }}
+  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. GitHub: illustration" }}
+    effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: approvedRun }}
     github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
       "$ git push origin main",
       "▸ lint",
+      "▸ test",
       "▸ build",
       "⏸ deploy waits for a reviewer, on github.com:",
       "  Review deployments → Approve and deploy",
@@ -416,25 +425,24 @@ const caseLanes: Lane[] = [
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
   docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
-  <Terminal title="the same run, two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent" }} panes={[
+  <Terminal title="ci run on main, two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent" }} panes={[
     { label: "You", lines: [
       "$ ci run",
-      "$ vp lint",
-      "$ tsc -b && vp build",
-      "",
+      "$ vp build ⚡ cached",
+      "✓ built in 17ms",
       "⏸ Approval requested: Ship it?",
-      "  Lint and build passed.",
+      "  Deploys dist/ to production.",
       "Approve? [y/N] n",
       "Error [CI_APPROVAL_REJECTED]: ci approval was rejected",
     ] },
     { label: "Your agent", tone: "github", lines: [
-      "$ git switch main && ci run",
+      "$ ci run",
       "{",
       "  \"schemaVersion\": 1,",
       "  \"ok\": false,",
       "  \"error\": {",
       "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
-      "    \"message\": \"ci approval waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
+      "    \"message\": \"ci approval waits for approval: Ship it?\\n  Deploys dist/ to production.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
       "    \"details\": {",
       "      \"decision\": \"unavailable\",",
       "      \"stepId\": \"ci approval\",",
@@ -443,7 +451,7 @@ const caseLanes: Lane[] = [
       "  },",
       "  \"workflow\": \"ci\",",
       "  \"steps\": {",
-      "    \"passed\": [\"install\", \"build\", \"lint\"],",
+      "    \"passed\": [\"install\", \"lint\", \"test\", \"build\"],",
       "    \"failed\": [\"ci approval\"],",
       "    \"skipped\": [],",
       "    \"notRun\": []",
@@ -458,8 +466,9 @@ const caseLanes: Lane[] = [
       "  \"workflow\": \"ci\",",
       "  \"plan\": { \"nodes\": [",
       "    { \"id\": \"install\", \"status\": \"complete\" },",
-      "    { \"id\": \"build\", \"status\": \"reused\" },",
-      "    { \"id\": \"lint\", \"status\": \"reused\" },",
+      "    { \"id\": \"lint\", \"status\": \"complete\" },",
+      "    { \"id\": \"test\", \"status\": \"complete\" },",
+      "    { \"id\": \"build\", \"status\": \"complete\" },",
       "    { \"id\": \"ci approval\", \"status\": \"complete\" },",
       "    { \"id\": \"cf deploy\", \"status\": \"complete\" }",
       "  ] }",
@@ -487,8 +496,9 @@ const caseLanes: Lane[] = [
     "$ git push",
     "remote: effect-ci: queued for main: 1 ahead of 4f4e1e6",
     "remote: effect-ci: rebased 4f4e1e6 onto 4a40242 (the queue ahead) as 7b3e0a1; checking it",
-    "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint",
-    { text: "remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.", mark: true },
+    "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
+    { text: "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality", mark: true },
+    "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm test",
     "remote: effect-ci: ✗ main was not updated: 7b3e0a1 did not pass",
     " ! [remote rejected] main -> main (checks failed)",
   ]} />
@@ -503,7 +513,7 @@ const caseLanes: Lane[] = [
   </ul>
   <Terminal title="laptop, then host" source={{ kind: "illustration" }} lines={[
     "$ ci run lint",
-    "▸ vp lint",
+    "$ vp lint src",
     "",
     "$ git push origin my-branch",
     "remote: effect-ci: ✓ lint",
@@ -517,13 +527,14 @@ const caseLanes: Lane[] = [
 
 <Section id="zero-config" wide kicker="package.json" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="the same repository, both ways"
+  <Ide title="the same app, no ci.ts" source={{ kind: "recorded", note: "Effect CI: real ci list output. GitHub: illustration" }}
     effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
       "$ ci list",
+      "Workflow: my-app",
+      "Run commands:",
       "  ci run build",
       "  ci run lint",
       "  ci run test",
-      "  ci run typecheck",
     ] }}
     github={{ file: ".github/workflows/ci.yml", code: baselineYaml, lang: "yaml", lines: [
       "$ git push",
@@ -533,7 +544,6 @@ const caseLanes: Lane[] = [
       "▸ setup node",
       "▸ install",
       "▸ lint",
-      "▸ typecheck",
       "▸ test",
       "▸ build",
     ] }} />
@@ -623,21 +633,16 @@ const caseLanes: Lane[] = [
 
 <Section id="automatic-caching" wide kicker="Caching" title="Same inputs, same result. A cache miss says why."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Ide title="build, touch, change"
-    effect={{ file: "package.json", code: cacheScripts, lang: "json", lines: [
+  <Ide title="touch, then change" source={{ kind: "recorded", note: "Effect CI: real ci run output. GitHub: illustration" }}
+    effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
+      "$ touch src/port.ts",
       "$ ci run build",
-      "▸ tsc -b",
-      "▸ vp build",
+      "$ vp build ⚡ cached",
+      "vp run: cache hit, 166ms saved.",
       "",
-      "$ touch worker/index.ts",
+      "$ echo \"// change\" >> src/port.ts",
       "$ ci run build",
-      "⚡ tsc -b",
-      "⚡ vp build",
-      "",
-      "$ echo \"// change\" >> worker/index.ts",
-      "$ ci run build",
-      "▸ tsc -b · cache miss: 'worker/index.ts' modified",
-      "▸ vp build · cache miss: 'worker/index.ts' modified",
+      "$ vp build ○ cache miss: 'src/port.ts' modified, executing",
     ] }}
     github={{ file: ".github/workflows/ci.yml", code: typicalCache, lang: "yaml", lines: [
       "$ git push",
@@ -648,7 +653,7 @@ const caseLanes: Lane[] = [
       "Cache restored from key: build-Linux-3f9a…",
       "▸ pnpm build",
       "",
-      "$ echo \"// change\" >> src/index.ts",
+      "$ echo \"// change\" >> src/port.ts",
       "$ git commit -am change && git push",
       "Cache not found for input keys: build-Linux-8c1e…",
       "▸ pnpm build",
