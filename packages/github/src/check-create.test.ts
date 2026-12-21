@@ -1,12 +1,23 @@
 import assert from "node:assert/strict"
-import test from "node:test"
+import test, { after } from "node:test"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { createCheck, type CreateCheckOptions } from "./index.ts"
 import { Reporter } from "./reporter.ts"
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = []
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix)
+  temporaryDirectories.push(directory)
+  return directory
+}
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
+})
 
 const options = {
   token: "fixture", repository: "owner/repo", sha: "a".repeat(40),
@@ -223,7 +234,7 @@ test("target, trusted App, operation identity and serialized payload stay pinned
 })
 
 test("the actual GitHub runner recovers reporting without executing its workflow again", () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-check-reporting-"))
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-check-reporting-"))
   const capture = join(root, "requests.jsonl")
   const bootstrap = join(root, "fetch.mjs")
   const workflow = join(root, "workflow.ts")

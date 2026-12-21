@@ -105,14 +105,17 @@ function taskGraph(size: string) {
   if (known) return known
   const [packages, modules] = size.split("x")
   const out = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "turbo-split-graph-"))
-  execFileSync(process.execPath, [path.join(here, "scripts/generate.mjs"), "--out", out, "--packages", packages!, "--modules", modules!])
   const graph = new Map<string, Array<string>>()
-  for (const name of fs.readdirSync(path.join(out, "packages"))) {
-    const manifest = JSON.parse(fs.readFileSync(path.join(out, "packages", name, "package.json"), "utf8"))
-    for (const task of Object.keys(manifest.scripts))
-      graph.set(`${manifest.name}#${task}`, Object.keys(manifest.dependencies ?? {}).map(dependency => `${dependency}#build`))
+  try {
+    execFileSync(process.execPath, [path.join(here, "scripts/generate.mjs"), "--out", out, "--packages", packages!, "--modules", modules!])
+    for (const name of fs.readdirSync(path.join(out, "packages"))) {
+      const manifest = JSON.parse(fs.readFileSync(path.join(out, "packages", name, "package.json"), "utf8"))
+      for (const task of Object.keys(manifest.scripts))
+        graph.set(`${manifest.name}#${task}`, Object.keys(manifest.dependencies ?? {}).map(dependency => `${dependency}#build`))
+    }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true })
   }
-  fs.rmSync(out, { recursive: true, force: true })
   graphs.set(size, graph)
   return graph
 }

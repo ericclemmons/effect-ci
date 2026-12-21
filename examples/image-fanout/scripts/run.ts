@@ -69,9 +69,13 @@ async function run(params: Record<string, unknown>): Promise<{ id: string; insta
 
 // ── 1. The image's name, from the commit's own files ────────────────────────────
 const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "image-fanout-"))
-execFileSync("sh", ["-c", `git archive ${revision} ${project} | tar -x -C '${checkout}'`], { cwd: path.resolve(here, "../..") })
-const image = dockerfileImageName(path.join(checkout, project, "Dockerfile"))
-fs.rmSync(checkout, { recursive: true, force: true })
+let image: string
+try {
+  execFileSync("sh", ["-c", `git archive ${revision} ${project} | tar -x -C '${checkout}'`], { cwd: path.resolve(here, "../..") })
+  image = dockerfileImageName(path.join(checkout, project, "Dockerfile"))
+} finally {
+  fs.rmSync(checkout, { recursive: true, force: true })
+}
 console.log(`${revision.slice(0, 8)}: project/Dockerfile + the files it copies → ${image}`)
 
 // ── 2. Reuse it, or build it in a run ───────────────────────────────────────────

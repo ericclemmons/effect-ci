@@ -1,14 +1,25 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { test, after } from "node:test"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import { hostedCheckCache } from "./check-cache.ts"
 import { hostedCheckBytes, type HostedCheckIdentity } from "./check-evidence.ts"
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = []
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix)
+  temporaryDirectories.push(directory)
+  return directory
+}
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
+})
 
 const revision = "a".repeat(40)
 const identity: HostedCheckIdentity = {
@@ -105,7 +116,7 @@ test("host miss observations expose only bounded stages, never upstream error te
 })
 
 test("actual CI executes real local Node on misses, skips only signed check hits, never skips an action", async () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-check-cache-"))
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-check-cache-"))
   writeFileSync(join(root, "app.js"), "export const answer = 42\n")
   const checkout = CI.step("prepare", function* () { return CI.Workspace.local(root) })
   const syntax = CI.step("syntax", function* () {

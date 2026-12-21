@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as CI from "@effect-ci/ci"
@@ -12,7 +12,17 @@ import * as Effect from "effect/Effect"
 import workflow from "../inputs.ts"
 
 // A pass survives a squash: the evidence names what the check read, not a commit.
-const repository = mkdtempSync(join(tmpdir(), "effect-ci-input-evidence-"))
+// Every temporary directory goes, even when an assertion fails.
+const temporaryDirectories: string[] = []
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix)
+  temporaryDirectories.push(directory)
+  return directory
+}
+process.on("exit", () => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
+})
+const repository = temporaryDirectory(join(tmpdir(), "effect-ci-input-evidence-"))
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
 
@@ -64,7 +74,7 @@ git(repository, "reset", "--soft", git(repository, "rev-list", "--max-parents=0"
 git(repository, "commit", "--amend", "--message", "Add app (squashed)")
 
 // A fresh clone has no Vite+ cache. It fetches only the signed evidence.
-const clone = join(mkdtempSync(join(tmpdir(), "effect-ci-input-evidence-clone-")), "checkout")
+const clone = join(temporaryDirectory(join(tmpdir(), "effect-ci-input-evidence-clone-")), "checkout")
 git(repository, "clone", "--quiet", repository, clone)
 git(clone, "fetch", "--quiet", "origin", "refs/notes/effect-ci-inputs:refs/notes/effect-ci-inputs")
 const reader = inputEvidenceCheckCache({ cwd: clone, publicKey })

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import {
@@ -11,8 +11,19 @@ import {
   syntaxPaths,
 } from "./node-syntax-check.ts";
 
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = [];
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
+
 test("local syntax feedback resolves installed Node and parses without evaluating source", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "effect-ci-local-syntax-"));
+  const cwd = temporaryDirectory(join(tmpdir(), "effect-ci-local-syntax-"));
   mkdirSync(join(cwd, "src"));
   const source = join(cwd, "src/message.ts");
   const run = () =>

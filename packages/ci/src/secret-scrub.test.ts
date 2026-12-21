@@ -1,9 +1,20 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import test from "node:test"
+import test, { after } from "node:test"
 import * as CI from "./index.ts"
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = []
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix)
+  temporaryDirectories.push(directory)
+  return directory
+}
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
+})
 
 test("need 22: only commands after CI.env in this step get the key", async (t) => {
   const name = "DEMO_KEY"
@@ -57,7 +68,7 @@ test("a retry starts isolated and a split write stays redacted in failure diagno
 
 test("CI.secret keeps its variable from commands and scrubs its value from their output", async () => {
   const value = "secret-scrub-canary-7f3a"
-  const out = join(mkdtempSync(join(tmpdir(), "scrub-")), "env.txt")
+  const out = join(temporaryDirectory(join(tmpdir(), "scrub-")), "env.txt")
   process.env.SCRUB_TEST_TOKEN = value
   process.env.SCRUB_TEST_PLAIN = "not-a-secret"
   // The same value reaching a command another way, e.g. a tool's config file.

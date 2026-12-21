@@ -455,16 +455,19 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
       result = { target: target.name, case: entry.name, ok: false, ms: Date.now() - started,
         detail: error instanceof Mismatch ? error.message : String((error as Error).stack ?? error) };
     }
+    rmSync(caseDir, { recursive: true, force: true });
     results.push(result);
     options.onResult?.(result);
-    rmSync(caseDir, { recursive: true, force: true });
   };
   const queue = selected.filter(entry => !entry.main);
-  await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 1) }, async () => {
-    for (let entry = queue.shift(); entry; entry = queue.shift()) await runCase(entry);
-  }));
-  for (const entry of selected.filter(entry => entry.main)) await runCase(entry);
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 1) }, async () => {
+      for (let entry = queue.shift(); entry; entry = queue.shift()) await runCase(entry);
+    }));
+    for (const entry of selected.filter(entry => entry.main)) await runCase(entry);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   return selected.map(entry => results.find(result => result.case === entry.name)!);
 };
 
