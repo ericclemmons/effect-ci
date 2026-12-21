@@ -58,8 +58,9 @@ if (import.meta.main) {
     const [index, count] = match ? [Number(match[1]), Number(match[2])] : [1, 1]
     if (index < 1 || index > count) throw new Error(`no shard ${index} of ${count}`)
     const selected = shard(files(), readWeights(), count)[index - 1]!
-    // Most tests wait (on workerd, git, child processes), so run more files than there are CPUs.
-    const concurrency = process.env.TEST_CONCURRENCY ?? String(Math.max(2, availableParallelism() * 2))
+    // Most tests wait (on workerd, git, child processes), so run more files than there are CPUs:
+    // 8 at once for the 4 vCPU a check's Container has (which may report its host's CPUs instead).
+    const concurrency = process.env.TEST_CONCURRENCY ?? "8"
     console.log(`test shard ${index}/${count}: ${selected.length} files, ${concurrency} at once`)
     const result = spawnSync(process.execPath, ["--test", `--test-concurrency=${concurrency}`, ...selected], { stdio: "inherit" })
     process.exitCode = result.status ?? 1

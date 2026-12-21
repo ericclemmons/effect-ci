@@ -13,13 +13,20 @@ const argument = process.argv[2]
 if (argument && !/^\d+\/\d+$/.test(argument)) throw new Error(`usage: node scripts/oracles.ts [<i>/<n>], not ${argument}`)
 
 const packages = globSync("packages/*/package.json")
-  .filter(file => JSON.parse(readFileSync(file, "utf8")).scripts?.["test:oracles"])
+  .filter(file => {
+    const script = JSON.parse(readFileSync(file, "utf8")).scripts?.["test:oracles"]
+    // Run as written below, so a package whose oracles run some other way must not be skipped quietly.
+    if (script && script !== "vitest run --config vitest.oracle.config.ts") throw new Error(`${file}: test:oracles is ${script}; teach scripts/oracles.ts to run it`)
+    return !!script
+  })
   .map(dirname)
   .sort()
 
 const run = (directory: string) => new Promise<boolean>(resolve => {
   const started = Date.now()
-  const child = spawn("pnpm", ["run", "test:oracles"], {
+  // Each package's `test:oracles`, with 2 Vitest workers: the packages share a 4 vCPU Container,
+  // which may report its host's CPUs instead.
+  const child = spawn("pnpm", ["exec", "vitest", "run", "--config", "vitest.oracle.config.ts", "--maxWorkers=2"], {
     cwd: directory, stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, ...(argument ? { ORACLE_SHARD: argument } : {}) },
   })

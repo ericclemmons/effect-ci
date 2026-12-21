@@ -25,10 +25,11 @@ export const check = CI.step("check", function* () {
 // they run untraced and rerun on every change. They mostly wait (workerd, git, child processes),
 // so each runs as shards in Containers of their own, at once: scripts/test.ts splits the test
 // files by measured time (scripts/test-weights.json); scripts/oracles.ts splits the oracle tests
-// by name. Every test runs in exactly one shard.
+// by name. Every test runs in exactly one shard. Each shard is an export of its own: the host
+// runs each exported step as a check (`effect-ci run test1`).
 const testShards = 6
 const testNames = Array.from({ length: testShards }, (_, index) => `test ${index + 1} of ${testShards}`)
-export const tests = testNames.map((name, index) => CI.step(name, function* () {
+const tests = testNames.map((name, index) => CI.step(name, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/test.ts ${index + 1}/${testShards}`, { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" }));
@@ -36,10 +37,13 @@ export const tests = testNames.map((name, index) => CI.step(name, function* () {
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 const oracleShards = 3
 const oracleNames = Array.from({ length: oracleShards }, (_, index) => `oracles ${index + 1} of ${oracleShards}`)
-export const oracles = oracleNames.map((name, index) => CI.step(name, function* () {
+const oracles = oracleNames.map((name, index) => CI.step(name, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/oracles.ts ${index + 1}/${oracleShards}`, { trace: false });
 }, { timeout: "20 minutes", checkpoint: "command" }));
+
+export const [test1, test2, test3, test4, test5, test6] = tests;
+export const [oracles1, oracles2, oracles3] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
 export const checkNames = ["check", ...testNames, ...oracleNames, "build", "test and build tutorial"];
