@@ -331,6 +331,33 @@ const matrix = [
   { name: "Trusted results", href: "#trusted-checks", typical: "Rerun on main to be sure", effect: "Signed receipts: a pass on a branch counts on main" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
+// Cost and competitors from RESEARCH-1 (Cloudflare pricing read 2026-12-21). One full push of
+// this repo: 5 checks, 1,078 Container-seconds on standard-4 (4 vCPU, 12 GiB, 20 GB), CPU 50%
+// busy. A small app: the page's 13s run. GitHub's 2-core private rate is unverified.
+const cfPricing = [
+  { label: "Workers", href: "https://developers.cloudflare.com/workers/platform/pricing/" },
+  { label: "Containers", href: "https://developers.cloudflare.com/containers/platform/pricing/" },
+  { label: "Artifacts", href: "https://developers.cloudflare.com/artifacts/platform/pricing/" },
+  { label: "Workflows", href: "https://developers.cloudflare.com/workflows/reference/pricing/" },
+]
+const bill = [
+  "memory  12 GiB × 1,078 s × $0.0000025     $0.032",
+  "cpu      4 vCPU × 539 s  × $0.000020      $0.043",
+  "disk    20 GB  × 1,078 s × $0.00000007    $0.002",
+  "                                          $0.077",
+  "↺ reused push (Worker only)               $0.000",
+]
+const rivals = [
+  { name: "Effect CI", infra: "your Cloudflare account", reuse: "traced reads, no keys", cost: "$0.08 · reused $0", secrets: "operator-set EFFECT_CI_SECRET_*", effect: true },
+  { name: "GitHub Actions", infra: "GitHub", reuse: "declared cache keys", cost: "$0.12 private* · $0 public", secrets: "repo and environment secrets" },
+  { name: "TanStack Source", infra: "TanStack, hosted VMs", reuse: "unchanged jobs, passed merges", cost: "$0.29 (4 vCPU overage)", secrets: "placeholders swapped at egress", href: "https://tanstack.com/blog/tanstack-source-private-beta" },
+  { name: "Depot, Blacksmith", infra: "vendor runners for Actions YAML", reuse: "Actions cache, declared keys", cost: "faster minutes, per minute", secrets: "GitHub's" },
+]
+const whyNow = [
+  { big: "25×", text: "CI jobs in 6 months at Anthropic", href: "https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" },
+  { big: ">40%", text: "of PRs opened by agents (Sacra)", href: "https://sacra.com/research/software-factory-ci-bottleneck/" },
+  { big: "7h47m", text: "GitHub outage, August 17", href: "https://github.blog/news-insights/company-news/the-august-17-outage-and-the-work-ahead/" },
+]
 // Every real-world example links its proof: a run, the commit that recorded the data, the
 // results file. effect-ci's own CI joins once its host runs are green (DOG-1): no numbers
 // until then.
@@ -360,6 +387,10 @@ const stats = [
 ]
 ---
 <div class="chapters">
+
+<ul class="why-now" aria-label="Why now">
+  {whyNow.map(item => <li><a href={item.href}><b>{item.big}</b> {item.text} ↗</a></li>)}
+</ul>
 
 <section class="matrix" id="feature-matrix" aria-labelledby="feature-matrix-title">
   <h2 id="feature-matrix-title">Typical CI makes you build it. Effect CI does it by default.</h2>
@@ -672,6 +703,37 @@ const stats = [
   <CloudflareHub />
 </Section>
 
+<Section id="cost" wide kicker="Cost" title="Your Cloudflare bill, at cost. Reused checks are free."
+  docs={{ label: "Containers pricing", href: "https://developers.cloudflare.com/containers/platform/pricing/" }}
+  stat={{ value: "≈575 pushes", label: "of a small app for $5/mo (Workers Paid). The free plan can't run checks: Containers are Paid-only.",
+    href: "https://developers.cloudflare.com/containers/platform/pricing/", note: "Included Container usage", max: 0.12, rows: [
+      { label: "reused push", value: 0, text: "$0.00", tone: "effect" },
+      { label: "small app · 13s", value: 0.0009, text: "$0.001", tone: "effect" },
+      { label: "this repo · 5 checks", value: 0.077, text: "$0.08", tone: "effect" },
+      { label: "GitHub private 2-core*", value: 0.12, text: "$0.12", tone: "muted" },
+    ] }}>
+  <ul class="explain" slot="pitch">
+    <li><b>$</b>This repo at 30 pushes a day: $39–74/mo, depending on reuse.</li>
+    <li><b>○</b>Public repos: GitHub Actions is free. There the pitch is speed and reuse, not price.</li>
+    <li><b>*</b>GitHub's 2-core private rate is unverified.</li>
+  </ul>
+  <div class="events">
+    <Terminal title="one full push, billed" source={{ kind: "illustration", note: "Cloudflare list prices × DOG-1 timings; check, build and tutorial estimated at 60s" }} lines={bill} />
+    <p class="proofs">{cfPricing.map(item => <a href={item.href}>{item.label} pricing ↗</a>)}</p>
+  </div>
+</Section>
+
+<section class="vs-table" id="versus" aria-labelledby="versus-title">
+  <h3 id="versus-title">Others sell faster minutes. Effect CI runs fewer.</h3>
+  <div class="rows" role="table" aria-label="Effect CI vs alternatives">
+    <div class="row head" role="row"><span></span><span>Infra</span><span>Reuse</span><span>$ per full push</span><span>Secrets</span></div>
+    {rivals.map(rival => <div class:list={["row", { us: rival.effect }]} role="row">
+      <b>{rival.href ? <a href={rival.href}>{rival.name}</a> : rival.name}</b>
+      <span>{rival.infra}</span><span>{rival.reuse}</span><span>{rival.cost}</span><span>{rival.secrets}</span>
+    </div>)}
+  </div>
+</section>
+
 <h2 class="chapter" id="real-world"><span>07</span> Real-world examples <em>Measured, with sources.</em></h2>
 
 <section class="case" aria-labelledby="vite-app">
@@ -685,11 +747,11 @@ const stats = [
   <p>1,684 <code>Check</code> runs, 108,000 runner minutes. <a href="/examples/effect-replay/">Full case study →</a></p>
   <p class="proofs">{effectProofs.map(proof => <a href={proof.href}>{proof.label} ↗</a>)}</p>
   <div class="stats">
-    {stats.map(stat => <a class="stat" href={stat.href}>
+    {stats.map(stat => <a class:list={["stat", { simulated: stat.tag === "simulated" }]} href={stat.href}>
       <b>{stat.big}</b>
       <span class="bars" aria-hidden="true"><i style={`--w:${(stat.share * 100).toFixed(1)}%`}></i></span>
       <span><i>{stat.icon}</i> {stat.text}</span>
-      <small>{stat.sub} · <em class={stat.tag}>{stat.tag}</em></small>
+      <small>{stat.sub} · <em class={stat.tag}>{stat.tag === "simulated" ? "✎ " : ""}{stat.tag}</em></small>
     </a>)}
   </div>
   <Window title="Effect-TS/effect · December 3–10, 2026 · every push" light class="case-window" source={{ kind: "recorded", note: "GitHub runs measured; Effect CI simulated from traced reads", href: "/examples/effect-replay/" }}>
@@ -752,6 +814,20 @@ const stats = [
   .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
   .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
   .case { padding-top: 2.5rem; }
+  .stat.simulated { opacity: .62; border-style: dashed; }
+  .stat.simulated > b { color: var(--nb-muted-foreground); }
+  .why-now { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; margin: 2.2rem 0 0; padding: 0; list-style: none; font-size: .86rem; }
+  .why-now a { color: var(--nb-muted-foreground); text-decoration: none; }
+  .why-now a:hover { color: var(--nb-foreground); }
+  .why-now b { font-size: 1.35rem; font-weight: 750; letter-spacing: -.02em; color: #e0700f; }
+  .vs-table { margin-top: 2.5rem; }
+  .vs-table h3 { margin: 0 0 .8rem; font-size: 1.25rem; }
+  .vs-table .row { grid-template-columns: 10rem repeat(4, minmax(0, 1fr)); }
+  .vs-table .row.us b, .vs-table .row.us { color: #e0700f; }
+  .vs-table .row.head span:last-child { color: var(--nb-muted-foreground); }
+  .vs-table .row a { color: inherit; }
+  @media (max-width: 760px) { .vs-table .row { grid-template-columns: minmax(0, 1fr); } }
+
   .proofs { display: flex; flex-wrap: wrap; gap: .4rem; }
   .proofs a { padding: .15rem .55rem; border: 1px solid var(--nb-border); border-radius: 999px; font: .74rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); text-decoration: none; }
   .proofs a:hover { border-color: #f38020; }
