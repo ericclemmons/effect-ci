@@ -16,6 +16,7 @@
 // substitutes it on outbound requests to the fixed `credential.ci` capability.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
+import type { SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
@@ -106,6 +107,20 @@ const trustInterceptionCa = "test -s " + interceptionCa + " && " +
 const deployCredentialNames = ["CLOUDFLARE_API_TOKEN", "EFFECT_CI_REGISTRY_USER", "EFFECT_CI_REGISTRY_PASSWORD"] as const;
 
 export class WorkspaceContainer extends Base {
+  /** A launched check's result, to its run (check-launch.ts). */
+  protected override async notifyRun(instance: string, type: string, payload: unknown): Promise<void> {
+    const workflow = (this.ctx.exports as unknown as { EffectCIWorkflow: Workflow }).EffectCIWorkflow;
+    await (await workflow.get(instance)).sendEvent({ type, payload });
+  }
+
+  /** How the host builds a run's branch supersession; standalone-worker.ts sets it, as its Workflow does. */
+  static supersedeWith: ((environment: unknown, context: { readonly exports: unknown; readonly parameters: never }) =>
+    Promise<SupersedeOptions | undefined>) | undefined;
+
+  protected override async checkSupersede(context: unknown) {
+    return WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never });
+  }
+
   /** The running command's Cloudflare credentials, held here: its process gets placeholders. */
   private deployment: { readonly capability: string; readonly proxy: DeploymentProxy } | undefined;
 
