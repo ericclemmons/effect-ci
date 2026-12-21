@@ -21,19 +21,32 @@ export const check = CI.step("check", function* () {
   yield* workspace.exec("pnpm check");
 });
 
-export const test = CI.step("test", function* () {
+// Tests and oracles start effect-ci and its tracer, which can't run inside another trace, so
+// they run untraced and rerun on every change. They mostly wait (workerd, git, child processes),
+// so each runs as shards in Containers of their own, at once: scripts/test.ts splits the test
+// files by measured time (scripts/test-weights.json); scripts/oracles.ts splits the oracle tests
+// by name. Every test runs in exactly one shard. Each shard is an export of its own: the host
+// runs each exported step as a check (`effect-ci run test1`).
+const testShards = 6
+const testNames = Array.from({ length: testShards }, (_, index) => `test ${index + 1} of ${testShards}`)
+const tests = testNames.map((name, index) => CI.step(name, function* () {
   const workspace = yield* install;
-  // These tests start effect-ci and its tracer, which can't run inside another trace.
-  yield* workspace.exec("node --test --test-concurrency=2 packages/*/src/*.test.ts apps/*/src/*.test.ts test/apps/*/src/*.test.ts scripts/*.test.ts examples/traced-cache/verification/*.test.ts", { trace: false });
-}, { timeout: "30 minutes", checkpoint: "command" });
+  yield* workspace.exec(`node scripts/test.ts ${index + 1}/${testShards}`, { trace: false });
+}, { timeout: "30 minutes", checkpoint: "command" }));
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
-// 20 minutes: on one GitHub runner it shares 4 vCPU with test, check and tutorial (10m timed out on fe316e8).
-export const oracles = CI.step("oracles", function* () {
+const oracleShards = 3
+const oracleNames = Array.from({ length: oracleShards }, (_, index) => `oracles ${index + 1} of ${oracleShards}`)
+const oracles = oracleNames.map((name, index) => CI.step(name, function* () {
   const workspace = yield* install;
-  // Like test: the oracles start effect-ci and its tracer, which can't run inside another trace.
-  yield* workspace.exec("pnpm -r --if-present test:oracles", { trace: false });
-}, { timeout: "20 minutes", checkpoint: "command" });
+  yield* workspace.exec(`node scripts/oracles.ts ${index + 1}/${oracleShards}`, { trace: false });
+}, { timeout: "20 minutes", checkpoint: "command" }));
+
+export const [test1, test2, test3, test4, test5, test6] = tests;
+export const [oracles1, oracles2, oracles3] = oracles;
+
+/** Every check's step name, in order (what validate runs, below). */
+export const checkNames = ["check", ...testNames, ...oracleNames, "build", "test and build tutorial"];
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
@@ -48,7 +61,7 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-export const validate = CI.all([check, test, oracles, build, tutorial]);
+export const validate = CI.all([check, ...tests, ...oracles, build, tutorial]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
   yield* validate;

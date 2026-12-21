@@ -25,7 +25,7 @@ test("private real Workflow/RPC journal continues after rejection or timeout; bu
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
     exports: { ProviderIsolation: { type: "workflow", name: "provider-isolation-test" }, RejectingDestination: { type: "worker" },
       DeliveryJournal: { type: "durable-object", storage: "sqlite" } },
-    env: { WORKER_METADATA: { type: "version-metadata" } } };
+    env: { WORKER_METADATA: { type: "version-metadata" }, STEP_TIMEOUT_SECONDS: { type: "json", value: "1" } } };
   const runtime = new Miniflare({ workers: [{ config }] });
   const call = async (p: unknown): Promise<any> => (await runtime.dispatchFetch("https://test.invalid/fixture", { method: "POST", body: JSON.stringify(p) })).json();
   try {

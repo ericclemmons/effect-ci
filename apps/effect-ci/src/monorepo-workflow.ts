@@ -1,6 +1,6 @@
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
-import { platformApps } from "../../../.agents/ci.ts";
+import { checkNames, platformApps } from "../../../.agents/ci.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 import workflow from "../../../.agents/ci/app-cd.ts";
 import { monorepoAllowed } from "./monorepo-policy.ts";
@@ -15,7 +15,7 @@ const Base = GitHubCloudflare.workflowEntrypoint((_environment, parameters) => {
     throw Error("Monorepo CI requires its authenticated source");
   return workflow;
 }, { cache: false, durableCommands: true, slackLayout: "status-thread", slackCommandOutput: "failed",
-  slackProgressSteps: parameters => ["checkout", "install", "check", "test", "oracles", "build", "test and build tutorial", "deploy",
+  slackProgressSteps: parameters => ["checkout", "install", ...checkNames, "deploy",
     ...(parameters.trigger === "github" && parameters.ref === "refs/heads/main"
       ? platformApps.map(app => `deploy ${app}`) : [])],
   container: { image: "ci", loginShell: false,
@@ -44,7 +44,7 @@ export class MonorepoCIWorkflow extends Base {
       try {
         await step.do("monorepo:cleanup", { timeout: "30 seconds", retries: { limit: 0, delay: "1 second", backoff: "constant" } },
           async () => {
-            const steps = ["checkout", "install", "check", "test", "oracles", "build", "test and build tutorial", "deploy",
+            const steps = ["checkout", "install", ...checkNames, "deploy",
               ...platformApps.map(app => `deploy ${app}`)];
             // Every workspace is independent. A stuck provider stop must not
             // prevent the other containers/host-only deployment leases clearing.

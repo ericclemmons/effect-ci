@@ -7,7 +7,7 @@ import { Notifications, notificationLayer } from "@effect-ci/github-cloudflare/n
 import { RunCard, type RunSnapshot } from "@effect-ci/github-cloudflare/run-card";
 import { fixtureMode } from "./mode.ts";
 
-const once = { retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds" } as const;
+const onceDeployed = { retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds" } as const;
 interface RecordValue { owner: string; version: string; updates: number; snapshot: RunSnapshot }
 export class DeliveryJournal extends DurableObject {
   async deliver(snapshot: RunSnapshot) {
@@ -29,8 +29,11 @@ export class RejectingDestination extends WorkerEntrypoint {
   async deliver(): Promise<never> { throw Error("Owned notification destination rejected"); }
   override fetch() { return new Response("Not found", { status: 404 }); }
 }
-export class ProviderIsolation extends WorkflowEntrypoint<{ WORKER_METADATA: { id: string } }, unknown> {
+export class ProviderIsolation extends WorkflowEntrypoint<{ WORKER_METADATA: { id: string }; STEP_TIMEOUT_SECONDS?: string }, unknown> {
   async run(event: Readonly<WorkflowEvent<unknown>>, step: WorkflowStep) {
+    // Tests shorten the real wait for a stalled provider; deployed, it's 20 seconds.
+    const once = this.env.STEP_TIMEOUT_SECONDS
+      ? { ...onceDeployed, timeout: Number(this.env.STEP_TIMEOUT_SECONDS) * 1000 } as const : onceDeployed;
     let mode;
     try { mode = fixtureMode(event.payload); }
     catch { throw new NonRetryableError("Exact owned notification fixture mode required"); }

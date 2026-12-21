@@ -37,10 +37,12 @@ test(
           async run(event,step){
             const wrapped=new Proxy(step,{get(target,key){
               if(key==='do')return (...args)=>{
-                if(args[0].startsWith('notification-provider:'))providerPolicies.push(args[1]);
+                // The declared policy is recorded and asserted; the real step waits 1 s, not its 20 s, for the test's speed.
+                const fast={...args[1],timeout:'1 second'};
+                if(args[0].startsWith('notification-provider:')){providerPolicies.push(args[1]);return target.do(args[0],fast,args[2]);}
                 if(args[0].startsWith('notification:')){
                   policies.push(args[1]);
-                  return target.do(args[0],args[1],()=>{
+                  return target.do(args[0],fast,()=>{
                     attempts++;
                     if(mode==='timeout')return new Promise(()=>{});
                     if(mode==='reject')return Promise.reject(Error('secret transport failure'));
