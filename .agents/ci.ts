@@ -87,10 +87,11 @@ export const deploy = CI.step<void>("deploy", function* () {
 // Reused like any step when its inputs are unchanged; when a host deploy restarts the run, the
 // relaunched step's deploy finds nothing to change.
 const hostSecrets = ["HOST_DEPLOY_TOKEN", "HOST_TOKEN_ISSUER", "HOST_OPERATOR_EMAILS", "HOST_NAME", "HOST_ACCOUNT_ID"];
+// Not `yield* validate` here: the Push handler runs it first, so the host checks it once, as its own
+// checks, and this step's Container runs only the deploy (a dependency would rerun every untraced test in it).
 export const deployHost = CI.step("deploy host", function* () {
-  yield* validate;
   // Docker, so a deploy can build a changed CI.image. Only a landed main run reaches this step:
-  // the host runs that run again in this image (its checks replay from the queue run's receipts).
+  // the host starts that run in this image (its checks replay from the queue run's receipts).
   yield* CI.image(new URL("./ci/deploy-host.Dockerfile", import.meta.url));
   for (const name of hostSecrets) yield* CI.env(name);
   const workspace = (yield* install).directory("apps/effect-ci");

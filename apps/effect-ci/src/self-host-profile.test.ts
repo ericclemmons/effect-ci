@@ -3,7 +3,7 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { checkRunMarker, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { checkRunMarker, imageRequired, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -681,6 +681,30 @@ test("a step the run's event skips (CI.when) is no check: a gated deploy runs on
   assert.deepEqual(checks("schedule", "refs/heads/main"), ["test"]);
   // Without a known event (a direct workflow binding), nothing is filtered, as before.
   assert.deepEqual(checks(), ["deploy"]);
+});
+
+test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", () => {
+  const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
+  const onMain = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
+  // .agents/ci.ts's Push handler: `yield* validate; yield* CI.when(mainPush, deployHost)`, and deploy host
+  // depends on install only. Its checks are their own (reused from the queue run's receipts); were they
+  // its dependencies, its one Container would run every untraced test again.
+  const nodes = [node("checkout"), node("install", ["checkout"]), node("build", ["install"]),
+    node("test", ["install"], { commands: [{ command: "node --test", trace: false }] }),
+    node("deploy host", ["install"], { after: ["build", "test"], condition: onMain })];
+  const checks = plannedChecks({ plan: { plan: { nodes } }, targets: { build: "build", test: "test", deployHost: "deploy host" } }, [],
+    CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" }))!;
+  assert.deepEqual(checks.map(check => [check.target, check.after, check.untraced ?? false]),
+    [["build", [], false], ["test", [], true], ["deployHost", ["build", "test"], false]]);
+});
+
+test("a plan that needs a CI.image fails its step with CI_IMAGE_REQUIRED, so the run starts again in that image before running anything", async () => {
+  const message = 'CI_IMAGE_REQUIRED: this workflow runs in the host\'s "image-da9a5838c418" image (.agents/ci/deploy-host.Dockerfile), not "default"';
+  const failed = await Effect.runPromise(Effect.flip(imageRequired({ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message } } })));
+  assert.equal(failed.message, message);
+  assert.deepEqual(requiredImage(failed), { image: "image-da9a5838c418", path: ".agents/ci/deploy-host.Dockerfile" });
+  await Effect.runPromise(imageRequired({ plan: { ok: true, plan: { nodes: [] } } }));
+  await Effect.runPromise(imageRequired({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET", message: "no such target" } } }));
 });
 
 test("a check whose run has a trace: false command runs untraced on the host", () => {
