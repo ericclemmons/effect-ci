@@ -29,7 +29,7 @@ import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSec
 import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
-import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, landedDependencies, noDependencyImages, setupDependencies, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
+import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, landedDependencies, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
@@ -676,11 +676,16 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   if (base) return { reason: "a project's own CI.image doesn't get its dependencies yet" };
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
+    let reads = 0;
+    const counted = <A>(read: Promise<A>) => (reads++, read);
+    const from = artifacts as unknown as DependencySource;
+    const source: DependencySource = { readCommit: hash => counted(from.readCommit(hash)), readTree: hash => counted(from.readTree(hash)), readBlob: hash => counted(from.readBlob(hash)) };
     const store = imageStore(exports);
     const landed = hostLandedRun(environment, exports, parameters), slot = dependencySlot(repo, base);
     const chosen = await chooseDependencies({ repo,
       landed: () => landed,
-      key: () => dependencyKey(artifacts as unknown as DependencySource, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
+      limit: 45_000,
+      key: () => dependencyKey(source, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
       current: () => store.dependencyImage(slot) });
     const { build, ...choice } = await landed ? landedDependencies(chosen, await store.queuedDependencies(slot, parameters.revision)) : chosen;
     if (parameters.trigger === "remote" && parameters.queue) await store.setQueuedDependencies(slot, parameters.revision, choice);
@@ -691,7 +696,7 @@ const startDependencies = async (environment: Environment, exports: unknown, par
         revision: parameters.revision, build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters })
         .then(() => console.info("[dependencies] build started", { id, repo }), error => console.info("[dependencies] build not started", { id, error: String(error) }));
     }
-    console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, image: choice.imageRef, reason: choice.reason });
+    console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, reads, image: choice.imageRef, reason: choice.reason });
     return choice;
   } catch (error) {
     console.warn("[dependencies] not resolved", { repo, error: String(error) });
@@ -769,11 +774,11 @@ export class EffectCIWorkflow extends RunWorkflow {
       };
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
       // Before any Container starts: they start from the project's dependency image when it has one.
-      const choose = (name: string, base?: IdentifiedImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "15 seconds" },
+      const choose = (name: string, base?: IdentifiedImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
         async () => {
           const { key, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
           return { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
-        }).catch((): DependencyChoice => ({ reason: "the host took too long to read the commit's dependencies" }));
+        }).catch((): DependencyChoice => ({ reason: tooSlow }));
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;

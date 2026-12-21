@@ -162,7 +162,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   const lockfile = ["pnpm-lock.yaml", "npm-shrinkwrap.json", "package-lock.json"].find(has);
   if (!lockfile) return { reason: "no lockfile" };
   const manager = lockfile === "pnpm-lock.yaml" ? "pnpm" : "npm";
-  const locked = await read(lockfile);
+  const [locked, settings = ""] = await Promise.all([read(lockfile), read("pnpm-workspace.yaml")]);
   if (locked === undefined) return { reason: `${lockfile} isn't readable` };
   const projects = [...new Set([".", ...lockedProjects(manager, locked)])].sort();
   if (projects.some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
@@ -173,7 +173,6 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   }));
   if (texts.some(({ npmrc }) => npmrc && npmrcCredential.test(npmrc))) return { reason: "its .npmrc needs a registry credential, which no image build gets" };
   if (texts.some(({ gyp }) => gyp)) return { reason: "a workspace project compiles native code when it is installed" };
-  const settings = await read("pnpm-workspace.yaml") ?? "";
   // A pnpmfile is code that may read anything: nothing here can say what its install depends on.
   if (manager === "pnpm" && ([".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"].some(has) || [settings, ...texts.map(({ npmrc }) => npmrc ?? "")].some(text => /pnpmfile/i.test(text))))
     return { reason: "its pnpmfile can change what an install does" };
@@ -334,14 +333,21 @@ export interface DependencyChoice {
   readonly build?: { readonly name: string; readonly dependencies: Dependencies };
 }
 
+export const tooSlow = "the host took too long to read the commit's dependencies";
+
 /** Choose a run's image. Only `landed` (a commit the host landed on the default branch) builds one. */
 export const chooseDependencies = async (options: {
   readonly repo: string;
   readonly landed: () => Promise<boolean>;
   readonly key: () => Promise<DependencyKey>;
+  /** How long to wait for `key`, in ms. A run that gave up has no image, so its landing must not record one. */
+  readonly limit: number;
   readonly current: () => Promise<DependencyImage | undefined>;
 }): Promise<DependencyChoice> => {
-  const dependencies = await options.key();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const dependencies = await Promise.race([options.key(), new Promise<DependencyKey>(resolve => {
+    timer = setTimeout(() => resolve({ reason: tooSlow }), options.limit);
+  })]).finally(() => clearTimeout(timer));
   if ("reason" in dependencies) return { reason: dependencies.reason };
   const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
   // The same dependencies with an older CLI: used while a landed run builds the one with this host's.
