@@ -333,6 +333,13 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
   });
 };
 
+/** A plan that failed with CI_IMAGE_REQUIRED fails its step with the same message: the host's
+ * inRequiredImage reads it and runs the whole run again in that image. */
+export const imageRequired = (planned: unknown): Effect.Effect<void, Error> => {
+  const message = (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
+  return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? Effect.fail(new Error(message)) : Effect.void;
+};
+
 /** Where the host checks a run's commit out (the runner's default target directory). */
 /** The first of `promises` to resolve defined, or undefined once all have resolved without one. */
 const firstDefined = <A>(promises: ReadonlyArray<Promise<A | undefined> | undefined>): Promise<A | undefined> => {
@@ -620,7 +627,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // install (seconds, not the install's minute). One that imports the project's own
       // dependencies fails to load; it plans again once they are installed.
       let plan = yield* planIn(unInstalled);
+      // The workflow runs in a CI.image: fail now, so the host starts the run again in that image,
+      // before anything runs in this one (host-images.ts).
+      yield* imageRequired(plan);
       if (!plannedChecks(plan, goals, options.event)) plan = yield* planIn(installed = yield* install(repository));
+      yield* imageRequired(plan);
       const checks = plannedChecks(plan, goals, options.event);
       declared = planSecrets(plan);
       if (checks?.length) {
