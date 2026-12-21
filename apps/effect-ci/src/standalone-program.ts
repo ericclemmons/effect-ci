@@ -714,7 +714,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
       yield* Effect.forEach(checks, check => checkAction(check, all), { discard: true });
-      if (planned.image) yield* Effect.fail(new PlanImageRequired({ message: `${planned.image}${checkedMarker}${JSON.stringify(checks.map(check => check.stepId))}` }));
+      if (planned.image) yield* new PlanImageRequired({ message: `${planned.image}${checkedMarker}${JSON.stringify(checks.map(check => check.stepId))}` });
     }),
   };
 }
