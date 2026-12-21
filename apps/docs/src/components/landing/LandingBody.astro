@@ -71,8 +71,9 @@ const supersedeGithub = [
   { text: "✓ test", at: at(87) },
   { text: "✓ lint", at: at(112) },
 ]
-// The walkthrough's deploy (tutorial/ci.conditional.ts): on main, after a human says yes.
-// `ci plan` and `ci run` output below is from this exact file, run locally.
+// Deploy on main after a human says yes, inline in the workflow
+// (examples/conditional-deploy/.agents/ci/if-approval.ts). The `ci plan` and `ci run`
+// output below is from this exact file, run locally.
 const conditional = `import * as CI from "effect-ci"
 
 const lint = CI.step("lint", function* () {
@@ -85,16 +86,13 @@ const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build")
 })
 
-const deploy = CI.step("deploy", function* () {
+export default CI.workflow("ci", function* ({ event }) {
   const [, workspace] = yield* CI.all([lint, build])
-  const approval = yield* CI.Approval
-  yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
-  yield* workspace.exec("pnpm deploy:prod")
-})
-
-export default CI.workflow("ci", function* () {
-  yield* CI.all([lint, build])
-  yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+  if (event.branch === "main") {
+    const approval = yield* CI.Approval
+    yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
+    yield* workspace.exec("pnpm deploy:prod")
+  }
 })`
 const setup = `      - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -189,9 +187,13 @@ const githubBridge = `- uses: actions/checkout@v4
     CF_ACCESS_CLIENT_ID: \${{ secrets.CF_ACCESS_CLIENT_ID }}
     CF_ACCESS_CLIENT_SECRET: \${{ secrets.CF_ACCESS_CLIENT_SECRET }}`
 // The same workflow, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
-const workflowBody = ` export default CI.workflow("ci", function* () {
-   yield* CI.all([lint, build])
-   yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)`
+const workflowBody = ` export default CI.workflow("ci", function* ({ event }) {
+   const [, workspace] = yield* CI.all([lint, build])
+   if (event.branch === "main") {
+     const approval = yield* CI.Approval
+     yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
+     yield* workspace.exec("pnpm deploy:prod")
+   }`
 const approvalLayers = {
   terminal: `import * as CI from "effect-ci"
 
@@ -307,7 +309,7 @@ ${workflowBody}
       "  Lint and build passed.",
       "Ship it? [y/N] y",
       "$ wrangler deploy",
-      "✓ deploy if approved",
+      "✓ pnpm deploy:prod if approved",
     ] }}
     github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
       "$ git push origin main",
@@ -326,8 +328,8 @@ ${workflowBody}
       { id: "install", label: "install", col: 0, row: 0, at: 200 },
       { id: "build", label: "build", col: 1, row: 0, at: 700 },
       { id: "lint", label: "lint", col: 1, row: 1, at: 700 },
-      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait" },
-      { id: "deploy", label: "deploy", col: 3, row: 0, at: 1900, note: "if: main, approved" },
+      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait", note: "on main" },
+      { id: "deploy", label: "deploy:prod", col: 3, row: 0, at: 1900, note: "if approved" },
     ]}
     edges={[["install", "build"], ["install", "lint"], ["build", "ship"], ["lint", "ship"], ["ship", "deploy"]]} />
   <Terminal title="ci plan" lines={[
@@ -341,9 +343,8 @@ ${workflowBody}
     "  $ pnpm build",
     "○ lint depends on install",
     "  $ pnpm lint",
-    "⏸ Ship it? depends on build, lint",
-    "○ deploy if approved",
-    "  if: ref in [refs/heads/main]",
+    "⏸ Ship it? after build, lint",
+    "○ pnpm deploy:prod if approved",
     "  $ pnpm deploy:prod",
   ]} />
 </Section>
@@ -378,7 +379,7 @@ ${workflowBody}
     "⏸ Approval requested: Ship it?",
     "  Lint and build passed.",
     "Ship it? [y/N] n",
-    "Error [CI_APPROVAL_REJECTED]: deploy was rejected",
+    "Error [CI_APPROVAL_REJECTED]: ci approval was rejected",
   ]} github={[
     "$ ci run",
     "{",
@@ -386,8 +387,8 @@ ${workflowBody}
     "  \"ok\": false,",
     "  \"error\": {",
     "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
-    "    \"message\": \"deploy waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_DEPLOY=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
-    "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"deploy\" }",
+    "    \"message\": \"ci approval waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_CI_APPROVAL=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
+    "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"ci approval\" }",
     "  }",
     "}",
   ]} />
