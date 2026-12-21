@@ -254,13 +254,17 @@ const lpCode = `export const e2e = CI.step("e2e", function* () {
   return yield* workspace.exec("pnpm e2e")
 })`
 const lpTest = "https://github.com/ericclemmons/effect-ci/blob/c0208b6d/apps/effect-ci/src/self-host-profile.test.ts#L433"
+// Per-step users (GATE-1, #812, proven live on effect-ci-checks): each step's commands run as
+// that step's own Linux user and can't read another step's or the CLI's environment, /proc
+// included. Not claimed: setuid hardening (NoNewPrivs fix in flight), or any of it locally.
+const uidTest = "https://github.com/ericclemmons/effect-ci/blob/896db9b3c072df441c7ff5f6e642186bb890b454/packages/ci/src/step-users.test.ts#L72"
 const lpRows: ReadonlyArray<{ cmd: string; who: string; sees: boolean; nested?: boolean }> = [
   { cmd: "pnpm install", who: "install", sees: false },
   { cmd: "effect-ci plan", who: "plan", sees: false },
   { cmd: "effect-ci run lint", who: "another check", sees: false },
   { cmd: "effect-ci run e2e", who: "declares it", sees: true },
-  { cmd: "pnpm build", who: "build's own step", sees: false, nested: true },
-  { cmd: "pnpm e2e", who: "after CI.env", sees: true, nested: true },
+  { cmd: "pnpm build", who: "build's own user", sees: false, nested: true },
+  { cmd: "pnpm e2e", who: "e2e's own user, after CI.env", sees: true, nested: true },
 ]
 const vpRoot = `{
   "name": "my-monorepo",
@@ -696,16 +700,18 @@ const stats = [
   ]} />
 </Section>
 
-<Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check, and only the commands after it."
-  docs={{ label: "The test that proves it", href: lpTest }}>
+<Section id="least-privilege" wide kicker="Least privilege" title="Each step runs as its own user. A secret reaches only the step that declares it."
+  docs={{ label: "The test that proves it", href: uidTest }}>
   <ul class="explain" slot="pitch">
-    <li><b>▸</b> On the host, a secret reaches only the check that declares it, and only its <code>effect-ci run</code>. Never installs, plans or other checks.</li>
-    <li><b>↓</b> Inside that run, <code>CI.env</code> hands it only to the commands after it in its own step.</li>
-    <li><b>✓</b> Deploy credentials, and secrets with listed hosts, never enter a container.</li>
+    <li><b>▸</b> On the host, each step's commands run as that step's own Linux user.</li>
+    <li><b>✓</b> A step can't read another step's or the CLI's environment, including through <code>/proc</code>, so a secret reaches only the step that declares it.</li>
+    <li><b>✓</b> Deploy credentials never enter the container: steps see a placeholder that the host's outbound proxy swaps for the real token.</li>
+    <li><b>○</b> Steps run without <code>sudo</code> (Cloudflare containers set no_new_privs); install system packages with <code>CI.image</code>.</li>
+    <li><b>✗</b> An image with Docker Engine hands every step the Docker socket, and with it root: there, steps can read each other.</li>
   </ul>
   <div class="split-proof">
     <Code code={lpCode} lang="ts" meta='title=".agents/ci.ts"' />
-    <Window title="who sees LP_TOKEN, one push" light play={false} source={{ kind: "illustration", note: "The rule self-host-profile.test.ts:433 asserts (#741)", href: lpTest }}>
+    <Window title="who sees LP_TOKEN, one push" light play={false} source={{ kind: "illustration", note: "What self-host-profile.test.ts:433 (#741) and step-users.test.ts:72 (#812) assert", href: uidTest }}>
       <ul class="lp" role="list">
         {lpRows.map(row => (
           <li class:list={{ sees: row.sees, nested: row.nested }}>
