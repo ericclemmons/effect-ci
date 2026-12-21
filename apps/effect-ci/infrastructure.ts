@@ -256,6 +256,11 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     }).pipe(Effect.provideService(Credentials, Providers.tokenCredentials(token)), Effect.orDie))
     return { issuer, deployToken }
   }) : undefined
+  // Without the issuer, one account token reaches the Containers API: image builds and snapshot deletes.
+  const containersToken = tokens ? undefined : yield* Cloudflare.ApiToken.AccountApiToken("ContainersToken", {
+    name: `effect-ci ${profile.name} containers`, accountId,
+    policies: [{ effect: "allow", permissionGroups: ["Workers Containers Write"], resources: { [`com.cloudflare.api.account.${accountId}`]: "*" } }],
+  })
   const workspace = Cloudflare.Container("workspace", {
     schedulingPolicy: "durable_object",
     ...(profile.image ? { image: profile.image } : profile.dockerfile && source.kind === "source" ? { dockerfile: profile.dockerfile, context: relative(process.cwd(), source.app) || "." } : {}),
@@ -284,6 +289,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     env: {
       EFFECT_CI_ACCESS_AUD: access.aud,
       ...(tokens ? { CLOUDFLARE_TOKEN_ISSUER: tokens.issuer.value } : {}),
+      ...(containersToken ? { CLOUDFLARE_CONTAINERS_TOKEN: containersToken.value } : {}),
       WorkspaceContainer: Cloudflare.DurableObject("WorkspaceContainer", { storage: "sqlite", containers: [workspace, ...images] }),
       // One per host ("host"): check receipts, the run index, plans, manifests, built images and
       // the Container budget (host-object.ts).

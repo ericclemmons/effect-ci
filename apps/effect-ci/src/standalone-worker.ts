@@ -14,7 +14,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArti
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
-import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { containersApiEnabled, containersToken, deployCredentialsEnabled, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
@@ -178,15 +178,15 @@ export default {
 };
 
 /** The snapshot ledger's alarm deletes what's due (not restored in 24 hours, or replaced), with a
- * short-lived Containers token. A host without the token issuer can't: its ledger never wakes. */
+ * Containers token. A host without one can't: its ledger never wakes. */
 HostContainer.deleteSnapshots = async (environment, ids) => {
   const host = environment as Environment;
-  if (!deployCredentialsEnabled(host)) return undefined;
+  if (!containersApiEnabled(host)) return undefined;
   const sweep = `snapshot-sweep-${Date.now()}`;
   try {
     return await deleteSnapshots({ accountId: host.EFFECT_CI_DEPLOY_ACCOUNT_ID!, token: await imageToken(host, sweep) }, ids);
   } finally {
-    await revokeRunCredentials(host, sweep);
+    if (deployCredentialsEnabled(host)) await revokeRunCredentials(host, sweep);
   }
 };
 
@@ -544,18 +544,18 @@ const hostRegistry = (environment: Environment) =>
   registry(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!, environment.EFFECT_CI_HOST_NAME || environment.EFFECT_CI_ARTIFACTS_NAMESPACE || "effect-ci");
 /** Deletes a run's approval checkpoint (a Container snapshot) with the run's own short-lived
  * Containers token. 404 (already gone) and 409 (in use, or a parent) leave it to the platform's
- * 30-day TTL, as does a host without the token issuer. */
+ * 30-day TTL, as does a host without a Containers token. */
 const releaseSnapshot = async (environment: Environment, instanceId: string, handle: CI.WorkspaceCheckpointHandle): Promise<void> => {
   const id = (handle.value as { readonly id?: unknown } | undefined)?.id;
   if (handle.provider !== "cloudflare-container" || typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id) ||
-    !deployCredentialsEnabled(environment)) return;
+    !containersApiEnabled(environment)) return;
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}/containers/snapshots/${id}`, {
     method: "DELETE", headers: { authorization: `Bearer ${await imageToken(environment, instanceId)}` },
   });
   console.info("[approval-checkpoint] released", { instanceId, snapshot: id, status: response.status });
 };
-/** The images API needs Workers Containers Write; the token is the run's, revoked when it ends. */
-const imageToken = (environment: Environment, instanceId: string) => mintRunToken(environment, instanceId, ["Workers Containers Write"]);
+/** The images API needs Workers Containers Write: the account's Containers token, or the run's own, revoked when it ends. */
+const imageToken = (environment: Environment, instanceId: string) => containersToken(environment, instanceId);
 
 /** The push step's environment: where to push, and a login that expires on its own. */
 const registryPushEnvironment = async (environment: Environment, instanceId: string): Promise<Record<string, string>> => {
@@ -576,8 +576,8 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
   return {
     current: parameters => GitHubCloudflare.runImage(parameters as GitHubCloudflare.WorkflowParameters),
     resolve: async image => await deployed(image) ? image : await store.useImage(image, Date.now()),
-    // Building needs the token issuer: the run's own short-lived Containers token.
-    builder: deployCredentialsEnabled(environment) ? {
+    // Building needs a Containers token.
+    builder: containersApiEnabled(environment) ? {
       build,
       publish: async image => {
         const target = hostRegistry(environment);

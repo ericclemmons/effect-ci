@@ -15,6 +15,8 @@
 export interface DeployCredentialsEnvironment {
   readonly CLOUDFLARE_TOKEN_ISSUER?: string;
   readonly CLOUDFLARE_DEPLOY_TOKEN?: string;
+  /** An account token with only Workers Containers Write, which a plain setup creates instead of the issuer. */
+  readonly CLOUDFLARE_CONTAINERS_TOKEN?: string;
   readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
   /** Space-separated refs that may deploy. Default `refs/heads/main`. */
   readonly EFFECT_CI_DEPLOY_REFS?: string;
@@ -30,6 +32,16 @@ const accountKnown = (environment: DeployCredentialsEnvironment) => /^[a-f0-9]{3
 /** Per-run tokens: there is something to revoke when a run ends. */
 export const deployCredentialsEnabled = (environment: DeployCredentialsEnvironment): boolean =>
   !!environment.CLOUDFLARE_TOKEN_ISSUER && accountKnown(environment);
+
+/** The Containers API (image builds, snapshots) is reachable: with the account's Containers
+ * token, or per-run tokens from the issuer. */
+export const containersApiEnabled = (environment: DeployCredentialsEnvironment): boolean =>
+  accountKnown(environment) && (!!environment.CLOUDFLARE_CONTAINERS_TOKEN || !!environment.CLOUDFLARE_TOKEN_ISSUER);
+
+/** A Containers token: the account's, or one the issuer mints for this run (revoked when it ends). */
+export const containersToken = (environment: DeployCredentialsEnvironment, instanceId: string, fetcher: Fetch = fetch): Promise<string> =>
+  environment.CLOUDFLARE_CONTAINERS_TOKEN ? Promise.resolve(environment.CLOUDFLARE_CONTAINERS_TOKEN)
+    : mintRunToken(environment, instanceId, ["Workers Containers Write"], fetcher);
 
 export const deployRefs = (environment: DeployCredentialsEnvironment): ReadonlyArray<string> =>
   (environment.EFFECT_CI_DEPLOY_REFS || "refs/heads/main").split(/\s+/).filter(Boolean);

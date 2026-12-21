@@ -91,10 +91,10 @@ const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(pr
   stdio: ["ignore", "pipe", "pipe"],
 }).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string> };
 
-test("a plain setup creates no API tokens", () => {
+test("a plain setup creates no user API tokens: one account token reaches only the Containers API", () => {
   const config = compileStack({});
-  assert.deepEqual(config.tokens, []);
-  assert.deepEqual(config.tokenEnv, []);
+  assert.deepEqual(config.tokens, ["AccountApiToken ContainersToken"]);
+  assert.deepEqual(config.tokenEnv, ["CLOUDFLARE_CONTAINERS_TOKEN"]);
 });
 
 test("deploy-from-main (and host CD) adds the issuer and deploy tokens, and the Worker holds only the issuer", () => {
