@@ -1999,7 +1999,7 @@ export const step = <A>(
   validateStepOptions(id, policy)
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
     ...(typeof body === "function" ? { source: body.toString() } : {}) })
-  stepDefinitions.add(effect)
+  stepDefinitions.set(effect, id)
   return effect
 }
 
@@ -2014,7 +2014,7 @@ export const rollback = (undo: Effect.Effect<unknown, unknown, any>) =>
     const undoId = actionIds.get(undo as object)
     if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
     const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
-    stepDefinitions.add(effect)
+    stepDefinitions.set(effect, definition.id)
     return effect
   }
 
@@ -2027,7 +2027,7 @@ export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>
   const definition = actionDefinitions.get(self as object)
   if (!definition || !stepDefinitions.has(self)) throw new Error("CI.always expects a CI step")
   const effect = runStep<A>({ ...definition, always: true })
-  stepDefinitions.add(effect)
+  stepDefinitions.set(effect, definition.id)
   return effect
 }
 

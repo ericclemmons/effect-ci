@@ -35,8 +35,8 @@ import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 
-/** Steps `CI.step` created; `isStep` recognizes them. */
-export const stepDefinitions = new WeakSet<object>()
+/** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
+export const stepDefinitions = new WeakMap<object, string>()
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -283,6 +283,9 @@ export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
 /** Identifies steps exported as direct CLI targets. */
 export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown, any> =>
   typeof value === "object" && value !== null && stepDefinitions.has(value)
+
+/** The id of a step `isStep` recognizes. */
+export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)
 
 /** Identifies action factories exported as direct CLI targets. */
 

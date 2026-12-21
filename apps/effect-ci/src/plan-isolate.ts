@@ -14,6 +14,7 @@
 // sucrase, bundled into one ESM module by scripts/plan-sdk.mjs.
 import { transform } from "./ts-strip.generated.js";
 import { planSdkModules, planSdkSpecifiers, planSdkVersion } from "./plan-sdk.generated.ts";
+import { contextSources } from "@effect-ci/ci/internal";
 import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
@@ -86,6 +87,8 @@ const sdkClosure = (roots: ReadonlyArray<string>): ReadonlyArray<string> => {
 const mainModule = (project: string) => `import { WorkerEntrypoint } from "cloudflare:workers";
 import { provide, takeNeeded, takeOutside } from "./sdk/files.js";
 import { planProgram } from "./sdk/runtime.js";
+// A plan is its result: what it prints would go to the host's own logs.
+for (const method of ["debug", "error", "info", "log", "trace", "warn"]) console[method] = () => {};
 export class Planner extends WorkerEntrypoint {
   async plan(goals, cwd, event, image, files) {
     process.cwd = () => cwd;
@@ -204,7 +207,14 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
       if (Object.keys(modules).length > limits.files) throw new Refused(`it imports more than ${limits.files} files`);
       if (bytes > limits.bytes) throw new Refused(`its files are over ${limits.bytes / 1024 / 1024} MiB`);
     }
-    await Promise.all([...beside].map(read));
+    // An image is named after its Dockerfile and what it copies (packages/ci image-inputs.ts): read with it.
+    await Promise.all([...beside].map(async path => {
+      const found = await read(path);
+      if (!("file" in found) || !/dockerfile/i.test(path)) return;
+      const folder = path.split("/").slice(0, -1);
+      const context = [".dockerignore", ...contextSources(new TextDecoder().decode(found.file)).filter(source => !/[*?[]/.test(source))];
+      await Promise.all(context.map(async source => { const target = normalize([...folder, source].join("/")); if (target !== undefined) await read(target); }));
+    }));
   }
   const readMs = Date.now() - started;
   const sources = { "main.js": { js: mainModule(project) }, ...modules };
