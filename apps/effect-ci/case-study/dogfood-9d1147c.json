@@ -3116,7 +3116,7 @@
   ]
  },
  "landing": {
-  "about": "What landing a pushed commit on main costs after the merge queue passed it. The queue runs every check on the candidate commit; landing then starts main's run for that same commit. Before #767 main's run re-ran every check; after, it borrows the queue's passes for that exact commit (a commit the queue didn't land can't). Container numbers count only containers that did work in the landed run's window (the queue run's idle containers are left out).",
+  "about": "What landing a pushed commit on main costs after the merge queue passed it. The queue runs every check on the candidate commit; landing then starts main's run for that same commit. Before #767 main's run re-ran every check; after, it borrows the queue's passes for that exact commit (a commit the queue didn't land can't). Container numbers count only containers that did work in the landed run's window (the queue run's idle containers are left out). After #772 the host asks before it starts a check's Container, so main's run of a landed commit starts only its plan's Container.",
   "runs": [
    {
     "run": "artifacts-effect-ci-a8debb7db3c13297bec0a55098ec3b0fd7b41841-main",
@@ -3350,6 +3350,63 @@
       "disk": 0.0001,
       "cpu": 0.0032,
       "total": 0.0047
+     }
+    }
+   },
+   {
+    "run": "artifacts-effect-ci-62f76ca3768e5c2582c36d7efc8cd33c4a663fce-main",
+    "commit": "62f76ca3768e5c2582c36d7efc8cd33c4a663fce",
+    "queueRun": "artifacts-queue-effect-ci-62f76ca3768e5c2582c36d7efc8cd33c4a663fce",
+    "host": {
+     "version": "54b9ee53"
+    },
+    "after": "#772",
+    "result": "passed",
+    "reused": [
+     "check",
+     "build",
+     "test and build tutorial",
+     "test",
+     "oracles"
+    ],
+    "reran": [
+     "plan"
+    ],
+    "profile": {
+     "runId": "artifacts-effect-ci-62f76ca3768e5c2582c36d7efc8cd33c4a663fce-main",
+     "totalS": 36.8,
+     "phases": [
+      {
+       "name": "checkout",
+       "startS": 2,
+       "prepareS": 0,
+       "runS": 6.8,
+       "endS": 8.7
+      },
+      {
+       "name": "plan",
+       "startS": 8.9,
+       "prepareS": 0,
+       "runS": 26.3,
+       "endS": 35.2
+      }
+     ]
+    },
+    "containers": [
+     {
+      "wallS": 40.0,
+      "cpuS": 50.0,
+      "memoryGiB": 4.0
+     }
+    ],
+    "cost": {
+     "containerSeconds": 40.0,
+     "vcpuSeconds": 50.0,
+     "usd": {
+      "memory": 0.0004,
+      "disk": 0.0,
+      "cpu": 0.001,
+      "total": 0.0014
      }
     }
    }
