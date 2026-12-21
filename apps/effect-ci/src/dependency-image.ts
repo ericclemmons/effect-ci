@@ -70,6 +70,19 @@ export const lockedProjects = (manager: DependencyManager, lockfile: string): Re
   return [...new Set([...importers.matchAll(/^ {2}(?! )(.+?):(?: \{\})?$/gm)].map(match => match[1]!.replace(/^(['"])(.*)\1$/, "$2")))];
 };
 
+/** pnpm's `link:` to a folder that is no workspace project: an install links its programs, and the build doesn't get it. */
+export const linkedFolder = (lockfile: string, projects: ReadonlyArray<string>): string | undefined => {
+  let importer: string | undefined;
+  for (const line of lockfile.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\S/.test(line)) importer = line === "importers:" ? "" : undefined;
+    else if (importer === undefined) continue;
+    else if (/^ {2}\S/.test(line)) importer = line.trim().replace(/:(?: \{\})?$/, "").replace(/^(['"])(.*)\1$/, "$2");
+    const target = importer === undefined ? undefined : /^\s+version: (['"]?)link:(.+)\1$/.exec(line)?.[2];
+    if (target !== undefined && !projects.includes(normalize(`${importer}/${target}`) || ".")) return target;
+  }
+  return undefined;
+};
+
 interface Manifest { readonly name?: unknown; readonly scripts?: Record<string, unknown>; readonly dependencies?: object; readonly devDependencies?: object;
   readonly optionalDependencies?: object; readonly bin?: string | Record<string, unknown>; readonly directories?: { readonly bin?: unknown } }
 
@@ -228,6 +241,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     return { reason: "its settings put dependencies outside node_modules" };
   const script = unknownInstallScript(manager, locked, settings, texts.map(({ npmrc }) => npmrc ?? ""), texts.find(({ path }) => path === ".")!.manifest!);
   if (script) return { reason: script };
+  const link = manager === "pnpm" ? linkedFolder(locked, projects) : undefined;
+  if (link !== undefined) return { reason: `it links a folder that is no workspace project (link:${link})` };
   const local = localDependencies(manager, locked);
   if (!local) return { reason: "a `file:` dependency in its lockfile isn't readable" };
   if (local.directories.some(path => projects.includes(path))) return { reason: "a workspace project is installed as a copy (injected)" };
