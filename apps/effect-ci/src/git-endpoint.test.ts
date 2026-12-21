@@ -68,7 +68,10 @@ const host = () => {
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
       const status = states.get(id)!.split(":")[0];
-      return { status: async () => ({ status, ...(status === "complete" ? { output: {} } : {}) }) };
+      // A failed run's error carries its command's output (the encoded command diagnostics).
+      const failure = { version: 1, stepId: "test", exitCode: 1, output: { stdout: "✔ counter works\n✖ queue race: broken on purpose\n", stderr: "" } };
+      return { status: async () => ({ status, ...(status === "complete" ? { output: {} } : {}),
+        ...(status === "errored" ? { error: { name: "Error", message: `[effect-ci-command-error-v1]${JSON.stringify(failure)}` } } : {}) }) };
     },
   } as unknown as Workflow<never>;
   const release = () => { hold = false; for (const [id, state] of states) if (state.includes(":")) states.set(id, state.slice(state.indexOf(":") + 1)); };
@@ -372,6 +375,15 @@ test("updateRef reads Artifacts' report: ok, or the reason it refused", async ()
   const report = (text: string) => (async () => new Response(text)) as unknown as typeof fetch;
   assert.equal(await updateRef(remote, "t", "refs/heads/main", base, squash, report("000eunpack ok\n0017ok refs/heads/main\n0000")), "ok");
   assert.equal(await updateRef(remote, "t", "refs/heads/main", base, squash, report("000eunpack ok\n0021ng refs/heads/main stale ref\n0000")), "stale ref");
+});
+
+test("git push of a failing branch prints what failed, not only that it failed", async t => {
+  const { push, restore } = host();
+  t.after(restore);
+  const { progress } = await push("refs/heads/feature", zero, broken);
+  const failed = progress.findIndex(line => line.includes("checks failed"));
+  assert.ok(failed > 0, progress.join("\n"));
+  assert.ok(progress.slice(0, failed).some(line => line.includes("✖ queue race: broken on purpose")), progress.join("\n"));
 });
 
 test("a failed command streams its output to the pusher, not its JSON or npm's chatter", () => {
