@@ -3,7 +3,7 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { eventLines, gitEndpoint, pkt, readPkts } from "./git-endpoint.ts";
+import { eventLines, gitEndpoint, keepalive, pkt, readPkts } from "./git-endpoint.ts";
 import { memoryQueues } from "./merge-queue.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -412,4 +412,22 @@ test("a run whose event stream has nothing yet: the push waits for it and hears 
   const { progress, report } = await pushing;
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/feature"]);
   assert.ok(progress.some(line => line.includes("feature 3333333: checks passed")), progress.join("\n"));
+});
+
+test("a quiet push stream says it's still running, so idle networks don't cut it", async () => {
+  const lines: string[] = [];
+  const quiet = keepalive(line => lines.push(line), 40);
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  // Talking keeps it quiet: no keepalive while lines come faster than `every`.
+  for (let i = 0; i < 5; i++) { quiet.progress(`line ${i}`); await sleep(15); }
+  assert.deepEqual(lines, ["line 0", "line 1", "line 2", "line 3", "line 4"]);
+  // Silence: a "still running" line at least every `every` ms (plus the tick).
+  await sleep(200);
+  const keep = lines.slice(5);
+  assert.ok(keep.length >= 3 && keep.length <= 6, `keepalives: ${keep.join(", ")}`);
+  assert.ok(keep.every(line => /^still running \(\d+s\)$/.test(line)), keep.join(", "));
+  quiet.stop();
+  const stopped = lines.length;
+  await sleep(120);
+  assert.equal(lines.length, stopped, "stop() ends the keepalives");
 });

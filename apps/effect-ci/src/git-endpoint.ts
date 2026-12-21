@@ -304,9 +304,10 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   }
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const progress = (line: string) => controller.enqueue(band(2, encoder.encode(`effect-ci: ${line}\n`), sideBand));
-      try { await finish(progress); }
+      const quiet = keepalive(line => controller.enqueue(band(2, encoder.encode(`effect-ci: ${line}\n`), sideBand)));
+      try { await finish(quiet.progress); }
       finally {
+        quiet.stop();
         controller.enqueue(concat(band(1, reportBody(), sideBand), flush));
         controller.close();
       }
@@ -314,6 +315,23 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   });
   return new Response(stream, { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
 }
+
+/** How long the push stream may stay silent. Networks idle out quiet connections
+ * (GitHub's hosted runners sit behind a ~4 minute NAT timeout), and git sees a reset. */
+export const keepaliveEvery = 30_000;
+
+/** Progress that says "still running" whenever nothing else was said for `every` ms. */
+export const keepalive = (write: (line: string) => void, every = keepaliveEvery, now = () => Date.now()) => {
+  const started = now();
+  let last = started;
+  const progress = (line: string) => { last = now(); write(line); };
+  const timer = setInterval(() => {
+    if (now() - last < every) return;
+    const seconds = Math.round((now() - started) / 1000);
+    progress(`still running (${seconds >= 60 ? `${Math.floor(seconds / 60)}m${seconds % 60 ? `${seconds % 60}s` : ""}` : `${seconds}s`})`);
+  }, Math.max(1, Math.floor(every / 3)));
+  return { progress, stop: () => clearInterval(timer) };
+};
 
 /** The default branch moves only to a commit that passed, through its merge queue.
  * The push waits for its place in line; the queue may land it as a rebased commit.
