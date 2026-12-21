@@ -6,10 +6,10 @@
 // A file runs in a `node --test` process of its own, as `node --test` runs it. A slow file runs
 // as up to `maxParts` processes, each with a share of its top-level tests (TEST_PART,
 // scripts/test-part). Every top-level test runs in exactly one unit of one shard.
-// scripts/test-weights.json holds each file's [wall, CPU] seconds (python3 scripts/test-weigh.py).
-// Shards take the units heaviest first, each onto the shard it lengthens least, a shard's length
-// being the larger of its CPU over the Container's 4 vCPU and its wall time over the `concurrency`
-// slots; a shard runs its units heaviest first.
+// scripts/test-weights.json holds the seconds each file's parts took in real host runs
+// (scripts/test-weigh.ts). Shards take the units heaviest first, each onto the shard with the least
+// work: `concurrency` slots stay busy until a shard's end, so its length is its work over the slots,
+// as long as no unit is longer than that. A shard runs its units heaviest first.
 import { acquire, machineSlots } from "./machine-slots.ts"
 import { spawn } from "node:child_process"
 // Tests never see the event this run is for (a merge queue's merge_group, GitHub's pull_request):
@@ -22,8 +22,7 @@ export const patterns = [
   "examples/traced-cache/verification/*.test.ts",
 ]
 const weightsFile = "scripts/test-weights.json"
-const unknownWeight: Weight = [2, 1]
-const vcpus = 4
+const unknownSeconds = 2
 // 4 at once, one per vCPU of a check's Container: at 8 a shard peaked at 1.9–3.4 GiB in the
 // Container's 4 GiB, and a flaky run costs more than a slower shard.
 const concurrency = Number(process.env.TEST_CONCURRENCY ?? 4)
@@ -34,10 +33,9 @@ const unitTimeoutSeconds = 300
 
 export const files = (): string[] => patterns.flatMap(pattern => globSync(pattern)).sort()
 
-/** [wall, CPU] seconds. */
-export type Weight = readonly [wall: number, cpu: number]
-export interface Unit { readonly file: string; readonly part?: string; readonly weight: Weight }
-const cost = ([wall, cpu]: Weight) => Math.max(cpu / vcpus, wall / concurrency)
+/** The seconds of each part a file ran as; one entry for a file that ran whole. */
+export type Weight = ReadonlyArray<number>
+export interface Unit { readonly file: string; readonly part?: string; readonly seconds: number }
 
 /** How many top-level tests a file declares, at least (a part needs one to run); a loop that declares them, any number. */
 const topLevel = (file: string) => {
@@ -48,21 +46,22 @@ const topLevel = (file: string) => {
 
 export const units = (all: ReadonlyArray<string>, weights: Readonly<Record<string, Weight>>,
   declared: (file: string) => number = topLevel): Unit[] => all.flatMap(file => {
-  const weight = weights[file] ?? unknownWeight
-  const parts = Math.max(1, Math.min(maxParts, Math.ceil(weight[0] / partSeconds), declared(file)))
-  return parts === 1 ? [{ file, weight }]
-    : Array.from({ length: parts }, (_, index) => ({ file, part: `${index + 1}/${parts}`, weight: [weight[0] / parts, weight[1] / parts] as const }))
+  const weight = weights[file] ?? [unknownSeconds]
+  const total = weight.reduce((sum, seconds) => sum + seconds, 0)
+  const parts = Math.max(1, Math.min(maxParts, Math.ceil(total / partSeconds), declared(file)))
+  // Parts are uneven (one long test among short ones): use their own times unless the file splits another way now.
+  const seconds = (index: number) => weight.length === parts ? weight[index]! : total / parts
+  return parts === 1 ? [{ file, seconds: total }]
+    : Array.from({ length: parts }, (_, index) => ({ file, part: `${index + 1}/${parts}`, seconds: seconds(index) }))
 })
 
-/** Longest-processing-time-first: each unit, heaviest first, onto the shard it lengthens least. */
+/** Longest-processing-time-first: each unit, heaviest first, onto the shard with the least work. */
 export const shard = (all: ReadonlyArray<Unit>, count: number): Unit[][] => {
-  const shards = Array.from({ length: count }, () => ({ wall: 0, cpu: 0, units: [] as Unit[] }))
-  const order = (a: Unit, b: Unit) => cost(b.weight) - cost(a.weight) || a.file.localeCompare(b.file) || (a.part ?? "").localeCompare(b.part ?? "")
+  const shards = Array.from({ length: count }, () => ({ seconds: 0, units: [] as Unit[] }))
+  const order = (a: Unit, b: Unit) => b.seconds - a.seconds || a.file.localeCompare(b.file) || (a.part ?? "").localeCompare(b.part ?? "")
   for (const unit of [...all].sort(order)) {
-    const after = (entry: typeof shards[number]) => Math.max(cost([entry.wall + unit.weight[0], entry.cpu + unit.weight[1]]), unit.weight[0])
-    const best = shards.reduce((min, next) => after(next) < after(min) ? next : min)
-    best.wall += unit.weight[0]
-    best.cpu += unit.weight[1]
+    const best = shards.reduce((min, next) => next.seconds < min.seconds ? next : min)
+    best.seconds += unit.seconds
     best.units.push(unit)
   }
   return shards.map(entry => entry.units)
