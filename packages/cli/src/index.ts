@@ -666,6 +666,10 @@ export const loadProgram = async (
     )
   }
 
+  // CI.on has no name: a default export is the project's, a named export its export name.
+  for (const [name, value] of Object.entries(module))
+    if (CIInternal.isWorkflow(value)) CIInternal.nameWorkflow(value, name === "default" ? projectName(projectRoot(selected.path)) : name)
+
   return {
     args: selected.args,
     path: selected.path,
@@ -675,6 +679,15 @@ export const loadProgram = async (
       workflow: module.default,
     },
   }
+}
+
+/** The project's name: its package.json `name` without a scope, or its directory's. */
+const projectName = (root: string): string => {
+  try {
+    const name = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { readonly name?: unknown }).name
+    if (typeof name === "string" && name) return name.replace(/^@[^/]+\//, "")
+  } catch { /* No package.json: the directory names it. */ }
+  return basename(root) || "ci"
 }
 
 const inferJavaScriptProgram = (root: string): Program => {

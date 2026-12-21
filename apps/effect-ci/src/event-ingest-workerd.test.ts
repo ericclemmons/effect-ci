@@ -24,7 +24,7 @@ import { runEnvironment } from "./deploy-credentials.ts";
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/app.git";
 const head = "1".repeat(40);
 const source = ${JSON.stringify(`import * as CI from "@effect-ci/ci"
-export default CI.on("event-routing", { Push: () => test, WorkersAlert: ({ worker }) => page(worker) })`)};
+export default CI.on({ Push: () => test, WorkersAlert: ({ worker }) => page(worker) })`)};
 const ARTIFACTS = {
   get: async () => ({
     info: async () => ({ remote, defaultBranch: "main" }),
@@ -38,10 +38,10 @@ const ARTIFACTS = {
 
 export class Run extends WorkflowEntrypoint {
   async run(event, step) {
-    // The project command's environment, with an issuer that would mint a deploy token for main.
+    // The project command's environment. The page handler declares no CLOUDFLARE_API_TOKEN, so it is not granted one.
     return step.do("project environment", () => runEnvironment(
       { CLOUDFLARE_TOKEN_ISSUER: "issuer", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32), EFFECT_CI_DEPLOY_REFS: "refs/heads/main" },
-      { instanceId: event.instanceId, ...(event.payload.ref ? { ref: event.payload.ref } : {}), event: event.payload.event, landed: true },
+      { instanceId: event.instanceId, ...(event.payload.ref ? { ref: event.payload.ref } : {}), event: event.payload.event, landed: false },
       () => { throw new Error("an event run minted a token"); }));
   }
 }
@@ -94,7 +94,7 @@ test("a signed Workers alert runs the landed CI.on handler; an unhandled event s
   }
   assert.equal(status.status, "complete");
   const environment = status.output!;
-  assert.deepEqual(Object.keys(environment).sort(), ["EFFECT_CI_EVENT", "EFFECT_CI_EVENT_PAYLOAD"], "no ref, no deploy token");
+  assert.deepEqual(Object.keys(environment).sort(), ["EFFECT_CI_EVENT", "EFFECT_CI_EVENT_PAYLOAD"], "no ref and no deploy token");
 
   // The run's Container would now run the project: the handler for WorkersAlert, and only it.
   const output = execFileSync(cli, ["run", "--format=text", "--force"], { cwd: example, encoding: "utf8",

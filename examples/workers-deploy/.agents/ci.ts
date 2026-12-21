@@ -28,7 +28,7 @@ const release = CI.workflow("release", function* () {
   yield* deploy
 })
 
-export default CI.on("ci", {
+export default CI.on({
   Push: ({ ref }) => (ref === "refs/heads/main" ? release : CI.ignore),
   PullRequest: () => release,
   // A commit waiting to land on main: check it, deploy after it lands (its Push).
