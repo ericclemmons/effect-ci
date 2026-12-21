@@ -4,6 +4,7 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 
 import workflow, { production } from "../../ci.ts"
+import ifApproval from "../if-approval.ts"
 import ifElse from "../if-else.ts"
 import ifEvent from "../if-event.ts"
 
@@ -102,4 +103,34 @@ for (const [name, ref, deploys] of [
   })
   assert.equal(executions, deploys ? 2 : 1)
   assert.equal(result.plan.nodes.some(node => node.id === "deploy"), deploys)
+}
+
+// An approval and a command in the workflow body, only on main: the command waits for the answer.
+for (const [ref, decision] of [
+  ["refs/heads/main", "approved"],
+  ["refs/heads/main", "rejected"],
+  ["refs/heads/feature", "approved"],
+] as const) {
+  const event = CIInternal.eventFromName("push", { provider: "github", ref })
+  const onMain = ref === "refs/heads/main"
+  const planned = await CI.runPromise(ifApproval, { event, mode: "plan", output: "silent" })
+  assert.equal(CIInternal.formatPlan(planned.plan).includes("⏸ Ship it? after build, lint\n○ echo deploy if approved\n  $ echo deploy"), onMain)
+
+  const log: Array<string> = []
+  const run = CI.runPromise(ifApproval, {
+    event,
+    output: "silent",
+    source: { checkout: Effect.succeed(CI.Workspace.local("/fixture")) },
+    executor: { execute: ({ command }) => Effect.sync(() => {
+      log.push(command)
+      return { exitCode: 0, stderr: "", stdout: "" }
+    }) },
+    approval: { request: (request) => Effect.sync(() => {
+      log.push(request.title)
+      return { decision, actor: "eric" }
+    }) },
+  })
+  if (decision === "rejected") await assert.rejects(run, /rejected/)
+  else await run
+  assert.deepEqual(log.slice(2), onMain ? decision === "approved" ? ["Ship it?", "echo deploy"] : ["Ship it?"] : [])
 }

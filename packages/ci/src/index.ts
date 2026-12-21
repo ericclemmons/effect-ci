@@ -776,6 +776,15 @@ export class Workspace {
     return Effect.gen(function* () {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
+      // In a workflow body the command is its own node, named by the command: what the workflow
+      // yielded before it (an approval, say) comes first, like a workflow-body approval.
+      if (stepId === "$workflow") {
+        let id = command
+        for (let n = 2; runtime.definitions.has(id); n++) id = `${command} ${n}`
+        // The node fails only as its command does: a workflow body is never inside a native checkpoint.
+        return yield* (runStep<Workspace>({ id, options: {}, body: workspace.exec(command, options) }) as
+          Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
+      }
       const scope = yield* StepEnvironment
       const own = scope?.stepId === stepId ? scope : undefined
       if (own?.replay) yield* own.replay.gate
