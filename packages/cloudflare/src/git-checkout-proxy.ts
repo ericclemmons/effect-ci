@@ -33,10 +33,54 @@ export function checkoutRepositoryPath(repository: string): string {
   return artifactsCheckoutRepository(repository)?.path ?? githubCheckoutRepository(repository)
 }
 
-/** Where packs of exact commits are kept (the Cache API's `caches.default` on a host). */
+/** Where a pack's bytes live; the host's is SQLite rows (`GitPackStore`). */
+export interface PackRows {
+  readonly read: () => Uint8Array | undefined
+  readonly write: (pack: Uint8Array) => void
+}
+
+const sleep = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds))
+
+/**
+ * One pack, fetched once. The first `take` gets nothing and fetches it (then `put` or
+ * `release`); every `take` meanwhile waits for that fetch, at most `wait` ms, then fetches
+ * too. The Cache API can't do this: on workers.dev its `put` keeps nothing.
+ */
+export class PackFill {
+  #filling: { readonly done: Promise<void>; readonly finish: () => void } | undefined
+  readonly #rows: PackRows
+  readonly #wait: number
+  constructor(rows: PackRows, wait = 30_000) { this.#rows = rows; this.#wait = wait }
+
+  async take(): Promise<Uint8Array | undefined> {
+    const stored = this.#rows.read()
+    if (stored) return stored
+    if (!this.#filling) {
+      let finish!: () => void
+      this.#filling = { done: new Promise<void>(resolve => { finish = resolve }), finish: () => finish() }
+      return undefined
+    }
+    await Promise.race([this.#filling.done, sleep(this.#wait)])
+    return this.#rows.read()
+  }
+
+  put(pack: Uint8Array) {
+    this.#rows.write(pack)
+    this.release()
+  }
+
+  release() {
+    this.#filling?.finish()
+    this.#filling = undefined
+  }
+}
+
+/** A run's checkout packs by key (`GitPackStore`): `take` gives the pack, or nothing to the
+ * one caller that then fetches it and must `put` it or `release` the key. */
 export interface GitPackCache {
-  readonly match: (key: string) => Promise<Response | undefined>
-  readonly put: (key: string, response: Response) => Promise<void>
+  readonly take: (key: string) => Promise<Uint8Array | undefined>
+  readonly put: (key: string, pack: Uint8Array) => Promise<void>
+  readonly release: (key: string) => Promise<void>
 }
 
 /** A fetch whose pack is fixed by what it names: exact commits wanted, nothing it has
@@ -48,7 +92,7 @@ const exactFetch = (body: ArrayBuffer): boolean => {
 
 const packKey = async (repository: string, protocol: string | null, body: ArrayBuffer) => {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode(`${repository}\n${protocol ?? ""}\n`), ...new Uint8Array(body)])))
-  return `https://git-pack-cache.ci/${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
+  return `${repository}:${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
 export async function gitCheckoutRequest(
@@ -80,18 +124,21 @@ export async function gitCheckoutRequest(
     if (protocol === "version=2") headers.set("git-protocol", protocol)
     // The same commit's pack, fetched before for this repository: Artifacts isn't asked again.
     const key = cache && body && !encoding && exactFetch(body) ? await packKey(repository, protocol === "version=2" ? protocol : null, body) : undefined
-    const cached = key ? await cache!.match(key).catch(() => undefined) : undefined
-    if (cached) return new Response(cached.body, { headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-store" } })
+    const cached = key ? await cache!.take(key).catch(() => undefined) : undefined
+    if (cached) return new Response(cached as Uint8Array<ArrayBuffer>, { headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-store" } })
+    const release = () => key ? cache!.release(key).catch(() => undefined) : undefined
     const response = await upstream(new Request(`${artifacts?.origin ?? "https://github.com"}${url.pathname}${url.search}`, { method: request.method, headers, ...(body ? { body } : {}), redirect: "manual" }))
+      .catch(async error => { await release(); throw error })
     const type = advertisement ? "application/x-git-upload-pack-advertisement" : "application/x-git-upload-pack-result"
     // Error/redirect bodies and headers may reflect credentials. Do not relay them.
     if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0] !== type) {
       await response.body?.cancel()
+      await release()
       return new Response("Git checkout upstream failed", { status: 502, headers: { "x-effect-ci-git-failure": response.status === 200 ? "unexpected-content-type" : `upstream-http-${response.status}` } })
     }
     if (key) {
-      const pack = await response.arrayBuffer()
-      await cache!.put(key, new Response(pack, { headers: { "content-type": type, "cache-control": "max-age=3600" } })).catch(() => undefined)
+      const pack = await response.arrayBuffer().then(bytes => new Uint8Array(bytes), async error => { await release(); throw error })
+      await cache!.put(key, pack).catch(release)
       return new Response(pack, { headers: { "content-type": type, "cache-control": "no-store" } })
     }
     return new Response(response.body, { headers: { "content-type": type, "cache-control": "no-store" } })

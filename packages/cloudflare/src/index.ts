@@ -31,6 +31,8 @@ import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCh
 import { runSuperseded, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
+export { GitPackStore } from "./git-pack-store.ts"
+import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
   BranchState, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker,
@@ -485,19 +487,20 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
     if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
-    // A run's checks fetch the same commit: its pack comes from the plan's fetch (lever (c)).
-    const cache = typeof caches === "undefined" ? undefined : (caches as unknown as { readonly default: Cache }).default
-    if (!cache) console.info("[git-pack-cache] no Cache API here")
-    const response = await gitCheckoutRequest(request, checkout.repository, checkout.token, fetch, cache && {
-      match: async key => {
-        const found = await cache.match(key)
-        console.info("[git-pack-cache]", found ? "hit" : "miss", key.slice(-12))
+    // A run's checks fetch the same commit: one fetch from Artifacts serves them all (lever (c)).
+    const packs = (this.ctx.exports as unknown as { readonly GitPackStore?: DurableObjectNamespace<GitPackStore> }).GitPackStore
+    const pack = (key: string) => packs!.getByName(key)
+    const response = await gitCheckoutRequest(request, checkout.repository, checkout.token, fetch, packs && {
+      take: async key => {
+        const found = await pack(key).take()
+        console.info("[git-pack-cache]", found ? "hit" : "miss", key.slice(-12), found?.byteLength)
         return found
       },
-      put: async (key, value) => {
-        try { await cache.put(key, value); console.info("[git-pack-cache] stored", key.slice(-12)) }
-        catch (error) { console.warn("[git-pack-cache] not stored", error instanceof Error ? error.message : String(error)) }
+      put: async (key, bytes) => {
+        try { await pack(key).put(bytes); console.info("[git-pack-cache] stored", key.slice(-12), bytes.byteLength) }
+        catch (error) { console.warn("[git-pack-cache] not stored", error instanceof Error ? error.message : String(error)); throw error }
       },
+      release: async key => { await pack(key).release() },
     })
     const failure = response.headers.get("x-effect-ci-git-failure")
     if (failure && /^(upstream-http-[1-5][0-9]{2}|unexpected-content-type|upstream-transport)$/.test(failure)) checkout.failure = failure
