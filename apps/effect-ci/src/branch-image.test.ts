@@ -100,7 +100,8 @@ const host = (t: TestContext) => {
     }, `run-${++runs}`);
     assert.equal(result.failure, undefined, String(result.failure));
     const image = [...result.images].find(([container]) => container.endsWith(":step=check-a"))?.[1];
-    return { image, built: builds.length - before, receipts, record: keys[0] };
+    return { image, built: builds.length - before, receipts, record: keys[0],
+      steps: Object.fromEntries([...result.images].flatMap(([container, image]) => container.includes(":step=") ? [[container.split(":step=")[1]!, image]] : [])) };
   };
   return { repo, push, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
 };
@@ -178,6 +179,30 @@ test("the host and its deploy name a Dockerfile's content alike, and neither nam
   commit(main); writeFileSync(join(root, ".agents/ci/untracked"), "x");
   assert.equal(await deployedContent({ name: "x", dockerfile: join(root, path) }), undefined, "an uncommitted file");
   });
+
+test("only the step that asks for a CI.image runs in it: the checks before it run once, in the host's own image and its dependency image", async t => {
+  const { repo, push, bakedRef, is } = host(t);
+  const { commit } = repo("app");
+  const label = "image-0123456789ab";
+  const project: Files = { ...main, ".agents/ci.ts": "export default 1\n", "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
+  const nodes = [{ id: "check-a", dependencies: [], after: [] }, { id: "ship", dependencies: [], after: ["check-a"] }], targets = { checkA: "check-a", ship: "ship" };
+  const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${path}), not "default"`;
+  // The plan sandbox's answer (plan-runtime.ts), in the image it is asked about.
+  const sandbox = (after = nodes) => ({ load: () => ({ getEntrypoint: () => ({ plan: async (_goals: unknown, _cwd: unknown, _event: unknown, image: string) => ({ needed: [], refusals: [],
+    planned: JSON.stringify(image === label ? { plan: { plan: { nodes: after } }, targets } : { plan: { plan: { nodes: after }, error: { message } }, imaged: ["ship"], targets }) }) }) }) });
+  const run = (revision: string, LOADER = sandbox()) => push("app", revision, label, path, "refs/heads/main", undefined, { LOADER });
+  const first = await run(commit(project));
+  assert.deepEqual(Object.keys(first.steps).filter(step => step === "check-a" || step === "ship"), ["check-a", "ship"]);
+  assert.equal(first.steps["check-a"], "cloudflare/debian-trixie", "installs, as nothing is built yet");
+  assert.ok(is(first.steps.ship as string, main[path] as string), String(first.steps.ship));
+  const next = await run(commit({ ...project, "app.txt": "2" }));
+  assert.equal(next.steps["check-a"], bakedRef, "and then starts from the project's dependency image");
+  assert.ok(is(next.steps.ship as string, main[path] as string));
+  assert.equal((await run(commit({ ...project, "app.txt": "3" }))).receipts, 1, "what passed in that image counts, though the deploy has its own");
+  // Nothing waits for the check: both run at once, in the image, as before.
+  const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
+  assert.ok(is(together.steps["check-a"] as string, main[path] as string));
+});
 
 test("a run in a CI.image starts in that image, never in a dependency image (off for them: startDependencies)", async t => {
   const { repo, push, is } = host(t);
