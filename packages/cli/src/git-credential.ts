@@ -115,3 +115,15 @@ export const installGitCredentialHelper = (origin: string, command = helperComma
   git(["config", "--global", "--add", key, command])
   return true
 }
+
+/** Remove the helpers `ci login` / `ci push` installed for a torn-down host's workers.dev origin.
+ * Returns the config keys removed. */
+export const removeGitCredentialHelpers = (host: string,
+  git: (args: ReadonlyArray<string>) => string = args => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })): ReadonlyArray<string> => {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(host)) return []
+  let keys: string[] = []
+  try { keys = git(["config", "--global", "--name-only", "--get-regexp", `^credential\\.https://${host}\\.[a-z0-9-]+\\.workers\\.dev\\.helper$`]).split("\n").filter(Boolean) } catch { /* none */ }
+  const unique = [...new Set(keys)]
+  for (const key of unique) git(["config", "--global", "--unset-all", key])
+  return unique
+}

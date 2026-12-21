@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { removeGitCredentialHelpers } from "./git-credential.ts"
 import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, type SetupDependencies } from "./infrastructure.ts"
 
 const url = "https://effect-ci.example.workers.dev"
@@ -117,6 +118,7 @@ test("teardown lists what setup created and deletes it only with --yes", async (
         calls.push({ confirm, name: process.env.EFFECT_CI_WORKER_NAME })
         return { host: "scratch", removed: confirm, plan: [{ action: "delete", resource: "Host" }, { action: "delete", resource: "Access" }] }
       },
+      removeHelpers: host => [`credential.https://${host}.me.workers.dev.helper`],
       log: line => lines.push(...line.split("\n")),
     })
     return lines
@@ -125,7 +127,9 @@ test("teardown lists what setup created and deletes it only with --yes", async (
   try {
     assert.deepEqual(await teardown(["--name", "scratch"]), ["Host scratch would remove:", "  delete Host", "  delete Access", "",
       "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "Delete them: ci teardown --name scratch --yes"])
-    assert.equal((await teardown(["--name", "scratch", "--yes"]))[0], "Removed host scratch:")
+    const removed = await teardown(["--name", "scratch", "--yes"])
+    assert.equal(removed[0], "Removed git credential.https://scratch.me.workers.dev.helper")
+    assert.equal(removed[1], "Removed host scratch:")
     assert.deepEqual(calls, [{ confirm: false, name: "scratch" }, { confirm: true, name: "scratch" }])
   } finally { if (previous === undefined) delete process.env.EFFECT_CI_WORKER_NAME; else process.env.EFFECT_CI_WORKER_NAME = previous }
   assert.equal(teardownText({ host: "effect-ci", removed: false, plan: [] }), "Nothing recorded for host effect-ci: setup state is in ~/.config/effect-ci.")
@@ -146,4 +150,16 @@ test("setup waits until the new host answers Git instead of workers.dev's 404", 
   assert.equal(seen.length, 3)
   assert.equal(seen[0], `${url}/git/setup-probe.git/info/refs?service=git-upload-pack`)
   await assert.rejects(waitForGit(url, (async () => new Response(null, { status: 404 })) as typeof fetch, 20, 1), /Git route is not answering yet/)
+})
+
+test("teardown removes only the torn-down host's workers.dev credential helpers", () => {
+  const calls: string[][] = []
+  const removed = removeGitCredentialHelpers("effect-ci-fresh9", args => {
+    calls.push([...args])
+    return args.includes("--get-regexp") ? "credential.https://effect-ci-fresh9.me.workers.dev.helper\ncredential.https://effect-ci-fresh9.me.workers.dev.helper\n" : ""
+  })
+  assert.deepEqual(removed, ["credential.https://effect-ci-fresh9.me.workers.dev.helper"])
+  assert.equal(calls[0]!.at(-1), "^credential\\.https://effect-ci-fresh9\\.[a-z0-9-]+\\.workers\\.dev\\.helper$")
+  assert.deepEqual(calls[1], ["config", "--global", "--unset-all", "credential.https://effect-ci-fresh9.me.workers.dev.helper"])
+  assert.deepEqual(removeGitCredentialHelpers("bad name; rm", () => { throw Error("never") }), [])
 })

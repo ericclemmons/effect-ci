@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
-import { freshAccessToken } from "./git-credential.ts"
+import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 
@@ -162,6 +162,8 @@ export const setupText = (result: SetupResult): string => {
 
 export interface TeardownDependencies {
   readonly destroy?: (source: HostSource, options: { confirm: boolean }) => Promise<TeardownResult>
+  /** Removes the host's git credential helpers; returns the config keys removed. */
+  readonly removeHelpers?: (host: string) => ReadonlyArray<string>
   readonly log?: (line: string) => void
 }
 
@@ -197,6 +199,8 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   if (values.name !== undefined) process.env.EFFECT_CI_WORKER_NAME = values.name
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
   const result = await destroy(options.source, { confirm: values.yes ?? false })
+  // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
+  if (result.removed) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
   if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
   log(teardownText(result))
 }
