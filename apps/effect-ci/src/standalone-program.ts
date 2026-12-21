@@ -357,9 +357,14 @@ export interface StandaloneOptions {
   readonly plans?: {
     readonly lookup: () => Promise<ReadonlyArray<PlannedCheck> | undefined>;
     readonly save: (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string, landing?: ReadonlyArray<PlannedCheck>) => Promise<unknown>;
+    readonly saveReads?: (checks: ReadonlyArray<PlannedCheck>, reads: { readonly files: Readonly<Record<string, true>>; readonly dirs: Readonly<Record<string, true>> },
+      landing?: ReadonlyArray<PlannedCheck>) => Promise<unknown>;
     /** A merge-queue run's: the default branch's push, which the commit's landed run will have. */
     readonly landingEvent?: CI.Event | undefined;
   } | undefined;
+  /** Plans the project with no Container (plan-isolate.ts): planScript's output and the files it
+   * read, or undefined when it can't (the host then plans in a Container). */
+  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string) => Promise<{ readonly planned: unknown; readonly reads: ReadonlyArray<string> } | undefined>) | undefined;
 }
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
@@ -528,6 +533,18 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // An earlier run planned the same inputs: no Container, checkout or install to plan again.
     const planned = fanOut && !planning && options.plans ? yield* Effect.promise(() => options.plans!.lookup().catch(() => undefined)) : undefined;
     if (planned?.length) return { checks: planned };
+    // No Container: the workflow's own files, evaluated in a sandboxed isolate, in ~0.1 s.
+    if (fanOut && !planning && options.planInIsolate && root === ".") {
+      const isolated = yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts").catch(() => undefined));
+      const checks = isolated ? plannedChecks(isolated.planned, targets, options.event) : undefined;
+      if (isolated && checks?.length) {
+        const landing = options.plans?.landingEvent ? plannedChecks(isolated.planned, targets, options.plans.landingEvent) : undefined;
+        const reads = { files: Object.fromEntries(isolated.reads.map(path => [path, true] as const)), dirs: {} };
+        if (options.plans?.saveReads) yield* Effect.promise(() => options.plans!.saveReads!(checks, reads, landing).catch(() => undefined));
+        yield* Effect.logInfo(`planned ${checks.length} checks with no Container`);
+        return { checks };
+      }
+    }
     const repository = yield* checkout;
     if (fanOut && planning)
       // The Worker's own plan can't see the project's checks: a stand-in marks the

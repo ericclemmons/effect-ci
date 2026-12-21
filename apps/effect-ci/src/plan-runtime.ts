@@ -1,0 +1,51 @@
+// Runs only inside the plan sandbox (plan-isolate.ts): a Dynamic Worker with no bindings and no
+// network. Never imported by the host Worker. It does what the plan Container's planScript does
+// with the CLI (`effect-ci plan <goals>`, `effect-ci list`, `effect-ci plan <target>` per target),
+// in one isolate, in milliseconds: the same JSON shape plannedChecks reads.
+import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal";
+import * as Effect from "effect/Effect";
+
+// An exported step or workflow (the CLI's Target).
+type Target = any;
+
+/** What `effect-ci run <target>` can select (the CLI's runTargets). */
+const runTargets = (module: Readonly<Record<string, unknown>>): Readonly<Record<string, Target>> =>
+  Object.fromEntries(Object.entries(module).flatMap(([name, value]): Array<[string, Target]> =>
+    CIInternal.isStep(value) || (name !== "default" && CIInternal.isWorkflow(value)) ? [[name, value as Target]] : []));
+
+/** The CLI's selectedWorkflow: goals select exported targets; none selects the default workflow. */
+const selected = (workflow: CI.Workflow<unknown>, targets: Readonly<Record<string, Target>>, goals: ReadonlyArray<string>): CI.Workflow<unknown> => {
+  if (!goals.length) return workflow;
+  const chosen = goals.map(goal => {
+    const target = targets[goal];
+    if (!target) throw new Error(`Unknown target: ${goal}`);
+    return target;
+  });
+  const [first] = chosen;
+  if (chosen.length === 1 && CIInternal.isWorkflow(first)) return first as CI.Workflow<unknown>;
+  const goal = (target: Target) => CIInternal.isWorkflow(target) ? (target as CI.Workflow<unknown>).effect : target;
+  return CI.workflow(`${workflow.id}/${goals.join("+")}`,
+    chosen.length === 1 ? goal(first!) : Effect.forEach(chosen, goal, { concurrency: "unbounded", discard: true }));
+};
+
+/** The host plans as its Container did: the host workspace, a dispatch event, the checkout directory. */
+const planOf = (workflow: CI.Workflow<unknown>, cwd: string) => Effect.runPromise(CI.run(workflow, {
+  mode: "plan", output: "silent", ci: true, env: "development",
+  event: CIInternal.eventFromName("workflow_dispatch", { unnamed: true, provider: "cloudflare" }),
+  source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) },
+})).then(({ plan }) => plan);
+
+export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string) => {
+  const workflow = module.default;
+  if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
+  const targets = runTargets(module);
+  const plan = await planOf(selected(workflow as CI.Workflow<unknown>, targets, goals), cwd);
+  const roots = await Promise.all(Object.keys(targets).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name)).map(async name => {
+    const nodes = (await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd)).nodes;
+    const consumed = new Set(nodes.flatMap(node => node.dependencies));
+    const rootNodes = nodes.filter(node => !consumed.has(node.id));
+    return [name, rootNodes.length === 1 ? rootNodes[0]!.id : undefined] as const;
+  }));
+  return { plan: { plan }, targets: Object.fromEntries(roots.filter(([, id]) => id)) };
+};

@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit && tsc -p repo-browser/tsconfig.json",
+    "postinstall": "node scripts/plan-sdk.mjs",
+    "check": "node scripts/plan-sdk.mjs && tsc --noEmit && tsc -p repo-browser/tsconfig.json",
     "models": "zsh models/check.sh",
     "build": "cf build",
     "deploy": "alchemy deploy --stage effect-ci",
@@ -26,7 +27,8 @@
     "@resvg/resvg-wasm": "2.6.2",
     "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1",
-    "jose": "6.2.12"
+    "jose": "6.2.12",
+    "sucrase": "3.35.1"
   },
   "devDependencies": {
     "@cloudflare/artifacts": "0.1.0",
@@ -41,6 +43,7 @@
     "@varlock/1password-plugin": "2.0.5",
     "@vitejs/plugin-react": "^5.2.0",
     "cf": "1.0.0-rc.7",
+    "esbuild": "0.28.2",
     "pele": "1.13.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
