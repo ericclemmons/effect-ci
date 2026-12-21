@@ -78,6 +78,8 @@ export const commitChanges = (root: string, from: string, to: string): CommitCha
 export interface TracedPaths {
   readonly files: Readonly<Record<string, unknown>>
   readonly dirs: Readonly<Record<string, unknown>>
+  /** Files it wrote: one a commit changes was there first, so the check may have read it. */
+  readonly outputs?: Readonly<Record<string, unknown>>
 }
 
 /**
@@ -89,6 +91,7 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
   if (changes.unknown) return "an unreadable diff"
   if (!record) return changes.files.size || changes.dirs.size ? "no trace yet" : undefined
   for (const path of Object.keys(record.files)) if (changes.files.has(path)) return path
+  for (const path of Object.keys(record.outputs ?? {})) if (changes.files.has(path)) return path
   for (const path of Object.keys(record.dirs)) if (changes.dirs.has(path)) return `${path}/`
   return undefined
 }

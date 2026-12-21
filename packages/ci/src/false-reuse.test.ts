@@ -1,0 +1,110 @@
+// A step is reused only while everything it depended on is unchanged. Each test runs a real step
+// with the real tracer, changes one input, and expects the step to run again.
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+import { localRunEnv } from "./local-run-env.test-support.ts"
+import { traceBinary } from "./trace.ts"
+
+const ci = fileURLToPath(new URL("index.ts", import.meta.url))
+const cli = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
+const skip = !traceBinary() && "no effect-ci-trace for this platform"
+
+/** A Git checkout whose one step runs `commands`. */
+const project = (commands: ReadonlyArray<string>, files: Readonly<Record<string, string>>) => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-false-reuse-"))
+  const write = (path: string, text: string) => writeFileSync(join(root, path), text)
+  mkdirSync(join(root, ".agents"))
+  write("package.json", '{"name":"false-reuse","type":"module"}')
+  write(".gitignore", "dist/\n")
+  write(".agents/ci.ts", `import * as CI from ${JSON.stringify(ci)}
+export const step = CI.step("step", function* () {
+  const workspace = yield* (yield* CI.Source).checkout()
+  ${commands.map(command => `yield* workspace.exec(${JSON.stringify(command)})`).join("\n  ")}
+})
+export default CI.on({ Push: () => step })
+`)
+  for (const [path, text] of Object.entries(files)) write(path, text)
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+  git("init", "-q", "-b", "main")
+  git("config", "user.email", "ci@example.com")
+  git("config", "user.name", "CI")
+  git("add", "-A")
+  git("commit", "-qm", "one")
+  return {
+    root, write, git,
+    read: (path: string) => readFileSync(join(root, path), "utf8"),
+    exists: (path: string) => existsSync(join(root, path)),
+    remove: (path: string) => rmSync(join(root, path), { recursive: true }),
+    /** Runs the step: whether it was reused, and what it printed. */
+    run: () => {
+      const result = spawnSync(process.execPath, [cli, "run", "step", "--format=text", "-v"], {
+        cwd: root, encoding: "utf8", env: { ...localRunEnv(), AI_AGENT: "", EFFECT_CI_REMOTE_URL: "" },
+      })
+      const output = result.stdout + result.stderr
+      assert.equal(result.status, 0, output)
+      return { reused: /step ⚡ cached/.test(output), output }
+    },
+    [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
+  }
+}
+
+const node = (source: string) => `node -e "const f=require('fs');${source}"`
+const upper = node("f.writeFileSync('own.txt',f.readFileSync('own.txt','utf8').toUpperCase())")
+
+test("a file the step rewrites is its input: an edit runs the step again and is never overwritten", { skip }, () => {
+  using at = project([upper], { "own.txt": "one\n" })
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("own.txt"), "ONE\n")
+  // What the step left is what a reuse would restore: nothing changed.
+  assert.equal(at.run().reused, true)
+  at.write("own.txt", "two\n")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("own.txt"), "TWO\n", "the edit was formatted, not replaced by the old output")
+})
+
+test("a file the step appends to is its input", { skip }, () => {
+  using at = project(["cat in.txt >> log.txt"], { "in.txt": "in\n", "log.txt": "" })
+  at.run()
+  assert.equal(at.read("log.txt"), "in\n")
+  at.write("log.txt", "mine\n")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("log.txt"), "mine\nin\n")
+})
+
+test("a later command's rewrite of a file an earlier one wrote is not an input, but the file's first state is", { skip }, () => {
+  using at = project(["cat in.txt > own.txt", upper], { "in.txt": "in\n" })
+  at.run()
+  assert.equal(at.run().reused, true)
+  // It wasn't there before the step, so a fresh checkout reuses the step and gets it back.
+  at.remove("own.txt")
+  assert.equal(at.run().reused, true)
+  assert.equal(at.read("own.txt"), "IN\n")
+  at.write("own.txt", "mine\n")
+  assert.equal(at.run().reused, false)
+})
+
+test("a rewritten file that was there before the step and is gone now runs the step again", { skip }, () => {
+  using at = project([node("f.writeFileSync('own.txt',f.readFileSync('in.txt','utf8')+(f.existsSync('own.txt')?'old':'new'))")],
+    { "in.txt": "in ", "own.txt": "x" })
+  at.run()
+  assert.equal(at.read("own.txt"), "in old")
+  at.remove("own.txt")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("own.txt"), "in new")
+})
+
+test("an input edited while the step runs doesn't stand for the old result", { skip }, () => {
+  // The edit lands after the step read the file, as a person's save would (not one of its own writes).
+  using at = project([node("console.log('saw '+f.readFileSync('in.txt','utf8'));while(!f.existsSync('go'));") ], { "in.txt": "one" })
+  const editor = spawnSync("sh", ["-c", `(sleep 4; printf two > in.txt; sleep 0.2; touch go) >/dev/null 2>&1 &`], { cwd: at.root })
+  assert.equal(editor.status, 0)
+  assert.match(at.run().output, /saw one/)
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /saw two/)
+})

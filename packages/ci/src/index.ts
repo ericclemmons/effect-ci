@@ -1210,6 +1210,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const run = `${base}.run.json`
     const traced = runtime.execute(stepId, workspace,
       `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
+    const before = Trace.beforeRun(root)
     // The tracer didn't start, so nothing ran yet: this is the command's one execution.
     const untraced = (note: Effect.Effect<void>) => note.pipe(
       Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
@@ -1241,7 +1242,9 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     }
     const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
-    const next = Trace.recordRun(root, cwd, command, trace)
+    const reads = Trace.recordRun(root, cwd, command, trace, before)
+    const changed = reads && Trace.changedWhileRunning(root, reads, before)
+    const next = changed === undefined ? reads : undefined
     // Stored as the run printed it: a replay must never show a secret, even one rotated since.
     const redact = redactBound(bindings)
     const captured = (stream: string) => existsSync(`${run}.${stream}`) ? redact(readFileSync(`${run}.${stream}`, "utf8")) : ""
@@ -1250,10 +1253,10 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
-      const reason = Trace.uncacheable(root, trace) ?? "it read nothing in the checkout"
+      const reason = changed !== undefined ? `'${changed}' changed while it ran` : Trace.uncacheable(root, trace) ?? "it read nothing in the checkout"
       yield* Effect.logInfo(`${command}: not cached: ${reason}`)
     }
-    return { result, record: next }
+    return { result, record: reads }
   })
 
 /**
@@ -2445,7 +2448,7 @@ const makeRuntime = (
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 3, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 4, ...combined, value: stored })
           } catch {
             // The next run only loses the replay.
           }

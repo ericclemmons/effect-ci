@@ -423,7 +423,8 @@ const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undef
   if (trace.exitCode !== 0 || trace.incomplete) return undefined
   const inputs = tracedInputs(root, cwd, trace)
   const reads: CheckReads = {
-    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles].map(path => [path, true] as const)),
+    // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have read it.
+    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...inputs.writes].map(path => [path, true] as const)),
     dirs: Object.fromEntries(inputs.dirs.map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? undefined : reads

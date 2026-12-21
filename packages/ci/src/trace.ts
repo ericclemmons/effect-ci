@@ -8,12 +8,12 @@
  * (step-replay.ts); a command's own record also predicts what a new commit supersedes.
  */
 import { execFileSync, spawnSync } from "node:child_process"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import {
   copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles } from "./input-evidence-match.ts"
 
@@ -30,7 +30,8 @@ export interface RawTrace {
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  readonly version: 1
+  /** 2: `replaced` is recorded. A version 1 record may hide a file the command rewrote, so it never matches. */
+  readonly version: 2
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. */
   readonly files: Readonly<Record<string, string | null>>
@@ -38,6 +39,8 @@ export interface TraceRecord {
   readonly dirs: Readonly<Record<string, string | null>>
   /** Written file → blob digest. */
   readonly outputs: Readonly<Record<string, string>>
+  /** The outputs that were there before the command ran: it may have read or appended to them. */
+  readonly replaced: ReadonlyArray<string>
   /** Folders the command made. A hit makes them again, empty ones too. */
   readonly folders?: ReadonlyArray<string>
 }
@@ -321,6 +324,53 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
   return { files: [...files], dirs: [...dirs], lockfiles: lockfilePaths, writes }
 }
 
+/** What was in the checkout just before a command ran (see `beforeRun`). */
+export interface Before {
+  /** Every file, relative to the root. Installed dependencies, Git's and Effect CI's own state are left out. */
+  readonly files: ReadonlySet<string>
+  /** The file system's time then, in ms. */
+  readonly at: number
+}
+
+/**
+ * Looks at the checkout just before a command runs. A trace says which files the command wrote, not
+ * whether they were there first, and a file that was is an input: the command may have read it,
+ * appended to it or replaced it.
+ */
+export const beforeRun = (root: string): Before => {
+  const files = new Set<string>()
+  const visit = (folder: string) => {
+    let entries
+    try { entries = readdirSync(join(root, folder), { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue
+      const path = folder ? `${folder}/${entry.name}` : entry.name
+      if (path === ".effect-ci/cache") continue
+      if (entry.isDirectory()) visit(path)
+      else files.add(path)
+    }
+  }
+  visit("")
+  const clock = join(ensureCacheDirectory(root), `clock-${randomUUID()}`)
+  writeFileSync(clock, "")
+  const at = statSync(clock).ctimeMs
+  rmSync(clock)
+  return { files, at }
+}
+
+/**
+ * The first input that changed while the command ran, or undefined. The command may have read it
+ * before the change, so the run never stands for the checkout it left.
+ */
+export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "files">, before: Before): string | undefined => Object.keys(record.files).find(path => {
+  try {
+    const stat = statSync(join(root, path))
+    return !stat.isDirectory() && stat.ctimeMs > before.at
+  } catch {
+    return before.files.has(path)
+  }
+})
+
 /** Why a finished run can't be cached, or undefined when it can. */
 export const uncacheable = (root: string, trace: RawTrace): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
@@ -336,7 +386,7 @@ export const uncacheable = (root: string, trace: RawTrace): string | undefined =
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
-export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace): TraceRecord | undefined => {
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before): TraceRecord | undefined => {
   if (uncacheable(root, trace)) return undefined
   const inputs = tracedInputs(root, cwd, trace)
   const writes = inputs.writes
@@ -345,7 +395,6 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   for (const path of inputs.files) files[path] = fileDigest(join(root, path))
   for (const path of inputs.dirs) dirs[path] = dirDigest(join(root, path))
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(join(root, path))
-  if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0) return undefined
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
@@ -367,11 +416,29 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
     outputs[path] = digest
   }
-  return { version: 1, command, files, dirs, outputs, folders }
+  // A path through a linked folder is listed under the real one.
+  const wasThere = (path: string) => {
+    if (before.files.has(path)) return true
+    try { return before.files.has(relative(root, join(realpathSync(dirname(join(root, path))), basename(path)))) } catch { return true }
+  }
+  const replaced = Object.keys(outputs).filter(wasThere)
+  if (Object.keys(files).length === 0 && Object.keys(dirs).length === 0 && replaced.length === 0) return undefined
+  return { version: 2, command, files, dirs, outputs, folders, replaced }
 }
 
-/** The first input that changed since `record` ran, or undefined when every input matches. */
-export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs">): string | undefined => {
+/**
+ * The first input that changed since `record` ran, or undefined when every input matches. A file the
+ * run wrote is one too: it must hold what the run left there, or be missing as it was before the run.
+ * Anything else is someone's change, which a replay would overwrite.
+ */
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced">): string | undefined => {
+  const replaced = new Set(record.replaced)
+  for (const [path, digest] of Object.entries(record.outputs)) {
+    // An earlier command of the step read it before this write: its first state is checked below.
+    if (path in record.files) continue
+    const now = fileDigest(join(root, path))
+    if (now !== digest && (now !== null || replaced.has(path))) return path
+  }
   for (const [path, digest] of Object.entries(record.files))
     if (fileDigest(join(root, path)) !== digest) return path
   for (const [path, digest] of Object.entries(record.dirs))
@@ -394,7 +461,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 1 ? record : undefined
+    return record.version === 2 ? record : undefined
   } catch {
     return undefined
   }

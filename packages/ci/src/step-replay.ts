@@ -27,11 +27,13 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 3: output is stored scrubbed. Older records may hold secret values, so they never replay. */
-  readonly version: 3
+  /** 4: `replaced` is recorded. Older records may hide a file the step rewrote, so they never replay. */
+  readonly version: 4
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, string | null>>
   readonly outputs: Readonly<Record<string, string>>
+  /** The outputs that were there before the step ran (see `Trace.beforeRun`). */
+  readonly replaced: ReadonlyArray<string>
   readonly folders: ReadonlyArray<string>
   /** Each command, as written, and what it printed, in order. */
   readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
@@ -103,16 +105,19 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   const dirs: Record<string, string | null> = {}
   const outputs: Record<string, string> = {}
   const folders = new Set<string>()
+  const replaced = new Set<string>()
   // Every file inside a folder a command made is one of its outputs (see Trace.recordRun).
   const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
     if (!record || commandRoot !== root) return undefined
     for (const [path, digest] of Object.entries(record.files)) if (!(path in files) && !written(path)) files[path] = digest
     for (const [path, digest] of Object.entries(record.dirs)) if (!(path in dirs) && !written(path)) dirs[path] = digest
+    // The step's first write of a path says whether the path was there before the step.
+    for (const path of record.replaced) if (!written(path)) replaced.add(path)
     Object.assign(outputs, record.outputs)
     for (const folder of record.folders ?? []) folders.add(folder)
   }
-  return { files, dirs, outputs, folders: [...folders], output: commands.map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
+  return { files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 
 const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "steps")
@@ -120,7 +125,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 3 ? record : undefined
+    return record.version === 4 ? record : undefined
   } catch {
     return undefined
   }
