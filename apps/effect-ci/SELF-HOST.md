@@ -227,10 +227,14 @@ start from it:
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
-- **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
-- **These install in each check:** Yarn and Bun projects, projects in a subdirectory, hosts with their
-  own workspace image or without a Containers token, an `.npmrc` that needs a credential, and installs that depend on more than those
-  files: a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package.
+- **These install in each check:**
+  - workflows with their own `CI.image`, for now
+  - Yarn and Bun projects, and projects in a subdirectory
+  - an `.npmrc` that needs a credential
+  - a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package
+  - `ignore-scripts`, a lockfile per package, or dependencies outside `node_modules`
+  - npm workspace programs that aren't committed as executable, and symbolic links to install files
+  - hosts with their own workspace image, or without a Containers token
 
 `effect-ci teardown` deletes the images.
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -19,17 +19,18 @@ const project = (): Record<string, string> => ({
 });
 
 /** The key of a commit holding `files`, read from a real Git repository as the host reads Artifacts. */
-const keyOf = async (files: Record<string, string>, base?: IdentifiedImage) => {
+const keyOf = async (files: Record<string, string>, base?: IdentifiedImage, links: Record<string, string> = {}) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-dependencies-"));
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   try {
     for (const [path, content] of Object.entries(files)) { mkdirSync(join(root, dirname(path)), { recursive: true }); writeFileSync(join(root, path), content); }
+    for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
     git("init", "-q"); git("add", "-A"); git("commit", "-qm", "c");
     const source: DependencySource = {
       readCommit: async revision => ({ treeHash: git("rev-parse", `${revision}^{tree}`).toString().trim() }),
       readTree: async hash => git("ls-tree", hash).toString().trim().split("\n").map(line => {
         const [meta, name] = line.split("\t") as [string, string];
-        return { name, type: meta.split(" ")[1]!, hash: meta.split(" ")[2]! };
+        return { name, type: ({ "100755": "exec", "120000": "symlink" } as Record<string, string>)[meta.split(" ")[0]!] ?? meta.split(" ")[1]!, hash: meta.split(" ")[2]! };
       }),
       readBlob: async hash => ({ arrayBuffer: async () => new Uint8Array(git("cat-file", "blob", hash)).buffer }),
     };
@@ -67,6 +68,8 @@ test("the key changes with everything that shapes an install, and with nothing e
     ".npmrc": { ...project(), ".npmrc": "node-linker=hoisted\n" },
     "a workspace project's .npmrc": { ...project(), "packages/app/.npmrc": "save-exact=true\n" },
     "a patch": { ...project(), "patches/left-pad.patch": "two\n" },
+    "how the checkout writes files": { ...project(), ".gitattributes": "*.patch text eol=crlf\n" },
+    "how it writes a folder's files": { ...project(), "packages/app/.gitattributes": "* text eol=crlf\n" },
     "a workspace program": { ...edit("packages/app/package.json", manifest => { manifest.bin = "./cli.js"; }), "packages/app/cli.js": "#!/usr/bin/env node\n" },
   };
   for (const [name, files] of Object.entries(different)) assert.notEqual((await built(files)).key, key, name);
@@ -84,13 +87,25 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), ".pnpmfile.cjs": "module.exports = {}\n" }, /pnpmfile/],
     [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\npnpmfile: tools/hooks.cjs\n" }, /pnpmfile/],
     [{ ...project(), "packages/app/binding.gyp": "{}" }, /native code/],
+    [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nignoreScripts: true\n" }, /ignore-scripts/],
+    [{ ...project(), ".npmrc": "ignore-scripts=true\n" }, /ignore-scripts/],
+    [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nsharedWorkspaceLockfile: false\n" }, /lockfile each/],
+    [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nmodulesDir: deps\n" }, /outside node_modules/],
+    [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nnodeLinker: pnp\n" }, /outside node_modules/],
+    [{ ...project(), ".npmrc": "node-linker=pnp\n" }, /outside node_modules/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  '@prisma/client@6.0.0':\n    resolution: {integrity: sha512-x}\n` }, /Prisma/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:packages/app:\n    resolution: {directory: packages/app, type: directory}\n` }, /installed as a copy/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:vendor/dep:\n    resolution: {directory: vendor/dep, type: directory}\n` }, /isn't in the commit/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:../dep:\n    resolution: {directory: ../dep, type: directory}\n` }, /outside the repository/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
+  const linked = await keyOf({ ...project(), "config/npmrc": "save-exact=true\n" }, undefined, { ".npmrc": "config/npmrc" });
+  assert.match("reason" in linked ? linked.reason : "baked", /symbolic link/);
   const { "pnpm-lock.yaml": _, ...rest } = project();
+  const npm = { ...rest, "package-lock.json": JSON.stringify({ packages: { "": {}, "packages/app": {} } }), "packages/app/cli.js": "#!/usr/bin/env node\n",
+    "packages/app/package.json": JSON.stringify({ name: "app", bin: "./cli.js" }) };
+  const program = await keyOf(npm);
+  assert.match("reason" in program ? program.reason : "baked", /isn't committed as executable/);
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });
   assert.deepEqual(await keyOf(rest), { reason: "no lockfile" });
 });
