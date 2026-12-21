@@ -36,7 +36,7 @@ const slowest = Math.max(...events.map(event => event.scene.median.github))
 const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
   .map(line => line.replace(/^\[(check-\w)\] node check\.mjs \w: /, "$1: "))
 // The walkthrough's deploy (examples/demo/tutorial/ci.conditional.ts), written for intent.
-// The workflow's `event` and `event.branch` shipped in 0.1.98 (#663); CI.always landed in #664.
+// `event.branch` (#663) and `CI.always` (#664) are released.
 const conditional = `import * as CI from "effect-ci"
 
 export default CI.workflow("ci", function* ({ event }) {
@@ -124,12 +124,11 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 
 <h2 class="chapter" id="reuse"><span>01</span> Reuse <em>The best check is one that never runs.</em></h2>
 
-<Section id="reused-checks" wide kicker="Reused by default" title="A result on these exact files counts for every commit that has them."
+<Section id="reused-checks" wide kicker="Reused by default" title="The queue checks the exact commit that lands. Main reuses it."
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
   <Fragment slot="pitch">
-    <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
-    <p>Every step is cached, signed and reused by default when its traced inputs are unchanged, <code>package.json</code> scripts included, on any branch. A pass that wrote nothing is skipped on its host-signed receipt. A pass that wrote files, like a build, runs through the Vite+ task cache, which restores its outputs without running it when the host's cache has them. Only runs on the default branch fill that cache today, so a branch build can run again on main. The only opt-out is <code>CI.always</code>, for a step that must run every time.</p>
-    <p class="note">Landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, after effect-ci 0.1.98; it ships in the next release. Until then, the released CLI (0.1.98) reuses only steps marked <code>CI.check</code> across branches; <code>CI.check</code> itself is removed on main (<a href="https://github.com/ericclemmons/effect-ci/pull/670">#670</a>).</p>
+    <p>Merge, squash or rebase: Typical CI sees a new commit on <code>main</code> and runs every check again. Effect CI's merge queue checks the exact commit that will land, on top of latest <code>main</code>: checks the pull request didn't change reuse main's passes, and the ones it changed run once more. When it lands, main's run reuses the queue's run, so nothing runs twice on <code>main</code>.</p>
+    <p>Every step is cached, signed and reused when its traced inputs are unchanged, <code>package.json</code> scripts included. A branch reuses its own passes and main's, never another branch's, so a branch can only poison itself. A pass that wrote nothing is skipped on its host-signed receipt; a pass that wrote files, like a build, is restored by the Vite+ task cache when the host's cache has its outputs, and runs otherwise. The only opt-out is <code>CI.always</code>.</p>
   </Fragment>
   <div class="matrix">
     <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
@@ -139,7 +138,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         <summary>
           <span class="event"><b>{label}</b><small>{sub}</small></span>
           <Bars max={slowest} label={`${label}: Effect CI ${s(scene.median.effect)}, Typical CI ${s(scene.median.github)}`} rows={[
-            { label: `Effect CI · ${reused ? "reused" : "ran all 4"}`, value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" },
+            { label: `Effect CI · ${reused ? "main reused" : "ran all 4"}`, value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" },
             { label: "Typical CI · ran all 4", value: scene.median.github, text: s(scene.median.github), tone: "github" },
           ]} />
           <span class="chev" aria-hidden="true">▸</span>
@@ -147,7 +146,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         <figure class="flow" data-play>
           <figcaption>
             <span>{reused
-              ? "A new commit with the same files. Effect CI reuses each result, build's files restored; GitHub Actions runs every check again."
+              ? "The commit that lands on main. Effect CI's main run reuses each result; GitHub Actions runs every check again."
               : "New code. Both run all four checks; Effect CI starts from a warm workspace."} Recorded paired run {scene.sample}{reused ? ", at its recorded timing; Effect CI lines in today's per-check format." : ", real time."}</span>
             <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
           </figcaption>
@@ -158,7 +157,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
         </figure>
       </details>
     })}
-    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a>, when the host reused a whole run by tree and printed one "These files already passed" line. Today each step is reused on its own (a host-signed receipt, or the Vite+ cache restoring build's files), so the Effect CI side shows each check in that format. The <code>vite build ⚡ cached</code> line illustrates the cache-hit path; it isn't a verified branch-to-main host run.</p>
+    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a> and the merge queue: main then reused the branch's whole run. Today the queue first runs the checks the pull request changed on latest main (about as long as the pull-request row), and main's run of the landed commit reuses the queue's run (<a href="https://github.com/ericclemmons/effect-ci/pull/672">#672</a>). The replays show main's run in today's per-check format; the <code>vite build ⚡ cached</code> line is the cache-hit path, not a verified host run.</p>
   </div>
 </Section>
 
@@ -230,7 +229,6 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
     <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time, since its target account isn't one of its traced inputs.</p>
-    <p class="note"><code>event.branch</code> shipped in effect-ci 0.1.98 (<a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>). <code>CI.always</code> landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a> and ships in the next release.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />
@@ -369,7 +367,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <Fragment slot="pitch">
     <p class="lede">Laptops and agents run checks fast. Only a pass the host signed lets a check skip.</p>
-    <p>Your laptop and your agents are thin clients: <code>ci run</code> uses the same cache and finishes in seconds, but its result stays on that machine. Only the host's own runs sign receipts, and only a signed receipt lets a later run skip a check. A pull request can't enroll its own key, and no signing key lives on a developer's or agent's machine.</p>
+    <p>Your laptop and your agents are thin clients: <code>ci run</code> uses the same cache and finishes in seconds, but its result stays on that machine. Only the host's own runs sign receipts, and only a signed receipt lets a later run skip a check. A branch's receipts count only on that branch; main's count everywhere. A pull request can't enroll its own key, and no signing key lives on a developer's or agent's machine.</p>
   </Fragment>
   <Fragment slot="typical">
     <p class="note">A pass counts only for the commit SHA it ran on, and only from GitHub's runners. A run on your laptop or in an agent's sandbox counts for nothing, so every commit runs again in the cloud.</p>
@@ -381,7 +379,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     "$ git push             # the host runs it and signs a receipt",
     "remote: ✓ lint",
     "",
-    "$ git push             # same files, any ref, any merge style",
+    "$ git push origin main # the queue checks the exact commit, then main reuses it",
     "remote: ◆ lint reused: the host signed this pass",
   ]} source={{ label: "SELF-HOST.md: only the host's own runs produce receipts", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }} />
 </Section>

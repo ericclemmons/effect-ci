@@ -12,8 +12,8 @@ const merge = replay.scenes.find(scene => scene.id === "merge")!
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
 const g = week.github.totals, e = week.effect.totals
 const stats: { value: string; label: string; note: string; href: string; rows?: Bar[]; max?: number; segments?: Bar[] }[] = [
-  { value: `${s(merge.median.effect)} vs ${s(merge.median.github)}`, label: "a merge commit to green, Effect CI vs GitHub Actions",
-    note: `median of ${merge.n} paired runs, same repo and commands`, href: "#run-replay",
+  { value: `${s(merge.median.effect)} vs ${s(merge.median.github)}`, label: "main's run of a merged commit, Effect CI vs GitHub Actions",
+    note: `median of ${merge.n} paired runs, recorded before the merge queue`, href: "#run-replay",
     rows: [{ label: "Effect CI", value: merge.median.effect, text: s(merge.median.effect) }, { label: "GitHub", value: merge.median.github, text: s(merge.median.github) }] },
   { value: "~25%", label: "of a week of Effect-TS/effect's GitHub runner time would never run",
     note: "26,814 of 107,757 min · predicted from traced reads", href: "/examples/effect-replay/#what-effect-ci-would-skip",
@@ -50,7 +50,7 @@ const githubLines = signalLines(merge.github.lines)
 
   <figure class="race" data-play>
     <figcaption>
-      <span><b>Watch both run the same merge commit.</b> Same repo, same four checks: <code>lint</code> · <code>typecheck</code> · <code>test</code> · <code>build</code>. Replayed at the recorded timing, runner noise trimmed. Effect CI lines are in today's per-check format; the cached build illustrates the cache-hit path.</span>
+      <span><b>Watch both run the same merge commit on main.</b> Same repo, same four checks: <code>lint</code> · <code>typecheck</code> · <code>test</code> · <code>build</code>. Replayed at the recorded timing, runner noise trimmed. Effect CI lines are in today's per-check format; the cached build illustrates the cache-hit path.</span>
       <button type="button" class="replay" data-replay-btn aria-label="Replay both runs">↻ replay</button>
     </figcaption>
     <div class="sides">
@@ -60,10 +60,10 @@ const githubLines = signalLines(merge.github.lines)
   </figure>
   <div class="verdict">
     <Bars label="This merge commit to green" rows={[
-      { label: "Effect CI", value: merge.effect.total, text: `${s(merge.effect.total)} · reused the pass` },
+      { label: "Effect CI", value: merge.effect.total, text: `${s(merge.effect.total)} · main reused the run` },
       { label: "GitHub", value: merge.github.total, text: `${s(merge.github.total)} · ran all four again` },
     ]} />
-    <p>The host had signed a pass for each check on these exact files on the branch, so Effect CI reused all four, and the Vite+ cache restored build's files. GitHub Actions queued a runner, installed, and ran <code>lint</code>, <code>typecheck</code>, <code>test</code> and <code>build</code> again. <a href="#run-replay">Paired run {merge.sample} and every scene →</a></p>
+    <p>Effect CI's main run reused all four checks. Today the merge queue checks this exact commit first, rerunning only the checks the pull request changed on latest main, and main's run reuses that. GitHub Actions queued a runner, installed, and ran <code>lint</code>, <code>typecheck</code>, <code>test</code> and <code>build</code> again. <a href="#run-replay">Paired run {merge.sample} and every scene →</a></p>
   </div>
 
   <ul class="stats" aria-label="By the numbers">

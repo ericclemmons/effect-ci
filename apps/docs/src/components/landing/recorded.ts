@@ -44,12 +44,13 @@ export const signalLines = (lines: ReadonlyArray<ReadonlyArray<unknown>>) =>
 // receipt (`<check>: verified by the receipt for host-run:<run>`, captured 2026-12-20
 // from #664's end-to-end run); a pass that wrote files (build's dist/) runs through
 // Vite+, whose task cache restores its outputs (`$ vite build ⚡ cached`). Shown in that
-// format, at the time the recorded run reused them.
+// format, at the time the recorded run reused them. Since #672, main's run of a landed
+// commit reuses the merge queue's run of that exact commit, hence `<queue run>`.
 export const checks = ["lint", "typecheck", "test", "build"] as const
 const reusedLine: Record<(typeof checks)[number], string> = {
-  lint: "◆ lint: verified by the receipt for host-run:<branch run>",
-  typecheck: "◆ typecheck: verified by the receipt for host-run:<branch run>",
-  test: "◆ test: verified by the receipt for host-run:<branch run>",
+  lint: "◆ lint: verified by the receipt for host-run:<queue run>",
+  typecheck: "◆ typecheck: verified by the receipt for host-run:<queue run>",
+  test: "◆ test: verified by the receipt for host-run:<queue run>",
   build: "$ vite build ⚡ cached",
 }
 export const withReceipts = (lines: ReadonlyArray<{ text: string; at: number }>) =>
