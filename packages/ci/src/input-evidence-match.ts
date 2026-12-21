@@ -41,11 +41,11 @@ export interface InputEvidence {
   readonly writes?: ReadonlyArray<string>
 }
 
-/** The names of the set variables that count: not the ones a host or Vite+ sets for itself, which
+/** The names of the set variables that count: not the ones a host, Vite+ or npm sets for itself, which
  * differ between a queue run and main's, nor a shell's own bookkeeping. */
 export const setVariables = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> =>
   Object.keys(env).filter(name => env[name] !== undefined &&
-    !/^(EFFECT_CI_(?!EVENT)|VP_|npm_)|^(_|PWD|OLDPWD|SHLVL|AI_AGENT)$/.test(name)).sort()
+    !/^(EFFECT_CI_(?!EVENT)|VP_|npm_(lifecycle|package)_)|^(npm_execpath|npm_node_execpath|npm_command|_|PWD|OLDPWD|SHLVL|AI_AGENT)$/.test(name)).sort()
 
 /** Whether a pass is known to have written no files, so skipping it leaves the workspace as it would be. */
 export const writesNothing = (evidence: InputEvidence): boolean =>
