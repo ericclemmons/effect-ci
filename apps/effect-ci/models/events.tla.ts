@@ -11,6 +11,9 @@
 // Model assumptions: sendEvent failures are transient (fewer than notifyRun's 5 tries); an event sent
 // before the Workflow waits is kept for it (Workflows buffer events per instance).
 // The waitForEvent timeout always can end a run; the invariants say a run never needs it.
+// #796: a platform fault (the Container gone) loses a launch, never the check: the Workflow launches
+// it again in a fresh Container (a new journaled launch id), up to platformAttempts times. Faults stay
+// under that budget: a fault on every attempt is no blip (a Container out of memory).
 
 type Wf = "launching" | "waiting" | "got" | "failed";
 type Record = "none" | "started" | "finished" | "notified";
@@ -21,7 +24,14 @@ const recover = true;
  * result the command captures (captured-command.ts), and reports that, not "no result". */
 const reattach = true;
 
+/** The fix (#796): a run that took a lost outcome launches the command again, in a fresh Container. */
+const relaunch = true;
+const platformAttempts = 3;
+
 let wf: Wf = "launching";
+let attempts = 1;
+let faults = 0; // platform faults so far, across attempts (Containers gone)
+let totalExecutions = 0;
 let tries = 0;
 let record: Record = "none";
 let running = false; // the command, running in the Container
@@ -50,6 +60,7 @@ export const runCommand = () => {
   if (!running) return;
   running = false;
   executions = executions + 1;
+  totalExecutions = totalExecutions + 1;
   captured = true;
   if (!watching) return;
   watching = false;
@@ -59,7 +70,8 @@ export const runCommand = () => {
 };
 /** The Container stops (a crash, an interrupt): the command and its capture are gone. */
 export const stopContainer = () => {
-  if (containerGone) return;
+  if (containerGone || faults >= platformAttempts - 1) return;
+  faults = faults + 1;
   containerGone = true;
   running = false;
   captured = false;
@@ -104,6 +116,16 @@ export const restart = () => {
   else if (record === "finished") notifying = true;
 };
 
+/** The Workflow, after a lost outcome: a new launch (journaled id) in a fresh Container. The old
+ * launch's record and Container are done with; nothing of them reaches the new launch's event. */
+export const relaunchCheck = () => {
+  if (!relaunch || wf !== "got" || !takenLost || attempts >= platformAttempts) return;
+  attempts = attempts + 1;
+  wf = "launching"; tries = 0; record = "none"; running = false; watching = false; captured = false;
+  containerGone = false; notifying = false; lostResult = false; executions = 0; buffered = 0;
+  taken = 0; takenLost = false; duplicates = 0;
+};
+
 /** Exactly once: a launch's command runs at most once, however often the launch step retries. */
 export const commandRunsAtMostOnce = () => executions <= 1;
 /** The run takes one outcome, and a result it takes is the command's own. */
@@ -113,3 +135,8 @@ export const oneOutcome = () => taken <= 1 && (taken === 0 || takenLost || execu
 export const waitingRunIsAwaited = () => wf !== "waiting" || (running && watching) || notifying || buffered > 0;
 /** A run fails for a lost command only when its Container is gone: a deploy alone never fails it. */
 export const lostOnlyWithTheContainer = () => !(taken > 0 && takenLost) || containerGone;
+/** A platform fault never decides a check: a run that ends with an outcome took the command's own
+ * result, as a fault-free run would (faults stay under the attempt budget). */
+export const faultFree = () => !(wf === "got" && takenLost && !(relaunch && attempts < platformAttempts));
+/** Each attempt runs the command at most once: a retry runs it again only after a fault lost it. */
+export const runsOncePerFault = () => totalExecutions <= faults + 1;
