@@ -375,8 +375,25 @@ const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "ste
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
  * first, so a host can ask before it prepares a Container for the check at all.
  */
+/** The merge queue passed this exact commit and landed it: that pass is this run's, recorded on
+ * this branch as its own. Undefined unless `landedFrom` (main's run of a landed commit) holds one. */
+const landedResult = async (options: SupersedeOptions,
+  check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
+  if (!options.landedFrom) return undefined
+  const key = checkKey(check)
+  const proven = await options.landedFrom.latest(key, check.run)
+  if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit) return undefined
+  const id = `${check.run}\n${key}`
+  await options.coordinator.start({ ...proven, id, run: check.run, state: "running", countsFor: [] })
+  await options.coordinator.update(id, { state: "passed", result: proven.result, ...(proven.reads ? { reads: proven.reads } : {}) })
+  await checkLog(options, check)(`passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
+  return proven.result
+}
+
 export const reusedResult = async (options: SupersedeOptions,
   check: Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit">): Promise<CheckResult | undefined> => {
+  const landed = await landedResult(options, check)
+  if (landed) return landed
   const earlier = await options.coordinator.latest(checkKey(check), check.run)
   if (earlier?.state !== "passed" || !earlier.result) return undefined
   if (Supersede.changedInput(earlier.reads, await options.changes(earlier.commit, check.commit)) !== undefined) return undefined
@@ -392,14 +409,9 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const say = checkLog(options, check)
 
   // The merge queue passed this exact commit and landed it: that pass is this run's.
-  const proven = options.landedFrom ? await options.landedFrom.latest(key, check.run) : undefined
-  if (proven?.state === "passed" && proven.result && proven.commit === check.commit) {
-    const id = `${check.run}\n${key}`
-    await coordinator.start({ ...proven, id, run: check.run, state: "running", countsFor: [] })
-    await coordinator.update(id, { state: "passed", result: proven.result, ...(proven.reads ? { reads: proven.reads } : {}) })
-    await say(`passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
-    return proven.result
-  }
+  // (Only awaited when there is one: an extra await here reorders BranchState's log writes.)
+  const landed = options.landedFrom ? await landedResult(options, check) : undefined
+  if (landed) return landed
 
   // An earlier run's attempt that counts for this commit.
   const earlier = await coordinator.latest(key, check.run)

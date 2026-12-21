@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, BranchState, branchSupersede, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, BranchState, branchSupersede, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -308,4 +308,23 @@ test("only main's run of the exact commit its queue landed may borrow the queue 
   await main.push("c2")
   await run({ ...branch(main, "main"), landedFrom: queue }, "main-run", 0)
   assert.deepEqual(executed, ["queue-run", "main-run"], "a failed candidate's attempt counts for nothing")
+})
+
+test("before it starts a check's Container, main's run of a commit its queue landed finds the queue run's pass: landing starts no Container", async () => {
+  const queue = newState(), main = newState()
+  const check = { stepId: "check-a", command: "node check.mjs a", cwd: root }
+  await queue.push("c2")
+  await runSuperseded({ ...branch(queue, "queue/main/c2"), protected: true }, {
+    ...check, root, run: "queue-run", commit: "c2",
+    execute: async () => ({ exitCode: 0, stdout: "checked c2\n", stderr: "" }),
+    readFile: async () => undefined, interrupt: async () => {},
+  })
+  await main.push("c2")
+  const landed = { ...branch(main, "main"), landedFrom: queue }
+  assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
+  assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
+  assert.equal((await main.latest(JSON.stringify([check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  await main.push("c3")
+  assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
+    "another commit, even with c2's tree, isn't what the queue proved")
 })
