@@ -27,7 +27,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isCheckRun, standaloneProgram } from "../../../apps/effect-ci/src/standalone-program.ts"
-import { BranchState, runSuperseded, type SupersedeOptions } from "../../../packages/cloudflare/src/branch-supersede.ts"
+import { BranchState, runSuperseded, type BranchEvent, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts"
 
 const example = fileURLToPath(new URL("..", import.meta.url))
 const cliVersion = process.env.EFFECT_CI_CLI_VERSION ?? "0.1.38"
@@ -93,11 +93,32 @@ const memory = () => {
       new Map([...values].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b))),
   } as unknown as ConstructorParameters<typeof BranchState>[0]
 }
-const branches = { main: new BranchState(memory()), feature: new BranchState(memory()) }
+/** Push-driven, as the host's BranchCoordinator is: new heads and finished attempts go to its listeners. */
+class EventedState extends BranchState {
+  readonly listeners = new Set<(event: BranchEvent) => void>()
+  override async push(commit: string) {
+    const previous = await super.push(commit)
+    if (previous !== commit && await this.head() === commit) this.emit({ head: commit })
+    return previous
+  }
+  override async update(id: string, patch: Parameters<BranchState["update"]>[1]) {
+    await super.update(id, patch)
+    const attempt = patch.state && patch.state !== "running" ? await this.attempt(id) : undefined
+    if (attempt) this.emit({ attempt })
+  }
+  emit(event: BranchEvent) { for (const listener of [...this.listeners]) listener(event) }
+  async watch() {}
+  async unwatch() {}
+}
+const branches = { main: new EventedState(memory()), feature: new EventedState(memory()) }
 const changes = async (from: string, to: string) => Supersede.commitChanges(directory, from, to)
-const supersede = (branch: "main" | "feature"): SupersedeOptions => ({
+const supersede = (branch: "main" | "feature"): SupersedeRun => ({
   coordinator: branches[branch], branch, protected: branch === "main", changes, check: isCheckRun,
   ...(branch === "main" ? {} : { fallback: branches.main }),
+  subscribe: async listener => {
+    branches[branch].listeners.add(listener)
+    return async () => { branches[branch].listeners.delete(listener) }
+  },
 })
 
 const containers: Array<string> = []
