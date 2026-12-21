@@ -83,6 +83,10 @@ export const runEventName = (run: RunEventSource): { readonly name: string; read
   : !run.ref?.startsWith("refs/heads/") ? undefined
   : { name: run.schedule ? "schedule" : "push", ref: run.ref };
 
+/** Whether a run gets the deploy token: a commit the host landed, on a deploy ref, or an event's handler on it. */
+export const deployTokenFor = (environment: DeployCredentialsEnvironment, run: { readonly landed: boolean; readonly ref?: string; readonly event?: unknown; readonly queue?: unknown }): boolean =>
+  run.landed && !run.queue && accountKnown(environment) && (!!run.event || !!run.ref && deployRefs(environment).includes(run.ref));
+
 /** The project command's environment: the push event, and on an allowed ref with
  * an issuer, a fresh deploy token. Called by the trusted Workflow only. */
 export const runEnvironment = async (
@@ -102,7 +106,7 @@ export const runEnvironment = async (
   // (`landed` here means that head is still one the host landed); nothing else gets a token.
   if (run.event) {
     const event = { EFFECT_CI_EVENT: run.event.type, EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.event.payload ?? {}) };
-    return run.landed === true && accountKnown(environment) ? { ...event, ...await deployToken(environment, run.instanceId, fetcher) } : event;
+    return deployTokenFor(environment, { ...run, landed: run.landed === true }) ? { ...event, ...await deployToken(environment, run.instanceId, fetcher) } : event;
   }
   if (run.queue) return {
     EFFECT_CI_EVENT: "merge_group", ...(run.ref ? { GITHUB_REF: run.ref } : {}),
@@ -115,7 +119,7 @@ export const runEnvironment = async (
   const named = runEventName(run);
   const event: Record<string, string> = !named ? {}
     : { EFFECT_CI_EVENT: named.name, ...(named.ref ? { GITHUB_REF: named.ref } : {}), ...(run.schedule ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) } : {}) };
-  if (run.landed !== true || !accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
+  if (!deployTokenFor(environment, { ...run, landed: run.landed === true })) return event;
   return { ...event, ...await deployToken(environment, run.instanceId, fetcher) };
 };
 

@@ -14,7 +14,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, 
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
-import { containersApiEnabled, containersToken, deployCredentialsEnabled, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { taskCacheNamespace } from "./task-cache.ts";
@@ -370,6 +370,16 @@ const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): Identifi
     path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path, name } : undefined;
 };
 
+/** The value this run's commands get for each of `secrets`, null for none. The deploy token is minted for
+ * each run: it counts by the account it deploys to. */
+const givenSecrets = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, secrets: ReadonlyArray<string>) => {
+  const remote = parameters.trigger === "remote" ? parameters : undefined;
+  const landed = needsLanded(secrets) && await (remote?.event ? landedEventRun : hostLandedRun)(environment, exports, parameters);
+  const held = runSecrets(hostSecrets(environment), landed);
+  const deploys = deployTokenFor(environment, { landed, ...(parameters.ref ? { ref: parameters.ref } : {}), event: remote?.event, queue: remote?.queue });
+  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}` : held[name] ?? null]));
+};
+
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
@@ -378,11 +388,13 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   using artifacts = await host.ARTIFACTS.get(repo);
   const { defaultBranch } = await artifacts.info();
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
+  const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
+    variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
     // No `landings`: a queued commit reruns every check. A check's reads can name a file its install
     // built, which no commit holds, so a change to its source looks like no change; that must never land one.
     ...(queue ? { queue } : {}),
-    namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
+    namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),

@@ -391,6 +391,8 @@ export interface CheckCommand {
   readonly stepId: string;
   readonly command: string;
   readonly cwd: string;
+  /** The secrets its command is granted, by name. */
+  readonly secrets: ReadonlyArray<string>;
 }
 
 export interface StandaloneOptions {
@@ -681,7 +683,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
         const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
         const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd }).catch(() => false))) {
+        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd, secrets: check.secrets }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
           return { check: check.target };
         }
