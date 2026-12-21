@@ -33,6 +33,8 @@ export type RunEvent = Data.TaggedEnum<{
     readonly step: string
     readonly title: string
     readonly summary: string
+    readonly approveLabel?: string
+    readonly rejectLabel?: string
     /** One-tap answer links, when the host mints them. A GET shows the question; a POST answers it. */
     readonly links?: ApprovalLinks
   }
@@ -102,6 +104,8 @@ export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): R
         step: event.stepId,
         title: event.approval.title,
         summary: event.approval.summary,
+        ...(event.approval.approveLabel ? { approveLabel: event.approval.approveLabel } : {}),
+        ...(event.approval.rejectLabel ? { rejectLabel: event.approval.rejectLabel } : {}),
         ...(event.links ? { links: event.links } : {}),
       })
     case "approval.resolved":

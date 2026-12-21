@@ -71,7 +71,7 @@ const runCard = () => {
   const lines = new Map<string, { label: string; status: SlackCard.CardStatus }>()
   let last: string | undefined
   // Link buttons for each approval that waits; Slack opens them in the browser.
-  const waiting = new Map<string, { readonly title: string; readonly summary: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
+  const waiting = new Map<string, { readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
 
   return {
     add: (event: RunEvent): void => {
@@ -86,10 +86,10 @@ const runCard = () => {
           lines.set(step, { label: step, status: status === "passed" ? "complete" : status === "replayed" ? "reused" : status })
           last = step
         },
-        ApprovalRequested: ({ step, title, summary, links }) => {
+        ApprovalRequested: ({ step, title, summary, approveLabel, rejectLabel, links }) => {
           phase = "waiting"
           lines.set(`approval:${step}`, { label: title, status: "waiting" })
-          waiting.set(step, { title, summary, ...(links ? { links } : {}) })
+          waiting.set(step, { title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
         },
         ApprovalResolved: ({ step, decision, actor }) => {
           phase = decision === "approved" ? waiting.size > 1 ? "waiting" : "running" : "failure"
