@@ -27,11 +27,12 @@ export const test = CI.step("test", function* () {
 }, { timeout: "30 minutes", checkpoint: "command" });
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
+// 20 minutes: on one GitHub runner it shares 4 vCPU with test, check and tutorial (10m timed out on fe316e8).
 export const oracles = CI.step("oracles", function* () {
   const workspace = yield* install;
   // Like test: the oracles start effect-ci and its tracer, which can't run inside another trace.
   yield* workspace.exec("pnpm -r --if-present test:oracles", { trace: false });
-}, { timeout: "10 minutes", checkpoint: "command" });
+}, { timeout: "20 minutes", checkpoint: "command" });
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
