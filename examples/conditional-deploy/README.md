@@ -59,9 +59,32 @@ The first run publishes a local directory; the second skips it. Edit
 [the shared module](./outputs/shared/message.mjs) and repeat: changed output
 publishes again. Failed publication keeps the previous successful baseline.
 
-## Condition on the event and ref
+## Condition on the event and branch
 
-For event/ref conditions that must appear in a plan, use `CI.when`. Ordinary
-JavaScript branches do not serialize both paths during planning:
+Read the event the workflow callback receives and branch with plain JavaScript:
+
+[`.agents/ci/if-event.ts`](./.agents/ci/if-event.ts "source")
+
+`event.branch` is the short name (`main`); `event.ref` is the full
+`refs/heads/main`. Pull requests and merge-queue checks have another branch, so
+they never deploy.
+
+A plan follows the event it is given, like a run. Preview the run on main:
+
+```sh
+EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main effect-ci --workflow .agents/ci/if-event.ts plan --format=text
+```
+
+```text
+CI plan: conditional-deploy-event
+○ checkout
+○ test
+  $ echo test
+○ deploy depends on checkout after test
+  $ echo deploy
+```
+
+To print the condition in every plan, whatever the event, use `CI.when`. It
+also marks the step skipped in the run summary:
 
 [`.agents/ci.ts`](./.agents/ci.ts#L5-L12 "source")
