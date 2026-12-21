@@ -25,6 +25,9 @@ export const deploy = CI.step("deploy", function* () {
 })
 
 export default CI.on({
-  Push: () => deploy,
+  Push: function* () {
+    yield* CI.all([lint, build])
+    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+  },
   MergeQueue: () => CI.all([lint, build]),
 }).pipe(CI.provide(Slack.layer({ channel: "#deploys" }), Discord.layer))

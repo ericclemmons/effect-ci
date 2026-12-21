@@ -5,7 +5,7 @@ message up to date while it runs.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-Set the tokens in your shell, then run:
+Set the tokens in your shell, then run on `main`:
 
 ```sh
 export SLACK_BOT_TOKEN=xoxb-…

@@ -6,7 +6,7 @@ GitLab and a few other hosted runners), CI runs
 [`npm stage publish`](https://docs.npmjs.com/staged-publishing), and a maintainer
 approves the staged version with 2FA.
 
-This workflow builds, tests and packs, stages the tarball with a publish-only
+On `main`, this workflow builds, tests and packs, stages the tarball with a publish-only
 `NPM_TOKEN`, then asks you. Approving runs `npm stage approve` in your terminal,
 so npm's own 2FA prompt is the approval.
 
@@ -32,6 +32,7 @@ $ ci plan
   $ npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json
 ⏸ Publish to npm? depends on stage
 ○ approve if approved
+  if: ref in [refs/heads/main]
 ```
 
 ```mermaid
@@ -41,7 +42,7 @@ flowchart LR
   step_pack["pack"]
   step_stage["stage"]
   approval_approve{"Publish to npm?"}
-  step_approve["approve"]
+  step_approve["approve (conditional)"]
   step_build --> step_test
   step_test --> step_pack
   step_pack --> step_stage
@@ -50,6 +51,8 @@ flowchart LR
 ```
 
 ## Run it
+
+On `main` (a branch stops at the pack):
 
 ```sh
 export NPM_TOKEN=npm_…   # granular token with publish access, no 2FA bypass
