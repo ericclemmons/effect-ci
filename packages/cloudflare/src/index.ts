@@ -66,6 +66,9 @@ const provisionedByImage = "image provides the setup"
 const provisionedByImageMs = 3_000
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
+/** A check's own checkout: the run's checkout revision it stands for, and what to check out. */
+type ForkCheckout = [revisionId: string, repository: string, revision: string, targetDirectory?: string,
+  options?: WorkspaceContainerOptions, token?: string]
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
 const forkCheckoutLost = "This fork's checkout is gone: its container stopped. Rerun the workflow"
 // Dependency and toolchain inputs. A prepared environment is saved again only when these change.
@@ -191,14 +194,8 @@ interface WorkspaceContainerStub {
   readonly commitLive: (name: string, commit: WorkspaceCommit) => Promise<ContainerSnapshotValue>
   readonly realizeLive: (revisionId: string) => Promise<ContainerSnapshotValue>
   readonly hasForkCheckout: (revisionId: string) => Promise<boolean>
-  readonly checkoutFork: (
-    revisionId: string,
-    repository: string,
-    revision: string,
-    targetDirectory: string,
-    options?: WorkspaceContainerOptions,
-    token?: string,
-  ) => Promise<void>
+  readonly checkoutFork: (...fork: ForkCheckout) => Promise<void>
+  readonly startFork: (revisionId: string, repository: string, revision: string, options?: WorkspaceContainerOptions) => Promise<void>
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
   readonly getCachedFingerprint: () => Promise<string | undefined>
   readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
@@ -640,6 +637,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       (/^(?:.+@)?sha256:[a-f0-9]{64}$/.test(image) || /^cloudflare\/[a-z0-9-]+$/.test(image) ? image : undefined)
   }
 
+  /** Resolves `startFork` once a starting Container answers its first command. */
+  private onStarted: (() => void) | undefined
+  private answers(): void {
+    const started = this.onStarted
+    if (started) void this.container().exec(["true"]).then(run => run.output()).then(() => started(), () => undefined)
+  }
+
   private async ensureRunning(options: WorkspaceContainerOptions = {},
     source?: { readonly repository: string; readonly revision: string }): Promise<void> {
     const container = this.container()
@@ -667,6 +671,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
         enableInternet: true,
       })
+      this.answers()
       await this.waitUntilReady(options)
       // Bookkeeping (when it was last used), not on the start's path.
       this.ctx.waitUntil(this.restoredSnapshot(activeCheckpoint))
@@ -696,6 +701,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
           entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
           enableInternet: true,
         })
+        this.answers()
         await this.waitUntilReady(options)
         this.installedRestored = snapshot === installed
         console.info("[workspace] started from snapshot", { kind, installedKey })
@@ -715,6 +721,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
       enableInternet: true,
     })
+    this.answers()
     if (options.setupCommand) {
       const setupStarted = Date.now()
       const setup = await (await container.exec(["/bin/sh", "-c", options.setupCommand])).output()
@@ -1250,14 +1257,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * run's image and check the commit out, instead of restoring a snapshot. The
    * image provides the environment (tools, a prefetched dependency store); the
    * fork's own commands install from it. A lost fork checks out again. */
-  async checkoutFork(
-    revisionId: string,
-    repository: string,
-    revision: string,
-    targetDirectory = defaultTargetDirectory,
-    options: WorkspaceContainerOptions = {},
-    token?: string,
-  ): Promise<void> {
+  async checkoutFork(...[revisionId, repository, revision, targetDirectory = defaultTargetDirectory, options = {}, token]: ForkCheckout): Promise<void> {
+    // Started by startFork, its setup maybe still running: wait for it. A failed start is tried again.
+    const { forking } = this
+    this.forking = undefined
+    if (forking?.revisionId === revisionId) await forking.done.catch(() => undefined)
     if (!this.container().running) await this.ctx.storage.delete(["workingMutation", "forkCheckout"])
     await this.checkout(repository, revision, targetDirectory, options, token)
     await this.ctx.storage.delete("workingMutation")
@@ -1266,6 +1270,23 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.activeStepId = undefined
     this.dirty = false
   }
+
+  /** Starts the Container of a fork that checks out next, and returns once it answers, so the run's
+   * steps time the start and the checkout apart. What the host sets up in it (nothing, in a baked
+   * image) goes on meanwhile, and counts as the checkout's. */
+  async startFork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions = {}): Promise<void> {
+    if (this.forking?.revisionId !== revisionId) {
+      if (this.container().running) return
+      await this.ctx.storage.delete(["workingMutation", "forkCheckout"])
+      const started = new Promise<void>(resolve => { this.onStarted = resolve })
+      const done = this.ensureRunning(options, { repository, revision }).finally(() => { this.onStarted = undefined })
+      this.ctx.waitUntil(done.catch(() => undefined))
+      this.forking = { revisionId, started, done }
+    }
+    const { started, done } = this.forking
+    await Promise.race([started, done])
+  }
+  private forking: { readonly revisionId: string; readonly started: Promise<void>; readonly done: Promise<void> } | undefined
 
   /** Snapshot a live revision for a fork or an output inspection, once. */
   async realizeLive(revisionId: string): Promise<ContainerSnapshotValue> {
@@ -1768,6 +1789,15 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id)) return
     await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
+  /** The fork's Container start as a step of its own (`start:"<step>"`), before the step's first
+   * operation, so a run shows its starts apart from its checkouts. */
+  const forkStarts = new Set<string>()
+  const startFork = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
+    if (!options.checkEvents || !input?.checkout || activeBodies.has(stepId) || forkStarts.has(stepId) || await routes.get(stepId) === primaryName) return
+    forkStarts.add(stepId)
+    await options.step.do(`start:${JSON.stringify(stepId)}`, () =>
+      container.startFork(input.id, options.repository, options.revision, stepContainer(stepId)))
+  }
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
   let environmentFingerprint: string | undefined
@@ -2007,6 +2037,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               if (!await options.step.do(at, () => slots.acquire(stepId)))
                 await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId), timeout: "24 hours" })
             }
+            await startFork(stepId, container, input)
             // A platform fault (a deploy or reset restarts the Object, its Container is gone) loses a
             // launch's result, never the check's: it launches again in a fresh Container, the step's
             // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).
@@ -2086,6 +2117,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
+          await startFork(stepId, container, input)
 
           return fileOperation(stepId, "exists", async () => {
             await forkFrom(stepId, container, input)
@@ -2107,6 +2139,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
 
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
+          await startFork(stepId, container, input)
 
           return fileOperation(stepId, "read", async () => {
             await forkFrom(stepId, container, input)

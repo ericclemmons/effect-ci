@@ -55,29 +55,37 @@ test("one cold checkout among three runs is noise; a plan's Container in one of 
     [`plan used a Container and should need none (${recorded["slow"]!.run})`])
 })
 
-test("a slow start is unknown and counts; only the host's word that the image was pulled makes it cold", () => {
-  const slow = checkBudgets(budgets, [phases("coldCheckout")])
-  assert.deepEqual([slow.starts.warm, slow.starts.cold, slow.cold], [0, 0, undefined])
-  assert.match(renderBudgets(slow), /^container start .* unknown/m)
-  assert.match(renderBudgets(slow), /no evidence of warm or cold: unknown, counted in the budget/)
+/** The recorded run as a host that times each start on its own records it: `seconds` of the first step. */
+const timed = (name: string, starts: Readonly<Record<string, number>>) => phases(name, Object.entries(starts).map(([check, seconds]) => {
+  const first = Math.min(...recorded[name]!.steps.filter(([step]) => step.startsWith(`file:["${check}"`)).map(([, start]) => start))
+  return [`start:"${check}"-1`, first, first + seconds * 1000] as const
+}))
 
+test("a Container start over 2 s is cold, listed apart; its checkout isn't part of it and still counts", () => {
   const before = phases("slow")
-  const cold = phases("slow", [[`image:"${before.check}":pulled-1`, 1, 2]])
-  const theirs = before.starts!.find(start => start.check === before.check)!.seconds
-  assert.equal(cold.check, before.check)
-  assert.ok(cold.seconds["container start"]! !== undefined)
-  // Every other phase still counts, the cold check's own install included.
-  assert.deepEqual({ ...cold.seconds, "container start": 0 }, { ...before.seconds, "container start": 0 })
-  assert.equal(cold.seconds["container start"], Math.max(...before.starts!.filter(start => start.check !== before.check).map(start => start.seconds)))
-  const report = checkBudgets(budgets, [cold])
-  assert.deepEqual(report.cold, { count: 1, medianS: theirs, worstS: theirs })
-  assert.match(renderBudgets(report), new RegExp(`^cold starts .*: 1, median ${theirs.toFixed(1)}s, worst ${theirs.toFixed(1)}s$`, "m"))
+  assert.ok(before.starts!.every(start => start.kind === "unknown"))
+  assert.match(renderBudgets(checkBudgets(budgets, [before])), /timed with their checkout: unknown, counted in the budget/)
+  const check = before.check!, whole = before.seconds["container start"]!
+
+  // A fast start with a slow checkout is warm: the checkout phase takes the rest.
+  const warm = timed("slow", { [check]: 0.2 })
+  assert.equal(warm.starts!.find(start => start.check === check)!.kind, "warm")
+  assert.equal(warm.seconds["container start"], 0.2)
+  assert.ok(Math.abs(warm.seconds.checkout! - before.seconds.checkout! - (whole - 0.2)) < 0.15, JSON.stringify(warm.seconds))
+  assert.ok(checkBudgets(budgets, [warm]).rows.find(row => row.phase === "checkout")!.over)
+
+  const all = Object.fromEntries(before.starts!.map(start => [start.check, 0.2]))
+  const report = checkBudgets(budgets, [timed("slow", { ...all, [check]: 9 })])
+  assert.deepEqual(report.starts, { warm: before.starts!.length - 1, cold: 1, unknown: 0 })
+  assert.deepEqual(report.cold, { count: 1, medianS: 9, worstS: 9 })
+  assert.equal(report.rows.find(row => row.phase === "container start")!.actualS, 0.2)
+  assert.match(renderBudgets(report), /^container start .*  warm$/m)
+  assert.match(renderBudgets(report), /^cold starts .*: 1, median 9\.0s, worst 9\.0s$/m)
 })
 
 test("all starts cold: no container start to judge", () => {
-  const report = checkBudgets(budgets, [phases("slow", phases("slow").starts!.map(({ check }) => [`image:"${check}":pulled-1`, 1, 2] as const))])
+  const report = checkBudgets(budgets, [timed("slow", Object.fromEntries(phases("slow").starts!.map(({ check }) => [check, 3])))])
   assert.equal(report.rows.some(row => row.phase === "container start"), false)
-  assert.equal(report.starts.unknown, 0)
 })
 
 test("a step that waits for the checks to end isn't the slowest to start", () => {
