@@ -104,7 +104,9 @@ The docs Worker serves static assets only and has no service bindings or secrets
 The `Publish documentation` job in `.github/workflows/docs.yml` publishes `main`
 after its checks complete: it collects `/readiness.json`, runs every recipe on the
 Effect CI host for Hosted results (`/hosted.json`), builds and deploys to the
-personal account. It needs the repository variable `EFFECT_CI_REMOTE_URL` and the
+personal account. With `skip_recipes`, as every release dispatches it, it does
+neither and keeps both published results. `/commit.json` names the commit the docs were
+built from; a publish never replaces a newer one. It needs the repository variable `EFFECT_CI_REMOTE_URL` and the
 secrets `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (an Access service token
 for the host, which it also pushes with) and `DOCS_CLOUDFLARE_API_TOKEN` (deploys
 `effect-ci-docs`). Other builds reuse the last published snapshots.

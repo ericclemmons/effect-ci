@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_recipes:
-        description: Keep the published Hosted results; don't push to the Effect CI host
+        description: Keep the published check and Hosted results; don't wait for checks or push to the Effect CI host
         type: boolean
         default: false
 
@@ -65,14 +65,17 @@ jobs:
         run: |
           sha=$(git log -1 --format=%H --invert-grep --grep='^chore(release): ' HEAD)
           git checkout --quiet "$sha"
-          echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"
+          echo "DOCS_COMMIT=$sha" >> "$GITHUB_ENV"
+          if [ "$SKIP" != true ]; then echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"; fi
+        env:
+          SKIP: ${{ inputs.skip_recipes }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
       - name: Collect completed checks for this main commit
         id: snapshot
-        run: node apps/docs/scripts/snapshot.mjs --wait
+        run: node apps/docs/scripts/snapshot.mjs ${{ inputs.skip_recipes && '--published' || '--wait' }}
       - uses: pnpm/action-setup@v4
         if: steps.snapshot.outputs.ready == 'true'
       - run: pnpm install --frozen-lockfile
