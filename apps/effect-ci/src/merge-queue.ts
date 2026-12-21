@@ -246,11 +246,13 @@ export class BranchQueue implements MergeQueue {
   }
 }
 
-/** The end of a run: its deploy credentials are revoked, and only then does its queue hear that it
- * passed. One whose revocation fails does not land: it says nothing, and its instance reads errored. */
-export const settleRun = async ({ passed, revoke, nudge }: {
+/** The end of a run: its deploy credentials are revoked, and only then does anything land: a commit
+ * pushed straight to Artifacts (`land`), or its queue's entry, told that it passed. One whose
+ * revocation fails does not land: it says nothing, and its instance reads errored. */
+export const settleRun = async ({ passed, revoke, land, nudge }: {
   readonly passed: boolean;
   readonly revoke: () => Promise<unknown>;
+  readonly land?: () => Promise<unknown>;
   readonly nudge: (passed: boolean) => Promise<unknown>;
 }) => {
   try { await revoke(); }
@@ -259,6 +261,8 @@ export const settleRun = async ({ passed, revoke, nudge }: {
     if (passed) throw Error(`Its checks passed, but its deploy credentials could not be revoked, so it does not land: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     throw error;
   }
+  try { if (passed) await land?.(); }
+  catch (error) { await nudge(false); throw error; }
   await nudge(passed);
 };
 

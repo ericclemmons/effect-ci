@@ -260,6 +260,23 @@ test("a run whose checks passed but whose deploy credentials are not revoked doe
   assert.deepEqual((await again).report, ["unpack ok", "ok refs/heads/main"]);
 });
 
+test("a commit pushed straight to Artifacts lands only once its run's deploy credentials are revoked, and not when that fails", async t => {
+  const { refs, workflow, environment, index, dispatch, restore } = host();
+  t.after(restore);
+  const run = async (revision: string, revoke: () => Promise<unknown>) => {
+    await dispatch(revision);
+    assert.equal(refs.get("refs/heads/main"), base, "taken back while it is checked");
+    return settleRun({ passed: true, revoke, nudge: async () => {},
+      land: () => landPendingMerge(environment, index, "walkthrough", revision, workflow, { queue: { base: "main" } }) });
+  };
+  await assert.rejects(run(fresh, async () => { throw Error("Cloudflare API 500"); }), /could not be revoked/);
+  assert.equal(refs.get("refs/heads/main"), base, "main does not move");
+  let atRevoke: string | undefined;
+  await run(other, async () => { atRevoke = refs.get("refs/heads/main"); });
+  assert.equal(atRevoke, base, "nothing lands before its credentials are revoked");
+  assert.equal(refs.get("refs/heads/main"), other);
+});
+
 test("two pushes race for main: both land, in line; the second is rebased onto the first and told its new sha", async t => {
   const { refs, created, push, filesAt, history, restore } = host();
   t.after(restore);

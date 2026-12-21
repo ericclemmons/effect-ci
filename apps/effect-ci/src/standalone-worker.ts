@@ -795,12 +795,6 @@ export class EffectCIWorkflow extends RunWorkflow {
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
         (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
         needed => choose(`${needed.image}: dependencies`, needed));
-      // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
-      const repo = artifactsRepoName(environment, event.payload.repository);
-      // Only its MergeQueue run lands it: any other run of the commit checked another event.
-      const queue = event.payload.trigger === "remote" ? event.payload.queue : undefined;
-      if (repo && queue) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
-        effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], { queue }));
       passed = true;
       return result;
     }
@@ -816,6 +810,15 @@ export class EffectCIWorkflow extends RunWorkflow {
           if (deployCredentialsEnabled(environment))
             await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
               () => revokeRunCredentials(environment, event.instanceId));
+        },
+        // A plain git push the host took back off the default branch lands now that it passed. Only its
+        // MergeQueue run lands it: any other run of the commit checked another event.
+        land: async () => {
+          if (repo && event.payload.trigger === "remote" && event.payload.queue) {
+            const run = { queue: event.payload.queue };
+            await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
+              effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], run));
+          }
         },
         nudge: async passed => {
           if (repo && typeof queue === "string")
