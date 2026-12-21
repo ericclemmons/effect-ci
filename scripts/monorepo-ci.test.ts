@@ -125,9 +125,10 @@ test("native Cloudflare runs the same root graph, without a custom deployment pr
   assert.doesNotMatch(native, /publishPlatform|nativeMonorepoProgram|finalize:|versions\//);
 });
 
-test("GitHub runs supporting checks without Cloudflare deployment credentials", () => {
+test("GitHub pushes the checks to the Effect CI host, without Cloudflare deployment credentials", () => {
   const yaml = readFileSync(".github/workflows/monorepo.yml", "utf8");
-  assert.match(yaml, /workflow: \.agents\/ci\/checks\.ts/);
+  assert.match(yaml, /effect-ci@latest push --format=text/);
+  assert.doesNotMatch(yaml, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
   assert.doesNotMatch(yaml, /cloudflare-deploy|deployPlatform/);
   const reusable = readFileSync(".github/workflows/effect-ci.yml", "utf8");
   assert.doesNotMatch(reusable, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
