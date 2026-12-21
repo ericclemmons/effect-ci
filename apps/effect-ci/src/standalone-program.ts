@@ -66,6 +66,19 @@ export const managedImage = "cloudflare/debian-trixie";
 
 export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alpha"] as const;
 
+/** Replaces an installed CLI's own files with `version`'s: one download, unpacked beside it and moved in. Fails, for a
+ * whole install, when there is no CLI yet or the new one has other dependencies. */
+const swapCli = (version: string) => `{ d="$(npm root --global)/effect-ci" && [ -f "$d/package.json" ] && t="$(mktemp -d "$d.XXXXXX")" && ` +
+  `npm pack effect-ci@${version} --silent --pack-destination "$t" >/dev/null && tar -xzf "$t/effect-ci-${version}.tgz" -C "$t" --no-same-owner && ` +
+  `node -e 'const fs = require("node:fs"), { join } = require("node:path"), [from, to] = process.argv.slice(1)
+const read = path => JSON.parse(fs.readFileSync(join(path, "package.json"), "utf8")), next = read(from), now = read(to)
+if (next.bundleDependencies) process.exit(1)
+for (const field of ["dependencies", "optionalDependencies", "bin"]) if (JSON.stringify(next[field]) !== JSON.stringify(now[field])) process.exit(1)
+for (const name of fs.readdirSync(to)) if (name !== "node_modules") fs.rmSync(join(to, name), { recursive: true })
+for (const name of fs.readdirSync(from)) fs.renameSync(join(from, name), join(to, name))
+for (const path of Object.values(next.bin)) fs.chmodSync(join(to, path), 0o755)' "$t/package" "$d" && ` +
+  `[ "$(effect-ci --version 2>/dev/null)" = '${version}' ]; r=$?; [ -z "\${t:-}" ] || rm -rf "$t"; [ $r = 0 ]; }`;
+
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
@@ -77,7 +90,8 @@ export const standaloneSetup = (cliVersion: string) => [
     "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
-  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ]`} || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
+  // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
+  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.

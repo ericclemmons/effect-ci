@@ -12,8 +12,8 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
 test("standalone uid/non-login policy cannot restore the old root runner's transport snapshot", async () => {
@@ -132,17 +132,44 @@ test("the self-host provisions the managed image as root, then runs project comm
 });
 
 test("a baked image's effect-ci CLI is kept only at the host's version", () => {
-  const line = selfHostContainerOptions(undefined, "0.1.2").setupCommand.split("\n").find(line => line.includes("effect-ci@0.1.2"))!;
-  const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
+  const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   try {
-    writeFileSync(join(bin, "npm"), "#!/bin/sh\necho installed $*\n", { mode: 0o755 });
-    const run = (version: string) => {
-      writeFileSync(join(bin, "effect-ci"), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
-      return execFileSync("/bin/sh", ["-c", line], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    const bin = join(root, "bin"), installed = join(root, "lib/effect-ci"), next = join(root, "next/package");
+    const put = (path: string, content: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content); };
+    // `npm pack` gives the release; anything else is a whole install.
+    mkdirSync(bin);
+    writeFileSync(join(bin, "npm"), `#!/bin/sh\ncase "$1" in root) echo ${root}/lib;; pack) tar -czf "$5/effect-ci-0.1.2.tgz" -C ${root}/next package;; *) echo installed $*;; esac\n`, { mode: 0o755 });
+    symlinkSync(join(installed, "cli.sh"), join(bin, "effect-ci"));
+    symlinkSync(process.execPath, join(bin, "node"));
+    const cli = (to: string, version: string, dependencies: object) => {
+      rmSync(to, { recursive: true, force: true });
+      put(join(to, "package.json"), JSON.stringify({ version, dependencies, bin: { "effect-ci": "./cli.sh" } }));
+      put(join(to, "cli.sh"), `#!/bin/sh\necho ${version}\n`);
+      chmodSync(join(to, "cli.sh"), 0o755);
+      put(join(to, "dist/node_modules/own/index.js"), version);
+      put(join(to, `only-${version}`), "");
     };
-    assert.equal(run("0.1.2"), "");
-    assert.match(run("0.1.1"), /installed .*effect-ci@0\.1\.2/);
-  } finally { rmSync(bin, { recursive: true, force: true }); }
+    const run = () => execFileSync("/bin/sh", ["-c", line], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    cli(next, "0.1.2", { effect: "4" });
+    cli(installed, "0.1.2", { effect: "4" });
+    assert.equal(run(), "");
+    // The same dependencies: only the CLI's own files change.
+    cli(installed, "0.1.1", { effect: "4" });
+    put(join(installed, "node_modules/effect/index.js"), "kept");
+    assert.equal(run(), "");
+    assert.equal(execFileSync(join(bin, "effect-ci"), { encoding: "utf8" }), "0.1.2\n");
+    assert.deepEqual(readdirSync(installed).sort(), ["cli.sh", "dist", "node_modules", "only-0.1.2", "package.json"]);
+    assert.equal(readFileSync(join(installed, "dist/node_modules/own/index.js"), "utf8"), "0.1.2");
+    assert.equal(readFileSync(join(installed, "node_modules/effect/index.js"), "utf8"), "kept");
+    // Other dependencies, or no CLI yet: a whole install.
+    cli(installed, "0.1.1", { effect: "3" });
+    assert.match(run(), /installed .*effect-ci@0\.1\.2/);
+    assert.deepEqual(readdirSync(join(root, "lib")), ["effect-ci"], "nothing left beside it");
+    rmSync(installed, { recursive: true });
+    assert.match(run(), /installed .*effect-ci@0\.1\.2/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("every start lets a step map more address space than the Container's memory, like ubuntu-latest (#847)", () => {

@@ -262,7 +262,7 @@ start from it:
   and needs no Docker on your machine.
 
 - **What makes a new image:** the lockfile, a workspace manifest, `.npmrc`, pnpm settings, patches,
-  `file:` dependencies, a workspace package's programs, or a new host version. The build sees only
+  `file:` dependencies, a workspace package's programs, or an Effect CI version with other dependencies. The build sees only
   these files.
 - **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
   its own checkout.
