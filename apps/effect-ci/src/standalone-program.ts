@@ -1,6 +1,7 @@
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
 
@@ -335,9 +336,10 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
 
 /** A plan that failed with CI_IMAGE_REQUIRED fails its step with the same message: the host's
  * inRequiredImage reads it and runs the whole run again in that image. */
-export const imageRequired = (planned: unknown): Effect.Effect<void, Error> => {
+export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ readonly message: string }> {}
+export const imageRequired = (planned: unknown): Effect.Effect<void, PlanImageRequired> => {
   const message = (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
-  return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? Effect.fail(new Error(message)) : Effect.void;
+  return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? Effect.fail(new PlanImageRequired({ message })) : Effect.void;
 };
 
 /** Where the host checks a run's commit out (the runner's default target directory). */
