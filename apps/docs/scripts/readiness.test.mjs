@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { forward, cellResult, complete, hostedResult, validateHosted, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
+import { forward, cellResult, complete, hostedConclusion, hostedResult, validateHosted, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
 
 test("the built features page contains the completed snapshot without browser requests", async () => {
   const snapshot = await loadReadiness()
@@ -110,6 +110,21 @@ test("hosted cells come from host runs and never hide a missing or failed run", 
   assert.equal(absent.state, "not run on the host")
   assert.equal(hostedResult(validateHosted(null), "node-npm").state, "not run (no hosted results)")
   assert.throws(() => validateHosted({ sha: "short", runs: [] }), /Invalid hosted snapshot/)
+})
+
+test("a hosted run that ran no step is not run, never a pass", () => {
+  const conclude = (...statuses) => hostedConclusion({ status: "complete", output: { nodes: [{ id: "checkout", status: "complete" },
+    ...statuses.map((status, index) => ({ id: `step ${index}`, status }))] } })
+  assert.equal(conclude(), "skipped")
+  assert.equal(conclude("skipped", "skipped"), "skipped")
+  assert.equal(conclude("complete", "skipped"), "success")
+  assert.equal(conclude("reused"), "success")
+  assert.equal(conclude("complete", "failed"), "failure")
+  assert.equal(hostedConclusion({ status: "complete" }), "skipped")
+  assert.equal(hostedConclusion({ status: "errored" }), "failure")
+  const cell = hostedResult({ sha: "a".repeat(40), host: "https://host", runs: [{ recipe: "retry", conclusion: "skipped", instanceId: "r", url: "https://host/runs/r" }] }, "retry")
+  assert.equal(cell.reported || cell.passing || cell.failing, false)
+  assert.match(cell.state, /^not run/)
 })
 
 test("docs only move forward, from one queue", () => {
