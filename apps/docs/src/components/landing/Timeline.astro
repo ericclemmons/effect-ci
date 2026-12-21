@@ -9,22 +9,23 @@ export type Step = { label: string; start: number; end: number; state?: "ok" | "
 export type Lane = { name: string; tone: "effect" | "github"; steps: Step[]; total: { at: number; text: string }; href?: string }
 interface Props {
   lanes: Lane[]; max: number; ms?: number; tick?: { every: number; unit: string }
-  marker?: { at: number; label?: string }; label?: string; tail?: string; class?: string
+  marker?: { at: number; label?: string } | { at: number; label?: string }[]; label?: string; tail?: string; class?: string
 }
-const { lanes, max, ms = 1000, tick, marker } = Astro.props
+const { lanes, max, ms = 1000, tick } = Astro.props
+const markers = Astro.props.marker ? [Astro.props.marker].flat() : []
 const pct = (n: number) => `${Math.min(100, (n / max) * 100)}%`
 const at = (n: number) => Math.round(n * ms)
-const clear = (t: number) => !marker?.label || Math.abs(t - marker.at) > max * 0.03
+const clear = (t: number) => markers.every(marker => !marker.label || Math.abs(t - marker.at) > max * 0.03)
 const ticks = tick ? Array.from({ length: Math.floor(max / tick.every) + 1 }, (_, i) => Number((i * tick.every).toFixed(4))) : []
 const style = [Astro.props.label && `--lane-label:${Astro.props.label}`, Astro.props.tail && `--lane-tail:${Astro.props.tail}`].filter(Boolean).join(";") || undefined
 ---
 <div class:list={["timeline", Astro.props.class]} style={style} data-span={Math.round(max * ms)}>
   <b class="scrub" aria-hidden="true"></b>
-  {(tick || marker) && <div class="head" aria-hidden="true">
+  {(tick || markers.length > 0) && <div class="head" aria-hidden="true">
     <span></span>
     <span class="axis">
       {ticks.map((t, i) => clear(t) && <em class:list={["t", { odd: i % 2 === 1 }]} style={`--x:${pct(t)}`}>{t}{tick!.unit}</em>)}
-      {marker && <b class="flag" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}>{marker.label}</b>}
+      {markers.map(marker => <b class="flag" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}>{marker.label}</b>)}
     </span>
     <span></span>
   </div>}
@@ -40,7 +41,7 @@ const style = [Astro.props.label && `--lane-label:${Astro.props.label}`, Astro.p
         </span>
       </span>
       <span class="track" role="img" aria-label={`${lane.name}: ${lane.steps.map(step => step.label).join(", ")}, ${lane.total.text}`}>
-        {marker && <b class="marker" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}></b>}
+        {markers.map(marker => <b class="marker" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}></b>)}
         {lane.steps.map(step => <span class:list={["seg", step.state, step.tone, `t${step.track ?? 0}`]} style={`--l:${pct(step.start)};--w:${pct(step.end - step.start)}`}
           title={step.label} tabindex="0" data-start={at(step.start)} data-end={at(step.end)}><i></i></span>)}
       </span>

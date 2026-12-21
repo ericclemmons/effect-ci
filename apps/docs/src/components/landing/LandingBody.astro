@@ -18,6 +18,7 @@ import Race from "./Race.astro"
 import Approvals from "./Approvals.astro"
 import AgentLoop from "./AgentLoop.astro"
 import CloudflareHub from "./CloudflareHub.astro"
+import CaseFlow from "./CaseFlow.astro"
 
 const g = week.github.totals, e = week.effect.totals
 const s = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}s`
@@ -31,46 +32,68 @@ const events = [
   { id: "rebase", label: "Rebase and merge", sub: "same files" },
 ].map(event => ({ ...event, scene: replay.scenes.find(scene => scene.id === event.id)! }))
 
-// examples/supersede-by-inputs, as a trace, with real check names: while lint and test run
-// on commit #1, commit #2 changes test/. Effect CI restarts test and keeps lint, whose pass
-// counts for commit #2 (the example's real `ci run -v` lines, trimmed); GitHub's concurrency
-// group cancels both and runs both again. Units: seconds, replayed at 40 ms each.
-const supersede = { max: 115, ms: 40, push: 40 }
+// Never throw away work: the page's example app on a branch, recorded with `ci run -v`
+// (lint + test + build, local, Vitest and oxlint run directly: Vite+ scripts don't supersede
+// yet). Two more commits land while test runs; each changes only test/. Effect CI restarts
+// test each time and never reruns lint, which doesn't read test/. The GitHub side is
+// modeled: `concurrency: cancel-in-progress` with the same step times and no job setup, which
+// flatters GitHub. Units: seconds.
+const commits = [{ at: 2.07, sha: "ba041d3" }, { at: 4.17, sha: "bcbfa75" }]
+const supersede = { max: 8.4 }
 const supersedeLanes: Lane[] = [
-  { name: "Effect CI", tone: "effect", total: { at: 86, text: "86s" }, steps: [
-    { label: "▸ lint", start: 0, end: 70, track: 0 },
-    { label: "▸ test", start: 0, end: 40, state: "cancelled", track: 1 },
-    { label: "▸ test · commit #2", start: 41, end: 86, track: 1 },
+  { name: "Effect CI", tone: "effect", total: { at: 7.91, text: "lint ×1" }, steps: [
+    { label: "▸ lint", start: 0.36, end: 0.63, track: 0 },
+    { label: "▸ test", start: 0.44, end: 2.12, state: "cancelled", track: 1 },
+    { label: "▸ test · ba041d3", start: 2.16, end: 4.27, state: "cancelled", track: 1 },
+    { label: "▸ test · bcbfa75", start: 4.32, end: 7.6, track: 1 },
+    { label: "▸ build", start: 7.63, end: 7.91, track: 0 },
   ] },
-  { name: "GitHub Actions", tone: "github", total: { at: 112, text: "112s" }, steps: [
-    { label: "▸ lint", start: 0, end: 40, state: "cancelled", track: 0 },
-    { label: "▸ test", start: 0, end: 40, state: "cancelled", track: 1 },
-    { label: "▸ lint · commit #2", start: 42, end: 112, track: 0 },
-    { label: "▸ test · commit #2", start: 42, end: 87, track: 1 },
+  { name: "GitHub Actions", tone: "github", total: { at: 8.02, text: "lint ×3" }, steps: [
+    { label: "▸ lint", start: 0.36, end: 0.63, track: 0 },
+    { label: "▸ test", start: 0.44, end: 2.07, state: "cancelled", track: 1 },
+    { label: "▸ lint · ba041d3", start: 2.43, end: 2.7, track: 0 },
+    { label: "▸ test · ba041d3", start: 2.51, end: 4.17, state: "cancelled", track: 1 },
+    { label: "▸ lint · bcbfa75", start: 4.53, end: 4.8, track: 0 },
+    { label: "▸ test · bcbfa75", start: 4.61, end: 7.71, track: 1 },
+    { label: "▸ build", start: 7.74, end: 8.02, track: 0 },
   ] },
 ]
-const at = (unit: number) => unit * supersede.ms
 const supersedeEffect = [
   { text: "$ ci run -v", at: 0 },
-  { text: "▸ [lint] vp lint src: cache miss", at: at(1) },
-  { text: "▸ [test] vp test: cache miss", at: at(1) },
-  { text: "$ git commit -qam \"commit #2\"", at: at(40) },
-  { text: "✗ [test] vp test: superseded by commit #2: 'test/math.test.ts' changed, cancelled and rerunning on commit #2", at: at(41) },
-  { text: "▸ [lint] vp lint src: commit #2 landed on feature, inputs unchanged: keeps running for commit #2", at: at(41) },
-  { text: "✓ [lint] vp lint src: passed on commit #1, counts for commit #2: inputs unchanged", at: at(70) },
-  { text: "✓ test", at: at(86) },
+  { text: "[lint] cache miss, 'src/port.test.ts' changed", at: 358 },
+  { text: "[test] cache miss, 'src/port.test.ts' changed", at: 444 },
+  { text: "$ oxlint src", at: 554 },
+  { text: "Found 0 warnings and 0 errors.", at: 627 },
+  { text: " ✓ src/port.test.ts (2 tests) 2ms", at: 846 },
+  { text: "[test] pnpm test: superseded by ba041d3: 'test/server.test.ts' changed, cancelled and rerunning on ba041d3", at: 2118, mark: true },
+  { text: "$ vitest run", at: 2161 },
+  { text: "[test] pnpm test: superseded by bcbfa75: 'test/server.test.ts' changed, cancelled and rerunning on bcbfa75", at: 4272, mark: true },
+  { text: "$ vitest run", at: 4316 },
+  { text: " ✓ test/server.test.ts (1 test) 3004ms", at: 7596 },
+  { text: "[build] cache miss, 'src/port.ts' changed", at: 7627 },
+  { text: "✓ built in 19ms", at: 7897 },
+  { text: "✓ lint depends on install", at: 7913 },
+  { text: "✓ test depends on install", at: 7913 },
+  { text: "✓ build depends on install, lint, test", at: 7913 },
 ]
+const cancel = "Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists"
 const supersedeGithub = [
   { text: "$ git push", at: 0 },
-  { text: "▸ lint", at: at(1) },
-  { text: "▸ test", at: at(1) },
-  { text: "$ git push", at: at(40) },
-  { text: "✗ lint: Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists", at: at(41) },
-  { text: "✗ test: Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists", at: at(41) },
-  { text: "▸ lint", at: at(42) },
-  { text: "▸ test", at: at(42) },
-  { text: "✓ test", at: at(87) },
-  { text: "✓ lint", at: at(112) },
+  { text: "▸ lint", at: 360 },
+  { text: "▸ test", at: 440 },
+  { text: "✓ lint", at: 630 },
+  { text: "$ git push", at: 2070 },
+  { text: `✗ test: ${cancel}`, at: 2080, mark: true },
+  { text: "▸ lint", at: 2430 },
+  { text: "▸ test", at: 2510 },
+  { text: "✓ lint", at: 2700 },
+  { text: "$ git push", at: 4170 },
+  { text: `✗ test: ${cancel}`, at: 4180, mark: true },
+  { text: "▸ lint", at: 4530 },
+  { text: "▸ test", at: 4610 },
+  { text: "✓ lint", at: 4800 },
+  { text: "✓ test", at: 7710 },
+  { text: "✓ build", at: 8020 },
 ]
 // The one example on this page: install → lint + test (at once) → build → cf deploy, which
 // asks a human first on main. Every Effect CI terminal below is real output of this file
@@ -206,6 +229,18 @@ const approvalLayers = {
 // A Turborepo with no .agents/ci.ts (examples/turbo-ci's packages, root scripts calling
 // turbo): `ci list` and `ci run build check`, run locally. build and check share
 // checkout and install, then run at once; Turbo reported 768 ms and 819 ms.
+// Monorepos with no .agents/ci.ts, run locally and recorded with timestamps (`ci run -v`):
+// a Vite+ workspace (vite-plus 1.8.0: core, then web and admin, which import core) and a
+// Turborepo (turbo 2.11.10, cold: --force, no turbo cache). Times are seconds from the
+// prompt; the terminal and the timeline share them.
+const vpRoot = `{
+  "name": "my-monorepo",
+  "scripts": {
+    "lint": "vp run -r lint",
+    "test": "vp run -r test",
+    "build": "vp run -r build"
+  }
+}`
 const turboJson = `{
   "tasks": {
     "build": {
@@ -217,53 +252,53 @@ const turboJson = `{
     }
   }
 }`
-const turboMatrix = `on: push
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        package: [core, web, admin]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npx turbo run build check --filter=@turbo-ci/\${{ matrix.package }}...`
-// A Vite+ project with no .agents/ci.ts: run.tasks in vite.config.ts are the actions.
-// `ci list` and `ci run lint test build`, run locally with vite-plus 1.8.0; each task
-// runs through `vp run --cache` after one shared install.
-const viteConfig = `import { defineConfig } from "vite-plus"
-
-export default defineConfig({
-  run: {
-    tasks: {
-      lint: { command: "node scripts/lint.mjs" },
-      test: { command: "node scripts/test.mjs" },
-      build: { command: "node scripts/build.mjs" },
-    },
-  },
-})`
-const viteMatrix = `on: push
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        task: [lint, test, build]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npx vp run \${{ matrix.task }}`
+const list = (name: string, commands: string[]) => [
+  { text: "$ ci list", at: 0 }, { text: `Workflow: ${name}`, at: 0 }, { text: "Run commands:", at: 0 },
+  ...commands.map(command => ({ text: `  ci run ${command}`, at: 0 })), { text: "", at: 0 },
+]
+const off = 300
+const vpLines = [
+  ...list("my-monorepo", ["build", "lint", "test"]),
+  { text: "$ ci run lint test build", at: 100 },
+  ...([
+    [875, "~/packages/core$ vp test run"], [876, "~/packages/core$ vp lint src"], [877, "~/packages/core$ vp build"],
+    [1027, "✓ built in 10ms"], [1047, "~/packages/web$ vp build"], [1052, "~/packages/admin$ vp build"],
+    [1168, " ✓ src/index.test.ts (1 test) 1ms"], [1171, "vp run: 3/3 successful."],
+    [1219, "~/packages/web$ vp test run"], [1225, "~/packages/admin$ vp test run"],
+    [1351, "Found 0 warnings and 0 errors."], [1356, "~/packages/web$ vp lint src"], [1365, "~/packages/admin$ vp lint src"],
+    [1491, "      Tests  1 passed (1)"], [1503, "vp run: 3/3 successful."], [1536, "vp run: 3/3 successful."],
+    [1540, "✓ build depends on install"], [1540, "✓ lint depends on install"], [1540, "✓ test depends on install"],
+  ] as const).map(([at, text]) => ({ text, at: at + off })),
+]
+const seg = (label: string, start: number, end: number, track: 0 | 1 = 0) => ({ label, start: (start + off) / 1000, end: (end + off) / 1000, track })
+const ms = (n: number) => `${n}ms`
+const vpLanes: Lane[] = [
+  { name: "install", tone: "effect", total: { at: (602 + off) / 1000, text: ms(51) }, steps: [seg("pnpm install", 551, 602)] },
+  { name: "build", tone: "effect", total: { at: (1171 + off) / 1000, text: ms(294) }, steps: [seg("▸ core", 877, 1027), seg("▸ web, admin", 1047, 1166, 1)] },
+  { name: "test", tone: "effect", total: { at: (1503 + off) / 1000, text: ms(628) }, steps: [seg("▸ core", 875, 1171), seg("▸ web, admin", 1219, 1491, 1)] },
+  { name: "lint", tone: "effect", total: { at: (1536 + off) / 1000, text: ms(660) }, steps: [seg("▸ core", 876, 1351), seg("▸ web, admin", 1356, 1497, 1)] },
+]
+const turboLines = [
+  ...list("my-monorepo", ["build", "check"]),
+  { text: "$ ci run build check --force", at: 100 },
+  ...([
+    [1408, "added 9 packages, and audited 13 packages in 957ms"],
+    [2116, "   • Running check in 3 packages"], [2116, "   • Running build in 3 packages"],
+    [2118, "@turbo-ci/core:build: cache miss, executing 77863f0827535e51"],
+    [2118, "@turbo-ci/core:check: cache miss, executing a389e618098ee3c7"],
+    [2668, "@turbo-ci/web:check: cache miss, executing 0edc2abd6572101b"],
+    [2668, "@turbo-ci/admin:check: cache miss, executing 1519dccec52a6161"],
+    [2668, "@turbo-ci/web:build: cache miss, executing 1130a8e9789af35f"],
+    [2668, "@turbo-ci/admin:build: cache miss, executing ddc8805138086805"],
+    [2840, " Tasks:    3 successful, 3 total"], [2840, "  Time:    728ms"],
+    [2896, " Tasks:    4 successful, 4 total"], [2896, "  Time:    785ms"],
+    [2912, "✓ build depends on install"], [2912, "✓ check depends on install"],
+  ] as const).map(([at, text]) => ({ text, at: at + off })),
+]
 const turboLanes: Lane[] = [
-  { name: "build", tone: "effect", total: { at: 0.768, text: "768ms" }, steps: [{ label: "turbo run build · core, web, admin", start: 0, end: 0.768 }] },
-  { name: "check", tone: "effect", total: { at: 0.819, text: "819ms" }, steps: [{ label: "turbo run check · core, web, admin", start: 0, end: 0.819 }] },
+  { name: "install", tone: "effect", total: { at: (1408 + off) / 1000, text: "npm ci" }, steps: [seg("npm install", 360, 1408)] },
+  { name: "build", tone: "effect", total: { at: (2840 + off) / 1000, text: ms(728) }, steps: [seg("▸ core", 2118, 2668), seg("▸ web, admin", 2668, 2830, 1)] },
+  { name: "check", tone: "effect", total: { at: (2896 + off) / 1000, text: ms(785) }, steps: [seg("▸ core", 2118, 2668), seg("▸ web, admin", 2668, 2896, 1)] },
 ]
 // examples/turbo-split-bench/README.md, 80 packages × 24 modules: one Container running
 // `turbo run` vs one Container per Turbo task (best split variant), medians of 5, from an
@@ -294,27 +329,14 @@ const matrix = [
   { name: "Trusted results", href: "#trusted-checks", typical: "Rerun on main to be sure", effect: "Signed receipts: a pass on a branch counts on main" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
-// The case study as lanes on one scale (percent), filling in on scroll. Sources: the
-// effect-replay example's report; the last two from the pilot week (effect-week.json).
-const pctOf = (part: number, whole: number) => (part / whole) * 100
-const caseLanes: Lane[] = [
-  { name: "Re-ran matching inputs", tone: "github", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces", total: { at: 100, text: "25%" }, steps: [
-    { label: "26,814 runner min skippable", start: 0, end: pctOf(26814, 107757), tone: "effect" },
-    { label: "80,943 min needed", start: pctOf(26814, 107757), end: 100, tone: "github" } ] },
-  { name: "Cancelled, inputs untouched", tone: "github", href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces", total: { at: 100, text: "31%" }, steps: [
-    { label: "11,411 cancelled min the next push didn't touch", start: 0, end: pctOf(11411, 36234), tone: "effect" },
-    { label: "24,823 min whose inputs changed", start: pctOf(11411, 36234), end: 100, tone: "github" } ] },
-  { name: "Merge re-checked the PR", tone: "github", href: "/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces", total: { at: 100, text: "27%" }, steps: [
-    { label: "1,552 merge-commit min already proved", start: 0, end: pctOf(1552, 5662), tone: "effect" },
-    { label: "4,110 min needed", start: pctOf(1552, 5662), end: 100, tone: "github" } ] },
-  { name: "Green commits on main", tone: "github", href: "/examples/effect-replay/#main-is-mostly-unverified", total: { at: 100, text: "59 of 199" }, steps: [
-    { label: "59 got a green Check", start: 0, end: pctOf(59, 199), tone: "effect" },
-    { label: "138 were cancelled", start: pctOf(59, 199), end: pctOf(197, 199), tone: "github", state: "cancelled" },
-    { label: "2 other", start: pctOf(197, 199), end: 100, tone: "github" } ] },
-  { name: "Verified before landing", tone: "effect", href: "/examples/effect-replay/#the-week-on-the-docs-homepage", total: { at: 100, text: `${e.mainVerified} / ${e.merges}` }, steps: [
-    { label: `Effect CI: ${e.mainVerified} / ${e.merges} merges`, start: 0, end: pctOf(e.mainVerified, e.merges), tone: "effect" } ] },
-  { name: "Verified on GitHub", tone: "github", href: "/examples/effect-replay/#the-week-on-the-docs-homepage", total: { at: 100, text: `vs ${g.mainVerified} / ${g.merges}` }, steps: [
-    { label: `GitHub: ${g.mainVerified} / ${g.merges} merges`, start: 0, end: pctOf(g.mainVerified, g.merges), tone: "github" } ] },
+// The case study leads with its numbers, each tagged predicted, measured or simulated.
+// Sources: the effect-replay example's report; the last two from the pilot week (effect-week.json).
+const stats = [
+  { big: "25%", share: 26814 / 107757, icon: "↺", text: "of runner minutes re-ran inputs already checked", sub: "26,814 min", tag: "predicted", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces" },
+  { big: "31%", share: 11411 / 36234, icon: "✗", text: "of cancelled minutes were checks the next push didn't touch", sub: "11,411 min", tag: "predicted", href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces" },
+  { big: "27%", share: 1552 / 5662, icon: "↺", text: "of merge-commit minutes re-checked what the PR proved", sub: "1,552 min", tag: "predicted", href: "/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces" },
+  { big: "59 / 199", share: 59 / 199, icon: "▸", text: "commits on main got a green Check; 138 were cancelled", sub: "GitHub", tag: "measured", href: "/examples/effect-replay/#main-is-mostly-unverified" },
+  { big: `${e.mainVerified} / ${e.merges}`, share: e.mainVerified / e.merges, icon: "✓", text: `merges verified before landing, vs ${g.mainVerified} / ${g.merges} on GitHub`, sub: "merge queue", tag: "simulated", href: "/examples/effect-replay/#the-week-on-the-docs-homepage" },
 ]
 ---
 <div class="chapters">
@@ -349,12 +371,17 @@ const caseLanes: Lane[] = [
 
 <Section id="supersede" wide kicker="Never throw away work" title="A new commit restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Terminal title="commit #2 changes test/ while lint and test run" source={{ kind: "illustration", note: "Lines adapted from examples/supersede-by-inputs; names and durations are illustrative" }} panes={[
-    { lines: supersedeEffect, label: "Effect CI", done: at(86) },
-    { lines: supersedeGithub, label: "GitHub Actions", done: at(112) },
+  <ul class="explain" slot="pitch">
+    <li><b>▸</b>Two commits land while test runs. Each changes only <code>test/</code>.</li>
+    <li><b>↺</b>Effect CI restarts test and never reruns lint: lint doesn't read <code>test/</code>.</li>
+    <li><b>%</b>In <a href="/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces">Effect's week</a>, 31% of cancelled runner minutes were checks the next push didn't touch (predicted from traces).</li>
+  </ul>
+  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Effect CI: recorded ci run -v. GitHub Actions: modeled from cancel-in-progress with the same step times." }} panes={[
+    { lines: supersedeEffect, label: "Effect CI", done: 7913 },
+    { lines: supersedeGithub, label: "GitHub Actions (modeled)", done: 8020 },
   ]}>
-    <Timeline lanes={supersedeLanes} max={supersede.max} ms={supersede.ms} tick={{ every: 20, unit: "s" }}
-      marker={{ at: supersede.push, label: "commit #2 changes test/" }} />
+    <Timeline lanes={supersedeLanes} max={supersede.max} tick={{ every: 2, unit: "s" }}
+      marker={commits.map(commit => ({ at: commit.at, label: commit.sha }))} />
   </Terminal>
 </Section>
 
@@ -549,84 +576,42 @@ const caseLanes: Lane[] = [
     ] }} />
 </Section>
 
-<Section id="monorepos" wide kicker="Vite+ and Turborepo" title="Monorepos too. Independent tasks run at once."
+<Section id="monorepos" wide kicker="Vite+ and Turborepo" title="Monorepos too. Independent packages run at once."
   docs={{ label: "Turborepo in one workspace", href: "/examples/turbo-ci/" }}>
   <div class="events" data-tabs>
     <div class="tabs" role="tablist" aria-label="Workspace">
-      <button type="button" role="tab" data-tab-for="turbo" aria-selected="true">Turborepo</button>
-      <button type="button" role="tab" data-tab-for="vite-plus" aria-selected="false">Vite+</button>
+      <button type="button" role="tab" data-tab-for="vite-plus" aria-selected="true">Vite+</button>
+      <button type="button" role="tab" data-tab-for="turbo" aria-selected="false">Turborepo</button>
     </div>
-    <div class="events" data-tab-panel="turbo">
-      <Ide title="a Turborepo, no ci.ts"
-        effect={{ file: "turbo.json", code: turboJson, lang: "json", lines: [
-          "$ ci list",
-          "Workflow: my-monorepo",
-          "Run commands:",
-          "  ci run build",
-          "  ci run check",
-          "",
-          "$ ci run build check",
-          "@turbo-ci/core:build: > tsc -p tsconfig.json",
-          "@turbo-ci/core:check: > tsc -p tsconfig.json --noEmit",
-          "@turbo-ci/web:build: > esbuild src/main.ts --bundle --minify",
-          "@turbo-ci/admin:check: > tsc -p tsconfig.json --noEmit",
-          " Tasks:    3 successful, 3 total",
-          " Tasks:    4 successful, 4 total",
-          "✓ build depends on install",
-          "✓ check depends on install",
-        ] }}
-        github={{ file: ".github/workflows/ci.yml", code: turboMatrix, lang: "yaml", lines: [
-          "$ git push",
-          "queued, waiting for a runner",
-          "▸ check (core) · npm ci",
-          "▸ check (web) · npm ci",
-          "▸ check (admin) · npm ci",
-          "▸ check (core) · turbo run build check",
-          "▸ check (web) · turbo run build check",
-          "▸ check (admin) · turbo run build check",
-          "✓ check (core)",
-          "✓ check (web)",
-          "✓ check (admin)",
-        ] }} />
-      <Window title="ci run build check · after one shared install" light class="timeline-window">
-        <Timeline lanes={turboLanes} max={0.9} ms={2500} tick={{ every: 0.2, unit: "s" }} label="18rem" />
-      </Window>
+    <div class="split-proof" data-tab-panel="vite-plus">
+      <div class="events">
+        <Graph title="vp run -r · core first" rows={2}
+          nodes={[
+            { id: "core", label: "core", col: 0, row: 0, at: 1175 },
+            { id: "web", label: "web", col: 1, row: 0, at: 1347 },
+            { id: "admin", label: "admin", col: 1, row: 1, at: 1352 },
+          ]}
+          edges={[["core", "web"], ["core", "admin"]]} />
+        <Code code={vpRoot} lang="json" meta='title="package.json"' />
+      </div>
+      <Terminal title="a Vite+ workspace, no ci.ts" source={{ kind: "recorded", note: "Local ci run -v, vite-plus 1.8.0; lines trimmed" }} lines={vpLines}>
+        <Timeline lanes={vpLanes} max={1.9} tick={{ every: 0.5, unit: "s" }} label="11rem" />
+      </Terminal>
     </div>
-    <div class="events" data-tab-panel="vite-plus" hidden>
-      <Ide title="a Vite+ project, no ci.ts"
-        effect={{ file: "vite.config.ts", code: viteConfig, lang: "ts", lines: [
-          "$ ci list",
-          "Workflow: my-app",
-          "Run commands:",
-          "  ci run build",
-          "  ci run lint",
-          "  ci run test",
-          "",
-          "$ ci run lint test build",
-          "$ node scripts/test.mjs",
-          "$ node scripts/lint.mjs",
-          "$ node scripts/build.mjs",
-          "lint: 12 files, 0 problems",
-          "build: dist/index.js",
-          "test: 24 passed",
-          "✓ install depends on checkout",
-          "✓ build depends on install",
-          "✓ lint depends on install",
-          "✓ test depends on install",
-        ] }}
-        github={{ file: ".github/workflows/ci.yml", code: viteMatrix, lang: "yaml", lines: [
-          "$ git push",
-          "queued, waiting for a runner",
-          "▸ check (lint) · npm ci",
-          "▸ check (test) · npm ci",
-          "▸ check (build) · npm ci",
-          "▸ check (lint) · npx vp run lint",
-          "▸ check (test) · npx vp run test",
-          "▸ check (build) · npx vp run build",
-          "✓ check (lint)",
-          "✓ check (test)",
-          "✓ check (build)",
-        ] }} />
+    <div class="split-proof" data-tab-panel="turbo" hidden>
+      <div class="events">
+        <Graph title="turbo · dependsOn ^build" rows={2}
+          nodes={[
+            { id: "core", label: "core#build", col: 0, row: 0, at: 2968 },
+            { id: "web", label: "web#build, #check", col: 1, row: 0, at: 2968 },
+            { id: "admin", label: "admin#build, #check", col: 1, row: 1, at: 2968 },
+          ]}
+          edges={[["core", "web"], ["core", "admin"]]} />
+        <Code code={turboJson} lang="json" meta='title="turbo.json"' />
+      </div>
+      <Terminal title="a Turborepo, no ci.ts" source={{ kind: "recorded", note: "Local ci run -v --force, turbo 2.11.10; lines trimmed" }} lines={turboLines}>
+        <Timeline lanes={turboLanes} max={3.3} tick={{ every: 1, unit: "s" }} label="11rem" />
+      </Terminal>
     </div>
   </div>
 </Section>
@@ -678,9 +663,16 @@ const caseLanes: Lane[] = [
 <section class="case" id="case-study" aria-labelledby="effect-case">
   <h3 id="effect-case">Case study: a week of <a href="https://github.com/Effect-TS/effect">Effect-TS/effect</a>'s CI</h3>
   <p>1,684 <code>Check</code> runs, 108,000 runner minutes. <a href="/examples/effect-replay/">Full case study →</a></p>
-  <Window title="Effect-TS/effect · December 3–10, 2026" light class="case-window">
-    <Timeline class="keep case-lanes" lanes={caseLanes} max={100} ms={14} tick={{ every: 25, unit: "%" }} label="19rem" tail="6.5rem" />
-    <p class="case-note">Minutes: predicted from traced reads. Green commits: measured on GitHub. Verified merges: GitHub measured, Effect CI simulated.</p>
+  <div class="stats">
+    {stats.map(stat => <a class="stat" href={stat.href}>
+      <b>{stat.big}</b>
+      <span class="bars" aria-hidden="true"><i style={`--w:${(stat.share * 100).toFixed(1)}%`}></i></span>
+      <span><i>{stat.icon}</i> {stat.text}</span>
+      <small>{stat.sub} · <em class={stat.tag}>{stat.tag}</em></small>
+    </a>)}
+  </div>
+  <Window title="Effect-TS/effect · December 3–10, 2026 · every push" light class="case-window" source={{ kind: "recorded", note: "GitHub runs measured; Effect CI simulated from traced reads", href: "/examples/effect-replay/" }}>
+    <CaseFlow />
   </Window>
 </section>
 
@@ -734,6 +726,17 @@ const caseLanes: Lane[] = [
   .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
   .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
   .case { padding-top: 2.5rem; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .7rem; margin: 0 0 .9rem; }
+  .stat { display: grid; gap: .35rem; align-content: start; padding: .8rem .9rem; border: 1px solid var(--nb-border); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; }
+  .stat:hover { border-color: #f38020; }
+  .stat > b { font-size: clamp(1.7rem, 3.2vw, 2.3rem); line-height: 1; letter-spacing: -.03em; font-weight: 750; color: #e0700f; }
+  .stat .bars { display: block; height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--nb-foreground) 10%, transparent); overflow: hidden; }
+  .stat .bars i { display: block; height: 100%; width: var(--w); background: #f38020; }
+  .stat span { font-size: .84rem; line-height: 1.35; }
+  .stat i { font-style: normal; font-weight: 700; color: #f38020; }
+  .stat small { font: .7rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .stat em { font-style: normal; padding: 0 .35rem; border-radius: 999px; border: 1px solid var(--nb-border); }
+  .stat em.measured { border-color: #f38020; color: #e0700f; }
   .case > h3 { margin: 0 0 .6rem; font-size: 1.45rem; letter-spacing: -.015em; font-weight: 650; color: var(--nb-foreground); }
   .case > h3 a { color: inherit; text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 4px; }
   .case > p { margin: 0 0 1.25rem; max-width: 48rem; color: var(--nb-muted-foreground); line-height: 1.65; }
