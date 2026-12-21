@@ -20,6 +20,8 @@ import Approvals from "./Approvals.astro"
 import AgentLoop from "./AgentLoop.astro"
 import CloudflareHub from "./CloudflareHub.astro"
 import CaseFlow from "./CaseFlow.astro"
+import Flywheel from "./Flywheel.astro"
+import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
 
 const g = week.github.totals, e = week.effect.totals
 const s = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}s`
@@ -461,6 +463,36 @@ const dogfoodLanes: Lane[] = [
   { name: "plan", tone: "effect", total: { at: 36.5, text: "at 36.5s" }, steps: [{ label: "▸ plan", start: 14.8, end: 36.5 }] },
   dogCheck("build", 1.7), dogCheck("tutorial", 11.9), dogCheck("check", 100.1), dogCheck("oracles", 191.0), dogCheck("test", 392.7, 460.9 - 392.7),
 ]
+// CI is a flywheel (EVENTS-1, #800, #806, #817): examples/event-routing's .agents/ci.ts, run
+// locally with EFFECT_CI_EVENT (recorded, trimmed). Push, MergeQueue and FlagChanged reach the
+// host today (signed POST /events/<repo>); Workers alerts and Slack reactions reach it next.
+// No timing claims until EVENTS-1 reports live; handlers still run in the run's Container.
+const flywheelStops = [
+  { icon: "▸", label: "git push", key: "Push" },
+  { icon: "✓", label: "checks", key: "Push" },
+  { icon: "⇢", label: "queue → main", key: "MergeQueue" },
+  { icon: "⚠", label: "Workers alert → page", key: "WorkersAlert", next: true },
+  { icon: "✎", label: "fix, then push", key: "Push" },
+]
+const flywheelSpokes = [
+  { icon: "⚑", label: "flag live → announce", key: "FlagChanged" },
+  { icon: "↻", label: "Slack reaction → rerun", key: "SlackReaction", next: true },
+]
+const eventRuns = [
+  { text: "$ EFFECT_CI_EVENT=push ci run", at: 0 },
+  { text: "▸ test  $ echo test", at: 420 },
+  { text: "✓ test  0.1s", at: 520 },
+  { text: "", at: 900 },
+  { text: "$ EFFECT_CI_EVENT=flag_changed EFFECT_CI_EVENT_PAYLOAD='{\"flag\":\"new-checkout\",\"enabled\":true}' ci run", at: 1200 },
+  { text: "✓ announce new-checkout", at: 2100 },
+  { text: "", at: 2500 },
+  { text: "$ EFFECT_CI_EVENT=workers_alert EFFECT_CI_EVENT_PAYLOAD='{\"worker\":\"app\"}' ci run", at: 2800 },
+  { text: "▸ page  $ echo paging for app", at: 3200 },
+  { text: "✓ page  0.1s", at: 3300 },
+  { text: "", at: 3700 },
+  { text: "$ EFFECT_CI_EVENT=slack_reaction ci run", at: 4000 },
+  { text: "CI execution summary: event-routing", at: 4400, mark: true },
+]
 const stats = [
   { big: "25%", share: 26814 / 107757, icon: "↺", text: "of runner minutes re-ran inputs already checked", sub: "26,814 min", tag: "predicted", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces" },
   { big: "31%", share: 11411 / 36234, icon: "✗", text: "of cancelled minutes were checks the next push didn't touch", sub: "11,411 min", tag: "predicted", href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces" },
@@ -534,7 +566,26 @@ const stats = [
   </div>
 </Section>
 
-<h2 class="chapter" id="plan"><span>02</span> Plan <em>See it before you push.</em></h2>
+<h2 class="chapter" id="events"><span>02</span> Events <em>A loop, not a line.</em></h2>
+
+<Section id="flywheel" wide kicker="CI.on" title="CI is a flywheel, not a pipeline."
+  docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
+  <ul class="explain" slot="pitch">
+    <li><b>▸</b> Push work runs only on pushes.</li>
+    <li><b>○</b> An event with no handler starts nothing.</li>
+    <li><b>✓</b> A flag or alert handler runs only code that landed on <code>main</code>.</li>
+    <li><b>↺</b> Each delivery runs once. A retried delivery doesn't run twice.</li>
+  </ul>
+  <div class="split-proof">
+    <Code code={eventRouting.slice(eventRouting.indexOf("export default"))} lang="ts" meta='title=".agents/ci.ts"' />
+    <Window title="one ci.ts, every event" light play={false} source={{ kind: "illustration", note: "Each stop is a key of CI.on in this ci.ts; dashed ones reach the host next" }}>
+      <Flywheel stops={flywheelStops} spokes={flywheelSpokes} />
+    </Window>
+  </div>
+  <Terminal title="one ci.ts, four events" source={{ kind: "recorded", note: "Local ci run of examples/event-routing; the slack_reaction event has no handler, so nothing runs", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }} lines={eventRuns} />
+</Section>
+
+<h2 class="chapter" id="plan"><span>03</span> Plan <em>See it before you push.</em></h2>
 
 <Section id="planning" kicker="ci plan" title="See every step and condition before anything runs."
   docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
@@ -566,7 +617,7 @@ const stats = [
   ]} />
 </Section>
 
-<h2 class="chapter" id="approvals"><span>03</span> Approvals <em>A human in the loop, built in.</em></h2>
+<h2 class="chapter" id="approvals"><span>04</span> Approvals <em>A human in the loop, built in.</em></h2>
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
@@ -652,7 +703,7 @@ const stats = [
   ]} />
 </Section>
 
-<h2 class="chapter" id="green-main"><span>04</span> Protected <code>main</code> <em>Only verified commits land.</em></h2>
+<h2 class="chapter" id="green-main"><span>05</span> Protected <code>main</code> <em>Only verified commits land.</em></h2>
 
 <Section id="protected-main" wide kicker="On by default" title="Branches can fail. `main` is protected and queued by default."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
@@ -738,7 +789,7 @@ const stats = [
   ]} />
 </Section>
 
-<h2 class="chapter" id="zero-config-chapter"><span>05</span> Zero config <em>package.json, Vite+, Turborepo, caching.</em></h2>
+<h2 class="chapter" id="zero-config-chapter"><span>06</span> Zero config <em>package.json, Vite+, Turborepo, caching.</em></h2>
 
 <Section id="zero-config" wide kicker="package.json" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
@@ -838,7 +889,7 @@ const stats = [
     ] }} />
 </Section>
 
-<h2 class="chapter" id="cloudflare"><span>06</span> Powered by Cloudflare <em>Your host, on your account.</em></h2>
+<h2 class="chapter" id="cloudflare"><span>07</span> Powered by Cloudflare <em>Your host, on your account.</em></h2>
 
 <Section id="self-host" wide kicker="Self-hosted" title="One host on your Cloudflare account. Every piece is a Cloudflare product."
   docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
@@ -867,7 +918,7 @@ const stats = [
 </Section>
 
 
-<h2 class="chapter" id="real-world"><span>07</span> Real-world examples <em>Measured, with sources.</em></h2>
+<h2 class="chapter" id="real-world"><span>08</span> Real-world examples <em>Measured, with sources.</em></h2>
 
 <section class="case" aria-labelledby="vite-app">
   <h3 id="vite-app">A Vite+ app, both ways</h3>
