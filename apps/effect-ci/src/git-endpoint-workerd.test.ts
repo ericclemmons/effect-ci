@@ -164,8 +164,9 @@ test("in workerd, a push to protected main streams each check as it ends, like a
     const shown = lines.map(line => `${String(line.at).padStart(5)}ms ${line.text}`).join("\n");
     assert.deepEqual(report, ["unpack ok", `ok ${ref}`], shown);
     // Each check's output arrives while the run still goes, not all at the end.
+    // main lands first, then the push follows main's own run: 4 checks each.
     const checks = lines.filter(line => / passed on /.test(line.text));
-    assert.equal(checks.length, 4, shown);
+    assert.equal(checks.length, ref === "refs/heads/main" ? 8 : 4, shown);
     assert.ok(checks[0]!.at < took - 600, `the first check's output waited for the end of the run:\n${shown}`);
   }
 });
@@ -200,7 +201,11 @@ test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, 
   const shown = lines.map(line => line.text).join("\n");
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"], shown);
   assert.match(shown, new RegExp(`effect-ci: MergeQueue into main on refs/effect-ci/queue/main/${after}`), shown);
-  assert.doesNotMatch(shown, /Push on refs\/heads\/main/, "nothing ran as main before it landed");
+  const landing = shown.indexOf(`✓ main → ${after.slice(0, 7)}`);
+  assert.ok(landing > 0, shown);
+  assert.doesNotMatch(shown.slice(0, landing), /Push on refs\/heads\/main/, "nothing ran as main before it landed");
+  // Then the push follows main's own run, so what only runs on main (a deploy, its approvals) shows here.
+  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed$`), shown);
   const landed = `artifacts-app-${after}-main`;
   let status: { status: string; output?: { seen?: string } } = { status: "missing" };
   for (let tries = 0; tries < 100 && status.status !== "complete"; tries++) {

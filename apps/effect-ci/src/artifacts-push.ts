@@ -119,7 +119,7 @@ const runStatus = async (workflow: Workflow<WorkflowParameters>, id: string): Pr
   try { instance = await workflow.get(id); } catch { return undefined; }
   try { return await instance.status(); } catch { return { status: "unknown" }; }
 };
-const runState = async (workflow: Workflow<WorkflowParameters>, id: string) => (await runStatus(workflow, id))?.status;
+export const runState = async (workflow: Workflow<WorkflowParameters>, id: string) => (await runStatus(workflow, id))?.status;
 const passedOutput = (status: { readonly status: string; readonly output?: unknown } | undefined) =>
   status?.status === "complete" && status.output !== undefined ? { output: status.output } : {};
 

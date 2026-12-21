@@ -9,7 +9,7 @@
 // `! [remote rejected] main -> main (<reason>)`.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { queueRef, descends, dropCandidate, receivePack, runOutcome, startArtifactsBranchRun,
+import { queueRef, descends, dropCandidate, landedRunId, receivePack, runOutcome, runState, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 
@@ -390,7 +390,14 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     }
     if (status.done) {
       if ("landed" in status.done) {
-        if (status.done.landed !== update.after) progress(`${short(update.after)} landed as ${status.done.landed}; git fetch to see it`);
+        const landed = status.done.landed;
+        if (landed !== update.after) progress(`${short(update.after)} landed as ${landed}; git fetch to see it`);
+        // Then the branch's own run of it: what only runs there (a deploy, its approvals) shows on this
+        // push, and `effect-ci push` asks its approvals. The branch already moved: its outcome is reported,
+        // never a rejection.
+        const main = landedRunId(repo, branch, landed);
+        if (await runState(context.workflow, main).catch(() => undefined))
+          await follow(context, main, progress, `${short(landed)} on ${branch}`).catch(() => undefined);
         return undefined;
       }
       return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;
