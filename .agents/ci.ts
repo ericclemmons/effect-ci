@@ -29,7 +29,8 @@ export const test = CI.step("test", function* () {
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 export const oracles = CI.step("oracles", function* () {
   const workspace = yield* install;
-  yield* workspace.exec("pnpm -r --if-present test:oracles");
+  // Like test: the oracles start effect-ci and its tracer, which can't run inside another trace.
+  yield* workspace.exec("pnpm -r --if-present test:oracles", { trace: false });
 }, { timeout: "10 minutes", checkpoint: "command" });
 
 export const build = CI.step("build", function* () {

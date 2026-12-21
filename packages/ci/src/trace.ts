@@ -114,6 +114,17 @@ export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
 /** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
 const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp)(\/|$)/.test(path)
 
+/**
+ * A written folder on the way to a tool's cache, and nothing else: `mkdir -p node_modules/.vite`.
+ * On Linux, fspy reports every mkdir as a write, even of a folder that's already there.
+ */
+const toolCacheParent = (path: string, written: ReadonlyArray<string>) =>
+  written.some(other => other.startsWith(`${path}/`) && toolCache(other)) &&
+  !written.some(other => other.startsWith(`${path}/`) && !toolCache(other) && !written.some(deeper => deeper.startsWith(`${other}/`) && toolCache(deeper)))
+
+/** Written paths that are a tool's cache, or only the folders that lead to one. */
+const notInstalls = (written: ReadonlyArray<string>) => (path: string) => toolCache(path) || toolCacheParent(path, written)
+
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 
 /** The built `effect-ci-trace`, from EFFECT_CI_TRACE or this checkout's packages/trace. */
@@ -250,7 +261,8 @@ const covers = (path: string, written: ReadonlySet<string>) =>
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
   const written = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
   // A tool's cache is written, so its folders are no input, but it is no output either.
-  const writes = new Set([...written].filter(path => !toolCache(path)))
+  const cache = notInstalls([...written])
+  const writes = new Set([...written].filter(path => !cache(path)))
   let installed = false
   // A path inside a folder the command made didn't exist before it ran: the command wrote it, even
   // when the tracer saw only a read (macOS `cp` copies with a call fspy doesn't see as a write).
@@ -280,10 +292,9 @@ export const uncacheable = (root: string, trace: RawTrace): string | undefined =
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
   if (trace.incomplete) return trace.incomplete
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
-  if (trace.writes.some(path => {
-    const relativePath = inside(root, path) ?? ""
-    return isInstalledDependency(relativePath) && !toolCache(relativePath)
-  })) return "it installs dependencies"
+  const written = trace.writes.map(path => inside(root, path) ?? "")
+  const cache = notInstalls(written)
+  if (written.some(path => isInstalledDependency(path) && !cache(path))) return "it installs dependencies"
   return undefined
 }
 
