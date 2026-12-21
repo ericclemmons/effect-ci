@@ -1,6 +1,7 @@
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
+import { stepUsersLauncher, stepUsersLauncherPath } from "@effect-ci/ci/step-users";
 import * as Effect from "effect/Effect";
 import { buildCommand, pushCommand, type RequiredImage } from "./host-images.ts";
 
@@ -114,6 +115,17 @@ export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker
   "rm -f /var/run/docker.pid /var/run/docker.sock /var/run/docker/containerd/containerd.pid; " +
   "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin setsid /usr/sbin/dockerd --group node >/var/log/dockerd.log 2>&1 </dev/null &";
 
+/** Root installs the step-users launcher (@effect-ci/ci step-users.ts) on every start, fresh
+ * or restored: a root-owned file the project cannot change. A check's CLI runs under it, and
+ * each step's commands as that step's own uid. */
+export const installStepUsers = `mkdir -p ${stepUsersLauncherPath.slice(0, stepUsersLauncherPath.lastIndexOf("/"))} && ` +
+  `cat > ${stepUsersLauncherPath} <<'EFFECT_CI_STEP_USERS'\n${stepUsersLauncher}\nEFFECT_CI_STEP_USERS\n` +
+  `chown root:root ${stepUsersLauncherPath} && chmod 0644 ${stepUsersLauncherPath}`;
+
+/** As root, through node's sudo, with the CLI's exact environment on stdin (past sudo's
+ * environment policy): the launcher runs the CLI as node and each step's commands as their own uid. */
+export const asStepUsers = `env -0 | sudo -n "$(command -v node)" ${stepUsersLauncherPath}`;
+
 /** The self-host: the managed image (or a BYO image) provisioned at start.
  * Project commands run as `node` (uid 1000), never as the provisioning root. */
 export const selfHostContainerOptions = (image: string = managedImage, cliVersion = "latest") => ({
@@ -121,7 +133,7 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   image,
   user: "node",
   setupCommand: standaloneSetup(cliVersion),
-  startCommand: startDockerd,
+  startCommand: `${installStepUsers}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
     // fail every image without it (the retry only passed because the container was up).
@@ -448,7 +460,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(untraced ? [CIInternal.untracedCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
       ...approvalVariables(approved),
-      "$r run", ...goals, ...flags,
+      asStepUsers, "$r run", ...goals, ...flags,
       "--format=text"].join(" ");
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
