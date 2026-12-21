@@ -54,13 +54,12 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
-    adopt: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
+    log(`ci setup [--name <worker>] [--email <address>] [--deploy-from-main] [--plan] [--adopt]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
-container, Access application, and the API tokens that give runs on main
-short-lived deploy credentials.
+container and Access applications. No API tokens unless --deploy-from-main.
 
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
@@ -72,6 +71,8 @@ session for it is still valid. Rerun pnpx effect-ci@latest setup to update the h
 --instance-type <type>   Container size
 --max-runs <n>           Concurrent runs
 --image <reference>      Workspace image
+--deploy-from-main       Deploy credentials for runs on main, in-run image builds and snapshot cleanup (adds two
+                         user API tokens; pass it on every setup, or they're deleted)
 --plan                   Show the changes without deploying
 --adopt                  Adopt existing host resources
 --format=text|json       Output format
@@ -83,7 +84,8 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
-    EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image }
+    EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
+    EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : undefined }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false }) as SetupResult

@@ -46,6 +46,9 @@ try {
     services: bindings.filter(binding => binding.type === "service"),
     workflows: bindings.filter(binding => binding.type === "workflow"),
     dockerfile: stack.resources.workspace!.Props.dockerfile,
+    tokens: Object.entries(stack.resources).filter(([, resource]) => String((resource as { Type?: unknown }).Type).startsWith("Cloudflare.ApiToken."))
+      .map(([id, resource]) => `${(resource as { Type: string }).Type.slice("Cloudflare.ApiToken.".length)} ${id}`).sort(),
+    tokenEnv: ["CLOUDFLARE_TOKEN_ISSUER", "CLOUDFLARE_CONTAINERS_TOKEN"].filter(name => name in host.env),
   }));
 } finally {
   rmSync(directory, { recursive: true, force: true });

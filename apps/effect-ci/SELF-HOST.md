@@ -82,14 +82,16 @@ If you are not logged in, it stops and asks you to run `cf auth login`. With
 `CLOUDFLARE_API_TOKEN` set, it uses that token instead. The login needs the
 permissions for the resources setup manages; setup does not broaden its scopes.
 
-Setup also creates the host's API tokens (see
-[deploy from main](#deploy-from-main-with-short-lived-credentials)), so the
-login must be able to create API tokens. `cf auth login` asks for that scope
+Setup creates no API tokens unless you pass `--deploy-from-main` (see
+[deploy from main](#deploy-from-main-with-short-lived-credentials)). Without it, runs
+get no deploy credentials, can't build a `CI.image` the host lacks, and leave stale
+Container snapshots to Cloudflare's 30-day expiry. The flag needs the login to create
+user API tokens. `cf auth login` asks for that scope
 (`user-api-tokens.write`) by default. A login from an older `cf` may lack it;
 setup then stops before deploying anything:
 
 ```console
-$ pnpx effect-ci@latest setup
+$ pnpx effect-ci@latest setup --deploy-from-main
 Setup creates the host's API tokens, and your cf login can't (it lacks the user-api-tokens.write scope). Log in again with cf's default scopes, which include it, then rerun setup:
   cf auth login --force
 ```
@@ -358,11 +360,11 @@ Each run on `main` gets its own Cloudflare token for `cf deploy`. The token
 lasts 30 minutes, can only write Workers in this account, and is revoked when
 the run ends. Runs on other branches get no token. You never copy a token.
 
-1. Setup creates the token issuer, a user API token named
-   `effect-ci <host> issuer` that may create API tokens, with your `cf` login.
-   It keeps the issuer value in its encrypted record and reuses it on redeploy;
-   there is no implicit rotation. A host deployed by an older release without
-   an issuer gets one when you rerun `pnpx effect-ci@latest setup`.
+1. Run `pnpx effect-ci@latest setup --deploy-from-main`. Setup creates the token
+   issuer, a user API token named `effect-ci <host> issuer` that may create API
+   tokens, with your `cf` login. It keeps the issuer value in its encrypted record
+   and reuses it on redeploy; there is no implicit rotation. Pass the flag on every
+   setup: a setup without it deletes the issuer and the deploy token.
 2. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts
@@ -383,7 +385,7 @@ the run ends. Runs on other branches get no token. You never copy a token.
 
    Every pushed run sees the push as `CI.WorkflowEvent`: event `push` and
    `ref` `refs/heads/<branch>`. `effect-ci plan` lists `CLOUDFLARE_API_TOKEN`
-   under the deploy step's secrets. On a host without a token issuer, the
+   under the deploy step's secrets. On a host set up without `--deploy-from-main`, the
    step fails with `Missing required secret: CLOUDFLARE_API_TOKEN`.
 
 How it works: on a run for a deploy ref, the Workflow uses the issuer to create
@@ -584,11 +586,11 @@ revoke deploy credentials              4
 Cloudflare starts a prepared, digest-pinned image from the account's registry
 without a Worker deploy ([`POST /containers/image-preparations`](https://developers.cloudflare.com/api/resources/containers/subresources/images/methods/prepare/)),
 so the host never redeploys itself. Building needs the [token issuer](#deploy-from-main-with-short-lived-credentials)
-on any branch. On a host deployed before setup created it, the run fails with what to do:
+(`setup --deploy-from-main`) on any branch. On a host without it, the run fails with what to do:
 
 ```console
 ✗ This run needs image image-3f9c2a1b7e40 built from .agents/ci/Dockerfile, which the host doesn't have.
-  To build it in the run, rerun `pnpx effect-ci@latest setup` to give the host its token issuer,
+  To build it in the run, rerun `pnpx effect-ci@latest setup --deploy-from-main` to give the host its token issuer,
   then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.
 ```
 
@@ -624,7 +626,7 @@ pnpx effect-ci@latest teardown --name effect-ci-team --yes
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push
 event subscription, the two Access applications and the agents service token,
-the issuer and deploy API tokens, the `<worker>-cache` R2 bucket and the
+its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
 

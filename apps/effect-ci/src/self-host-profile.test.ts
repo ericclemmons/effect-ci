@@ -86,6 +86,25 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
   ]);
 });
 
+const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
+  encoding: "utf8", env: { ...process.env, EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
+  stdio: ["ignore", "pipe", "pipe"],
+}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string> };
+
+test("a plain setup creates no API tokens", () => {
+  const config = compileStack({});
+  assert.deepEqual(config.tokens, []);
+  assert.deepEqual(config.tokenEnv, []);
+});
+
+test("deploy-from-main (and host CD) adds the issuer and deploy tokens, and the Worker holds only the issuer", () => {
+  for (const env of [{ EFFECT_CI_DEPLOY_FROM_MAIN: "1" }, { EFFECT_CI_GITHUB_REPOSITORY: "acme/ci" }]) {
+    const config = compileStack(env);
+    assert.deepEqual(config.tokens, ["UserApiToken DeployToken", "UserApiToken TokenIssuer"]);
+    assert.deepEqual(config.tokenEnv, ["CLOUDFLARE_TOKEN_ISSUER"]);
+  }
+});
+
 test("the self-host provisions the managed image as root, then runs project commands as node", () => {
   const options = selfHostContainerOptions(undefined, "0.1.2");
   assert.match(options.setupCommand, /effect-ci@0\.1\.2/);
