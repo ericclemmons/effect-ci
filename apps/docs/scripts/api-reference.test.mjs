@@ -83,6 +83,7 @@ test("every ci command and flag in --help is in the CLI README", () => {
 const internalEnvironment = {
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
+  EFFECT_CI_APPROVED_REQUEST_DEPLOY: "example of EFFECT_CI_APPROVED_REQUEST_<STEP>, set by the host on an approved rerun: binds the step's approval to the request key the approver saw (standalone-program.ts)",
   EFFECT_CI_APP_SLUG: "set by .github/workflows/effect-ci.yml from the GitHub App token step",
   EFFECT_CI_CACHE_READS: "set by the host per command: the task cache namespaces its cache.ci grant reads (standalone-worker.ts)",
   EFFECT_CI_CACHE_WRITE: "set by the host per command: the task cache namespace its cache.ci grant writes (standalone-worker.ts)",
