@@ -9,6 +9,8 @@ import { parseRunPlan } from "../../ci/src/vite-plus.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
+// Vite+'s remote cache (the Effect CI host sets one) would outlive `vp cache clean`: this test is about the local one.
+const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, ...withoutRemoteCache } = process.env
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
 
 // TypeScript 7.0's `tsc` on macOS reads files Vite+ can't see (voidzero-dev/vite-task#587), so its
@@ -46,7 +48,7 @@ export default CI.workflow("untraced", function* () { yield* build })
 
     const run = () => {
       const result = spawnSync(process.execPath, [bin, "run", "build", "--format=text"], {
-        cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" }, timeout: 120_000,
+        cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, AI_AGENT: "" }, timeout: 120_000,
       })
       assert.equal(result.status, 0, result.stdout + result.stderr)
       return result.stdout + result.stderr
@@ -62,7 +64,7 @@ export default CI.workflow("untraced", function* () { yield* build })
     assert.match(run(), /read no project files, so running without the cache/)
     assert.equal(readFileSync(join(root, "out.txt"), "utf8"), "traced")
     // What the warning says to do. A --no-cache run records nothing, so the untraced run stays until then.
-    const clean = spawnSync(join(root, "node_modules/.bin/vp"), ["cache", "clean"], { cwd: root, encoding: "utf8" })
+    const clean = spawnSync(join(root, "node_modules/.bin/vp"), ["cache", "clean"], { cwd: root, encoding: "utf8", env: withoutRemoteCache })
     assert.equal(clean.status, 0, clean.stdout + clean.stderr)
     assert.doesNotMatch(run(), /read no project files/)
     rmSync(join(root, "out.txt"))
