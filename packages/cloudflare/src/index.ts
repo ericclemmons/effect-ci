@@ -35,7 +35,7 @@ export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, artifactsChanges, artifactsReadsChanged, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker,
+  BranchState, artifactsChanges, artifactsReadsChanged, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, variableSeal,
   type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
@@ -484,7 +484,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
           }
         } } satisfies SupersedeRun
         return checkOutcome(supersede ? await runSuperseded(supersede, {
-          stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, execute,
+          stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, secrets: launch.supersede!.secrets, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           interrupt: reason => this.interrupt(reason),
         }) : await execute(command))
@@ -2084,7 +2084,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
-                  ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, context: events.context ?? null } } : {}) },
+                  ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, secrets, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
               })
               try {

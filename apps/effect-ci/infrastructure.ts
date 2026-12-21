@@ -29,7 +29,7 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
-import { keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
+import { keepOperators, keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, deployedContent, workflowImages } from "./workflow-images.ts"
@@ -69,12 +69,15 @@ const sourceVersion = (source: HostSource): string => source.kind === "prebuilt"
 /** Authenticate with the cf login and default the operator to the logged-in user. For the host itself
  * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
  * older than the live host is refused. */
-export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource } = {}) => {
+export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean } = {}) => {
   const login = await cloudflareLogin()
   if (options.host) {
-    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env)
-    if (options.source) refuseOlder(process.env, name, live?.version, sourceVersion(options.source), options.source.kind)
-    keepSettings(process.env, live?.settings ?? {})
+    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
+    if (options.source) {
+      refuseOlder(process.env, name, live.version, sourceVersion(options.source), options.source.kind)
+      keepOperators(process.env, name, live.access)
+    }
+    keepSettings(process.env, live.settings)
   }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
@@ -409,7 +412,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }))
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  await prepareDeployment({ host: true, source })
+  await prepareDeployment({ host: true, source, adopt: options.adopt })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",

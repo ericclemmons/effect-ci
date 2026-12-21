@@ -133,12 +133,46 @@ test("a check's pass counts only in the image it ran in", async () => {
   const node24 = branch(state, "main", undefined, "node:24"), node26 = branch(state, "main", undefined, "node:26")
   const first = check(node24, "run0", "c0", "a", 0)
   assert.equal((await first.result).exitCode, 0)
-  for (const [options, run, executed] of [[node26, "run1", 1], [node24, "run2", 0], [node26, "run3", 0]] as const) {
+  for (const [options, run, executed] of [[node26, "run1", 1], [node26, "run2", 0], [node24, "run3", 1], [node24, "run4", 0]] as const) {
     const next = check(options, run, "c0", "a", 0)
     assert.equal((await next.result).exitCode, 0)
     assert.equal(next.executed(), executed, `${run} in ${options.environment}`)
   }
 })
+
+for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last", 0, 0.2, 0.05, 0.02], ["in order", 0, 0.02, 0.08, 0.02], ["the older one starts last", 0.1, 0.02, 0, 0.02]] as const)
+  for (const secrets of [[], ["TOKEN"]]) test(`two landed commits run a step at once, ${name}, ${secrets.length ? "with a secret: the newer one stays live" : "with none: the next run reruns it"}`, async () => {
+    const main = newState()
+    const options: SupersedeRun = { ...branch(main, "main"), landed: async () => ["c3", "c2", "c1"], variables: { given: async () => ({ TOKEN: "x" }), seal: main } }
+    let live = "", going = 0, most = 0
+    const deploy = async (run: string, commit: string, delay: number, takes: number, forced = false) => {
+      await new Promise(resolve => setTimeout(resolve, delay * 1000))
+      return (await runSuperseded({ ...options, forced }, { stepId: "deploy", command: "deploy", root, cwd: root, run, commit, secrets, interrupt: async () => {},
+        execute: async () => {
+          most = Math.max(most, ++going)
+          await new Promise(resolve => setTimeout(resolve, takes * 1000))
+          going--
+          live = commits[commit]!["a/input.txt"]!
+          return { exitCode: 0, stdout: "", stderr: "" }
+        },
+        readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })).exitCode
+    }
+    await main.push("c1"); await main.push("c2")
+    const [older, newer] = await Promise.all([deploy("A", "c1", aStart, aTakes), deploy("B", "c2", bStart, bTakes)])
+    assert.equal(newer, 0)
+    if (secrets.length) {
+      assert.equal(live, "three", "at once, with no later run")
+      assert.equal(most, 1, "never alongside")
+      assert.equal(older, name === "the older one starts last" ? supersededExitCode : 0)
+    }
+    await main.push("c3") // c2's files
+    await deploy("C", "c3", 0, 0)
+    assert.equal(live, "three")
+    if (!secrets.length) return
+    await main.push("c1")
+    assert.equal(await deploy("A by hand", "c1", 0, 0, true), 0)
+    assert.equal(live, "two", "a run by hand ships an older commit")
+  })
 
 test("a pass in the fallback image, not the one the host chose, counts for no other run", async () => {
   const state = newState()
@@ -432,7 +466,7 @@ test("a pass doesn't count again after a commit that changed what it read, thoug
     if (await reusedResult(branch(main, "main"), check)) return "reused"
     await runSuperseded(branch(main, "main"), { ...check, root, interrupt: async () => {},
       execute: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "" } },
-      readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
     return ran ? "ran" : "reused"
   }
   await main.push("c1")

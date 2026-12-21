@@ -31,7 +31,17 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
     const path = new URL(req.url!, "http://localhost").pathname
     let result: unknown
     if (req.method !== "GET") writes.push(`${req.method} ${path}`)
-    if (path.endsWith("/secrets")) {
+    // Worker `gone` doesn't exist; `refuses` does, and rejects its triggers.
+    const refused = path === "/accounts/account/workers/scripts/gone/schedules" ? { status: 404, code: 10007 }
+      : /\/triggers\/(gone|refuses)$/.test(path) ? { status: 400, code: 99999 } : undefined
+    if (refused) {
+      res.writeHead(refused.status, { "content-type": "application/json" })
+      res.end(JSON.stringify({ success: false, errors: [{ code: refused.code, message: "no" }] }))
+      return
+    }
+    if (path.endsWith("/schedules")) {
+      result = { schedules: [] }
+    } else if (path.endsWith("/secrets")) {
       if (req.method === "PUT") {
         secrets.set(body.name, body.text)
         result = body
@@ -111,6 +121,9 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       assert.deepEqual(bound.triggers, desired)
       yield* events.delete({ ...eventInput, olds: eventInput.news, output: bound })
       assert.deepEqual(triggers, [])
+      yield* events.delete({ ...eventInput, olds: eventInput.news, output: { ...bound, scriptName: "gone" } })
+      // Only then: a Worker that is still there keeps its error.
+      yield* events.delete({ ...eventInput, olds: eventInput.news, output: { ...bound, scriptName: "refuses" } }).pipe(Effect.flip)
       yield* run.delete({ ...input<Workflow>(props), olds: props, output: updated })
       assert.equal(workflow, undefined)
     }).pipe(Effect.provide(providers)))
