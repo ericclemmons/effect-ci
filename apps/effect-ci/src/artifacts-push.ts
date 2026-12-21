@@ -408,7 +408,6 @@ export const landedRunId = (repo: string, branch: string, revision: string) =>
 export const startLandedRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
   repo: string, branch: string, revision: string) => {
   const id = landedRunId(repo, branch, revision);
-  if (await runState(workflow, id)) return { instanceId: id, started: false };
   const { remote } = await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`);
   const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision };
   try {
@@ -436,7 +435,8 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
   return state === "waiting" ? "waiting" : state === "complete" ? "passed" : state === undefined || state === "errored" || state === "terminated" ? "failed" : "running";
 };
 
-/** After a passing run: move `branch` from `base` to `revision` (compare-and-swap), then drop the candidate ref. */
+/** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
+ * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
   branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
@@ -444,7 +444,6 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
   if (moved === "ok") await index?.setLanded?.(repo, branch, revision);
-  if (moved === "ok") await dropCandidate(environment, repo, branch, revision);
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
 };
@@ -552,6 +551,7 @@ export const landPendingMerge = async (environment: ArtifactsEnvironment, index:
   }
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
   if (moved === "ok" && workflow) await startLandedRun(environment, workflow, repo, pending.branch, revision);
+  if (moved === "ok") await dropCandidate(environment, repo, pending.branch, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };
 };

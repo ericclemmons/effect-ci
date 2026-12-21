@@ -468,12 +468,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(instanceId, parameters.revision, checkoutDirectory),
         releasePlan: () => (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-          .getByName(instanceId).interrupt("Planned"),
+          .getByName(instanceId).release("Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: async stepId => {
           await Promise.allSettled([
             (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-              .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).interrupt("Check finished"),
+              .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).release("Check finished"),
             // Its slot in the host's Container budget, for the next check waiting (or its place in the queue).
             containerBudget(exports).release(instanceId, stepId),
           ]);
@@ -689,6 +689,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
 /** The run, then revocation of any deploy token it minted, whatever the outcome. */
 export class EffectCIWorkflow extends RunWorkflow {
   override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
+    let passed = false;
     try {
       // The project's workflow may ask for its own image (CI.image), like `runs-on`:
       // it runs once more, from a fresh checkout and with its own step names, in that image.
@@ -717,15 +718,17 @@ export class EffectCIWorkflow extends RunWorkflow {
       const queue = event.payload.trigger === "remote" ? event.payload.queue : undefined;
       if (repo && queue) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
         effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], { queue }));
+      passed = true;
       return result;
     }
     finally {
       const environment = this.env as unknown as Environment;
       // A merge-queue run ended, passed or not: its queue moves on now rather than on its next alarm.
+      // One that passed says so, and lands at once; its instance reads complete only after it returns.
       const queue = event.payload.trigger === "remote" ? (event.payload.queue as { readonly base?: unknown } | undefined)?.base : undefined;
       const repo = artifactsRepoName(environment, event.payload.repository);
       if (repo && typeof queue === "string")
-        await nudgeQueue((this.ctx.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, queue)
+        await nudgeQueue((this.ctx.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, queue, passed ? event.instanceId : undefined)
           .catch(error => console.warn("[merge-queue] nudge failed", { repo, queue, error: String(error) }));
       if (deployCredentialsEnabled(environment))
         await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
