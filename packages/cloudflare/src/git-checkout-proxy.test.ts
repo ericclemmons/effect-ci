@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill } from "./git-checkout-proxy.ts"
+import { authenticatedGitFailure, gitCheckoutRequest, githubCheckoutRepository, PackFill, prefetchCheckout } from "./git-checkout-proxy.ts"
 
 const repository = "https://github.com/owner/private.git"
 const token = "host-only-secret-canary"
@@ -150,4 +150,40 @@ test("a pack's fetch that fails hands the key back: the waiting checks fetch for
   const stalled = new PackFill({ read: () => undefined, write: () => {} }, 20)
   await stalled.take()
   assert.equal(await stalled.take(), undefined, "a filler that never answers holds the others at most the wait")
+})
+
+// The plan's own fetch (3.4-4.5 s from Artifacts) overlaps its Container's start: the host
+// prefetches the commit while the Container starts, and the checkout reads that fill.
+test("a prefetch started with the Container is what the checkout's fetch reads: Artifacts is asked once", async () => {
+  const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`
+  const sha = "e".repeat(40)
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const fills = new Map<string, PackFill>()
+  const fill = (key: string) => fills.get(key) ?? fills.set(key, new PackFill((() => { let pack: Uint8Array | undefined; return { read: () => pack, write: (bytes: Uint8Array) => { pack = bytes } } })())).get(key)!
+  const cache = { take: async (key: string) => fill(key).take(), put: async (key: string, pack: Uint8Array) => fill(key).put(pack), release: async (key: string) => fill(key).release() }
+  const asked: string[] = []
+  let arrive!: () => void
+  const slow = new Promise<void>(resolve => { arrive = resolve })
+  const upstream = async (incoming: Request) => {
+    const advertisement = incoming.method === "GET"
+    asked.push(advertisement ? "capabilities" : "pack")
+    if (!advertisement) await slow
+    return new Response(advertisement ? "version 2" : "the pack", { headers: { "content-type": `application/x-git-upload-pack-${advertisement ? "advertisement" : "result"}` } })
+  }
+  const prefetch = prefetchCheckout(repository, sha, token, cache, upstream)
+  const path = new URL(repository).pathname
+  // Git, in the started Container, asks while the prefetch is still downloading.
+  const caps = gitCheckoutRequest(new Request(`http://github-checkout.ci${path}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } }), repository, token, upstream, cache)
+  const pack = gitCheckoutRequest(new Request(`http://github-checkout.ci${path}/git-upload-pack`, {
+    method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
+    body: `${pkt("command=fetch\n")}${pkt("agent=git/2.39.5\n")}${pkt("object-format=sha1\n")}0001${["thin-pack", "no-progress", "ofs-delta", "deepen 1", `want ${sha}`, "done"].map(line => pkt(`${line}\n`)).join("")}0000`,
+  }), repository, token, upstream, cache)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  arrive()
+  await prefetch
+  assert.equal(await (await caps).text(), "version 2")
+  assert.equal(await (await pack).text(), "the pack")
+  assert.deepEqual(asked.sort(), ["capabilities", "pack"], "the checkout's requests wait on the prefetch, not on Artifacts")
+  await prefetchCheckout(repository, "not-a-commit", token, cache, upstream)
+  assert.equal(asked.length, 2, "only an exact commit is prefetched")
 })
