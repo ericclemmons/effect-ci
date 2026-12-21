@@ -58,6 +58,16 @@ const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEn
   }));
 };
 
+type RunEventSource = { readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
+  readonly queue?: { readonly base: string } };
+
+/** The event a run's project sees (EFFECT_CI_EVENT and GITHUB_REF below): a merge-queue
+ * candidate is GitHub's merge_group, a repository schedule a schedule, a branch a push. */
+export const runEventName = (run: RunEventSource): { readonly name: string; readonly ref: string } | undefined =>
+  run.queue ? (run.ref ? { name: "merge_group", ref: run.ref } : undefined)
+  : !run.ref?.startsWith("refs/heads/") ? undefined
+  : { name: run.schedule ? "schedule" : "push", ref: run.ref };
+
 /** The project command's environment: the push event, and on an allowed ref with
  * an issuer, a fresh deploy token. Called by the trusted Workflow only. */
 export const runEnvironment = async (
@@ -76,9 +86,9 @@ export const runEnvironment = async (
   // `effect-ci push` and Artifacts push events are pushes to a branch, and a
   // repository's `export const schedule` firing is a Schedule. ci.ts reads them
   // as `CI.WorkflowEvent` (`CI.Condition.event("Push")`, `.ref(...)`).
-  const event: Record<string, string> = run.schedule && run.ref?.startsWith("refs/heads/")
-    ? { EFFECT_CI_EVENT: "schedule", GITHUB_REF: run.ref, EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) }
-    : run.ref?.startsWith("refs/heads/") ? { EFFECT_CI_EVENT: "push", GITHUB_REF: run.ref } : {};
+  const named = runEventName(run);
+  const event: Record<string, string> = !named ? {}
+    : { EFFECT_CI_EVENT: named.name, GITHUB_REF: named.ref, ...(run.schedule ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) } : {}) };
   if (!accountKnown(environment) || !run.ref || !deployRefs(environment).includes(run.ref)) return event;
   const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
   if (!environment.CLOUDFLARE_TOKEN_ISSUER)

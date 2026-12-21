@@ -1,9 +1,8 @@
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 
-// App runtime deployments. Public docs publish from main through Workers Builds
-// (apps/docs/builds.json). Test hosts in test/apps and
-// the copy-out tutorial in examples/demo are not CD targets.
+// App runtime deployments of the GitHub App enrollment. Test hosts in test/apps
+// and the copy-out tutorial in examples/demo are not CD targets.
 export const platformApps = ["github-actions-runner", "effect-ci"] as const;
 
 const checkout = CI.step("checkout", function* () {
@@ -46,7 +45,7 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-const validate = () => CI.all([check, test, oracles, build, tutorial]);
+export const validate = () => CI.all([check, test, oracles, build, tutorial]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
   yield* validate();
@@ -65,9 +64,8 @@ export const deploy = CI.step<void>("deploy", function* () {
   for (const deployment of deployments) yield* deployment;
 });
 
-export default CI.workflow("monorepo", function* () {
-  yield* validate();
-  yield* CI.when(CI.Condition.all(
-    CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"),
-  ), deploy);
-});
+// What every push runs, on the Effect CI host too (.github/workflows/monorepo.yml
+// pushes each PR and main there). Deploys aren't part of it: host.yml deploys the
+// host, and the GitHub App enrollment (apps/effect-ci/src/monorepo-workflow.ts)
+// adds `deploy` on main.
+export default CI.workflow("monorepo", validate);

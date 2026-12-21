@@ -75,6 +75,9 @@ export const standaloneSetup = (cliVersion: string) => [
     "echo '6e39ee1ffa926a1f64814efbf1d26c3f617255e2a6ba6152e3c8a5135fa5a35f  /tmp/mise' | sha256sum -c --quiet - && " +
     "install -m 755 /tmp/mise /usr/local/bin/mise && rm /tmp/mise; }",
   "mkdir -p /workspace && chown node:node /workspace",
+  // As actions/checkout does on ubuntu-latest: git in a check trusts the checkout,
+  // whoever owns it (a test's `git show` failed with "dubious ownership").
+  "git config --system --get-all safe.directory | grep -qx '\\*' || git config --system --add safe.directory '*'",
   // The installed vp hands `vp run` to each project's own vite-plus.
   "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +
     "su node -s /bin/sh -c 'HOME=/home/node CI=1 VP_VERSION=1.6.0 VP_HOME=/home/node/.vite-plus VP_NODE_MANAGER=no VP_PM_MANAGER=no bash /tmp/install-vp.sh >/dev/null' && " +
@@ -173,6 +176,7 @@ interface PlanNodeShape {
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
   readonly rollbackFor?: string;
+  readonly condition?: CI.Condition;
 }
 
 /** `install` in a container that may have started from an installed-workspace snapshot
@@ -220,7 +224,7 @@ process.stdout.write(JSON.stringify({ plan, targets: Object.fromEntries(targets.
  * Each runs its own prerequisites in its own Container, as a GitHub job does. A
  * rollback runs only inside its own action's run. Undefined when there is no plan,
  * or a check is no target `effect-ci run` can select (its action isn't exported). */
-export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>): ReadonlyArray<PlannedCheck> | undefined => {
+export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
   const { plan, targets = {} } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } }; readonly targets?: Record<string, unknown> };
   const nodes = plan?.plan?.nodes;
   if (!Array.isArray(nodes)) return undefined;
@@ -247,8 +251,12 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>): R
     return found;
   };
   const byName = new Map([...names].map(([id, name]) => [name, id] as const));
+  // The plan lists every step with its `CI.when` condition; `effect-ci run <target>` runs
+  // a target whatever its condition. A step whose condition this run's event fails (a
+  // deploy on a branch or a merge-queue candidate) is no check here: the workflow skips it.
+  const skipped = (id: string) => !!event && !!byId.get(id)?.condition && !CIInternal.matchesCondition(byId.get(id)!.condition!, event);
   const requested = (goals.length ? goals.map(goal => byName.get(goal) ?? goal) : [...byId.keys()])
-    .filter(id => byId.has(id) && !byId.get(id)!.rollbackFor);
+    .filter(id => byId.has(id) && !byId.get(id)!.rollbackFor && !skipped(id));
   const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id)));
   if (!leaves.length || leaves.some(id => !names.has(id))) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
@@ -274,6 +282,8 @@ export interface CheckCommand {
 }
 
 export interface StandaloneOptions {
+  /** The event the project sees: planned checks whose `CI.when` it fails are not forked. */
+  readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
   /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
@@ -477,7 +487,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
       let plan: unknown;
       try { plan = text ? JSON.parse(text) : undefined; } catch { plan = undefined; }
-      const checks = plannedChecks(plan, goals);
+      const checks = plannedChecks(plan, goals, options.event);
       if (checks?.length) {
         const trace = options.plans ? yield* repository.readFile(planTraceFile).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
         if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, workspace.cwd).catch(() => undefined));

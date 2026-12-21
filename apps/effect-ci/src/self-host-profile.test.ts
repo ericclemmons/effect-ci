@@ -446,6 +446,22 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } }, targets: {} }, []), undefined);
 });
 
+test("a step the run's event skips (CI.when) is no check: a gated deploy runs only on main pushes", () => {
+  const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
+  const onMain = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
+  // As `effect-ci plan` lists it: every step, the gated one with its condition.
+  const nodes = [node("checkout"), node("test", ["checkout"]), node("deploy", ["checkout", "test"], { condition: onMain })];
+  const targets = { test: "test", deploy: "deploy" };
+  const checks = (name?: string, ref?: string) => plannedChecks({ plan: { plan: { nodes } }, targets }, [],
+    name ? CIInternal.eventFromName(name, { provider: "cloudflare", ...(ref ? { ref } : {}) }) : undefined)?.map(check => check.target);
+  assert.deepEqual(checks("push", "refs/heads/main"), ["deploy"]);
+  assert.deepEqual(checks("push", "refs/heads/feat"), ["test"]);
+  assert.deepEqual(checks("merge_group", "refs/heads/effect-ci-queue/main/abc"), ["test"]);
+  assert.deepEqual(checks("schedule", "refs/heads/main"), ["test"]);
+  // Without a known event (a direct workflow binding), nothing is filtered, as before.
+  assert.deepEqual(checks(), ["deploy"]);
+});
+
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {
   for (const targets of [["--help"], ["notes; echo unsafe"], ["notes", "notes"], Array(17).fill("notes")]) {
     assert.throws(() => standaloneProgram(".", targets), /Invalid project goals/);
