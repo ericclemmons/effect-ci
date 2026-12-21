@@ -77,6 +77,41 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   await Promise.all(background);
 });
 
+test("the first checks after a deploy each run the host's setup; one other Container saves it, once, and no check waits", async () => {
+  const objects = new Map<string, any>(), background: Promise<unknown>[] = [], events: string[] = [];
+  const object = (name: string): any => {
+    if (objects.has(name)) return objects.get(name);
+    const stored = new Map<string, unknown>();
+    const label = name.startsWith("provisioned") ? "saver" : name;
+    const container = { running: false, images: {}, start(options: any) { this.running = true; events.push(label + (options.containerSnapshot ? " restores" : " starts")); },
+      async destroy() { this.running = false; events.push(label + " stops"); },
+      async snapshotContainer() { events.push(label + " snapshots"); return { id: "provisioned-1", size: 1, name: "provisioned" }; },
+      exec: async (argv: string[]) => ({ output: async () => {
+        if (argv.includes("the setup")) await new Promise(resolve => setTimeout(resolve, 3_100));
+        return { exitCode: argv[0] === "test" ? 1 : 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+      } }) };
+    class Checking extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); }
+      async checkout() { events.push(label + " checks out"); } }
+    const made = new Checking({ container, exports: { WorkspaceContainer: { idFromName: (id: string) => id, get: object } },
+      waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, getAlarm: async () => null, setAlarm: async () => {},
+        put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } });
+    objects.set(name, made);
+    return made;
+  };
+  const check = async (name: string) => {
+    const args = ["live:1", "https://example.invalid/r.git", "a".repeat(40)] as const, options = { setupCommand: "the setup" };
+    await object(name).startFork(...args, options);
+    await object(name).checkoutFork(...args, undefined, options);
+  };
+  await Promise.all(["a", "b", "c"].map(check));
+  assert.ok(!events.some(event => / snapshots/.test(event)), "no check waited for a snapshot: " + events.join(", "));
+  while (background.length) await background.shift();
+  assert.deepEqual(events.filter(event => event.startsWith("saver")), ["saver starts", "saver snapshots", "saver stops"]);
+  await check("later");
+  assert.ok(events.includes("later restores"), events.join(", "));
+});
+
 test("a replacement workspace DO retrieves the same command after losing its live exec connection", async () => {
   const root = await mkdtemp(join(tmpdir(), "effect-ci-replaced-execution-"));
   const boot = join(root, "boot"), effects = join(root, "effects");

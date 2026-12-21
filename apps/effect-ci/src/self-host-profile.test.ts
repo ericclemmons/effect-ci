@@ -404,6 +404,7 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void) => {
+  let runCheckouts = 0;
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
@@ -425,7 +426,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
       onAttempt: attempt => { outputs = attempt.outputs; },
       output: "silent",
       ci: true,
-      source: { checkout: Effect.sync(() => CI.Workspace.local(project)) },
+      source: { checkout: Effect.sync(() => { runCheckouts++; return CI.Workspace.local(project); }) },
       workspaceFileSystem: {
         readFile: (workspace, path, stepId) =>
           Effect.sync(() => { try { return readFileSync(join(checkout(stepId, workspace.cwd), path), "utf8"); } catch { return undefined; } }),
@@ -455,7 +456,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     });
   } catch (error) { failure = error; }
   finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
-  return { commands, failure, outputs };
+  return { commands, failure, outputs, runCheckouts };
 };
 
 /** A temporary copy of examples/supersede-by-inputs: check-a reads a/, check-b reads b/. */
@@ -843,5 +844,30 @@ test("a sandbox plan that is ready doesn't wait on a plan cache lookup still out
     assert.equal(failure, undefined, String(failure));
     assert.deepEqual(planCommands(commands), []);
     assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+// The run's own Container only checked the commit out, and each check does that itself: 4-8 s of
+// every push, and ~60 s on the first one after a deploy (OVERHEAD).
+test("a normal push starts no Container before its checks; a plan that needs one frees it before they start", async () => {
+  const project = twoChecks();
+  try {
+    const { planProgram } = await import("./plan-runtime.ts");
+    const planned = await planProgram(await import("../../../examples/supersede-by-inputs/.agents/ci.ts"), [], project);
+    const plans = { lookup: async () => undefined, save: async () => {}, saveReads: async () => {} };
+    const run = async (sandbox: boolean) => {
+      const freed: number[] = [];
+      const result = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+        containers: 20, plans, ...(sandbox ? { planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"], dirs: [], goals: [] }) } : {}),
+        checkout: CI.Workspace.local(project), releasePlan: async () => { freed.push(Date.now()); } }));
+      assert.equal(result.failure, undefined, String(result.failure));
+      assert.deepEqual(result.commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+      return { ...result, freed };
+    };
+    const normal = await run(true);
+    assert.deepEqual([normal.runCheckouts, normal.freed.length], [0, 0]);
+    const fallback = await run(false);
+    assert.deepEqual([fallback.runCheckouts, fallback.freed.length], [1, 1]);
+    assert.ok(fallback.commands.filter(({ stepId }) => stepId !== "project workflow").every(({ started }) => started >= fallback.freed[0]!));
   } finally { rmSync(project, { recursive: true, force: true }); }
 });

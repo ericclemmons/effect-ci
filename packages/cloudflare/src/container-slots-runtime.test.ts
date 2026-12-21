@@ -17,11 +17,11 @@ test("a step past the host's Container cap waits for its slot before its Contain
       contents: `
       import * as CI from '@effect-ci/ci';
       import * as Effect from 'effect/Effect';
-      import {makeRunner} from './index.ts';
-      const checkout=CI.step('checkout',function*(){const source=yield* CI.Source;return yield* source.checkout()});
+      import {makeRunner,runCheckout} from './index.ts';
+      const checkout=Effect.succeed(runCheckout('run','a'.repeat(40)));
       const definition=CI.workflow('slots',function*(){
         yield* CI.step('lint',function*(){const ws=yield* checkout;yield* ws.exec('lint')});
-        yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.exec('install');yield* ws.exec('test')});
+        yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.readFile('package.json');yield* ws.exec('install');yield* ws.exec('test')});
       });
       export default{async fetch(){
         const log=[];
@@ -29,7 +29,7 @@ test("a step past the host's Container cap waits for its slot before its Contain
           checkout:async()=>{},hasForkCheckout:async()=>false,exists:async()=>true,claimLineage:async()=>false,
           commitLive:async(n)=>({id:'live:'+name+n,name:n,size:0}),
           checkpoint:async(n)=>({id:'snap-'+name+n,name:n,size:1}),realizeLive:async(id)=>({id:'snap-'+id,size:1}),
-          checkoutFork:async()=>{},startFork:async()=>{},
+          checkoutFork:async()=>{},startFork:async()=>{log.push('start '+name.split('step=')[1]);},readFile:async()=>'{}',
           checkSupersede:async()=>undefined,
           launchCheck:async(launch)=>{log.push('launch '+launch.stepId+' '+launch.command);},
         });
@@ -71,10 +71,11 @@ test("a step past the host's Container cap waits for its slot before its Contain
     const { log, failure } = JSON.parse(body) as { log: string[]; failure?: string };
     assert.equal(failure, undefined, `${failure}\n${log.join("\n")}`);
     const of = (stepId: string) => log.filter(entry => entry.split(" ")[1] === stepId || entry === `wait slot-${stepId}`);
-    // test: refused, so it waits for its slot, then launches both its commands; it asks only once.
-    assert.deepEqual(of("test"), ["acquire test", "wait slot-test", "launch test install", "launch test test"], log.join("\n"));
+    // test: refused, so it waits for its slot before its Container starts (its first operation is a
+    // file read), then launches both its commands; it asks only once.
+    assert.deepEqual(of("test"), ["acquire test", "wait slot-test", "start test", "launch test install", "launch test test"], log.join("\n"));
     // lint: granted at once, never waits.
-    assert.deepEqual(of("lint"), ["acquire lint", "launch lint lint"], log.join("\n"));
+    assert.deepEqual(of("lint"), ["acquire lint", "start lint", "launch lint lint"], log.join("\n"));
   } finally {
     await runtime.dispose();
   }

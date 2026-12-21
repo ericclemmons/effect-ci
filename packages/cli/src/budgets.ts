@@ -102,8 +102,8 @@ export const phasesOf = (runId: string, events: ReadonlyArray<RunEvent>): RunPha
   const checkedOut = checkout ?? { start: slowest.first, end: slowest.first }
   return { runId, planContainer, check: slowest.name, starts, seconds: {
     "run start": seconds(started - t0),
-    // Its lookup before the checkout, and whatever it ran after it.
-    plan: seconds(checkedOut.start - started + slowest.first - checkedOut.end),
+    // Its lookup before the checkout, whatever it ran after it, and a wait for a Container slot.
+    plan: seconds(checkedOut.start - started + (ownStart?.start ?? slowest.first) - checkedOut.end),
     checkout: seconds(checkedOut.end - checkedOut.start + ownCheckout),
     ...(start === undefined ? {} : { "container start": start }),
     install: seconds(slowest.own.start - slowest.prepare),
