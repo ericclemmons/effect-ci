@@ -120,6 +120,46 @@ export const localDependencies = (manager: DependencyManager, lockfile: string):
   return { directories: [...directories].sort(), tarballs: [...tarballs].sort() };
 };
 
+/** Dependencies whose install scripts read nothing of the project but its root package.json, as read in their
+ * published source (2026-12). Any other may read a file the image build isn't given, like Puppeteer's config. */
+const knownInstallScripts = new Set(["esbuild", "workerd", "@swc/core", "sharp", "unrs-resolver", "@parcel/watcher", "msgpackr-extract",
+  "bufferutil", "utf-8-validate", "protobufjs", "core-js", "core-js-pure", "fsevents"]);
+
+/** Why an install may run a dependency's script that isn't known: npm's lockfile lists the packages with one;
+ * pnpm runs those its settings allow. `settings` is pnpm-workspace.yaml, `npmrcs` every .npmrc. */
+export const unknownInstallScript = (manager: DependencyManager, lockfile: string, settings: string, npmrcs: ReadonlyArray<string>, root: string): string | undefined => {
+  const unknown = (name: string) => knownInstallScripts.has(name) ? undefined : `${name}'s install script may read the project's own files`;
+  if (manager === "npm") {
+    const packages = Object.entries((JSON.parse(lockfile) as { packages?: Record<string, { name?: unknown; hasInstallScript?: unknown }> }).packages ?? {});
+    // The project's own packages have no node_modules in their path, and neither do `file:` directories: projectScripts runs the former's.
+    return packages.filter(([path, { hasInstallScript }]) => hasInstallScript && path.includes("node_modules/"))
+      .map(([path, { name }]) => unknown(typeof name === "string" ? name : path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length))).find(Boolean);
+  }
+  const manifest = JSON.parse(root) as { packageManager?: unknown; devEngines?: { packageManager?: unknown }; pnpm?: { onlyBuiltDependencies?: unknown; allowBuilds?: unknown } };
+  const pinned = manifest.packageManager ?? manifest.devEngines?.packageManager;
+  if (pinned !== undefined && !(Number(/\d+/.exec(typeof pinned === "string" ? pinned : String((pinned as { version?: unknown }).version))?.[0]) >= 10))
+    return "pnpm before version 10 runs every dependency's install script";
+  const lines = settings.replace(/\r\n/g, "\n").split("\n").filter(line => !/^\s*(?:#|$)/.test(line));
+  const allowed: string[] = [], rest: string[] = [];
+  let block = "";
+  for (const line of lines) {
+    if (/^\S/.test(line) && !(block === "onlyBuiltDependencies" && line.startsWith("- "))) block = /^(allowBuilds|onlyBuiltDependencies):\s*(?:#.*)?$/.exec(line)?.[1] ?? "";
+    else if (block) {
+      const [, , name, value] = (block === "allowBuilds" ? /^\s+(["']?)([^"'\s]+)\1:\s+(true|false)\s*(?:#.*)?$/ : /^\s*-\s+(["']?)([^"'\s]+)\1\s*(?:#.*)?$/).exec(line) ?? [];
+      if (!name) return "its list of allowed install scripts isn't readable";
+      if (value !== "false") allowed.push(name);
+      continue;
+    }
+    if (!block) rest.push(line);
+  }
+  const { onlyBuiltDependencies = [], allowBuilds = {}, ...others } = manifest.pnpm ?? {};
+  // Any other way to allow one: all of them, a list in a file or on one line, or a plugin that changes the settings.
+  if (/(?:allow-?all|only-?built|never-?built|allow)-?(?:builds|dependencies)|config-?dependencies/i.test([...rest, ...npmrcs, JSON.stringify(others)].join("\n"))
+    || !Array.isArray(onlyBuiltDependencies)) return "its settings allow install scripts in a way this host doesn't read";
+  allowed.push(...onlyBuiltDependencies.map(String), ...Object.entries(allowBuilds as object).filter(([, value]) => value !== false).map(([name]) => name));
+  return allowed.map(name => unknown(name.replace(/(?<=.)@[\d.]+$/, ""))).find(Boolean);
+};
+
 const normalize = (path: string) => {
   const parts: string[] = [];
   for (const part of path.split("/")) if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop(); else if (part && part !== ".") parts.push(part);
@@ -172,6 +212,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     return { path, npmrc: npmrc ?? null, manifest: manifest ?? null, gyp: !!gyp };
   }));
   if (texts.some(({ npmrc }) => npmrc && npmrcCredential.test(npmrc))) return { reason: "its .npmrc needs a registry credential, which no image build gets" };
+  if (texts.some(({ manifest }) => manifest === null)) return { reason: "a workspace project's package.json isn't readable (behind a symbolic link?)" };
   if (texts.some(({ gyp }) => gyp)) return { reason: "a workspace project compiles native code when it is installed" };
   // A pnpmfile is code that may read anything: nothing here can say what its install depends on.
   if (manager === "pnpm" && ([".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"].some(has) || [settings, ...texts.map(({ npmrc }) => npmrc ?? "")].some(text => /pnpmfile/i.test(text))))
@@ -184,6 +225,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   if (manager === "pnpm" && /shared-?workspace-?lockfile/i.test(options)) return { reason: "its packages may have a lockfile each (sharedWorkspaceLockfile)" };
   if (manager === "pnpm" && (/modules-?dir\b/i.test(options) || /node-?linker["']?\s*[:=]\s*["']?pnp\b/i.test(options)))
     return { reason: "its settings put dependencies outside node_modules" };
+  const script = unknownInstallScript(manager, locked, settings, texts.map(({ npmrc }) => npmrc ?? ""), texts.find(({ path }) => path === ".")!.manifest!);
+  if (script) return { reason: script };
   const local = localDependencies(manager, locked);
   if (!local) return { reason: "a `file:` dependency in its lockfile isn't readable" };
   if (local.directories.some(path => projects.includes(path))) return { reason: "a workspace project is installed as a copy (injected)" };

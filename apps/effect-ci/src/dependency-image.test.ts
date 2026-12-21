@@ -99,11 +99,33 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:../dep:\n    resolution: {directory: ../dep, type: directory}\n` }, /outside the repository/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
+  // A dependency's install script may read a file the image build isn't given (Puppeteer's .puppeteerrc.cjs).
+  const allows = (yaml: string) => ({ ...project(), "pnpm-workspace.yaml": `packages: ['packages/**']\n${yaml}` });
+  for (const [files, reason] of [
+    [allows("allowBuilds:\n  esbuild: true\n  puppeteer: true\n"), /puppeteer's install script/],
+    [allows("onlyBuiltDependencies:\n- esbuild\n- 'puppeteer'\n"), /puppeteer's install script/],
+    [allows("allowBuilds: { puppeteer: true }\n"), /doesn't read/],
+    [allows("onlyBuiltDependencies: [puppeteer]\n"), /doesn't read/],
+    [allows("dangerouslyAllowAllBuilds: true\n"), /doesn't read/],
+    [allows("neverBuiltDependencies:\n  - esbuild\n"), /doesn't read/],
+    [allows("configDependencies:\n  '@pnpm/plugin-trusted-deps': 0.1.0+sha512-x\n"), /doesn't read/],
+    [{ ...project(), ".npmrc": "dangerously-allow-all-builds=true\n" }, /doesn't read/],
+    [edit("package.json", manifest => { manifest.pnpm = { onlyBuiltDependencies: ["puppeteer"] }; }), /puppeteer's install script/],
+    [edit("package.json", manifest => { manifest.packageManager = "pnpm@9.15.0"; }), /before version 10/],
+  ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
+  await built(allows("allowBuilds:\n  # a comment\n  esbuild: true\n  '@swc/core@1.2.3': true\n  puppeteer: false\ncatalog:\n  x: 1\n"));
+  const { "packages/app/package.json": _manifest, ...unreadable } = project();
+  const behindLink = await keyOf(unreadable);
+  assert.match("reason" in behindLink ? behindLink.reason : "baked", /package.json isn't readable/);
   const linked = await keyOf({ ...project(), "config/npmrc": "save-exact=true\n" }, undefined, { ".npmrc": "config/npmrc" });
   assert.match("reason" in linked ? linked.reason : "baked", /symbolic link/);
   const { "pnpm-lock.yaml": _, ...rest } = project();
   const npm = { ...rest, "package-lock.json": JSON.stringify({ packages: { "": {}, "packages/app": {} } }), "packages/app/cli.js": "#!/usr/bin/env node\n",
     "packages/app/package.json": JSON.stringify({ name: "app", bin: "./cli.js" }) };
+  const locks = (path: string) => keyOf({ ...npm, "packages/app/package.json": JSON.stringify({ name: "app" }),
+    "package-lock.json": JSON.stringify({ packages: { "": { hasInstallScript: true }, "packages/app": {}, [path]: { hasInstallScript: true } } }) });
+  assert.deepEqual(await locks("node_modules/puppeteer"), { reason: "puppeteer's install script may read the project's own files" });
+  assert.ok("key" in await locks("packages/app/node_modules/@swc/core"));
   const program = await keyOf(npm);
   assert.match("reason" in program ? program.reason : "baked", /isn't committed as executable/);
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });

@@ -244,6 +244,9 @@ start from it:
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package
+  - a dependency with an install script the host doesn't know (Puppeteer, Cypress): it may read your
+    own files. esbuild, sharp and others that don't are fine
+  - pnpm before version 10
   - `ignore-scripts`, a lockfile per package, or dependencies outside `node_modules`
   - npm workspace programs that aren't committed as executable, and symbolic links to install files
   - hosts with their own workspace image, or without a Containers token
