@@ -1,3 +1,5 @@
+import type { GitPackStore } from "@effect-ci/cloudflare";
+import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -149,6 +151,7 @@ const startRun = async (
   try {
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
+    prefetchRunCheckout(repository, repo, revision);
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -156,6 +159,31 @@ const startRun = async (
     console.error("[artifacts-run] start failed", { id, error: String(error) });
     return { retry: true };
   }
+};
+
+/** A started run's commit pack, filled into the GitPackStore now, before its Workflow even
+ * starts its plan's Container: the plan's and checks' checkouts read it (~0.5 s) instead of
+ * Artifacts (3.2-4.5 s cold). Best effort: a checkout that misses fetches for itself. */
+const prefetchRunCheckout = (repository: string, repo: string, revision: string) => {
+  const started = Date.now();
+  const work = (async () => {
+    const workers = await import("cloudflare:workers").catch(() => undefined);
+    const packs = (workers?.exports as unknown as { readonly GitPackStore?: DurableObjectNamespace<GitPackStore> } | undefined)?.GitPackStore;
+    const binding = (workers?.env as ArtifactsEnvironment | undefined)?.ARTIFACTS;
+    if (!packs || !binding) return;
+    const { prefetchCheckout } = await import("@effect-ci/cloudflare/git-checkout-proxy");
+    using artifacts = await binding.get(repo);
+    const token = await artifacts.createToken("read", 120);
+    const cache: GitPackCache = {
+      take: key => packs.getByName(key).take(),
+      put: async (key, pack) => { await packs.getByName(key).put(pack); },
+      release: async key => { await packs.getByName(key).release(); },
+    };
+    try { await prefetchCheckout(repository, revision, token.plaintext, cache); }
+    finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
+    console.info("[push-prefetch]", { revision: revision.slice(0, 12), ms: Date.now() - started });
+  })().catch(error => console.warn("[push-prefetch] failed", String(error)));
+  import("cloudflare:workers").then(workers => workers.waitUntil(work), () => undefined);
 };
 
 /** Workflow `events` delivery: the dispatcher instance Artifacts starts for each

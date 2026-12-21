@@ -24,7 +24,8 @@
     "./node-syntax-check": "./src/node-syntax-check.ts",
     "./node-syntax-signer": "./src/node-syntax-signer.ts",
     "./demo-test-check": "./src/demo-test-check.ts",
-    "./demo-test-signer": "./src/demo-test-signer.ts"
+    "./demo-test-signer": "./src/demo-test-signer.ts",
+    "./git-checkout-proxy": "./src/git-checkout-proxy.ts"
   },
   "scripts": {
     "check": "tsc --noEmit",
