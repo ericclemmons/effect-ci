@@ -488,11 +488,12 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch once it passed, pushing the branch with it. |
+| `ci profile <run> [<after run>]` | Show where a host run's time went: checkout, plan, and each check's preparation and its own command. Give two runs to compare them before → after. A run is its id or the URL `ci push` prints. |
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
 | `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
-| `ci --env-file <path> push\|merge\|doctor\|oidc` | Load host settings from a file. |
+| `ci --env-file <path> push\|merge\|profile\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
 
