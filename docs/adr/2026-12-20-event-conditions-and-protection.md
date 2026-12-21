@@ -1,10 +1,10 @@
 # Event conditions, the merge queue and branch protection
 
-Status: proposed (API-1). Eric picks.
+Status: accepted (API-1, 2026-12-20). The full CI security model is to be revisited (§4).
 
-- Event conditions (this PR, #663): `if (event.branch === "main") yield* deploy`.
-- Merge-queue fix (#666): queued commits run as a `MergeQueue` event, and deploy waits until the commit lands.
-- Protection: §3. The recommendation is to approve CI changes, not to read CI from `main`.
+- Event conditions (#663, merged): `if (event.branch === "main") yield* deploy`.
+- Merge-queue fix (#666, merged): queued commits run as a `MergeQueue` event, and deploy waits until the commit lands.
+- Protection (#667): §3, option C. Approve changes to CI; don't read CI from `main`.
 
 ## 1. `if (event…)`
 
@@ -122,4 +122,35 @@ Trust limits of C:
 
 Not recommended: `CI.protect("main", false)`, which turns protection off in code. It changes the always-on default, and Eric decides that.
 
-**Recommendation: C.** It keeps "host-owned + MergeQueue", which Eric leans toward. It keeps CI fixable in a PR, and it turns the silent removal into a question for a person. Build it after #666, on the approvals machinery from #531.
+**Decision: C**, built in #667 on the approvals machinery from #531. It keeps "host-owned + MergeQueue", keeps CI fixable in a PR, and turns the silent removal into a question for a person.
+
+## 4. Security model (for now)
+
+**The trust boundary, in plain words:**
+
+- **CI is code in the commit.** Every branch, PR and queued commit runs its own `.agents/ci.ts`. A PR iterates on CI the same way it iterates on anything else, and what it tests is the PR's CI, not the host's.
+- **Landing on `main` is the only gate.** Someone chooses to merge. A commit that changes the CI definition (the project's `.agents/**`, or `package.json` when CI runs the package scripts) lands only after a person who didn't push it approves. The approval shows the plan diff, such as `removed check: lint`.
+- **What this stops:** one actor, whether a person or an agent, emptying out CI and landing that alone.
+- **What the host owns, and code can't change:**
+  - the protected default branch;
+  - fast-forward only;
+  - the merge queue and its compare-and-swap;
+  - receipt signing;
+  - deploy credentials, which only runs on `main` get, after landing.
+
+**What it doesn't cover yet:**
+
+- **Two colluding identities.** A second account can approve. The rule is "not the pusher", not "an owner".
+- **Code CI imports from outside `.agents/`.** CI that runs a script in `scripts/` or a package's own `test` script can be weakened without touching the CI definition, for example `"test": "exit 0"` in an authored-CI project.
+- **Pushes made straight to Artifacts with an account token.** They have no known pusher, so any signed-in approver counts.
+- **Approvals with no Access identity.** Token links from Slack or the phone can't prove who answered, so they don't count for this gate.
+
+**Open questions for the security-model conversation:**
+
+1. Should the approver be an owner or a listed reviewer (a CODEOWNERS-like list in host config), rather than "anyone but the pusher"?
+2. Should the gate follow what CI reads, using the traced inputs of the base's checks, instead of a fixed path list? That would catch `scripts/**` and test scripts.
+3. Should a change that only *adds* checks skip the approval?
+4. How should an agent's identity be modeled: its own service token, or acting for the person who launched it? Who can approve an agent's push?
+5. Should protection be configurable per branch (`release/*`), and where: host config or code read from `main`?
+6. Who may turn protection off, if anyone? Today no one can.
+7. Should landing require receipts for the base's checks (each check `main` ran passed on the candidate), on top of "its own run passed"?
