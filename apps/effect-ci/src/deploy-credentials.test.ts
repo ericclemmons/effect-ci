@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { revokeRunCredentials, runEnvironment, runTokenName } from "./deploy-credentials.ts";
+import { containersApiEnabled, containersToken, revokeRunCredentials, runEnvironment, runTokenName } from "./deploy-credentials.ts";
 
 const account = "a".repeat(32);
 const configured = { CLOUDFLARE_TOKEN_ISSUER: "issuer-secret", EFFECT_CI_DEPLOY_ACCOUNT_ID: account };
@@ -109,4 +109,24 @@ test("without an issuer, a deploy-only token reaches main runs as-is, and there 
   assert.equal((await runEnvironment(environment, { instanceId: "run-4", ref: "refs/heads/feat" }, api.fetcher)).CLOUDFLARE_API_TOKEN, undefined);
   assert.equal(await revokeRunCredentials(environment, "run-4", api.fetcher), 0);
   assert.equal(api.calls.length, 0);
+});
+
+test("a host with only the account's Containers token uses it as-is and never mints or deploys", async () => {
+  const api = fakeApi();
+  const host = { CLOUDFLARE_CONTAINERS_TOKEN: "containers-secret", EFFECT_CI_DEPLOY_ACCOUNT_ID: account };
+  assert.equal(containersApiEnabled(host), true);
+  assert.equal(await containersToken(host, "run-1", api.fetcher), "containers-secret");
+  assert.deepEqual(await runEnvironment(host, { instanceId: "run-1", ref: "refs/heads/main", landed: true }, api.fetcher),
+    { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main" });
+  assert.equal(api.calls.length, 0);
+  assert.equal(containersApiEnabled({ CLOUDFLARE_CONTAINERS_TOKEN: "containers-secret" }), false);
+  assert.equal(containersApiEnabled({ EFFECT_CI_DEPLOY_ACCOUNT_ID: account }), false);
+});
+
+test("with the issuer, a Containers token is a per-run Workers Containers Write token", async () => {
+  const api = fakeApi();
+  assert.equal(containersApiEnabled(configured), true);
+  await containersToken(configured, "run-1", api.fetcher);
+  const create = api.calls.find(call => call.method === "POST");
+  assert.equal((create?.body as { name: string }).name, runTokenName("run-1"));
 });

@@ -82,10 +82,11 @@ If you are not logged in, it stops and asks you to run `cf auth login`. With
 `CLOUDFLARE_API_TOKEN` set, it uses that token instead. The login needs the
 permissions for the resources setup manages; setup does not broaden its scopes.
 
-Setup creates no API tokens unless you pass `--deploy-from-main` (see
-[deploy from main](#deploy-from-main-with-short-lived-credentials)). Without it, runs
-get no deploy credentials, can't build a `CI.image` the host lacks, and leave stale
-Container snapshots to Cloudflare's 30-day expiry. The flag needs the login to create
+Setup creates no user API tokens unless you pass `--deploy-from-main` (see
+[deploy from main](#deploy-from-main-with-short-lived-credentials)); without it, runs
+get no deploy credentials. It creates one account API token, `effect-ci <host> containers`,
+with only Workers Containers Write: the host builds `CI.image`s and deletes stale
+Container snapshots with it. The flag needs the login to create
 user API tokens. `cf auth login` asks for that scope
 (`user-api-tokens.write`) by default. A login from an older `cf` may lack it;
 setup then stops before deploying anything:
