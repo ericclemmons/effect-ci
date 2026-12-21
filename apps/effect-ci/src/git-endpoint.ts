@@ -494,6 +494,9 @@ export const approvalLines = (approval: PushApproval): string[] => [
 export const eventLines = (event: RunEvent): string[] => {
   // A failed step or run: its error is what the pusher needs to read.
   if (typeof event.error?.message === "string" && event.error.message.trim()) {
+    // A step that stopped to report an approval request: the host asks it next, so it is no failure.
+    // The run's own error (no event type) still shows, should the host fail to ask.
+    if (event.type && event.error.message.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker))) return [];
     // A failed command's error is a JSON line (stepId, command, output): show its output, not the JSON.
     const message = event.error.message.trim().split("\n").map(line => {
       const json = line.match(/\[effect-ci-command-error-v1\](\{.*\})\s*$/)?.[1];
