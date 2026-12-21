@@ -381,10 +381,56 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   let cursor: number | undefined;
   const asked = new Set<string>();
+  const quietMs = context.pollMs ?? 2000;
+  /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the
+   * run does, so whenever it is quiet `stop` decides whether to keep reading. Returns how many it read. */
+  const read = async (stop: () => Promise<boolean>): Promise<number> => {
+    const response = await context.events(instanceId, cursor).catch(() => undefined);
+    if (!response?.ok || !response.body) return -1;
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    const cancel = () => void reader.cancel().catch(() => undefined);
+    signal?.addEventListener("abort", cancel);
+    // Stopped while the request was on its way: the listener came too late to hear it.
+    if (signal?.aborted) cancel();
+    let buffer = "", count = 0;
+    let next = reader.read();
+    for (;;) {
+      const quiet = Symbol("quiet");
+      const result = await Promise.race([next, new Promise<typeof quiet>(resolve => setTimeout(() => resolve(quiet), quietMs))]);
+      if (result === quiet) {
+        if (await stop()) { cancel(); count++; break; }
+        continue;
+      }
+      next = reader.read();
+      const { done, value } = result;
+      buffer += value ?? "";
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        count++;
+        let event: RunEvent & { eventId?: number };
+        try { event = JSON.parse(line); } catch { continue; }
+        if (typeof event.eventId === "number") cursor = event.eventId;
+        for (const text of eventLines(event)) progress(text);
+        const approval = pushApprovalOf(event, context.runUrl(instanceId));
+        if (approval && !asked.has(approval.requestId)) {
+          asked.add(approval.requestId);
+          for (const text of approvalLines(approval)) progress(text);
+        }
+      }
+      if (done) break;
+    }
+    signal?.removeEventListener("abort", cancel);
+    return count;
+  };
   for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
     const outcome = await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
     if (outcome !== "running") {
+      // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
+      // before the push got to follow it (a busy host).
+      await read(async () => true);
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
       if (outcome === "failed") {
         const status = await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
@@ -394,48 +440,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       progress(outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed`);
       return outcome;
     }
-    const response = await context.events(instanceId, cursor).catch(() => undefined);
-    if (response?.ok && response.body) {
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      const cancel = () => void reader.cancel().catch(() => undefined);
-      signal?.addEventListener("abort", cancel);
-      // Stopped while the request was on its way: the listener came too late to hear it.
-      if (signal?.aborted) cancel();
-      let buffer = "", read = 0;
-      // Live Workflows' event stream does not end when the run does: ask the run itself
-      // whenever the stream is quiet, and stop reading once it ended.
-      let next = reader.read();
-      for (;;) {
-        const quiet = Symbol("quiet");
-        const result = await Promise.race([next, new Promise<typeof quiet>(resolve => setTimeout(() => resolve(quiet), context.pollMs ?? 2000))]);
-        if (result === quiet) {
-          if (await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running") { cancel(); read++; break; }
-          continue;
-        }
-        next = reader.read();
-        const { done, value } = result;
-        buffer += value ?? "";
-        const lines = buffer.split("\n");
-        buffer = done ? "" : lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          read++;
-          let event: RunEvent & { eventId?: number };
-          try { event = JSON.parse(line); } catch { continue; }
-          if (typeof event.eventId === "number") cursor = event.eventId;
-          for (const text of eventLines(event)) progress(text);
-          const approval = pushApprovalOf(event, context.runUrl(instanceId));
-          if (approval && !asked.has(approval.requestId)) {
-            asked.add(approval.requestId);
-            for (const text of approvalLines(approval)) progress(text);
-          }
-        }
-        if (done) break;
-      }
-      signal?.removeEventListener("abort", cancel);
-      // A stream with nothing new yet: wait before asking again.
-      if (!read) await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
-    } else await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
+    const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
+    // A stream with nothing new yet: wait before asking again.
+    if (count <= 0) await new Promise(resolve => setTimeout(resolve, quietMs));
   }
   return "running" as const;
 }

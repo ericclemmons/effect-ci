@@ -393,6 +393,17 @@ test("a failed command streams its output to the pusher, not its JSON or npm's c
   assert.deepEqual(lines, ["project workflow failed (exit 1)", "Error [CI_COMMAND_FAILED]: vp run test", "✔ counter works", "✖ queue race: broken on purpose", "ℹ fail 1", "    at run (worker.js:1)"]);
 });
 
+test("git push of a run that already ended before the push followed it still prints its output", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  // The run ends at once (not held): a busy host's push only gets to follow it afterwards.
+  setEvents(async () => new Response(`${JSON.stringify({ eventId: 1, type: "step_completed", output: { stdout: "MergeQueue into main" } })}\n`));
+  const { progress } = await push("refs/heads/feature", zero, fresh);
+  const passed = progress.findIndex(line => line.includes("checks passed"));
+  assert.ok(passed > 0, progress.join("\n"));
+  assert.ok(progress.slice(0, passed).some(line => line.endsWith("MergeQueue into main")), progress.join("\n"));
+});
+
 /** The host's /runs/<id>/events while a run is held: one step's output at a time, until it ends. */
 const liveEvents = (states: Map<string, string>) => async (id: string, cursor?: number) => {
   let n = cursor ?? 0;
