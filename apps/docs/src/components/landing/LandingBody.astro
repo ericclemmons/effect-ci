@@ -129,7 +129,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   <Fragment slot="pitch">
     <p>Merge, squash or rebase: the files that land on <code>main</code> are usually the files that already passed on the pull request. Typical CI sees a new commit and runs every check again. Effect CI keys each pass by the files it read, so the same files reuse the pass.</p>
     <p>Every step is cached, signed and reused by default when its traced inputs are unchanged, <code>package.json</code> scripts included, on any branch. A pass that wrote nothing is skipped on its host-signed receipt. A pass that wrote files, like a build, runs through the Vite+ task cache, which restores its outputs without running it when the host's cache has them. Only runs on the default branch fill that cache today, so a branch build can run again on main. The only opt-out is <code>CI.always</code>, for a step that must run every time.</p>
-    <p class="note">Landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, after effect-ci 0.1.98; it ships in the next release. Until then, only steps marked <code>CI.check</code> are reused across branches.</p>
+    <p class="note">Landed in <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>, after effect-ci 0.1.98; it ships in the next release. Until then, the released CLI (0.1.98) reuses only steps marked <code>CI.check</code> across branches; <code>CI.check</code> itself is removed on main (<a href="https://github.com/ericclemmons/effect-ci/pull/670">#670</a>).</p>
   </Fragment>
   <div class="matrix">
     <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
