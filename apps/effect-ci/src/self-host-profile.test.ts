@@ -344,9 +344,13 @@ test("standalone treats a committed empty .agents/ci.ts marker as the usual CI s
 /** The host program on this machine: each host step's commands, with when they ran. Each
  * step has its own copy of `project`, as each has its own Container and checkout on the host.
  * The CLI is this checkout's (the image's /opt/effect-ci), run for real. */
+/** The operator's secrets in these tests (EFFECT_CI_SECRET_<NAME> on a real host). */
+const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1c" };
+
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined) => {
-  const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number }> = [];
+  const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
+    readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
   const copies = new Map<string, string>();
   const checkout = (stepId: string, cwd: string) => {
@@ -370,17 +374,21 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
         exists: (workspace, path, stepId) => Effect.sync(() => existsSync(join(checkout(stepId, workspace.cwd), path))),
       },
       executor: {
-        execute: ({ command, stepId, workspace }) => Effect.promise(() => new Promise(resolve => {
+        execute: ({ command, stepId, workspace, ...request }) => Effect.promise(() => new Promise(resolve => {
           const started = Date.now();
+          // As the host does (standalone-worker.ts): a command gets only the secrets it is granted.
+          const secrets = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? [];
+          const granted = Object.fromEntries(secrets.flatMap(name => hostSecretValues[name] ? [[name, hostSecretValues[name]]] : []));
           const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
           if (code !== undefined) {
-            commands.push({ stepId, command, started, ended: started });
+            commands.push({ stepId, command, started, ended: started, secrets });
             return resolve({ exitCode: code, stdout: "", stderr: "effect-ci: superseded\n" });
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
-            cwd: checkout(stepId, workspace.cwd), env: { PATH: process.env.PATH, CHECK_SECONDS: "1" }, encoding: "utf8", timeout: 60_000,
+            cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
+            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
-            commands.push({ stepId, command, started, ended: Date.now() });
+            commands.push({ stepId, command, started, ended: Date.now(), secrets });
             resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
           });
         })),
@@ -416,6 +424,26 @@ test("the host plans a project in one Container, then runs each check in its own
     assert.ok(a.command.includes(checkRunMarker) && b.command.includes(checkRunMarker));
     assert.ok(a.started < b.ended && b.started < a.ended, "the two checks ran at the same time");
     assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 2, "nothing ran the whole workflow");
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+// Least privilege on the host: a secret reaches only the `effect-ci run` command of a check whose
+// steps declare it (CI.env / CI.secret, prerequisites included). No install, plan or other check
+// command gets it, so neither does any process they start.
+test("a host secret reaches only the check that declares it, and only its effect-ci run command", async () => {
+  const project = twoChecks();
+  try {
+    const ci = join(project, ".agents/ci.ts");
+    writeFileSync(ci, readFileSync(ci, "utf8").replace(`  const workspace = yield* checkout
+
+  return yield* workspace.exec("node check.mjs b")`, `  const workspace = yield* checkout
+  yield* CI.env("LP_TOKEN")
+
+  return yield* workspace.exec('test "$LP_TOKEN" = lp-host-canary-9b1c && node check.mjs b')`));
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined, String(failure));
+    const granted = commands.filter(({ secrets }) => secrets.length).map(({ stepId, command, secrets }) => [stepId, command.includes("$r run checkB "), secrets]);
+    assert.deepEqual(granted, [["check-b", true, ["LP_TOKEN"]]]);
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
