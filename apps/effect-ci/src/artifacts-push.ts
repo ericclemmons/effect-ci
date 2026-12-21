@@ -152,6 +152,7 @@ const startRun = async (
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
     prefetchRunCheckout(repository, repo, revision);
+    makeManifest(repo, revision);
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -183,6 +184,23 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
     finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
     console.info("[push-prefetch]", { revision: revision.slice(0, 12), ms: Date.now() - started });
   })().catch(error => console.warn("[push-prefetch] failed", String(error)));
+  import("cloudflare:workers").then(workers => workers.waitUntil(work), () => undefined);
+};
+
+/** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while
+ * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
+const makeManifest = (repo: string, revision: string) => {
+  const work = (async () => {
+    const workers = await import("cloudflare:workers").catch(() => undefined);
+    const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
+    const receipts = (workers?.exports as unknown as { readonly CheckReceipts?: DurableObjectNamespace<import("./check-receipts-store.ts").CheckReceipts> } | undefined)?.CheckReceipts;
+    if (!environment?.LOADER || !environment.ARTIFACTS || !receipts || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return;
+    const store = receipts.getByName("receipts-v1");
+    const { workflowManifest } = await import("./plan-manifest.ts");
+    const { checkoutDirectory } = await import("./standalone-program.ts");
+    await workflowManifest({ loader: environment.LOADER, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
+      cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
+  })().catch(error => console.warn("[phase] manifest failed", String(error)));
   import("cloudflare:workers").then(workers => workers.waitUntil(work), () => undefined);
 };
 

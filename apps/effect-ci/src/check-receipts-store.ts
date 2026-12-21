@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { CheckReads } from "@effect-ci/cloudflare";
 import type { PlannedCheck } from "./standalone-program.ts";
+import type { WorkflowManifest } from "./plan-manifest.ts";
 
 /** A plan a host run made, and the checkout paths it read. */
 export interface PlanEntry {
@@ -74,6 +75,14 @@ export class CheckReceipts extends DurableObject {
     const same = JSON.stringify([entry.reads, entry.checks]);
     await this.ctx.storage.put(`#plan/${repo}/${key}`,
       [entry, ...existing.filter(plan => JSON.stringify([plan.reads, plan.checks]) !== same)].slice(0, maximumPlans));
+  }
+
+  // Workflow manifests by commit (plan-manifest.ts). `#manifest/` keys never collide either.
+  async manifest(repo: string, key: string): Promise<WorkflowManifest | undefined> {
+    return this.ctx.storage.get<WorkflowManifest>(`#manifest/${repo}/${key}`);
+  }
+  async setManifest(repo: string, key: string, manifest: WorkflowManifest): Promise<void> {
+    await this.ctx.storage.put(`#manifest/${repo}/${key}`, manifest);
   }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.

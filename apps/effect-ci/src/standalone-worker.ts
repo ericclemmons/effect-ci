@@ -19,7 +19,7 @@ import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnviro
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { planCacheOf } from "./plan-cache.ts";
-import { planInIsolate } from "./plan-isolate.ts";
+import { workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
@@ -370,34 +370,17 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
     readsOf: (cwd, trace) => Cloudflare.checkReadsOf(checkoutDirectory, cwd, trace as Parameters<typeof Cloudflare.checkReadsOf>[2]) });
 };
 
-/** Plans with no Container (plan-isolate.ts): the pushed commit's files, read from Artifacts. */
-const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
+/** Plans with no Container (plan-manifest.ts): the commit's manifest, made at push or now. */
+const isolatePlanner = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
   const repo = artifactsRepoName(environment, parameters.repository);
   const artifacts = environment.ARTIFACTS;
   if (!loader || !repo || !artifacts || GitHubCloudflare.runBuild(parameters) || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
-  return async (goals: ReadonlyArray<string>, workflowPath: string) => {
-    using repository = await artifacts.get(repo);
-    const commit = await repository.readCommit(parameters.revision);
-    if (!commit) return undefined;
-    const readFile = async (path: string) => {
-      let tree = commit.treeHash;
-      const parts = path.split("/");
-      for (const name of parts.slice(0, -1)) {
-        const entry = (await repository.readTree(tree))?.find(item => item.name === name && item.type === "tree");
-        if (!entry) return undefined;
-        tree = entry.hash;
-      }
-      const file = (await repository.readTree(tree))?.find(item => item.name === parts.at(-1) && (item.type === "blob" || item.type === "exec"));
-      const blob = file && await repository.readBlob(file.hash);
-      if (!blob || blob.size > 256 * 1024) return undefined;
-      return new TextDecoder().decode(await blob.arrayBuffer());
-    };
-    const started = Date.now();
-    const plan = await planInIsolate({ loader, readFile, workflowPath, goals, cwd: checkoutDirectory });
-    console.info("[phase] isolate plan", { revision: parameters.revision, ms: Date.now() - started, planned: !!plan, reads: plan?.reads.length });
-    return plan;
-  };
+  const store = (exports as { readonly CheckReceipts: DurableObjectNamespace<CheckReceipts> }).CheckReceipts.getByName("receipts-v1");
+  return (goals: ReadonlyArray<string>, workflowPath: string) => workflowManifest({
+    loader, artifacts, repo, revision: parameters.revision, workflowPath, goals, cwd: checkoutDirectory,
+    store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) },
+  });
 };
 
 /** The event the run's project sees (deploy-credentials.ts's runEnvironment), as a CI event. */
@@ -422,6 +405,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const plans = remote?.force ? undefined : planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow);
     // Looked up now, while the Workflow journals its first steps: a reused plan is ready when `project workflow` asks.
     plans?.lookup().catch(() => undefined);
+    // And the commit's manifest, in case the lookup misses: usually the push made it already.
+    const planInIsolate = isolatePlanner(environment as unknown as Environment, exports, parameters);
+    if (planInIsolate && plans && (project?.root ?? root) === ".") planInIsolate(targets, project?.workflow ?? ".agents/ci.ts").catch(() => undefined);
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
         const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
@@ -452,7 +438,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             { ...check, run: instanceId, commit: parameters.revision });
         },
         ...(plans ? { plans } : {}),
-        planInIsolate: isolatePlanner(environment as unknown as Environment, parameters) }).workflow;
+        planInIsolate }).workflow;
   },
   {
     // No workspace cache: the run's image is its environment. A check's Container
