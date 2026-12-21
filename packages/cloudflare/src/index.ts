@@ -64,8 +64,18 @@ const installedSnapshotLimitKiB = 1024 * 1024
 const provisionedByImage = "image provides the setup"
 /** A setup this fast installed nothing: the image is already provisioned. */
 const provisionedByImageMs = 3_000
-/** How soon a Container that should have stopped is stopped again. */
+/** How soon a Container that should have stopped is stopped again; twice as long after each try. */
 const stopRetryMs = 10_000
+/** After this many tries (~10 minutes) its Object gives up and sleeps. Cloudflare then stops the
+ * Container itself: one with no inactivity timeout goes shortly after its Object does. */
+const stopTries = 7
+/** How long one try waits for a start, and then for the destroy. */
+const stopTimeoutMs = 60_000
+const within = async <A>(work: Promise<A>, ms: number): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`No answer in ${ms} ms`)), ms) })
+  try { return await Promise.race([work, late]) } finally { clearTimeout(timer) }
+}
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 /** A check's own checkout: the run's checkout revision it stands for, and what to check out. */
@@ -1025,20 +1035,26 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 
   private async stopDue(): Promise<void> {
-    const stop = await this.ctx.storage.get<{ at: number; reason: string }>("stopBy")
+    const stop = await this.ctx.storage.get<{ at: number; reason: string; tries?: number }>("stopBy")
     if (!stop) return
     if (stop.at > Date.now()) return this.ctx.storage.setAlarm(stop.at)
+    const tries = (stop.tries ?? 0) + 1, retryAt = Date.now() + stopRetryMs * 2 ** (tries - 1)
+    // Before the try: one that hangs, or restarts this Object, still counts.
+    await this.ctx.storage.put("stopBy", { ...stop, tries })
+    await this.ctx.storage.setAlarm(retryAt)
     try {
       // A start still on its way would come up after its destroy.
-      await this.forking?.done.catch(() => undefined)
-      await this.interrupt(stop.reason)
-      await this.ctx.storage.delete("stopBy")
-      if (!this.launching.size) await this.ctx.storage.deleteAlarm()
+      const starting = this.forking && await within(this.forking.done.catch(() => undefined), this.stopTimeout).then(() => false, () => true)
+      await within(this.interrupt(stop.reason), this.stopTimeout)
+      if (starting) throw new Error("It was still starting")
     } catch (error) {
-      console.warn("[workspace] not stopped; trying again", String(error))
-      await this.ctx.storage.setAlarm(Date.now() + stopRetryMs)
+      if (tries < stopTries) return console.warn("[workspace] not stopped; trying again", String(error))
+      console.error(`[workspace] not stopped after ${tries} tries; Cloudflare stops it once this Object is idle`, String(error))
     }
+    await this.ctx.storage.delete("stopBy")
+    if (!this.launching.size) await this.ctx.storage.deleteAlarm()
   }
+  protected stopTimeout = stopTimeoutMs
 
   /** The host's snapshot ledger (instance `snapshots:v1`): when each snapshot was taken or last
    * restored. Snapshots are kept only while they're reused; the host deletes `dueSnapshots`. */
