@@ -106,7 +106,9 @@ test("every start runs the step-users daemon as root; a check's CLI runs each st
   const options = selfHostContainerOptions(undefined, "0.1.2");
   // startCommand runs as root after every start, fresh or restored (no_new_privs: nothing later gains root).
   assert.ok(options.startCommand.includes(`cat > ${stepUsersDaemonPath} <<'EFFECT_CI_STEP_USERS'\n${stepUsersDaemon}\nEFFECT_CI_STEP_USERS`));
-  assert.match(options.startCommand, new RegExp(`setsid node ${stepUsersDaemonPath} ${stepUsersSocket}`));
+  // Under no_new_privs of its own: startCommand runs outside the container's, and steps inherit the daemon's.
+  assert.match(options.startCommand, /nnp="setpriv --no-new-privs"/);
+  assert.match(options.startCommand, new RegExp(`setsid \\$nnp node ${stepUsersDaemonPath} ${stepUsersSocket}`));
   assert.ok(options.startCommand.indexOf(stepUsersDaemonPath) < options.startCommand.indexOf("dockerd"), "before dockerd's early exit");
 });
 
