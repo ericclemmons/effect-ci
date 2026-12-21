@@ -97,7 +97,8 @@ test("a Container that can't start from its project's image starts from the defa
       export default { async fetch(request) {
         const { options, broken } = await request.json();
         const log = [];
-        const container = { running: false, destroy: async () => { log.push("destroy"); container.running = false; } };
+        const container = { running: false, destroy: async () => { log.push("destroy"); container.running = false; },
+          exec: async argv => { log.push(argv.join(" ")); return { output: async () => ({ exitCode: 0 }) }; } };
         const receiver = { container: () => container, startWorkspace: async options => {
           log.push("start " + options.image); container.running = true;
           if (options.image === broken) throw new Error("no such image");
@@ -113,7 +114,7 @@ test("a Container that can't start from its project's image starts from the defa
     (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ options, broken }) })).json();
   try {
     assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }), ["start baked"]);
-    assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }, "baked"), ["start baked", "destroy", "start default"]);
+    assert.deepEqual(await call({ image: "baked", fallbackImage: "default" }, "baked"), ["start baked", "destroy", "start default", "touch /tmp/effect-ci-other-image"]);
     assert.deepEqual(await call({ image: "baked" }, "baked"), ["start baked", "no such image"]);
   } finally { await runtime.dispose(); }
 });

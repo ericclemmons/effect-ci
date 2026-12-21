@@ -81,7 +81,7 @@ export default CI.on({ Push: () => smoke, MergeQueue: () => smoke })
     const evidence = join(root, `.effect-ci-${run}-${script}.jsonl`);
     const trusted = join(root, `.effect-ci-${run}-${script}-trusted.json`);
     if (namespaces.promote) await promoteHostReceipts(host, exports, { repository }, namespaces.promote, namespaces.own!);
-    writeFileSync(trusted, JSON.stringify(await trustedEvidence(host, exports, { repository }, namespaces)));
+    writeFileSync(trusted, JSON.stringify(await trustedEvidence(host, exports, { repository }, namespaces, "image")));
     const result = spawnSync(process.execPath, [bin, ...(workflow ? ["--workflow", workflow] : []), "run", script, "--format=text"], {
       cwd: root, encoding: "utf8", timeout: 120_000,
       env: { ...process.env, AI_AGENT: "", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOST_EVIDENCE: evidence, EFFECT_CI_TRUSTED_EVIDENCE: trusted },
@@ -89,7 +89,7 @@ export default CI.on({ Push: () => smoke, MergeQueue: () => smoke })
     assert.equal(result.status, 0, result.stdout + result.stderr);
     let report = "";
     try { report = readFileSync(evidence, "utf8"); } catch { /* no passes to report */ }
-    const signed = await issueHostReceipts(host, exports, { repository }, run, report, namespaces.own);
+    const signed = await issueHostReceipts(host, exports, { repository }, run, report, namespaces.own, "image");
     return { output: result.stdout + result.stderr, signed };
   };
 
@@ -183,12 +183,12 @@ console.log("lint ok")`);
   }) } };
   const hostRun = async (run: string, namespaces: ReuseNamespaces, script: string) => {
     const trusted = join(root, `.effect-ci-${run}-trusted.json`);
-    writeFileSync(trusted, JSON.stringify(await trustedEvidence(host, exports, { repository }, namespaces)));
+    writeFileSync(trusted, JSON.stringify(await trustedEvidence(host, exports, { repository }, namespaces, "image")));
     writeFileSync(evidenceFile, "");
     const result = spawnSync(process.execPath, [bin, "run", script, "--format=text"], { cwd: root, encoding: "utf8", timeout: 120_000,
       env: { ...process.env, AI_AGENT: "", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOST_EVIDENCE: evidenceFile, EFFECT_CI_TRUSTED_EVIDENCE: trusted } });
     const signed = result.status === 0
-      ? await issueHostReceipts(host, exports, { repository }, run, readFileSync(evidenceFile, "utf8"), namespaces.own) : 0;
+      ? await issueHostReceipts(host, exports, { repository }, run, readFileSync(evidenceFile, "utf8"), namespaces.own, "image") : 0;
     return { status: result.status, output: result.stdout + result.stderr, signed };
   };
 

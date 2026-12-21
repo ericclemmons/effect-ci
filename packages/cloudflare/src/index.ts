@@ -656,7 +656,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     catch (error) {
       console.warn("[workspace] image didn't start: starting the default one", { image: first.image, error: String(error) })
       if (this.container().running) await this.container().destroy("image didn't start")
-      return this.startWorkspace({ ...first, image: fallbackImage })
+      await this.startWorkspace({ ...first, image: fallbackImage })
+      // As the image's user, so the project can't take it away.
+      const { exitCode } = await (await this.container().exec(["touch", CIInternal.otherImageFile])).output()
+      if (exitCode !== 0) throw new Error("Could not mark this Container's image")
     }
   }
 
