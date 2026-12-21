@@ -207,9 +207,11 @@ the plan.
 Checks don't install. The host builds an image with your project's `node_modules`, and checks
 start from it:
 
-- **At setup:** run `effect-ci setup` in your project. Your machine needs no Docker.
-- **After that:** a commit that lands on the default branch with a new lockfile builds the next one
-  in the background, in a run named `dependencies-<image>`. Nothing waits for it.
+- **The first push installs.** The commit it lands builds the image in the background, in a run named
+  `dependencies-…`. Nothing waits for it.
+- **After that:** a landed commit with a new lockfile builds the next image the same way.
+- **To build it now:** run `effect-ci setup` in your project. It builds from the last landed commit
+  and needs no Docker on your machine.
 
 - **What makes a new image:** the lockfile, a workspace manifest's dependencies or install scripts,
   `.npmrc`, pnpm settings, patches, or the package manager's version.
@@ -218,8 +220,6 @@ start from it:
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
-- **Before anything has landed**, setup builds from your local default branch. That image is
-  temporary: the first commit that lands builds the one that replaces it.
 - **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
 - **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
   hosts with their own workspace image, and projects in a subdirectory.

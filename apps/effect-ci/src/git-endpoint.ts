@@ -146,7 +146,7 @@ export interface GitHost {
   /** The protected branch's merge queue (merge-queue.ts). */
   readonly queue: (repo: string, branch: string) => MergeQueue;
   /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
-  readonly setupImage?: (repo: string, revision: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
+  readonly setupImage?: (repo: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
 }
@@ -288,7 +288,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     // `ci setup`: build the project's image, and say so until it is ready.
     for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
       tasks.push((async () => {
-        const { message, instanceId } = await context.setupImage!(repo, update.after);
+        const { message, instanceId } = await context.setupImage!(repo);
         progress(message);
         if (instanceId && await follow(context, instanceId, progress, "project image", undefined, "build") === "passed") progress("the project's image is ready: checks install nothing");
         await dropRef(context.environment, repo, update.ref, update.after);

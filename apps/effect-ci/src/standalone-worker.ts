@@ -229,7 +229,7 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
-        setupImage: (repo, revision) => setupImage(environment, context.exports, repo, revision),
+        setupImage: repo => setupImage(environment, context.exports, repo),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
@@ -649,13 +649,13 @@ const noDependencyImages = (environment: Environment) => environment.EFFECT_CI_W
   : containersApiEnabled(environment) ? undefined : "this host has no Containers token to build images with";
 
 /** `ci setup`'s image (dependency-image.ts setupDependencies): its build's run, which the setup push follows. */
-const setupImage = async (environment: Environment, exports: unknown, repo: string, pushed: string) => {
+const setupImage = async (environment: Environment, exports: unknown, repo: string) => {
   const unable = noDependencyImages(environment);
   if (unable) return { message: `no project image, each check installs: ${unable}` };
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const { remote, defaultBranch } = await artifacts.info();
   const branch = defaultBranch || "main";
-  const { message, build } = await setupDependencies({ repo, pushed,
+  const { message, build } = await setupDependencies({ repo,
     head: async () => {
       const revision = await branchHead(environment, repo, branch);
       return /^0+$/.test(revision) ? undefined : { revision, landed: await runIndex(exports).landed!(repo, branch, revision) };
@@ -666,8 +666,8 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
   // Asked for by name: a rerun of setup tries a failed build again.
   const id = `${dependencyRunId(build.name, Date.now())}-setup-${Date.now().toString(36)}`;
   await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision: build.revision,
-    build: { image: build.name }, dependencyBuild: build.dependencies, ...(build.temporary ? { temporary: true } : {}) } as unknown as GitHubCloudflare.WorkflowParameters });
-  console.info("[dependencies] setup build started", { id, repo, temporary: build.temporary });
+    build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters });
+  console.info("[dependencies] setup build started", { id, repo });
   return { message, instanceId: id };
 };
 
@@ -718,8 +718,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
       return prepareImage(target, pushed, token, { attempts: 150 });
     });
-    await step.do("use the dependency image", () => store.setDependencyImage(slot,
-      { name, ref, ...((parameters as { readonly temporary?: unknown }).temporary === true ? { temporary: true as const } : {}) }, Date.now()));
+    await step.do("use the dependency image", () => store.setDependencyImage(slot, { name, ref }, Date.now()));
     console.info("[dependencies] image ready", { repo, name, ref });
   } catch (error) {
     await step.do("record the failed dependency image", () => store.failDependencyImage(slot, { name, run: instanceId }));
