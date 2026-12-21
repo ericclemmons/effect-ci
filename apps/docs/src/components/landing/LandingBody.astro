@@ -10,14 +10,13 @@ import week from "../../effect-week.json"
 import replay from "../../run-replay.json"
 import Section from "./Section.astro"
 import Terminal from "./Terminal.astro"
+import Timeline, { type Lane } from "./Timeline.astro"
+import Window from "./Window.astro"
 import Graph from "./Graph.astro"
-import Bars from "./Bars.astro"
 import Ide from "./Ide.astro"
-import type { Lane } from "./Timeline.astro"
-import Trace from "./Trace.astro"
 import Race from "./Race.astro"
-import SplitTerm from "./SplitTerm.astro"
 import Approvals from "./Approvals.astro"
+import AgentLoop from "./AgentLoop.astro"
 
 const g = week.github.totals, e = week.effect.totals
 const s = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}s`
@@ -180,40 +179,155 @@ ${setup}
           key: build-\${{ runner.os }}-\${{ hashFiles('pnpm-lock.yaml', 'src/**') }}
       - run: pnpm build`
 // The GitHub Actions bridge (examples/github-actions-bridge, merged in #665), signal only.
+// The GitHub Actions bridge, as examples/github-actions-bridge/README.md ships it, and the
+// commands that copy the host's values (setup's agent token file) into the repository.
 const githubBridge = `- uses: actions/checkout@v4
-- run: npx effect-ci push
+  with: { fetch-depth: 0, persist-credentials: false }
+- run: git checkout -B "gh/pr-\${{ github.event.pull_request.number }}"
+- run: npx --yes effect-ci push --force --format=text
   env:
     EFFECT_CI_REMOTE_URL: \${{ vars.EFFECT_CI_REMOTE_URL }}
     CF_ACCESS_CLIENT_ID: \${{ secrets.CF_ACCESS_CLIENT_ID }}
     CF_ACCESS_CLIENT_SECRET: \${{ secrets.CF_ACCESS_CLIENT_SECRET }}`
 // The same workflow, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
-const workflowBody = ` export default CI.workflow("ci", function* ({ event }) {
-   const [, workspace] = yield* CI.all([lint, build])
-   if (event.branch === "main") {
-     const approval = yield* CI.Approval
-     yield* approval.request({ title: "Ship it?", summary: "Lint and build passed." })
-     yield* workspace.exec("pnpm deploy:prod")
-   }`
+const withLayer = (importLine: string, layer: string) =>
+  conditional.replace(`import * as CI from "effect-ci"`, `import * as CI from "effect-ci"\n${importLine}`).replace(/\}\)$/, `}).pipe(CI.provide(${layer}))`)
 const approvalLayers = {
-  terminal: `import * as CI from "effect-ci"
-
-${workflowBody.replace(/^ /gm, "")}
-})`,
-  slack: `+import * as Slack from "effect-ci/slack"
-
-${workflowBody}
--})
-+}).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`,
-  phone: `+import * as Ntfy from "effect-ci/ntfy"
-
-${workflowBody}
--})
-+}).pipe(CI.provide(Ntfy.layer({ topic: "my-app-deploys" })))`,
+  terminal: conditional,
+  slack: withLayer(`import * as Slack from "effect-ci/slack"`, `Slack.layer({ channel: "#deploys" })`),
+  phone: withLayer(`import * as Ntfy from "effect-ci/ntfy"`, `Ntfy.layer({ topic: "my-app-deploys" })`),
 }
+// A Turborepo with no .agents/ci.ts (examples/turbo-ci's packages, root scripts calling
+// turbo): `ci list` and `ci run build check`, run locally. build and check share
+// checkout and install, then run at once; Turbo reported 768 ms and 819 ms.
+const turboJson = `{
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "check": {
+      "dependsOn": ["^build"]
+    }
+  }
+}`
+const turboMatrix = `on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        package: [core, web, admin]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx turbo run build check --filter=@turbo-ci/\${{ matrix.package }}...`
+const turboLanes: Lane[] = [
+  { name: "build", tone: "effect", total: { at: 0.768, text: "768ms" }, steps: [{ label: "turbo run build · core, web, admin", start: 0, end: 0.768 }] },
+  { name: "check", tone: "effect", total: { at: 0.819, text: "819ms" }, steps: [{ label: "turbo run check · core, web, admin", start: 0, end: 0.819 }] },
+]
+// examples/turbo-split-bench/README.md: one Container running `turbo run` vs one Container
+// per Turbo task (best split variant), medians. Small graphs lose; big graphs win.
+const splitBench = [
+  { title: "10 packages · 30 tasks", max: 36, lanes: [
+    { name: "one Container", tone: "github", total: { at: 12.7, text: "12.7s" }, steps: [{ label: "one turbo run", start: 0, end: 12.7 }] },
+    { name: "split per task", tone: "effect", total: { at: 33.3, text: "33.3s" }, steps: [{ label: "30 Containers · 2.6× slower", start: 0, end: 33.3 }] },
+  ] as Lane[] },
+  { title: "80 packages · 240 tasks", max: 216, lanes: [
+    { name: "one Container", tone: "github", total: { at: 210.3, text: "210.3s" }, steps: [{ label: "one turbo run", start: 0, end: 210.3 }] },
+    { name: "split per task", tone: "effect", total: { at: 44.8, text: "44.8s" }, steps: [{ label: "240 Containers · 4.7× faster", start: 0, end: 44.8 }] },
+  ] as Lane[] },
+]
+// The agent's side of a verified push (the walkthrough's broken port, then the fix).
+const agentChat = [
+  { at: 0, who: "you", text: "Add a port setting for the dev server." },
+  { at: 500, who: "think", text: "Thinking…" },
+  { at: 1000, who: "edit", text: "worker/index.ts", diff: ["+export const port: number = \"8787\""] },
+  { at: 1600, who: "tool", text: "$ git push" },
+  { at: 3400, who: "tool", tone: "err", text: "✗ push rejected: lint failed" },
+  { at: 4000, who: "agent", text: "The push says worker/index.ts(13,14) has a string where a number goes. Fixing it." },
+  { at: 4600, who: "edit", text: "worker/index.ts", diff: ["-export const port: number = \"8787\"", "+export const port: number = 8787"] },
+  { at: 5200, who: "tool", text: "$ git push" },
+  { at: 7000, who: "tool", tone: "ok", text: "✓ main → 9c1d2e4" },
+  { at: 7400, who: "agent", text: "Landed. The host ran lint on the push; nothing to poll." },
+] as const
+const agentPush = [
+  { text: "$ git push", at: 1600 },
+  { text: "remote: effect-ci: queued for main: first in line", at: 2000 },
+  { text: "remote: effect-ci: checking 4f4e1e6 on main (d6e673d)", at: 2300 },
+  { text: "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint", at: 3000 },
+  { text: "remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.", at: 3100, mark: true },
+  { text: "remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass", at: 3300 },
+  { text: " ! [remote rejected] main -> main (checks failed)", at: 3400 },
+  { text: "", at: 5100 },
+  { text: "$ git push", at: 5200 },
+  { text: "remote: effect-ci: queued for main: first in line", at: 5500 },
+  { text: "remote: effect-ci: checking 9c1d2e4 on main (d6e673d)", at: 5800 },
+  { text: "remote: effect-ci: ✓ install", at: 6300 },
+  { text: "remote: effect-ci: ✓ lint depends on install", at: 6800 },
+  { text: "remote: effect-ci: ✓ main 9c1d2e4: checks passed", at: 6900 },
+  { text: "remote: effect-ci: ✓ main → 9c1d2e4", at: 7000 },
+]
+// The case study as lanes on one scale (percent), filling in on scroll. Sources: the
+// effect-replay example's report; the last two from the pilot week (effect-week.json).
+const pctOf = (part: number, whole: number) => (part / whole) * 100
+const caseLanes: Lane[] = [
+  { name: "Re-ran matching inputs", tone: "github", href: "/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces", total: { at: 100, text: "25%" }, steps: [
+    { label: "26,814 runner min skippable", start: 0, end: pctOf(26814, 107757), tone: "effect" },
+    { label: "80,943 min needed", start: pctOf(26814, 107757), end: 100, tone: "github" } ] },
+  { name: "Cancelled, inputs untouched", tone: "github", href: "/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces", total: { at: 100, text: "31%" }, steps: [
+    { label: "11,411 cancelled min the next push didn't touch", start: 0, end: pctOf(11411, 36234), tone: "effect" },
+    { label: "24,823 min whose inputs changed", start: pctOf(11411, 36234), end: 100, tone: "github" } ] },
+  { name: "Merge re-checked the PR", tone: "github", href: "/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces", total: { at: 100, text: "27%" }, steps: [
+    { label: "1,552 merge-commit min already proved", start: 0, end: pctOf(1552, 5662), tone: "effect" },
+    { label: "4,110 min needed", start: pctOf(1552, 5662), end: 100, tone: "github" } ] },
+  { name: "Green commits on main", tone: "github", href: "/examples/effect-replay/#main-is-mostly-unverified", total: { at: 100, text: "59 of 199" }, steps: [
+    { label: "59 got a green Check", start: 0, end: pctOf(59, 199), tone: "effect" },
+    { label: "138 were cancelled", start: pctOf(59, 199), end: pctOf(197, 199), tone: "github", state: "cancelled" },
+    { label: "2 other", start: pctOf(197, 199), end: 100, tone: "github" } ] },
+  { name: "Verified before landing", tone: "effect", href: "/examples/effect-replay/#the-week-on-the-docs-homepage", total: { at: 100, text: `${e.mainVerified} / ${e.merges}` }, steps: [
+    { label: `Effect CI: ${e.mainVerified} / ${e.merges} merges`, start: 0, end: pctOf(e.mainVerified, e.merges), tone: "effect" } ] },
+  { name: "Verified on GitHub", tone: "github", href: "/examples/effect-replay/#the-week-on-the-docs-homepage", total: { at: 100, text: `vs ${g.mainVerified} / ${g.merges}` }, steps: [
+    { label: `GitHub: ${g.mainVerified} / ${g.merges} merges`, start: 0, end: pctOf(g.mainVerified, g.merges), tone: "github" } ] },
+]
 ---
 <div class="chapters">
 
-<h2 class="chapter" id="reuse"><span>01</span> Reuse <em>Do the work once.</em></h2>
+<h2 class="chapter" id="cloudflare"><span>01</span> Install <em>Built on Cloudflare Artifacts.</em></h2>
+
+<Section id="self-host" wide kicker="Built on Cloudflare Artifacts" title="Your CI host is a Git remote on your Cloudflare account."
+  docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
+  <div class="install">
+    <Terminal title="one command" lines={[
+      "$ cf auth login",
+      "$ pnpx effect-ci@latest setup",
+      "Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev",
+      { text: "Agent token: ~/.config/effect-ci/effect-ci.env", mark: true },
+      "",
+      "Next:",
+      "  ci login https://effect-ci.<subdomain>.workers.dev",
+      "  git push https://effect-ci.<subdomain>.workers.dev/git/<repo>.git main    # or: ci push",
+    ]} />
+    <div class="bridge">
+      <Code code={githubBridge} lang="yaml" meta='title="Already on GitHub? .github/workflows/ci.yml"' />
+      <Terminal title="copy the agent token into GitHub" lines={[
+        "$ set -a; . ~/.config/effect-ci/effect-ci.env; set +a",
+        "$ gh variable set EFFECT_CI_REMOTE_URL --body \"$EFFECT_CI_REMOTE_URL\"",
+        "✓ Created variable EFFECT_CI_REMOTE_URL for you/my-app",
+        "$ printf %s \"$CF_ACCESS_CLIENT_ID\" | gh secret set CF_ACCESS_CLIENT_ID",
+        "✓ Set Actions secret CF_ACCESS_CLIENT_ID for you/my-app",
+        "$ printf %s \"$CF_ACCESS_CLIENT_SECRET\" | gh secret set CF_ACCESS_CLIENT_SECRET",
+        "✓ Set Actions secret CF_ACCESS_CLIENT_SECRET for you/my-app",
+      ]} />
+    </div>
+  </div>
+</Section>
+
+<h2 class="chapter" id="reuse"><span>02</span> Reuse <em>Do the work once.</em></h2>
 
 <Section id="reused-checks" wide kicker="Reused by default" title="The queue checks the exact commit that lands. Main reuses it."
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
@@ -262,16 +376,20 @@ ${workflowBody}
     ] }} />
 </Section>
 
-<h2 class="chapter" id="reduce"><span>02</span> Reduce <em>Less compute, less waiting.</em></h2>
+<h2 class="chapter" id="reduce"><span>03</span> Reduce <em>Less compute, less waiting.</em></h2>
 
 <Section id="supersede" wide kicker="Supersede by inputs" title="A new commit restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Trace title="commit #2 changes test/ while lint and test run" effect={supersedeEffect} github={supersedeGithub}
-    lanes={supersedeLanes} max={supersede.max} ms={supersede.ms} tick={{ every: 20, unit: "s" }}
-    marker={{ at: supersede.push, label: "commit #2 changes test/" }} />
+  <Terminal title="commit #2 changes test/ while lint and test run" panes={[
+    { lines: supersedeEffect, label: "Effect CI", done: at(86) },
+    { lines: supersedeGithub, label: "GitHub Actions", done: at(112) },
+  ]}>
+    <Timeline lanes={supersedeLanes} max={supersede.max} ms={supersede.ms} tick={{ every: 20, unit: "s" }}
+      marker={{ at: supersede.push, label: "commit #2 changes test/" }} />
+  </Terminal>
 </Section>
 
-<h2 class="chapter" id="zero-config-chapter"><span>03</span> Zero config <em>TypeScript when you need more.</em></h2>
+<h2 class="chapter" id="zero-config-chapter"><span>04</span> Zero config <em>TypeScript when you need more.</em></h2>
 
 <Section id="zero-config" wide kicker="Zero config" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
@@ -297,6 +415,53 @@ ${workflowBody}
     ] }} />
 </Section>
 
+<Section id="monorepos" wide kicker="Turborepo and Vite+ workspaces" title="Monorepos too. Independent tasks run at once."
+  docs={{ label: "Turborepo in one workspace", href: "/examples/turbo-ci/" }}>
+  <Ide title="a Turborepo, no ci.ts"
+    effect={{ file: "turbo.json", code: turboJson, lang: "json", lines: [
+      "$ ci list",
+      "Workflow: my-monorepo",
+      "Run commands:",
+      "  ci run build",
+      "  ci run check",
+      "",
+      "$ ci run build check",
+      "@turbo-ci/core:build: > tsc -p tsconfig.json",
+      "@turbo-ci/core:check: > tsc -p tsconfig.json --noEmit",
+      "@turbo-ci/web:build: > esbuild src/main.ts --bundle --minify",
+      "@turbo-ci/admin:check: > tsc -p tsconfig.json --noEmit",
+      " Tasks:    3 successful, 3 total",
+      " Tasks:    4 successful, 4 total",
+      "✓ build depends on install",
+      "✓ check depends on install",
+    ] }}
+    github={{ file: ".github/workflows/ci.yml", code: turboMatrix, lang: "yaml", lines: [
+      "$ git push",
+      "queued, waiting for a runner",
+      "▸ check (core) · npm ci",
+      "▸ check (web) · npm ci",
+      "▸ check (admin) · npm ci",
+      "▸ check (core) · turbo run build check",
+      "▸ check (web) · turbo run build check",
+      "▸ check (admin) · turbo run build check",
+      "✓ check (core)",
+      "✓ check (web)",
+      "✓ check (admin)",
+    ] }} />
+  <Window title="ci run build check · after one shared install" light class="timeline-window">
+    <Timeline lanes={turboLanes} max={0.9} ms={2500} tick={{ every: 0.2, unit: "s" }} label="18rem" />
+  </Window>
+</Section>
+
+<Section id="parallel-tests" wide kicker="Parallel, when it pays" title="Splitting across Containers wins on big graphs and loses on small ones."
+  docs={{ label: "Turbo split bench", href: "/examples/turbo-split-bench/" }}>
+  <div class="bench">
+    {splitBench.map(bench => <Window title={bench.title} light class="timeline-window">
+      <Timeline lanes={bench.lanes} max={bench.max} ms={bench.max > 100 ? 12 : 60} tick={{ every: bench.max > 100 ? 50 : 10, unit: "s" }} label="17rem" />
+    </Window>)}
+  </div>
+</Section>
+
 <Section id="typescript" wide kicker="TypeScript when you need more" title="Human-in-the-loop (HITL)"
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Ide title="deploy on main, after approval"
@@ -307,7 +472,7 @@ ${workflowBody}
       "",
       "⏸ Approval requested: Ship it?",
       "  Lint and build passed.",
-      "Ship it? [y/N] y",
+      "Approve? [y/N] y",
       "$ wrangler deploy",
       "✓ pnpm deploy:prod if approved",
     ] }}
@@ -354,49 +519,57 @@ ${workflowBody}
   <Approvals code={approvalLayers} />
 </Section>
 
-<h2 class="chapter" id="agents"><span>04</span> Built for agents</h2>
+<h2 class="chapter" id="agents"><span>05</span> Built for agents</h2>
 
-<Section id="push-errors" wide kicker="The error comes back in the push" title="git push tells your agent what broke, and where."
+<Section id="push-errors" wide kicker="git + CI, one feedback loop" title="Every push is verified. Your agent fixes its own mistakes."
   docs={{ label: "Walkthrough: protect main on push", href: "/walkthrough/#8-protect-main-on-push" }}>
-  <SplitTerm title="a type error, pushed" effect={[
-    "$ git push",
-    "remote: effect-ci: queued for main: first in line",
-    "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint",
-    "remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.",
-    "remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass",
-    " ! [remote rejected] main -> main (checks failed)",
-  ]} github={[
-    "$ git push",
-    "$ gh pr checks --watch",
-    "$ gh run view --log-failed",
-  ]} />
+  <AgentLoop title="an agent pushes a type error" chat={agentChat as never} lines={agentPush} />
 </Section>
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
   docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
-  <SplitTerm title="a step waits for approval" effectTab="You" githubTab="Your agent" effect={[
-    "$ ci run",
-    "⏸ Approval requested: Ship it?",
-    "  Lint and build passed.",
-    "Ship it? [y/N] n",
-    "Error [CI_APPROVAL_REJECTED]: ci approval was rejected",
-  ]} github={[
-    "$ ci run",
-    "{",
-    "  \"schemaVersion\": 1,",
-    "  \"ok\": false,",
-    "  \"error\": {",
-    "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
-    "    \"message\": \"ci approval waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_CI_APPROVAL=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
-    "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"ci approval\" }",
-    "  }",
-    "}",
+  <Terminal title="the same run, two ways" labels="always" panes={[
+    { label: "You", lines: [
+      "$ ci run",
+      "$ vp lint",
+      "$ tsc -b && vp build",
+      "",
+      "⏸ Approval requested: Ship it?",
+      "  Lint and build passed.",
+      "Approve? [y/N] n",
+      "Error [CI_APPROVAL_REJECTED]: ci approval was rejected",
+    ] },
+    { label: "Your agent", tone: "github", lines: [
+      "$ ci run",
+      "{",
+      "  \"schemaVersion\": 1,",
+      "  \"ok\": true,",
+      "  \"command\": \"run\",",
+      "  \"workflow\": \"ci\",",
+      "  \"plan\": { \"nodes\": [",
+      "    { \"id\": \"install\", \"status\": \"complete\" },",
+      "    { \"id\": \"build\", \"status\": \"complete\" },",
+      "    { \"id\": \"lint\", \"status\": \"complete\" }",
+      "  ] }",
+      "}",
+      "",
+      "$ git switch main && ci run",
+      "{",
+      "  \"schemaVersion\": 1,",
+      "  \"ok\": false,",
+      "  \"error\": {",
+      "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",",
+      "    \"message\": \"ci approval waits for approval: Ship it?\\n  Lint and build passed.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_CI_APPROVAL=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\",",
+      "    \"details\": { \"decision\": \"unavailable\", \"stepId\": \"ci approval\" }",
+      "  }",
+      "}",
+    ] },
   ]} />
 </Section>
 
-<h2 class="chapter" id="green-main"><span>05</span> Main is always green</h2>
+<h2 class="chapter" id="green-main"><span>06</span> Trust <em>Only verified commits land.</em></h2>
 
-<Section id="protected-main" kicker="Protected main and a merge queue" title="main only moves to a commit that passed."
+<Section id="protected-main" kicker="Built-in merge queue" title="main is always green."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <Terminal title="8 agents push to main at once" lines={[
     "$ git push",
@@ -411,7 +584,7 @@ ${workflowBody}
   ]} />
 </Section>
 
-<Section id="trusted-checks" kicker="Trusted checks, thin clients" title="Only a pass the host signed lets a check skip."
+<Section id="trusted-checks" kicker="Trusted checks" title="Signed, trusted, reusable checks."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <Terminal title="laptop, then host" lines={[
     "$ ci run lint",
@@ -425,21 +598,6 @@ ${workflowBody}
   ]} />
 </Section>
 
-<h2 class="chapter" id="cloudflare"><span>06</span> Built on Cloudflare Artifacts</h2>
-
-<Section id="self-host" kicker="One command" title="Your CI host is a Git remote on your Cloudflare account."
-  docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
-  <div class="pair">
-    <Terminal title="self-host" lines={[
-      "$ cf auth login",
-      "$ ci setup",
-      "$ ci login <host>",
-      "$ ci push",
-    ]} />
-    <Code code={githubBridge} lang="yaml" meta='title="Already on GitHub? .github/workflows/ci.yml"' />
-  </div>
-</Section>
-
 <h2 class="chapter" id="real-world"><span>07</span> Real world</h2>
 
 <section class="case" aria-labelledby="vite-app">
@@ -450,29 +608,11 @@ ${workflowBody}
 
 <section class="case" id="case-study" aria-labelledby="effect-case">
   <h3 id="effect-case">Case study: a week of <a href="https://github.com/Effect-TS/effect">Effect-TS/effect</a>'s CI</h3>
-  <p>1,684 <code>Check</code> runs, 108,000 runner minutes, December 3–10, 2026. <a href="/examples/effect-replay/">Full case study →</a></p>
-  <ul class="case-stats">
-    <li><a href="/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces">
-      <b>25%</b> of runner minutes re-ran jobs whose inputs matched an earlier green run
-      <Bars segments={[{ label: "skippable", value: 26814, text: "26,814 min", tone: "effect" }, { label: "needed", value: 107757 - 26814, text: "80,943 min", tone: "github" }]} />
-      <small>predicted from traced reads</small></a></li>
-    <li><a href="/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces">
-      <b>31%</b> of cancelled minutes were jobs the next push didn't touch
-      <Bars segments={[{ label: "inputs unchanged", value: 11411, text: "11,411 min", tone: "effect" }, { label: "inputs changed", value: 36234 - 11411, text: "24,823 min", tone: "github" }]} />
-      <small>predicted from traced reads</small></a></li>
-    <li><a href="/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces">
-      <b>27%</b> of merge-commit minutes re-checked what the PR proved
-      <Bars segments={[{ label: "already proved", value: 1552, text: "1,552 min", tone: "effect" }, { label: "needed", value: 5662 - 1552, text: "4,110 min", tone: "github" }]} />
-      <small>predicted from traced reads</small></a></li>
-    <li><a href="/examples/effect-replay/#main-is-mostly-unverified">
-      <b>59 of 199</b> commits on main got a green Check; 138 were cancelled
-      <Bars segments={[{ label: "green", value: 59, text: "59", tone: "effect" }, { label: "cancelled", value: 138, text: "138", tone: "bad" }, { label: "other", value: 2, text: "2", tone: "muted" }]} />
-      <small>measured on GitHub</small></a></li>
-    <li><a href="/examples/effect-replay/#the-week-on-the-docs-homepage">
-      <b>{e.mainVerified} / {e.merges}</b> merges verified before they land, vs {g.mainVerified} / {g.merges} on GitHub
-      <Bars max={e.merges} rows={[{ label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }, { label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }]} />
-      <small>GitHub measured, Effect CI simulated</small></a></li>
-  </ul>
+  <p>1,684 <code>Check</code> runs, 108,000 runner minutes. <a href="/examples/effect-replay/">Full case study →</a></p>
+  <Window title="Effect-TS/effect · December 3–10, 2026" light class="case-window">
+    <Timeline class="keep case-lanes" lanes={caseLanes} max={100} ms={14} tick={{ every: 25, unit: "%" }} label="19rem" tail="6.5rem" />
+    <p class="case-note">Minutes: predicted from traced reads. Green commits: measured on GitHub. Verified merges: GitHub measured, Effect CI simulated.</p>
+  </Window>
 </section>
 
 </div>
@@ -484,6 +624,12 @@ ${workflowBody}
   .chapter em { font-style: normal; font-weight: 500; color: var(--nb-muted-foreground); font-size: .6em; letter-spacing: -.01em; }
   .chapters :global(.nb-code-figure) { margin: 0; }
   .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 26rem; overflow: auto; }
+  .bench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .9rem; }
+  @media (max-width: 900px) { .bench { grid-template-columns: minmax(0, 1fr); } }
+  .install { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .9rem; align-items: start; }
+  .bridge { display: grid; gap: .9rem; min-width: 0; }
+  .case-note { margin: 0; padding: .55rem .8rem .7rem; border-top: 1px solid var(--nb-border); font-size: .74rem; color: var(--nb-muted-foreground); background: var(--nb-background); }
+  @media (max-width: 900px) { .install { grid-template-columns: minmax(0, 1fr); } }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-items: start; }
   .events { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -497,9 +643,4 @@ ${workflowBody}
   .case > h3 a { color: inherit; text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 4px; }
   .case > p { margin: 0 0 1.25rem; max-width: 48rem; color: var(--nb-muted-foreground); line-height: 1.65; }
   .case > p a { color: var(--nb-foreground); }
-  .case-stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: .75rem; }
-  .case-stats a { display: grid; gap: .35rem; height: 100%; padding: 1rem 1.1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); color: var(--nb-foreground); text-decoration: none; font-size: .88rem; line-height: 1.45; }
-  .case-stats a:hover { border-color: var(--nb-foreground); }
-  .case-stats b { display: block; font-size: 1.5rem; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-  .case-stats small { font-size: .72rem; color: var(--nb-muted-foreground); }
 </style>

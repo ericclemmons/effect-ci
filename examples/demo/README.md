@@ -464,7 +464,7 @@ remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…
 remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…/approvals/hosted-ci%3Adeploy%3Adeploy
-Ship it? [y/n, Enter to answer later] y
+Approve? [y/n, Enter to answer later] y
 remote: effect-ci: ✓ install
 remote: effect-ci: ✓ build depends on install
 remote: effect-ci: ✓ lint depends on install
@@ -506,7 +506,7 @@ $ vp build ⚡ cached
 …
 ⏸ Approval requested: Ship it?
   Lint and build passed.
-Ship it? [y/N] n
+Approve? [y/N] n
 Error [CI_APPROVAL_REJECTED]: deploy was rejected
 ```
 
@@ -579,7 +579,7 @@ remote: effect-ci: checking 14382c8 on main (543ab1d)
 remote: effect-ci: main 14382c8: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-14382c8…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-Ship it? [y/n, Enter to answer later] y
+Approve? [y/n, Enter to answer later] y
 remote: effect-ci: ✓ install
 remote: effect-ci: ✓ build depends on install
 remote: effect-ci: ✓ lint depends on install

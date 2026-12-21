@@ -71,7 +71,7 @@ npm notice Staging to http://localhost:4874/ with tag latest and default access
 ⏸ Approval requested: Publish to npm?
   npm staged @acme/greet@1.0.0. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.
   Approving runs: npm stage approve fead18df-2316-468e-a3fb-adc9ac6415fd
-Publish to npm? [y/N] y
+Approve? [y/N] y
 npm notice Approving staged package fead18df-2316-468e-a3fb-adc9ac6415fd
 Authenticate your account at:
 http://localhost:4874/auth/d06d88dd-eadc-4055-86d7-e48271352874
@@ -92,12 +92,13 @@ stage with the same stage id and asks again:
 
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
-Publish to npm? [y/N]
+⏸ Approval requested: Publish to npm?
+Approve? [y/N]
 Error [CI_APPROVAL_REJECTED]: approve was rejected
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
 ⏸ Approval requested: Publish to npm?
   Approving runs: npm stage approve 70e9642e-b214-4de1-8da2-4a68b708b0ae
-Publish to npm? [y/N] y
+Approve? [y/N] y
 Staged package 70e9642e-b214-4de1-8da2-4a68b708b0ae approved and published successfully.
 ✓ stage ⚡ cached depends on pack
 ✓ Publish to npm? depends on stage
