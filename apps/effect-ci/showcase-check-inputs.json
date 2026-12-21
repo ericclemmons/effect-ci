@@ -1,6 +1,6 @@
 {
-  "package.json": "2684bd29ce3042b3cf0aa802889cb1769dc9b1f4f7f0579bc0c1467d4e1a04f8",
-  "pnpm-lock.yaml": "50acefcebee1fe6c7119f26cfecccbfa434ab8b1c097758cb5ab92ebcdc53884",
+  "package.json": "f52d0f27e1feb326f0b8307d4c6a2c54f88e592b8d29b29c9b4fafb153ccf398",
+  "pnpm-lock.yaml": "e9d2e346478850c644a0e2128496be5db007bd41ca723bfe50f20f654143e912",
   "pnpm-workspace.yaml": "bfb8b907cc0a9478d60fdb680204b5167ca3982856367123ad44050efac44a67",
   "vite.config.ts": "c94d178273ada114d1e0bfc4e2d34e57e06fc4d41186a64d995f2acadb430914",
   "tsconfig.json": "23afb848127fccbedff9e5c4a65a27798e53ace59d434294912f154b96245ebd",
