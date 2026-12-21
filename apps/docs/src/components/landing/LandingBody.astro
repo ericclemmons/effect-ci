@@ -1,12 +1,9 @@
 ---
-// The landing page's value propositions. Each section is a left/right comparison:
-// Effect CI on the left, typical CI (GitHub Actions) on the right, with the proof
-// running. Effect CI output is copied from the walkthrough, the CLI reference, an
-// example's recorded run or the replay data; code is read from the examples CI runs.
-// Typical-CI snippets are minimal, standard GitHub Actions syntax and say so.
+// The landing page's value propositions, shown rather than told: Effect CI on the left,
+// GitHub Actions on the right, or Effect CI alone where GitHub has no equivalent.
+// Effect CI output is copied from the walkthrough, the CLI reference, an example's
+// recorded run or the replay data. GitHub snippets are minimal, standard Actions syntax.
 // Real-world numbers (a Vite+ app, Effect's own repository) come last, as case studies.
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import { Code } from "../ui/code"
 import RunReplay from "../RunReplay.astro"
 import week from "../../effect-week.json"
@@ -15,11 +12,10 @@ import Section from "./Section.astro"
 import Terminal from "./Terminal.astro"
 import Graph from "./Graph.astro"
 import Bars from "./Bars.astro"
+import Ide from "./Ide.astro"
+import Trace from "./Trace.astro"
 import { signalLines, withReceipts } from "./recorded"
 
-const root = [process.cwd(), join(process.cwd(), "../..")].find(dir => existsSync(join(dir, "examples/COVERAGE.md")))!
-const read = (path: string) => readFileSync(join(root, path), "utf8").trimEnd()
-const repo = "https://github.com/ericclemmons/effect-ci/blob/main"
 const g = week.github.totals, e = week.effect.totals
 const s = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}s`
 
@@ -30,33 +26,41 @@ const events = [
   { id: "squash", label: "Squash and merge", sub: "same files" },
   { id: "rebase", label: "Rebase and merge", sub: "same files" },
 ].map(event => ({ ...event, scene: replay.scenes.find(scene => scene.id === event.id)! }))
-const slowest = Math.max(...events.map(event => event.scene.median.github))
 
-// The recorded supersede run, with each check's label shortened to its name.
-const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
-  .map(line => line.replace(/^\[(check-\w)\] node check\.mjs \w: /, "$1: "))
-// The walkthrough's deploy (examples/demo/tutorial/ci.conditional.ts), written for intent.
-// `event.branch` (#663) and `CI.always` (#664) are released.
+// examples/supersede-by-inputs, as a waterfall: push 2 changes a/ while both checks run.
+// Effect CI restarts check-a and keeps check-b, whose pass counts for push 2; GitHub's
+// concurrency group cancels both and runs both again.
+const trace = { push: 40, max: 110 }
+const effectSpans = [
+  { label: "check-a · 1", start: 0, end: 40, end_as: "cancelled" as const },
+  { label: "check-b · 1", start: 0, end: 70, end_as: "ok" as const, note: "counts for push 2" },
+  { label: "check-a · 2", start: 40, end: 85, end_as: "ok" as const },
+]
+const githubSpans = [
+  { label: "check-a · 1", start: 0, end: 40, end_as: "cancelled" as const },
+  { label: "check-b · 1", start: 0, end: 40, end_as: "cancelled" as const },
+  { label: "check-a · 2", start: 40, end: 85, end_as: "ok" as const },
+  { label: "check-b · 2", start: 40, end: 110, end_as: "ok" as const },
+]
+// The walkthrough's deploy, written for intent: deploy on main after a human says yes.
+// Like every step, it is skipped when its inputs are unchanged.
 const conditional = `import * as CI from "effect-ci"
 
 export default CI.workflow("ci", function* ({ event }) {
-  yield* CI.all([lint, build])
-  if (event.branch === "main") yield* deploy
+  const [, workspace] = yield* CI.all([lint, build])
+  if (event.branch === "main") {
+    const approval = yield* CI.Approval
+    yield* approval.request({ title: "Ship it?" })
+    yield* workspace.exec("cf deploy")
+  }
 })
 
-export const deploy = CI.step("deploy", function* () {
-  const [, workspace] = yield* CI.all([lint, build])
-  const approval = yield* CI.Approval
-  yield* approval.request({ title: "Ship it?" })
-  yield* workspace.exec("cf deploy")
-}).pipe(CI.always)
-
-export const lint = CI.step("lint", function* () {
+const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace
   yield* workspace.exec("pnpm lint")
 })
 
-export const build = CI.step("build", function* () {
+const build = CI.step("build", function* () {
   const workspace = yield* CI.workspace
   return yield* workspace.exec("pnpm build")
 })`
@@ -89,24 +93,31 @@ const baselineScripts = `{
     "build": "vite build"
   }
 }`
-const typicalCache = `- uses: actions/cache@v4
-  with:
-    path: |
-      node_modules/.cache
-      dist
-    key: build-\${{ runner.os }}-\${{ hashFiles('pnpm-lock.yaml', 'src/**') }}
-- run: pnpm build`
-const typicalConcurrency = `concurrency:
-  group: ci-\${{ github.ref }}
-  cancel-in-progress: true`
+const cacheScripts = `{
+  "scripts": {
+    "build": "tsc -b && vp build"
+  }
+}`
+const typicalCache = `steps:
+  - uses: actions/checkout@v4
+  - uses: actions/cache@v4
+    with:
+      path: |
+        node_modules/.cache
+        dist
+      key: build-\${{ runner.os }}-\${{ hashFiles('pnpm-lock.yaml', 'src/**') }}
+  - run: pnpm install --frozen-lockfile
+  - run: pnpm build`
 const typicalDeploy = `jobs:
   lint: # …
   build: # …
   deploy:
     needs: [lint, build]
     if: github.ref == 'refs/heads/main'
-    environment: production
+    environment: production # reviewers: repo Settings
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
       - run: cf deploy`
 // The GitHub Actions bridge (examples/github-actions-bridge, merged in #665), signal only.
 const githubBridge = `- uses: actions/checkout@v4
@@ -122,144 +133,123 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
 ---
 <div class="chapters">
 
-<h2 class="chapter" id="reuse"><span>01</span> Reuse <em>The best check is one that never runs.</em></h2>
+<h2 class="chapter" id="reuse"><span>01</span> Reuse <em>Do the work once.</em></h2>
 
 <Section id="reused-checks" wide kicker="Reused by default" title="The queue checks the exact commit that lands. Main reuses it."
   docs={{ label: "Reuse verified checks", href: "/examples/verification-evidence/" }}>
-  <Fragment slot="pitch">
-    <p>Merge, squash or rebase: Typical CI sees a new commit on <code>main</code> and runs every check again. Effect CI's merge queue checks the exact commit that will land, on top of latest <code>main</code>: checks the pull request didn't change reuse main's passes, and the ones it changed run once more. When it lands, main's run reuses the queue's run, so nothing runs twice on <code>main</code>.</p>
-    <p>Every step is cached, signed and reused when its traced inputs are unchanged, <code>package.json</code> scripts included. A branch reuses its own passes and main's, never another branch's, so a branch can only poison itself. A pass that wrote nothing is skipped on its host-signed receipt; a pass that wrote files, like a build, is restored by the Vite+ task cache when the host's cache has its outputs, and runs otherwise. The only opt-out is <code>CI.always</code>.</p>
-  </Fragment>
-  <div class="matrix">
-    <div class="mhead"><span>Event</span><span><i class="dot effect"></i>Effect CI <i class="dot github"></i>Typical CI, same scale</span><span>Open a row to watch both runs</span></div>
-    {events.map(({ id, label, sub, scene }) => {
-      const reused = scene.effect.lines.some(([, text]) => String(text).includes("already passed"))
-      return <details class="mrow" open={id === "merge"}>
-        <summary>
-          <span class="event"><b>{label}</b><small>{sub}</small></span>
-          <Bars max={slowest} label={`${label}: Effect CI ${s(scene.median.effect)}, Typical CI ${s(scene.median.github)}`} rows={[
-            { label: `Effect CI · ${reused ? "main reused" : "ran all 4"}`, value: scene.median.effect, text: s(scene.median.effect), tone: reused ? "skip" : "effect" },
-            { label: "Typical CI · ran all 4", value: scene.median.github, text: s(scene.median.github), tone: "github" },
-          ]} />
-          <span class="chev" aria-hidden="true">▸</span>
-        </summary>
-        <figure class="flow" data-play>
-          <figcaption>
-            <span>{reused
-              ? "The commit that lands on main. Effect CI's main run reuses each result; GitHub Actions runs every check again."
-              : "New code. Both run all four checks; Effect CI starts from a warm workspace."} Recorded paired run {scene.sample}{reused ? ", at its recorded timing; Effect CI lines in today's per-check format." : ", real time."}</span>
-            <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
-          </figcaption>
-          <div class="flow-sides">
-            <Terminal embedded title="Effect CI" total={s(scene.effect.total)} lines={withReceipts(signalLines(scene.effect.lines))} />
-            <Terminal embedded title="GitHub Actions" total={s(scene.github.total)} lines={signalLines(scene.github.lines)} />
-          </div>
-        </figure>
-      </details>
+  <div class="events" data-tabs>
+    <div class="tabs" role="tablist" aria-label="Event">
+      {events.map(({ id, label, scene }) => <button type="button" role="tab" data-tab-for={id} aria-selected={String(id === "squash")}>
+        {label}<small><b>{s(scene.effect.total)}</b> · {s(scene.github.total)}</small>
+      </button>)}
+    </div>
+    {events.map(({ id, label, scene }) => {
+      const max = Math.max(...events.map(event => event.scene.github.total))
+      return <figure class="flow" data-play data-tab-panel={id} hidden={id !== "squash"} aria-label={`${label}: recorded paired run ${scene.sample}`}>
+        <div class="flow-sides">
+          <Terminal embedded title="Effect CI" total={s(scene.effect.total)} bar={{ value: scene.effect.total, max }} lines={withReceipts(signalLines(scene.effect.lines))} />
+          <Terminal embedded tone="github" title="GitHub Actions" total={s(scene.github.total)} bar={{ value: scene.github.total, max }} lines={signalLines(scene.github.lines)} />
+        </div>
+        <button type="button" class="replay" data-replay-btn aria-label={`Replay ${label}`}>↻ replay</button>
+      </figure>
     })}
-    <p class="note">Bars: medians of paired runs on the same Vite+ app, same four checks (lint, typecheck, test, build). Each row replays its run closest to the median, at the recorded timing; every raw log is in <a href="#real-world">Real world</a>. Those runs predate <a href="https://github.com/ericclemmons/effect-ci/pull/542">#542</a> and the merge queue: main then reused the branch's whole run. Today the queue first runs the checks the pull request changed on latest main (about as long as the pull-request row), and main's run of the landed commit reuses the queue's run (<a href="https://github.com/ericclemmons/effect-ci/pull/672">#672</a>). The replays show main's run in today's per-check format; the <code>vite build ⚡ cached</code> line is the cache-hit path, not a verified host run.</p>
   </div>
 </Section>
 
-<Section id="automatic-caching" kicker="Zero-config caching" title="Cached by default."
+<Section id="automatic-caching" kicker="Zero-config caching" title="Cached by default. No keys."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Fragment slot="pitch">
-    <p>Every command is traced as it runs, so Effect CI knows exactly which files it read. Same contents, same result: it replays. <code>touch</code> changes nothing. Edit a file a command read, and only that command runs again.</p>
-  </Fragment>
   <Fragment slot="typical">
-    <Code code={typicalCache} lang="yaml" meta='title="a typical actions/cache step"' />
-    <p class="note">You choose the paths and write the key. Leave an input out of the key and the cache serves a stale build.</p>
+    <Ide>
+      <Code code={typicalCache} lang="yaml" meta='title=".github/workflows/ci.yml"' />
+      <Terminal title="terminal" lines={[
+        "▸ actions/cache",
+        "Cache restored from key: build-Linux-3f9a…",
+        "▸ pnpm build",
+        "",
+        "# edit src/index.ts",
+        "▸ actions/cache",
+        "Cache not found for input keys: build-Linux-8c1e…",
+        "▸ pnpm build",
+      ]} />
+    </Ide>
   </Fragment>
-  <Terminal title="walkthrough: build, touch, edit" lines={[
-    "$ ci run build",
-    "$ tsc -b ⚡ cached",
-    "$ vp build ⚡ cached",
-    "vp run: 2/2 cache hit (100%), 2/2 successful, 5.29s saved.",
-    "",
-    "$ touch worker/index.ts",
-    "$ ci run build",
-    "$ tsc -b ⚡ cached",
-    "$ vp build ⚡ cached",
-    "",
-    "$ ci run build   # after editing worker/index.ts",
-    "$ tsc -b ○ cache miss: 'worker/index.ts' modified, executing",
-    "$ vp build ○ cache miss: 'worker/index.ts' modified, executing",
-  ]} source={{ label: "walkthrough §4", href: "/walkthrough/#4-automatic-caching" }} />
+  <Ide>
+    <Code code={cacheScripts} lang="json" meta='title="package.json"' />
+    <Terminal title="terminal" lines={[
+      "$ ci run build",
+      "⚡ tsc -b",
+      "⚡ vp build",
+      "",
+      "$ touch worker/index.ts",
+      "$ ci run build",
+      "⚡ tsc -b",
+      "⚡ vp build",
+      "",
+      "# edit worker/index.ts",
+      "$ ci run build",
+      "▸ tsc -b · worker/index.ts modified",
+      "▸ vp build · worker/index.ts modified",
+    ]} />
+  </Ide>
 </Section>
 
 <h2 class="chapter" id="reduce"><span>02</span> Reduce <em>Less compute, less waiting.</em></h2>
 
-<Section id="supersede" kicker="Supersede by inputs" title="Each check is traced, so a new push restarts only the checks that read what changed."
+<Section id="supersede" kicker="Supersede by inputs" title="A new push restarts only the checks that read what changed."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Fragment slot="pitch">
-    <p>While a check runs, Effect CI records every file it reads. When a new commit lands on the branch, the host compares those files between the two commits. A check that read a changed file is cancelled and restarts; every other check keeps running and its result counts for the new commit. <code>main</code> is never cancelled.</p>
-  </Fragment>
   <Fragment slot="typical">
-    <Code code={typicalConcurrency} lang="yaml" meta='title="a typical concurrency group"' />
-    <p class="note">A new push cancels the whole run, finished jobs included, and starts every job again.</p>
+    <Trace tone="github" title="cancel-in-progress: true" spans={githubSpans} {...trace} />
   </Fragment>
-  <Terminal title="commit 2 touches a/ while both checks run" lines={supersedeRun} step={420}
-    source={{ label: "examples/supersede-by-inputs/data/branch-run.txt", href: `${repo}/examples/supersede-by-inputs/data/branch-run.txt` }} />
+  <Trace title="push 2 changes a/" spans={effectSpans} {...trace} />
 </Section>
 
 <h2 class="chapter" id="zero-config-chapter"><span>03</span> Zero config <em>TypeScript when you need more.</em></h2>
 
-<Section id="zero-config" kicker="Zero config" title="The common case needs no CI config at all."
+<Section id="zero-config" kicker="Zero config" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Fragment slot="pitch">
-    <p>Your <code>package.json</code> scripts are the checks, and Vite+ tasks in <code>vite.config.ts</code> join them. Caching is traced, so there are no keys. Supersede needs no declared inputs. Protected <code>main</code> and the merge queue are on from the first push. Same repository and same four commands on both sides:</p>
-  </Fragment>
   <Fragment slot="typical">
     <Code code={baselineYaml} lang="yaml" meta='title=".github/workflows/ci.yml"' />
   </Fragment>
-  <Code code={baselineScripts} lang="json" meta='title="package.json: this is the config"' />
-  <Terminal title="the same repository, no workflow file" lines={[
-    "$ ci list",
-    "Workflow: effect-ci-github-baseline",
-    "Run commands:",
-    "  ci run build",
-    "  ci run dev",
-    "  ci run lint",
-    "  ci run test",
-    "  ci run typecheck",
-  ]} source={{ label: "effect-ci-github-baseline", href: "https://github.com/ericclemmons/effect-ci-github-baseline" }} />
-</Section>
-
-<Section id="typescript" kicker="TypeScript when you need more" title="Deploy only from main, after a human says yes: in TypeScript, not YAML."
-  docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
-  <Fragment slot="pitch">
-    <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time, since its target account isn't one of its traced inputs.</p>
-  </Fragment>
-  <Fragment slot="typical">
-    <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />
-    <p class="note">The condition is an expression string evaluated on the runner. Reviewers for <code>production</code> are set per environment in the repository's settings.</p>
-  </Fragment>
-  <Code code={conditional} lang="ts" meta='title=".agents/ci.ts"' />
-</Section>
-
-<Section id="planning" kicker="Planning for free" title="See every step, and every condition, before anything runs."
-  docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
-  <Fragment slot="pitch">
-    <p>The workflow is a program, so <code>ci plan</code> walks it without executing a step: what runs, what it depends on, where it waits for a human, and the condition on each step. Text for you, JSON for an agent, Mermaid for a PR description.</p>
-  </Fragment>
-  <Fragment slot="typical">
-    <Terminal title="typical: push, then read the log" lines={[
-      "$ git push",
-      "$ gh run watch",
-      "# the jobs, their order and each if: appear",
-      "# only once a runner picks them up",
+  <Ide>
+    <Code code={baselineScripts} lang="json" meta='title="package.json"' />
+    <Terminal title="terminal" lines={[
+      "$ ci list",
+      "  ci run build",
+      "  ci run lint",
+      "  ci run test",
+      "  ci run typecheck",
     ]} />
+  </Ide>
+</Section>
+
+<Section id="typescript" kicker="TypeScript when you need more" title="Deploy from main after a human says yes."
+  docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
+  <Fragment slot="typical">
+    <Code code={typicalDeploy} lang="yaml" meta='title=".github/workflows/ci.yml"' />
   </Fragment>
-  <Graph title="ci plan, the walkthrough's deploy" rows={2}
+  <Ide>
+    <Code code={conditional} lang="ts" meta='title=".agents/ci.ts"' />
+    <Terminal title="terminal" lines={[
+      "$ git push cloudflare main",
+      "🔏 lint",
+      "⚡ build",
+      "⏸ Ship it? [y/N] y",
+      "▸ cf deploy",
+    ]} />
+  </Ide>
+</Section>
+
+<Section id="planning" kicker="Planning for free" title="See every step and condition before anything runs."
+  docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
+  <Graph title="ci plan" rows={2}
     nodes={[
       { id: "install", label: "install", col: 0, row: 0, at: 200 },
-      { id: "lint", label: "lint", col: 1, row: 0, at: 700, state: "cached", note: "reused" },
+      { id: "lint", label: "lint", col: 1, row: 0, at: 700 },
       { id: "build", label: "build", col: 1, row: 1, at: 700 },
-      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait", note: "approval" },
-      { id: "deploy", label: "deploy", col: 3, row: 0, at: 1900, note: "if: main" },
+      { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1300, state: "wait", note: "if: main" },
+      { id: "deploy", label: "deploy", col: 3, row: 0, at: 1900, note: "if: approved" },
     ]}
-    edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]}
-    source={{ label: "examples/demo/tutorial/ci.conditional.ts", href: `${repo}/examples/demo/tutorial/ci.conditional.ts` }} />
+    edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]} />
   <Terminal title="ci plan" lines={[
     "$ ci plan",
     "○ lint",
@@ -267,66 +257,58 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
     "⏸ Ship it? depends on build, lint",
     "○ deploy if approved",
     "  if: branch is main",
-  ]} source={{ label: "walkthrough §13", href: "/walkthrough/#13-conditional-steps" }} />
+  ]} />
 </Section>
 
-<Section id="swappable-layers" kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack or your phone."
+<Section id="swappable-layers" kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack."
   docs={{ label: "CI.Notifier layers", href: "/packages/ci/notifier/" }}>
-  <Fragment slot="pitch">
-    <p>By default, <code>approval.request(…)</code> asks right in the terminal that ran <code>ci run</code> or <code>ci push</code>. Effect CI is built on <a href="https://effect.website">Effect</a>, so delivery is a layer: provide <code>Slack.layer</code> and the request becomes a card with Approve and Reject buttons, or <code>Ntfy.layer</code> for a push to your phone. The step that asks doesn't change.</p>
-  </Fragment>
   <Fragment slot="typical">
-    <Code code={`deploy:\n  environment: production`} lang="yaml" meta='title="a typical protected environment"' />
-    <p class="note">Required reviewers are set in the repository's environment settings, and approval happens in the browser.</p>
+    <Code code={`deploy:\n  environment: production # reviewers: repo Settings`} lang="yaml" meta='title=".github/workflows/ci.yml"' />
   </Fragment>
-  <Terminal title="the default: your terminal" lines={[
-    "$ ci run",
-    "⏸ Approval requested: Ship it?",
-    "Ship it? [y/N] y",
-    "✓ deploy",
-  ]} source={{ label: "walkthrough §10", href: "/walkthrough/#10-interactive-or-agent-approvals" }} />
-  <Code code={approvalDiff} lang="diff" meta='title=".agents/ci.ts: ask in Slack instead"' />
+  <Ide>
+    <Code code={approvalDiff} lang="diff" meta='title=".agents/ci.ts"' />
+    <Terminal title="terminal" lines={[
+      "$ ci run",
+      "⏸ Ship it? [y/N] y",
+      "▸ deploy",
+    ]} />
+  </Ide>
 </Section>
 
 <h2 class="chapter" id="agents"><span>04</span> Built for agents</h2>
 
 <Section id="push-errors" kicker="The error comes back in the push" title="git push tells your agent what broke, and where."
   docs={{ label: "Walkthrough: protect main on push", href: "/walkthrough/#8-protect-main-on-push" }}>
-  <Fragment slot="pitch">
-    <p>The host is the Git remote, so a plain <code>git push</code> waits for the checks and streams them back. When one fails, the compiler's own error is in the push output, with the file and line. An agent reads it and fixes it without opening a browser or polling an API.</p>
-  </Fragment>
   <Fragment slot="typical">
-    <Terminal title="a typical agent loop" lines={[
+    <Terminal title="terminal" lines={[
       "$ git push",
       "$ gh pr checks --watch",
       "$ gh run view --log-failed",
-      "# then find the error in the job log",
     ]} />
   </Fragment>
-  <Terminal title="git push, with a type error" lines={[
+  <Terminal title="terminal" lines={[
     "$ git push",
     "remote: ✗ pnpm lint",
     "remote: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.",
     " ! [remote rejected] main -> main (checks failed)",
-  ]} source={{ label: "walkthrough §8", href: "/walkthrough/#8-protect-main-on-push" }} />
+  ]} />
 </Section>
 
-<Section id="agent-output" kicker="Agent output" title="Humans get a prompt. Agents get JSON and the exact next command."
+<Section id="agent-output" kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
   docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
-  <Fragment slot="pitch">
-    <p><code>ci</code> detects a coding agent and switches to JSON with no flag. When a step needs a human, the agent isn't stuck at a <code>[y/N]</code> it can't answer: it gets a stable error code and the command that approves it.</p>
-  </Fragment>
   <Fragment slot="typical">
-    <p class="note">A job held for an <code>environment</code> reviewer shows as <code>waiting</code>. An agent polling <code>gh run view</code> learns the run is stuck, not why, and approving it means finding the pending deployment in the browser or the REST API.</p>
+    <Terminal title="terminal" lines={[
+      "$ gh run view",
+      "* deploy  waiting",
+    ]} />
   </Fragment>
   <div class="pair">
-    <Terminal title="you, in a terminal" lines={[
+    <Terminal title="you" lines={[
       "$ ci run",
-      "⏸ Approval requested: Ship it?",
-      "Ship it? [y/N] n",
+      "⏸ Ship it? [y/N] n",
       "Error [CI_APPROVAL_REJECTED]: deploy was rejected",
-    ]} source={{ label: "walkthrough §10", href: "/walkthrough/#10-interactive-or-agent-approvals" }} />
-    <Terminal title="your agent, same command" lines={[
+    ]} />
+    <Terminal title="your agent" lines={[
       "$ ci run",
       "{",
       "  \"ok\": false,",
@@ -337,150 +319,114 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
       "      EFFECT_CI_APPROVAL_DEPLOY=approved ci run\",",
       "  }",
       "}",
-    ]} source={{ label: "walkthrough §10", href: "/walkthrough/#10-interactive-or-agent-approvals" }} />
+    ]} />
   </div>
 </Section>
 
 <h2 class="chapter" id="green-main"><span>05</span> Main is always green</h2>
 
-<Section id="protected-main" kicker="Protected main and a merge queue" title="main only moves to a commit that passed. Every push waits its turn."
+<Section id="protected-main" kicker="Protected main and a merge queue" title="main only moves to a commit that passed."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
-  <Fragment slot="pitch">
-    <p>The host protects your default branch from the first push, with nothing to set up. Every push to <code>main</code>, a plain <code>git push</code> or <code>ci merge</code>, joins one queue. The host rebases it onto the commits ahead of it, checks the result, and moves <code>main</code> only when it passed. A failing or conflicting commit is rejected and <code>main</code> stays green.</p>
-  </Fragment>
-  <Fragment slot="typical">
-    <p class="note">Branch rules, required checks and a merge queue are each set in the repository's settings. Checks run on the pull request, and each merge commit runs them again on <code>main</code>.</p>
-  </Fragment>
-  <Terminal title="git push to main, 8 agents at once" lines={[
+  <Terminal title="8 agents push to main at once" lines={[
     "$ git push cloudflare main",
     "remote: queued for main: 5 ahead",
-    "remote: rebased onto the queue ahead; checking it",
     "remote: ✓ main → 4a40242",
     "",
-    "$ git push cloudflare main   # one that fails",
+    "$ git push cloudflare main",
     "remote: ✗ main was not updated: 4f4e1e6 did not pass",
     " ! [remote rejected] main -> main (checks failed)",
-  ]} source={{ label: "CLI: land on main", href: "/packages/cli/#land-on-main" }} />
+  ]} />
 </Section>
 
-<Section id="trusted-checks" kicker="Trusted checks, thin clients" title="Signed, reusable checks."
+<Section id="trusted-checks" kicker="Trusted checks, thin clients" title="Only a pass the host signed lets a check skip."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
-  <Fragment slot="pitch">
-    <p class="lede">Laptops and agents run checks fast. Only a pass the host signed lets a check skip.</p>
-    <p>Your laptop and your agents are thin clients: <code>ci run</code> uses the same cache and finishes in seconds, but its result stays on that machine. Only the host's own runs sign receipts, and only a signed receipt lets a later run skip a check. A branch's receipts count only on that branch; main's count everywhere. A pull request can't enroll its own key, and no signing key lives on a developer's or agent's machine.</p>
-  </Fragment>
-  <Fragment slot="typical">
-    <p class="note">A pass counts only for the commit SHA it ran on, and only from GitHub's runners. A run on your laptop or in an agent's sandbox counts for nothing, so every commit runs again in the cloud.</p>
-  </Fragment>
-  <Terminal title="illustration: where a trusted pass comes from" lines={[
-    "$ ci run lint          # on your laptop, or an agent's sandbox",
-    "$ vp lint ⚡ cached     # fast, and private to this machine",
+  <Terminal title="terminal" lines={[
+    "$ ci run lint            # laptop or agent",
+    "⚡ vp lint               # fast, stays local",
     "",
-    "$ git push             # the host runs it and signs a receipt",
+    "$ git push               # host runs it, signs it",
     "remote: ✓ lint",
     "",
-    "$ git push origin main # the queue checks the exact commit, then main reuses it",
-    "remote: ◆ lint reused: the host signed this pass",
-  ]} source={{ label: "SELF-HOST.md: only the host's own runs produce receipts", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }} />
+    "$ git push origin main",
+    "remote: 🔏 lint",
+  ]} />
 </Section>
 
 <h2 class="chapter" id="cloudflare"><span>06</span> Built on Cloudflare Artifacts</h2>
 
-<Section id="self-host" kicker="One command" title="Your CI host is a Git remote on your own Cloudflare account."
+<Section id="self-host" kicker="One command" title="Your CI host is a Git remote on your Cloudflare account."
   docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
-  <Fragment slot="pitch">
-    <p><code>ci setup</code> deploys the host to your account, behind Cloudflare Access. Your code lives in <a href="https://developers.cloudflare.com/artifacts/">Cloudflare Artifacts</a>, the host serves it over Git, and each push runs on Workflows and Containers. No runners to patch.</p>
-    <div class="github-bridge">
-      <p><b>Already on GitHub?</b> Keep your pull-request flow. One Actions job runs <code>npx effect-ci push</code>: the host runs the checks, streams them into the job log, and the job goes red when one fails. No GitHub App.</p>
-      <Code code={githubBridge} lang="yaml" meta='title=".github/workflows/ci.yml: the step"' />
-      <p class="note">Trimmed to intent: <a href="https://github.com/ericclemmons/effect-ci/blob/main/examples/github-actions-bridge/.github/workflows/ci.yml">the full example</a> also fetches full history and names a pull request's branch. One result per pull request; per-check results need the GitHub App on the <a href="/apps/effect-ci/demo-host/">complete demo host</a>.</p>
-    </div>
-  </Fragment>
-  <Fragment slot="typical">
-    <p class="note">Code and CI live on GitHub. Its runners are rented by the minute; self-hosted runners are machines you patch, scale and secure yourself.</p>
-  </Fragment>
-  <Terminal title="self-host" lines={[
-    "$ cf auth login",
-    "$ ci setup",
-    "$ ci login <host>",
-    "$ ci push",
-  ]} source={{ label: "README: run CI on your own Cloudflare host", href: "/install/#run-ci-on-your-own-cloudflare-host" }} />
+  <div class="pair">
+    <Terminal title="self-host" lines={[
+      "$ cf auth login",
+      "$ ci setup",
+      "$ ci login <host>",
+      "$ ci push",
+    ]} />
+    <Code code={githubBridge} lang="yaml" meta='title="Already on GitHub? .github/workflows/ci.yml"' />
+  </div>
 </Section>
 
 <h2 class="chapter" id="real-world"><span>07</span> Real world</h2>
 
 <section class="case" aria-labelledby="vite-app">
   <h3 id="vite-app">A Vite+ app, both ways</h3>
-  <p>The same React + Vite+ app and the same four commands on GitHub's <code>ubuntu-latest</code> and on Effect CI, for a commit on a branch and each GitHub merge button. Each side's real log, replayed at real speed. <a href="https://github.com/ericclemmons/effect-ci-github-baseline/blob/main/EXPERIMENT.md">Protocol</a> · <a href="https://github.com/ericclemmons/effect-ci-github-baseline">Repository</a></p>
+  <p><a href="https://github.com/ericclemmons/effect-ci-github-baseline">Repository</a> · <a href="https://github.com/ericclemmons/effect-ci-github-baseline/blob/main/EXPERIMENT.md">Protocol</a></p>
   <RunReplay />
 </section>
 
 <section class="case" id="case-study" aria-labelledby="effect-case">
-  <h3 id="effect-case">Case study: a week of Effect-TS/effect's CI</h3>
-  <p>Every <code>Check</code> run on <a href="https://github.com/Effect-TS/effect">Effect-TS/effect</a> from December 3 to 10, 2026: 1,684 runs and 108,000 runner minutes. Each job's reads were traced to predict what Effect CI would have skipped. <a href="/examples/effect-replay/">Read the full case study →</a></p>
+  <h3 id="effect-case">Case study: a week of <a href="https://github.com/Effect-TS/effect">Effect-TS/effect</a>'s CI</h3>
+  <p>1,684 <code>Check</code> runs, 108,000 runner minutes, December 3–10, 2026. <a href="/examples/effect-replay/">Full case study →</a></p>
   <ul class="case-stats">
     <li><a href="/examples/effect-replay/#l2b-reuse-by-inputs-predicted-from-traces">
-      <b>25%</b> of the week's runner minutes went to jobs whose inputs matched an earlier green run
-      <Bars segments={[{ label: "never needed to run", value: 26814, text: "26,814 min", tone: "skip" }, { label: "needed", value: 107757 - 26814, text: "80,943 min", tone: "github" }]} />
+      <b>25%</b> of runner minutes re-ran jobs whose inputs matched an earlier green run
+      <Bars segments={[{ label: "skippable", value: 26814, text: "26,814 min", tone: "effect" }, { label: "needed", value: 107757 - 26814, text: "80,943 min", tone: "github" }]} />
       <small>predicted from traced reads</small></a></li>
     <li><a href="/examples/effect-replay/#l2a-supersede-by-inputs-predicted-from-traces">
-      <b>31%</b> of the in-flight minutes GitHub cancelled were jobs the next push didn't touch
-      <Bars segments={[{ label: "inputs unchanged", value: 11411, text: "11,411 min", tone: "effect" }, { label: "inputs changed", value: 36234 - 11411, text: "24,823 min", tone: "bad" }]} />
+      <b>31%</b> of cancelled minutes were jobs the next push didn't touch
+      <Bars segments={[{ label: "inputs unchanged", value: 11411, text: "11,411 min", tone: "effect" }, { label: "inputs changed", value: 36234 - 11411, text: "24,823 min", tone: "github" }]} />
       <small>predicted from traced reads</small></a></li>
     <li><a href="/examples/effect-replay/#l2c-a-merge-commit-on-main-reuses-the-prs-results-predicted-from-traces">
-      <b>27%</b> of GitHub's minutes on merge commits re-checked work the PR already proved
-      <Bars segments={[{ label: "already proved", value: 1552, text: "1,552 min", tone: "skip" }, { label: "needed", value: 5662 - 1552, text: "4,110 min", tone: "github" }]} />
+      <b>27%</b> of merge-commit minutes re-checked what the PR proved
+      <Bars segments={[{ label: "already proved", value: 1552, text: "1,552 min", tone: "effect" }, { label: "needed", value: 5662 - 1552, text: "4,110 min", tone: "github" }]} />
       <small>predicted from traced reads</small></a></li>
     <li><a href="/examples/effect-replay/#main-is-mostly-unverified">
-      <b>59 of 199</b> commits pushed to <code>main</code> got a green Check; 138 had theirs cancelled
+      <b>59 of 199</b> commits on main got a green Check; 138 were cancelled
       <Bars segments={[{ label: "green", value: 59, text: "59", tone: "effect" }, { label: "cancelled", value: 138, text: "138", tone: "bad" }, { label: "other", value: 2, text: "2", tone: "muted" }]} />
       <small>measured on GitHub</small></a></li>
     <li><a href="/examples/effect-replay/#the-week-on-the-docs-homepage">
       <b>{e.mainVerified} / {e.merges}</b> merges verified before they land, vs {g.mainVerified} / {g.merges} on GitHub
       <Bars max={e.merges} rows={[{ label: "Effect CI", value: e.mainVerified, text: `${e.mainVerified} / ${e.merges}` }, { label: "GitHub", value: g.mainVerified, text: `${g.mainVerified} / ${g.merges}` }]} />
-      <small>the pilot's 20 PRs · GitHub measured, Effect CI simulated</small></a></li>
+      <small>GitHub measured, Effect CI simulated</small></a></li>
   </ul>
 </section>
 
 </div>
 
 <style>
-  .github-bridge { display: grid; gap: .6rem; margin-top: .4rem; padding: 1rem 1.1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); }
-  .github-bridge p { margin: 0; }
-  .lede { font-size: 1.12rem; color: var(--nb-foreground); font-weight: 500; }
   .chapters { margin-top: 1rem; }
   .chapter { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
   .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
   .chapter em { font-style: normal; font-weight: 500; color: var(--nb-muted-foreground); font-size: .6em; letter-spacing: -.01em; }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-items: start; }
+  .chapters :global(.nb-code-figure) { margin: 0; }
   .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 26rem; overflow: auto; }
-  .note { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
-  .note a { color: var(--nb-foreground); }
-  .matrix { display: grid; gap: .1rem; padding: .9rem 1rem; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); }
-  .mhead, .mrow summary { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 4fr) minmax(1rem, auto); gap: 1rem; align-items: center; }
-  .mhead { font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); text-transform: uppercase; letter-spacing: .05em; color: var(--nb-muted-foreground); padding-bottom: .5rem; border-bottom: 1px solid var(--nb-border); }
-  .mhead span { display: inline-flex; align-items: center; gap: .4rem; }
-  .mhead span:last-child { text-transform: none; letter-spacing: 0; font-weight: 400; }
-  .mrow { border-bottom: 1px solid var(--nb-border); }
-  .mrow summary { list-style: none; cursor: pointer; padding: .55rem 0; }
-  .mrow summary::-webkit-details-marker { display: none; }
-  .mrow summary:hover .event b { text-decoration: underline; }
-  .chev { color: var(--nb-muted-foreground); transition: transform .15s; }
-  .mrow[open] .chev { transform: rotate(90deg); }
-  .flow { margin: 0 0 1rem; }
-  .flow figcaption { display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; font-size: .82rem; line-height: 1.5; color: var(--nb-muted-foreground); }
-  .flow .replay { all: unset; flex: none; margin-left: auto; cursor: pointer; padding: .2rem .55rem; border: 1px solid var(--nb-border); border-radius: 6px; font: .72rem var(--nb-font-mono, ui-monospace, monospace); }
-  .flow .replay:hover { border-color: var(--nb-foreground); color: var(--nb-foreground); }
+  .events { display: grid; gap: .75rem; }
+  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .tabs button { all: unset; cursor: pointer; display: grid; gap: .15rem; padding: .45rem .8rem; border: 1px solid var(--nb-border); border-radius: 8px; font-size: .86rem; font-weight: 600; color: var(--nb-muted-foreground); }
+  .tabs button small { font: 500 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); }
+  .tabs button small b { color: #f38020; }
+  .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
+  .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
+  .flow { position: relative; margin: 0; }
+  .flow[hidden] { display: none; }
+  .flow .replay { all: unset; position: absolute; right: 0; bottom: -1.6rem; cursor: pointer; font: .72rem var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .flow .replay:hover { color: var(--nb-foreground); }
   .flow-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
-  .dot { width: .6rem; height: .6rem; border-radius: 2px; display: inline-block; }
-  .dot.github { background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
-  .dot.effect { background: #22a06b; }
-  .event { display: grid; }
-  .event b { font-size: .9rem; color: var(--nb-foreground); font-weight: 600; }
-  .event small { font-size: .74rem; color: var(--nb-muted-foreground); }
-  .matrix .note { margin-top: .6rem; }
   .case { padding-top: 2.5rem; }
   .case > h3 { margin: 0 0 .6rem; font-size: 1.45rem; letter-spacing: -.015em; font-weight: 650; color: var(--nb-foreground); }
+  .case > h3 a { color: inherit; text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 4px; }
   .case > p { margin: 0 0 1.25rem; max-width: 48rem; color: var(--nb-muted-foreground); line-height: 1.65; }
   .case > p a { color: var(--nb-foreground); }
   .case-stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: .75rem; }
@@ -488,5 +434,5 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   .case-stats a:hover { border-color: var(--nb-foreground); }
   .case-stats b { display: block; font-size: 1.5rem; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .case-stats small { font-size: .72rem; color: var(--nb-muted-foreground); }
-  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } .mrow summary { grid-template-columns: minmax(0, 1fr) auto; } .mrow summary .event { grid-column: 1 / -1; } .mhead { display: none; } .flow-sides { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 760px) { .flow-sides { grid-template-columns: minmax(0, 1fr); } }
 </style>

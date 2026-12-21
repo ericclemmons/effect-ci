@@ -1,0 +1,48 @@
+---
+// Typical CI vs Effect CI at a glance: each row of ABOUT.md's table, shown as what you
+// type or see on each side. Effect CI on the left, GitHub Actions on the right.
+type Row = { label: string; effect: string[]; github: string[] }
+const rows: Row[] = [
+  { label: "Remote", effect: ["$ git push cloudflare", "# Cloudflare Artifacts is the remote"], github: ["$ git push origin", "# a runner VM clones it"] },
+  { label: "Start", effect: ["▸ warm workspace snapshot"], github: ["queued, waiting for a runner"] },
+  { label: "Merge commit", effect: ["🔏 lint  🔏 typecheck  🔏 test  ⚡ build"], github: ["▸ lint  ▸ typecheck  ▸ test  ▸ build"] },
+  { label: "Caching", effect: ["⚡ vp build", "# traced, no keys"], github: ["- uses: actions/cache@v4", "  key: ${{ hashFiles('…') }}"] },
+  { label: "New push", effect: ["✗ check-a  restarts: a/ changed", "▸ check-b  keeps running"], github: ["cancel-in-progress: true", "✗ every job restarts"] },
+  { label: "Config", effect: ["package.json", ".agents/ci.ts"], github: [".github/workflows/*.yml"] },
+  { label: "Plan", effect: ["$ ci plan"], github: ["$ git push && gh run watch"] },
+  { label: "Run locally", effect: ["$ ci run"], github: ["—"] },
+  { label: "Approval", effect: ["Ship it? [y/N]"], github: ["Settings → Environments → Reviewers"] },
+  { label: "Main", effect: ["remote: ✓ main → 4a40242", "! [remote rejected] main (checks failed)"], github: ["Settings → Branches → Rules"] },
+  { label: "Credentials", effect: ["deploy token: main only, outside the container"], github: ["secrets.CLOUDFLARE_API_TOKEN"] },
+]
+const tone = (text: string) => /^\$ /.test(text) ? "cmd" : /✗|rejected/.test(text) ? "err" : /^#/.test(text) ? "dim" : /✓/.test(text) ? "ok" : ""
+---
+<section class="compare-all" id="typical-ci-vs-effect-ci" aria-label="Typical CI vs Effect CI">
+  <div class="head"><span></span><span class="e"><i></i>Effect CI</span><span class="g"><i></i>GitHub Actions</span></div>
+  {rows.map(row => <div class="row">
+    <span class="label">{row.label}</span>
+    <code class="cell e">{row.effect.map(text => <span class={tone(text)}>{text}</span>)}</code>
+    <code class="cell g">{row.github.map(text => <span class={tone(text)}>{text}</span>)}</code>
+  </div>)}
+</section>
+
+<style>
+  .compare-all { display: grid; grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr); gap: .4rem .75rem; margin: 0 0 1rem; }
+  .head, .row { display: contents; }
+  .head span { display: flex; align-items: center; gap: .45rem; padding-bottom: .2rem; font: 600 .78rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .04em; text-transform: uppercase; color: var(--nb-foreground); }
+  .head i { width: .6rem; height: .6rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
+  .head .e i { background: #f38020; }
+  .label { align-self: center; font-size: .82rem; font-weight: 600; color: var(--nb-muted-foreground); white-space: nowrap; }
+  .cell { display: grid; align-content: center; gap: .1rem; padding: .5rem .75rem; border-radius: 8px; background: #0d1015; border: 1px solid #1f2630; color: #d7dce4; font: .76rem/1.5 var(--nb-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cell.e { border-left: 3px solid #f38020; }
+  .cell.g { color: #a3acb9; }
+  .cmd { color: #fff; font-weight: 600; }
+  .err { color: #ff8b8b; }
+  .ok { color: #9cc7ff; }
+  .dim { color: #5d6776; }
+  @media (max-width: 760px) {
+    .compare-all { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .head span:first-child { display: none; }
+    .label { grid-column: 1 / -1; margin-top: .4rem; }
+  }
+</style>

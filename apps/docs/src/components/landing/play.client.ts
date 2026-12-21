@@ -29,6 +29,18 @@ const roots = [...document.querySelectorAll<HTMLElement>("[data-play]")]
 for (const root of roots) {
   root.querySelector("[data-replay-btn]")?.addEventListener("click", () => play(root))
 }
+// Tabs ([data-tabs]): a button shows its panel and replays it.
+for (const tabs of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
+  const buttons = [...tabs.querySelectorAll<HTMLElement>("[data-tab-for]")]
+  const panels = [...tabs.querySelectorAll<HTMLElement>("[data-tab-panel]")]
+  for (const button of buttons) button.addEventListener("click", () => {
+    for (const other of buttons) other.setAttribute("aria-selected", String(other === button))
+    for (const panel of panels) {
+      panel.hidden = panel.dataset.tabPanel !== button.dataset.tabFor
+      if (!panel.hidden && !reduced) play(panel)
+    }
+  })
+}
 if (!reduced && "IntersectionObserver" in window) {
   const seen = new IntersectionObserver((entries) => {
     for (const entry of entries) {

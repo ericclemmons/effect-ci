@@ -25,7 +25,7 @@ const wide = Astro.props.wide || compare
   </div>
   {compare ? <div class="vs">
     <div class="side effect"><p class="side-label"><i></i>Effect CI</p><slot /></div>
-    <div class="side typical"><p class="side-label"><i></i>Typical CI <span>GitHub Actions</span></p><slot name="typical" /></div>
+    <div class="side typical"><p class="side-label"><i></i>GitHub Actions</p><slot name="typical" /></div>
   </div> : <div class="proof"><slot /></div>}
 </section>
 
@@ -39,7 +39,7 @@ const wide = Astro.props.wide || compare
   .side-label { display: flex; align-items: center; gap: .45rem; margin: 0; font: 600 .78rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .04em; text-transform: uppercase; color: var(--nb-foreground); }
   .side-label span { color: var(--nb-muted-foreground); text-transform: none; letter-spacing: 0; font-weight: 500; }
   .side-label i { width: .6rem; height: .6rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
-  .side.effect .side-label i { background: #22a06b; }
+  .side.effect .side-label i { background: #f38020; }
   .side :global(.note) { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
   .kicker { margin: 0 0 .4rem; font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--nb-muted-foreground); }
   h3 { margin: 0 0 .75rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
@@ -47,8 +47,8 @@ const wide = Astro.props.wide || compare
   .pitch :global(p) { margin: 0 0 .6rem; }
   .pitch :global(code) { font-size: .85em; padding: .05rem .3rem; border-radius: 4px; background: var(--nb-muted, rgb(127 127 127 / .12)); color: var(--nb-foreground); }
   .pitch :global(a) { color: var(--nb-foreground); text-decoration: underline; text-underline-offset: 2px; }
-  .stat { display: grid; gap: .1rem; margin-top: 1rem; padding: .8rem 1rem; border: 1px solid var(--nb-border); border-left: 3px solid #22a06b; border-radius: 8px; text-decoration: none; color: inherit; background: var(--nb-card); }
-  .stat:hover { border-color: var(--nb-foreground); border-left-color: #22a06b; }
+  .stat { display: grid; gap: .1rem; margin-top: 1rem; padding: .8rem 1rem; border: 1px solid var(--nb-border); border-left: 3px solid #f38020; border-radius: 8px; text-decoration: none; color: inherit; background: var(--nb-card); }
+  .stat:hover { border-color: var(--nb-foreground); border-left-color: #f38020; }
   .stat strong { font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--nb-foreground); letter-spacing: -.02em; }
   .stat span { font-size: .9rem; color: var(--nb-foreground); }
   .stat small { font-size: .74rem; color: var(--nb-muted-foreground); }

@@ -1,19 +1,21 @@
 ---
 // A terminal that is rendered finished and replays line by line when it scrolls
 // into view (play.client.ts). Every line is real output copied from an example,
-// the walkthrough, or a recorded run; `source` links to where it came from.
+// the walkthrough, or a recorded run.
+// Icons, the same everywhere: ▸ ran · ⚡ cached by Vite+ · 🔏 verified by a host-signed
+// receipt · ✗ failed · ⏸ waits for a human.
 type Line = string | { text: string; at?: number }
 // `embedded`: part of a larger replay (the hero side-by-side), which owns playback.
-interface Props { title: string; lines: Line[]; source?: { label: string; href: string }; step?: number; tall?: boolean; embedded?: boolean; total?: string }
-const { title, lines, source, step = 240, tall = false, embedded = false, total } = Astro.props
+// `bar`: a run-time bar in the header that grows for `value` seconds, on a `max` scale.
+interface Props { title: string; lines: Line[]; step?: number; tall?: boolean; embedded?: boolean; total?: string; bar?: { value: number; max: number }; tone?: "effect" | "github" }
+const { title, lines, step = 240, tall = false, embedded = false, total, bar, tone = "effect" } = Astro.props
 const kind = (text: string) =>
-  /^\$ .*(⚡|○ cache miss)/.test(text) ? (text.includes("⚡") ? "skip" : "cmd")
-  : /^\$ /.test(text) ? "cmd"
-  : /✗|Error|rejected|cancelled and rerunning|superseded/.test(text) ? "err"
-  : /⚡|◆|already passed|counts for|inputs unchanged|keeps running|cached|verified by/.test(text) ? "skip"
+  /^\$ /.test(text) ? "cmd"
+  : /✗|Error|rejected|cancelled|superseded/.test(text) ? "err"
+  : /⚡|🔏|keeps running|counts for/.test(text) ? "skip"
   : /✓|passed|→ /.test(text) ? "ok"
   : /^⏸|\? \[y/.test(text) ? "ask"
-  : /^\s*$|^…$/.test(text) ? "dim"
+  : /^\s*$|^…$|^#/.test(text) ? "dim"
   : ""
 let clock = 0
 const rows = lines.map((line) => {
@@ -22,35 +24,40 @@ const rows = lines.map((line) => {
   return { text, at: Math.round(clock), kind: kind(text) }
 })
 ---
-<figure class="term" data-play={embedded ? undefined : ""}>
+<figure class:list={["term", tone]} data-play={embedded ? undefined : ""}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="title">{title}</span>
+    {bar && <span class="tbar" aria-hidden="true"><i style={`--w:${Math.min(100, (bar.value / bar.max) * 100)}%;--d:${Math.round(bar.value * 1000)}ms`} data-at="40"></i></span>}
     {total && <span class="total">{total}</span>}
-    {!embedded && <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>}
+    {!embedded && <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻</button>}
   </figcaption>
   <pre class:list={["body", { tall }]}>{rows.map(row => <span class={`l ${row.kind}`} data-at={row.at}>{row.text || " "}</span>)}</pre>
-  {source && <a class="src" href={source.href}>Source: {source.label}</a>}
 </figure>
 
 <style>
   .term { margin: 0; border-radius: 10px; overflow: hidden; background: #0d1015; color: #d7dce4; border: 1px solid #1f2630; box-shadow: 0 20px 40px -24px rgb(0 0 0 / .45); min-width: 0; }
   figcaption { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; border-bottom: 1px solid #1f2630; font: 500 .75rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
   .dots { display: inline-flex; gap: 5px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: #2b3340; }
-  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .total { color: #7ee2a8; font-weight: 600; }
-  .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
+  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tbar { flex: 1 1 4rem; height: 6px; border-radius: 999px; background: #1f2630; overflow: hidden; }
+  .tbar i { display: block; height: 100%; width: var(--w); border-radius: 999px; background: #8a94a3; transition: width var(--d) linear; }
+  .effect .tbar i { background: #f38020; }
+  :global([data-play].playing) .tbar i[data-pending] { width: 0; transition: none; }
+  .title + .total, .title + .replay { margin-left: auto; }
+  .total { color: #d7dce4; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .effect .total { color: #ffa552; }
+  .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .8rem; padding: .1rem .4rem; border-radius: 4px; }
   .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
-  .body { position: relative; margin: 0; padding: .9rem 1rem 1rem; font: .78rem/1.6 var(--nb-font-mono, ui-monospace, monospace); overflow-x: auto; min-height: 9rem; max-height: 22rem; overflow-y: auto; background: transparent; }
+  .body { position: relative; margin: 0; padding: .9rem 1rem 1rem; font: .78rem/1.6 var(--nb-font-mono, ui-monospace, monospace); min-height: 5rem; max-height: 22rem; overflow-y: auto; background: transparent; }
   .body.tall { max-height: 30rem; }
-  .l { display: block; white-space: pre; transition: opacity .18s ease, transform .18s ease; }
+  .l { display: block; white-space: pre-wrap; overflow-wrap: anywhere; transition: opacity .18s ease, transform .18s ease; }
   .cmd { color: #fff; font-weight: 600; }
-  .ok { color: #7ee2a8; }
-  .skip { color: #f5c76b; }
+  .ok { color: #9cc7ff; }
+  .skip { color: #ffa552; }
   .err { color: #ff8b8b; }
   .ask { color: #9cc7ff; }
   .dim { color: #5d6776; }
-  .src { display: block; padding: .45rem 1rem .6rem; font-size: .72rem; color: #8a94a3; border-top: 1px solid #1f2630; text-decoration: none; }
-  .src:hover { color: #fff; text-decoration: underline; }
   :global([data-play].playing) .l[data-pending] { opacity: 0; transform: translateY(3px); }
+  @media (prefers-reduced-motion: reduce) { .tbar i { transition: none; } }
 </style>

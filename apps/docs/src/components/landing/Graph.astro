@@ -2,8 +2,8 @@
 // A plan drawn as a pipeline: each node is a step, each edge a `depends on` from
 // `ci plan`. Rendered finished; play.client.ts lights nodes in order on scroll.
 type Node = { id: string; label: string; col: number; row: number; at: number; state?: "ran" | "cached" | "wait" | "reused"; note?: string }
-interface Props { title: string; nodes: Node[]; edges: [string, string][]; rows?: number; source?: { label: string; href: string } }
-const { title, nodes, edges, source } = Astro.props
+interface Props { title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
+const { title, nodes, edges } = Astro.props
 const W = 150, H = 40, GX = 46, GY = 22, PAD = 14
 const cols = Math.max(...nodes.map(n => n.col)) + 1
 const rows = Astro.props.rows ?? Math.max(...nodes.map(n => n.row)) + 1
@@ -11,7 +11,7 @@ const width = PAD * 2 + cols * W + (cols - 1) * GX
 const height = PAD * 2 + rows * H + (rows - 1) * GY
 const pos = (n: Node) => ({ x: PAD + n.col * (W + GX), y: PAD + n.row * (H + GY) })
 const byId = new Map(nodes.map(n => [n.id, n]))
-const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "◆" } as const
+const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "🔏" } as const
 ---
 <figure class="graph" data-play>
   <figcaption>
@@ -33,7 +33,6 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "◆" } as const
       </g>
     })}
   </svg>
-  {source && <a class="src" href={source.href}>Source: {source.label}</a>}
 </figure>
 
 <style>
@@ -47,10 +46,9 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "◆" } as const
   .node rect { fill: var(--nb-background); stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.5; transition: fill .25s, stroke .25s, opacity .25s; }
   .node .label { font-size: 13px; font-weight: 600; fill: var(--nb-foreground); }
   .node .note { font-size: 10px; fill: var(--nb-muted-foreground); }
-  .node.ran rect { stroke: #22a06b; fill: color-mix(in oklab, #22a06b 10%, var(--nb-background)); }
-  .node.cached rect, .node.reused rect { stroke: #d99a17; fill: color-mix(in oklab, #d99a17 12%, var(--nb-background)); }
+  .node.ran rect { stroke: var(--nb-muted-foreground); fill: var(--nb-background); }
+  .node.cached rect, .node.reused rect { stroke: #f38020; fill: color-mix(in oklab, #f38020 12%, var(--nb-background)); }
   .node.wait rect { stroke: #3b82f6; stroke-dasharray: 4 3; fill: color-mix(in oklab, #3b82f6 10%, var(--nb-background)); }
-  .src { display: block; padding: .45rem .8rem .6rem; font-size: .72rem; color: var(--nb-muted-foreground); border-top: 1px solid var(--nb-border); }
   .graph.playing [data-pending].edge { opacity: 0; }
   .graph.playing [data-pending].node rect { fill: var(--nb-background); stroke: var(--nb-border); }
   .graph.playing [data-pending].node { opacity: .45; }
