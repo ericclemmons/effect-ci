@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { artifactsRunId, candidateRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, landedRunId, queueRef, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { eventLines, gitEndpoint, pkt, readPkts } from "./git-endpoint.ts";
@@ -54,14 +54,16 @@ const host = () => {
   const refs = new Map([["refs/heads/main", base]]);
   const states = new Map<string, string>();
   const created: string[] = [];
+  const params = new Map<string, { readonly ref?: string; readonly queue?: { readonly base: string } }>();
   /** Runs finish as soon as they start, unless held running or waiting (for an approval). */
   let hold: false | "running" | "waiting" = false;
   const verdict = (revision: string) => filesAt(revision).includes("broken.txt") ? "errored" : "complete";
   const workflow = {
-    create: async ({ id, params }: { id: string; params: { revision: string } }) => {
+    create: async ({ id, params: given }: { id: string; params: { revision: string; ref?: string; queue?: { base: string } } }) => {
       if (states.has(id)) throw Error("exists");
       created.push(id);
-      states.set(id, hold ? `${hold}:${verdict(params.revision)}` : verdict(params.revision));
+      params.set(id, { ...(given.ref ? { ref: given.ref } : {}), ...(given.queue ? { queue: given.queue } : {}) });
+      states.set(id, hold ? `${hold}:${verdict(given.revision)}` : verdict(given.revision));
     },
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
@@ -179,7 +181,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { refs, states, created, params, workflow, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -189,14 +191,18 @@ const concat = (...parts: Uint8Array[]) => {
   return out;
 };
 
-test("git push of a squash of a branch that passed: main gets its own run (checks replay there, main-only steps run), then moves", async t => {
-  const { refs, created, push, restore } = host();
+test("git push to main: the commit runs as a MergeQueue event, lands, then main gets its own run (checks replay there, deploys run)", async t => {
+  const { refs, created, params, push, restore } = host();
   t.after(restore);
   const { report } = await push("refs/heads/main", base, squash);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
-  assert.deepEqual(created, [artifactsRunId("walkthrough", squash)], "not the branch's run: main's own");
+  assert.deepEqual(created, [artifactsRunId("walkthrough", squash), landedRunId("walkthrough", "main", squash)],
+    "not the branch's run: the queue's, then main's own after it lands");
+  // Before it lands, nothing about the run says main: no `event.branch === "main"`, no deploy token.
+  assert.deepEqual(params.get(artifactsRunId("walkthrough", squash)), { ref: queueRef("main", squash), queue: { base: "main" } });
+  assert.deepEqual(params.get(landedRunId("walkthrough", "main", squash)), { ref: "refs/heads/main" });
   assert.equal(refs.get("refs/heads/main"), squash);
-  assert.equal(refs.has(candidateRef(squash)), false, "the candidate ref is cleaned up");
+  assert.equal(refs.has(queueRef("main", squash)), false, "the candidate ref is cleaned up");
 });
 
 test("git push of an unchecked commit to main: the run decides, and Git hears why", async t => {
@@ -205,7 +211,7 @@ test("git push of an unchecked commit to main: the run decides, and Git hears wh
   const red = await push("refs/heads/main", base, broken);
   assert.match(red.report[1]!, /^ng refs\/heads\/main checks failed/);
   assert.equal(refs.get("refs/heads/main"), base, "a failing commit never reaches main");
-  assert.equal(refs.has(candidateRef(broken)), false);
+  assert.equal(refs.has(queueRef("main", broken)), false);
   const green = await push("refs/heads/main", base, fresh);
   assert.deepEqual(green.report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
@@ -261,8 +267,11 @@ test("a run waiting for approval at the front: pushes behind it hear why they wa
   const [a, b, c] = await Promise.all([first, again, behind]);
   for (const result of [a, b, c]) assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
   assert.deepEqual(history(), ["next", "fresh", "base"]);
-  assert.deepEqual(created, [artifactsRunId("walkthrough", fresh), artifactsRunId("walkthrough", refs.get("refs/heads/main")!)],
+  const landed = refs.get("refs/heads/main")!;
+  assert.deepEqual(created.filter(id => !id.endsWith("-main")), [artifactsRunId("walkthrough", fresh), artifactsRunId("walkthrough", landed)],
     "the re-push started no run of its own");
+  assert.deepEqual(created.filter(id => id.endsWith("-main")).sort(),
+    [landedRunId("walkthrough", "main", fresh), landedRunId("walkthrough", "main", landed)].sort(), "each landed commit gets main's own run");
   assert.deepEqual(b.progress.filter(line => line.includes("queued for main")), ["effect-ci: queued for main: first in line"], b.progress.join("\n"));
   const waiting = `effect-ci: waiting: ${fresh.slice(0, 7)} ahead waits for approval at https://host.invalid/runs/${artifactsRunId("walkthrough", fresh)}`;
   assert.equal(c.progress.filter(line => line === waiting).length, 1, c.progress.join("\n"));
@@ -280,7 +289,7 @@ test("a real conflict with the queue ahead: ng with the path, and the queue move
   assert.match(b.report[1]!, /^ng refs\/heads\/main conflicts with main \(\w{7}\) in README\.md; fetch, rebase and push again$/);
   assert.deepEqual(c.report[1], "ok refs/heads/main");
   assert.deepEqual(history(), ["later", "ours", "base"]);
-  assert.equal(refs.has(candidateRef(theirs)), false);
+  assert.equal(refs.has(queueRef("main", theirs)), false);
 });
 
 test("a conflict with a commit ahead that then fails is no conflict: the push waits, then lands", async t => {
@@ -333,18 +342,19 @@ test("git push of a branch moves the branch at once and streams its run", async 
 });
 
 test("a push straight to Artifacts' main is taken back, then lands when its run passes", async t => {
-  const { refs, states, dispatch, environment, index, restore } = host();
+  const { refs, states, params, workflow, dispatch, environment, index, restore } = host();
   t.after(restore);
   states.set(artifactsRunId("walkthrough", fresh), "running");
   const dispatched = await dispatch(fresh);
   assert.equal(refs.get("refs/heads/main"), base, "main is back where it was");
-  assert.equal(refs.get(candidateRef(fresh)), fresh, "the commit waits on its candidate ref");
+  assert.equal(refs.get(queueRef("main", fresh)), fresh, "the commit waits on its candidate ref");
   assert.equal("gated" in dispatched && dispatched.gated, true);
   assert.equal("gated" in await dispatch(base), false, "the host's own move passes through");
   states.set(artifactsRunId("walkthrough", fresh), "complete");
-  assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh))?.moved, "ok");
+  assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh, workflow))?.moved, "ok");
   assert.equal(refs.get("refs/heads/main"), fresh);
-  assert.equal(refs.has(candidateRef(fresh)), false);
+  assert.deepEqual(params.get(landedRunId("walkthrough", "main", fresh)), { ref: "refs/heads/main" }, "landed: main's own run");
+  assert.equal(refs.has(queueRef("main", fresh)), false);
   // Files that passed only on a branch don't vouch for main: main runs its own steps.
   const squashed = await dispatch(squash);
   assert.equal("gated" in squashed && squashed.gated, true);

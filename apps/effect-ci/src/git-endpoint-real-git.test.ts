@@ -19,7 +19,7 @@ test("real git: push to main through the host lands only green commits, with the
   assert.match(result.output, /remote: effect-ci: checking \w{7} on main \(nothing yet\)/);
   assert.match(result.output, /remote: effect-ci: ✓ main → \w{7}/);
   assert.equal(storageHead("refs/heads/main"), first);
-  assert.equal(storageHead(`refs/effect-ci/candidates/${first}`), undefined, "the candidate ref is gone");
+  assert.equal(storageHead(`refs/effect-ci/queue/main/${first}`), undefined, "the candidate ref is gone");
 
   // A red commit: git push fails with the host's reason and main stays put.
   const red = commit("broken change");

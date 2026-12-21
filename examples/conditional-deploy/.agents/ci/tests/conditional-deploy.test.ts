@@ -16,6 +16,18 @@ for (const name of ["pull_request", "push", "release"] as const) {
   }
 }
 
+// A commit waiting in a merge queue has not landed: no production deploy, on GitHub
+// (merge_group, gh-readonly-queue ref) or on the host (merge_queue ref).
+for (const [ref, payload] of [
+  ["refs/heads/gh-readonly-queue/main/pr-1-abc", { merge_group: { base_ref: "refs/heads/main", head_ref: "refs/heads/gh-readonly-queue/main/pr-1-abc" } }],
+  ["refs/effect-ci/queue/main/abc", { merge_group: { base_ref: "refs/heads/main" } }],
+] as const) {
+  const queued = CIInternal.eventFromName("merge_group", { provider: "github", ref, payload })
+  assert.equal(queued._tag, "MergeQueue")
+  assert.equal(CI.Event.$is("MergeQueue")(queued) && queued.base, "main")
+  assert.equal(CIInternal.matchesCondition(production, queued), false)
+}
+
 const planned = await CI.runPromise(workflow, {
   event: CI.Event.PullRequest({ ref: "refs/pull/1/merge", raw: { provider: "github" } }),
   mode: "plan",

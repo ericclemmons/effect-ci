@@ -9,7 +9,7 @@
 // `! [remote rejected] main -> main (<reason>)`.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { candidateRef, descends, dropCandidate, receivePack, runOutcome, startArtifactsBranchRun,
+import { queueRef, descends, dropCandidate, receivePack, runOutcome, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 
@@ -238,12 +238,12 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   for (const update of updates) {
     if (update.ref !== protectedRef) forwarded.push(update);
     else if (update.after === zero) results.set(update.ref, `${defaultBranch} is protected: it cannot be deleted`);
-    else { gated.push(update); forwarded.push({ before: zero, after: update.after, ref: candidateRef(update.after) }); }
+    else { gated.push(update); forwarded.push({ before: zero, after: update.after, ref: queueRef(defaultBranch, update.after) }); }
   }
   // `git push --atomic`: all or nothing. The other refs wait for the default branch's checks.
   const atomic = capabilities.includes("atomic");
   if (atomic && results.size) for (const update of updates) if (!results.has(update.ref)) results.set(update.ref, atomicFailure);
-  const held = atomic && gated.length ? forwarded.filter(update => !gated.some(entry => candidateRef(entry.after) === update.ref)) : [];
+  const held = atomic && gated.length ? forwarded.filter(update => !gated.some(entry => queueRef(defaultBranch, entry.after) === update.ref)) : [];
   let unpack = "ok";
   if (atomic && results.size) forwarded.length = 0;
   const now = forwarded.filter(update => !held.includes(update));
@@ -252,7 +252,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     unpack = answer.unpack;
     for (const update of now) {
       const error = answer.errors.get(update.ref);
-      const candidate = gated.find(entry => candidateRef(entry.after) === update.ref);
+      const candidate = gated.find(entry => queueRef(defaultBranch, entry.after) === update.ref);
       // A candidate ref left by an earlier push of the same commit is fine: its objects are here.
       if (candidate) { if (error && !/stale|exists|reject/.test(error)) results.set(candidate.ref, error); }
       else results.set(update.ref, error);
@@ -325,7 +325,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   if (update.before !== zero) {
     using artifacts = await context.environment.ARTIFACTS.get(repo);
     if (!await descends(artifacts, update.after, update.before)) {
-      await dropCandidate(context.environment, repo, update.after);
+      await dropCandidate(context.environment, repo, branch, update.after);
       return `not a fast-forward of ${branch}`;
     }
   }

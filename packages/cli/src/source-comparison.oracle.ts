@@ -227,7 +227,7 @@ const driver = async (h: GitHubHistory, observe: (checkpoint: string, value: unk
     try {
       const result = await ci.runPromise(workflow, { output: "silent",
         // Without a revision, the CLI runs as a local checkout: source.changes() falls back to origin/HEAD.
-        event: { ...(h.event === "merge_group" ? { _tag: "Other", name: h.event } : { _tag: ({ push: "Push", pull_request: "PullRequest", workflow_dispatch: "Dispatch" } as const)[h.event] }),
+        event: { _tag: ({ push: "Push", pull_request: "PullRequest", merge_group: "MergeQueue", workflow_dispatch: "Dispatch" } as const)[h.event],
           raw: { provider: revision ? "github" : "local", name: h.event }, ...(revision ? { sha: revision } : {}), ...(comparison ? { comparison: comparison as never } : {}) } as never,
         source: { checkout: Effect.sync(() => ci.Workspace.local(dir)), reference: { kind: "local", path: dir } } })
       const value = result.value as { status: string; paths?: ReadonlyArray<string>; reason?: string; head?: string }

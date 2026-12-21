@@ -33,6 +33,8 @@ export default CI.workflow("ci", function* ({ event }) {
   yield* CI.Event.$match(event, {
     Push: ({ ref }) => (ref === "refs/heads/main" ? release : Effect.void),
     PullRequest: () => release,
+    // A commit waiting to land on main: check it, deploy after it lands (its Push).
+    MergeQueue: () => nightly,
     Dispatch: () => release,
     Schedule: () => nightly,
     Other: () => Effect.void,

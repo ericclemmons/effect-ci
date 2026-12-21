@@ -38,6 +38,18 @@ test("feature-branch runs get the push event but no credential", async () => {
   assert.equal(api.calls.length, 0);
 });
 
+test("a commit waiting in main's merge queue is a MergeQueue event and never gets a deploy token", async () => {
+  const api = fakeApi();
+  const revision = "b".repeat(40);
+  const ref = `refs/effect-ci/queue/main/${revision}`;
+  assert.deepEqual(await runEnvironment({ ...configured, CLOUDFLARE_DEPLOY_TOKEN: "deploy-token" },
+    { instanceId: "run-q", ref, queue: { base: "main" }, revision }, api.fetcher), {
+    EFFECT_CI_EVENT: "merge_group", GITHUB_REF: ref,
+    EFFECT_CI_EVENT_PAYLOAD: JSON.stringify({ merge_group: { base_ref: "refs/heads/main", head_ref: ref, head_sha: revision } }),
+  });
+  assert.equal(api.calls.length, 0);
+});
+
 test("hosts without an issuer never mint", async () => {
   const api = fakeApi();
   assert.deepEqual(await runEnvironment({}, { instanceId: "run-1", ref: "refs/heads/main" }, api.fetcher),

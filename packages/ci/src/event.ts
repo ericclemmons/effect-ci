@@ -27,10 +27,15 @@ export interface EventFields {
   }
 }
 
-/** What started a run: a push, a pull request, a manual or local run, a schedule, or another provider event. */
+/** What started a run: a push, a pull request, a merge-queue check, a manual or local run, a schedule, or another provider event. */
 export type Event = Data.TaggedEnum<{
   Push: EventFields & { readonly before?: string }
   PullRequest: EventFields & { readonly number?: number; readonly base?: string; readonly action?: string }
+  /**
+   * A commit waiting in a merge queue to land on `base`: it has not landed yet, so
+   * its `ref` is the queue's ref, never `refs/heads/<base>`. GitHub's `merge_group`.
+   */
+  MergeQueue: EventFields & { readonly base?: string }
   Dispatch: EventFields
   Schedule: EventFields & { readonly cron?: string; readonly scheduledTime?: number }
   Other: EventFields & { readonly name: string }
@@ -77,6 +82,14 @@ export const eventFromName = (
       const base = text(record(pull.base).ref)
       const action = text(body.action)
       return Event.PullRequest({ ...shared, ...(number ? { number } : {}), ...(base ? { base } : {}), ...(action ? { action } : {}) })
+    }
+    case "merge_group":
+    case "merge_queue": {
+      // GitHub: { merge_group: { base_ref: "refs/heads/main", head_ref: "refs/heads/gh-readonly-queue/main/pr-1-…" } }
+      const group = record(body.merge_group)
+      const head = text(group.head_ref)
+      const base = text(group.base_ref)?.replace(/^refs\/heads\//, "")
+      return Event.MergeQueue({ ...shared, ...(!shared.ref && head ? { ref: head } : {}), ...(base ? { base } : {}) })
     }
     case "workflow_dispatch":
       return Event.Dispatch(shared)

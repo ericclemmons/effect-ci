@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (merge-queue-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { branchHead, candidateRef, dropCandidate, landGated, runPhase, startArtifactsBranchRun, updateRef,
+import { branchHead, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { rebase, writePack } from "./rebase.ts";
 
@@ -138,7 +138,7 @@ export class BranchQueue implements MergeQueue {
     let head = await branchHead(environment, repo, branch);
     // Candidate refs that have done their job, dropped before anyone hears the outcome.
     const cleanup: Promise<unknown>[] = [];
-    const drop = (revision: string) => cleanup.push(dropCandidate(environment, repo, revision).catch(() => undefined));
+    const drop = (revision: string) => cleanup.push(dropCandidate(environment, repo, branch, revision).catch(() => undefined));
     const finish = (entry: QueueEntry, outcome: QueueOutcome) => {
       entry.done = outcome;
       state.entries.splice(state.entries.indexOf(entry), 1);
@@ -172,6 +172,9 @@ export class BranchQueue implements MergeQueue {
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
       entry.lines.push(`✓ ${branch} → ${short(head)}`);
+      // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
+      const landedRun = await startLandedRun(environment, workflow, repo, branch, head);
+      if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
       finish(entry, { landed: head });
     }
 
@@ -200,7 +203,7 @@ export class BranchQueue implements MergeQueue {
         continue;
       }
       if (stale && stale !== entry.after && stale !== result.built) drop(stale);
-      const run = await startArtifactsBranchRun(environment, workflow, index, repo, `refs/heads/${branch}`, result.built);
+      const run = await startQueueRun(environment, workflow, index, repo, branch, result.built);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
       entry.lines.push(result.built === entry.after
@@ -224,7 +227,7 @@ export class BranchQueue implements MergeQueue {
     const { remote } = await artifacts.info();
     const write = await artifacts.createToken("write", 120);
     try {
-      const pushed = await updateRef(remote, write.plaintext, candidateRef(rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
+      const pushed = await updateRef(remote, write.plaintext, queueRef(this.#dependencies.branch, rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
       // Already parked by an earlier pass of the same rebase.
       if (pushed !== "ok" && !/stale|exists/.test(pushed)) return { error: `could not store its rebase: ${pushed}` };
     } finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
