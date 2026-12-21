@@ -625,9 +625,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       declared = planSecrets(plan);
       if (checks?.length) {
         const trace = options.plans ? yield* repository.readFile(planTraceFile).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
-        // A merge-queue run: the checks the same plan gives the default branch's push, for the run of the commit it lands.
-        const landing = options.plans?.landingEvent ? plannedChecks(plan, goals, options.plans.landingEvent) : undefined;
-        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, unInstalled.cwd, landing).catch(() => undefined));
+        // No landing plan from here: this plan is the merge-queue handler's, and a CI.on workflow gives the
+        // default branch's push another handler (its deploy). The landed run plans for its own event; its
+        // checks still replay this run's receipts.
+        if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, unInstalled.cwd).catch(() => undefined));
         return { checks };
       }
     }
