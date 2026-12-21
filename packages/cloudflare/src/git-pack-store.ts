@@ -56,6 +56,7 @@ export class GitPackStore extends DurableObject {
   }
   /** As a repository's main-base pointer (`${repository}:main-base`): which commit's pack is
    * pinned. Sets it to `commit`, and gives the one it replaces. */
+  async base(): Promise<string | undefined> { return await this.ctx.storage.get<string>("base") }
   async swapBase(commit: string): Promise<string | undefined> {
     const previous = await this.ctx.storage.get<string>("base")
     await this.ctx.storage.put("base", commit)

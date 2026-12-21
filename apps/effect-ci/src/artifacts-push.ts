@@ -171,6 +171,7 @@ interface PackStub {
   pin(): Promise<void>;
   unpin(after: number): Promise<void>;
   swapBase(commit: string): Promise<string | undefined>;
+  base(): Promise<string | undefined>;
 }
 
 /** `cloudflare:workers`, as an untyped module: its full types make `.then` infinitely circular (TS5115). */
@@ -232,13 +233,15 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
 
 /** Main moved to `revision`: its pack becomes the repository's pinned base, the old one goes. */
 const pinBase = (repository: string, repo: string, revision: string) =>
-  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, _artifacts, token) => {
+  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
     const { pinMainBase } = await import("@effect-ci/cloudflare/git-checkout-proxy");
-    await pinMainBase(repository, revision, token, packCache(packs), {
+    const outcome = await pinMainBase(repository, revision, token, packCache(packs), {
       pin: key => packs(key).pin(),
       unpin: key => packs(key).unpin(unpinnedBase),
       swap: (base, commit) => packs(`${base}:main-base`).swapBase(commit),
-    });
+      current: base => packs(`${base}:main-base`).base(),
+    }, fetch, await firstParents(artifacts, revision));
+    console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
 /** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while

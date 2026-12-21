@@ -311,3 +311,33 @@ test("a push's prefetch from main's pinned base is what a real checkout's Git fe
     assert.equal(pins.length, 3, "nothing pinned without its pack")
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test("main moving fast keeps a recent pinned base: no 16 MB read per landing; a stale base is replaced, the new one pinned before the old goes", async () => {
+  const { baseRefreshAfter } = await import("./git-checkout-proxy.ts")
+  const hash = (n: number) => n.toString(16).padStart(40, "0")
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/repo.git"
+  const stored = new Set<string>()
+  const cache: GitPackCache = { take: async () => undefined, put: async key => { stored.add(key) }, release: async () => {}, has: async key => stored.has(key) }
+  const events: string[] = []
+  let base: string | undefined = hash(100)
+  stored.add(await checkoutPackKey(repository, base))
+  const pins = { pin: async (key: string) => { events.push(`pin ${key}`) }, unpin: async (key: string) => { events.push(`unpin ${key}`) },
+    swap: async (_repository: string, next: string) => { const previous = base; base = next; events.push(`swap ${next}`); return previous },
+    current: async () => base }
+  let upstreamAsks = 0
+  const upstream = async () => { upstreamAsks++; return new Response("unavailable", { status: 503 }) }
+  // Main is `baseRefreshAfter` landings past the base: it keeps serving, nothing is read.
+  const recent = Array.from({ length: 20 }, (_, index) => hash(100 + baseRefreshAfter - 1 - index))
+  assert.equal(await pinMainBase(repository, hash(100 + baseRefreshAfter), token, cache, pins, upstream, recent), "kept")
+  assert.deepEqual([upstreamAsks, events, base], [0, [], hash(100)])
+  // One more landing: the base is stale, the new main's pack is read; with it unavailable, the old base stays.
+  const stale = Array.from({ length: 20 }, (_, index) => hash(100 + baseRefreshAfter - index))
+  await pinMainBase(repository, hash(101 + baseRefreshAfter), token, cache, pins, upstream, stale).catch(() => undefined)
+  assert.ok(upstreamAsks > 0)
+  assert.deepEqual([events, base], [[], hash(100)], "a base that failed to store never replaces the serving one")
+  // Stored: pinned first, then the pointer moves, then the old base is let go.
+  const next = hash(101 + baseRefreshAfter)
+  stored.add(await checkoutPackKey(repository, next))
+  assert.equal(await pinMainBase(repository, next, token, cache, pins, upstream, stale), "pinned")
+  assert.deepEqual(events, [`pin ${await checkoutPackKey(repository, next)}`, `swap ${next}`, `unpin ${await checkoutPackKey(repository, hash(100))}`])
+})

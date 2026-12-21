@@ -267,18 +267,30 @@ export interface BasePins {
   readonly pin: (key: string) => Promise<void>
   readonly unpin: (key: string) => Promise<void>
   readonly swap: (repository: string, commit: string) => Promise<string | undefined>
+  /** The repository's pinned base commit, if any. */
+  readonly current?: (repository: string) => Promise<string | undefined>
 }
+
+/** Main moves fast: a pinned base this many first parents behind the new main or fewer stays. Its
+ * delta is small (live, effect-ci: 10 behind 468 KB, 25 behind 1.2 MB, 100 behind 2.2 MB, against
+ * a 16 MB base), and checkoutBaseline looks 20 parents back. */
+export const baseRefreshAfter = 10
 
 /** Main moved to `revision`: its depth-1 pack becomes the repository's one pinned base (every
  * later push descends from it, so its checks fetch only a delta), and the base it replaces goes.
  * The base is keyed by its commit and read only as Git objects by Git: never a receipt input. */
 export async function pinMainBase(repository: string, revision: string, token: string, cache: GitPackCache, pins: BasePins,
-  upstream: (request: Request) => Promise<Response> = fetch): Promise<void> {
+  upstream: (request: Request) => Promise<Response> = fetch, ancestors: ReadonlyArray<string> = []): Promise<"kept" | "pinned" | undefined> {
   if (!/^[0-9a-f]{40}$/.test(revision) || !cache.has) return
+  // Debounced: a recent base keeps serving (no 16 MB read per landing); a stale one is replaced,
+  // the new pack stored and pinned before the pointer moves, the old one kept a while after.
+  const current = await pins.current?.(repository)
+  if (current && ancestors.slice(0, baseRefreshAfter).includes(current) && await cache.has(await checkoutPackKey(repository, current))) return "kept"
   const key = await checkoutPackKey(repository, revision)
   await prefetchCheckout(repository, revision, token, cache, upstream)
-  if (!await cache.has(key)) return
+  if (!await cache.has(key)) return undefined
   await pins.pin(key)
   const previous = await pins.swap(repository, revision)
   if (previous && previous !== revision) await pins.unpin(await checkoutPackKey(repository, previous))
+  return "pinned"
 }
