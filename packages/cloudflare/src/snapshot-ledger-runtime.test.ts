@@ -25,7 +25,7 @@ test("the snapshot ledger arms an alarm only for its next due snapshot, and swee
         };
         class Host extends WorkspaceContainer{}
         Host.deleteSnapshots=async(_environment,ids)=>{if(!canDelete)return undefined;deleted.push(...ids);return ids.filter(id=>id!==refuse)};
-        const ledger=Object.assign(Object.create(Host.prototype),{ctx:{storage},env:{},launching:new Set(),resumed:Promise.resolve()});
+        const ledger=Object.assign(Object.create(Host.prototype),{ctx:{storage},env:{},launching:new Set(),stalls:{check:async()=>{}},resumed:Promise.resolve()});
         const log=[];const at=()=>alarm===null?null:Math.round((alarm-Date.now())/60000);
         await ledger.alarm();log.push(['idle',at()]);
         await ledger.recordSnapshot('a',{slot:'s'});log.push(['recorded',at()]);
