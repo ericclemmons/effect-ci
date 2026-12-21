@@ -165,6 +165,37 @@ To roll back on purpose, add --allow-older.
 
 For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFFECT_CI_ALLOW_OLDER=1` does the same.
 
+#### Who may sign in
+
+Remove someone in the Cloudflare dashboard and they stay out: setup, and the host's
+deploys of itself, keep the list the host has. Only `--email` changes it:
+
+```console
+$ pnpx effect-ci@latest setup --email you@example.com --email new@example.com
+Who may sign in to effect-ci becomes: you@example.com, new@example.com; added new@example.com; removed old@example.com
+```
+
+Setup writes only emails. If the Access application has any other rule, such as a domain,
+setup and deploys stop and change nothing until you undo it or pass `--email`.
+
+#### A host whose Worker was deleted
+
+Its settings went with the Worker, so setup stops instead of starting over with defaults:
+
+```console
+$ pnpx effect-ci@latest setup
+Host effect-ci's Worker is gone, and its settings with it. Nothing was changed.
+What remains:
+  workflow effect-ci
+  Access application effect-ci-bypass
+  Access application effect-ci
+Remove it, then set the host up again with the settings you want (repositories stay):
+  ci teardown --yes
+  ci setup
+```
+
+#### All settings
+
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
@@ -173,7 +204,7 @@ For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFF
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
-| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
+| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Everyone who may sign in (repeat it). On a host that exists only the flag changes it: see [who may sign in](#who-may-sign-in) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |

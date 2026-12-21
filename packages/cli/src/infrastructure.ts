@@ -72,7 +72,8 @@ the host builds the project's image (tools and dependencies) now, so checks inst
 a setting you don't pass stays as it is.
 
 --name <worker>          Host name (default effect-ci)
---email <address>        Who may sign in (repeatable; default: your cf login email)
+--email <address>        Everyone who may sign in (repeatable). Default: whoever may
+                         now, and on a new host your cf login email
 --instance-type <type>   Container size (default: back to the default size)
 --max-runs <n>           Concurrent runs
 --image <reference>      Workspace image
@@ -92,6 +93,7 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   if (values["deploy-from-main"] && values["no-deploy-from-main"]) throw Error("Pass --deploy-from-main or --no-deploy-from-main, not both")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
+    EFFECT_CI_OPERATORS_CHOSEN: values.email ? "1" : undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
     EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined,
     EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined }
