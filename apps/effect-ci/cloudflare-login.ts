@@ -2,7 +2,8 @@
 // is the library cf itself uses to store, decrypt and refresh that login.
 import { createCfAuth } from "@cloudflare/workers-auth/cf"
 
-export const LOGIN_HINT = "Run `cf auth login`, then rerun effect-ci setup."
+import { LOGIN_HINT } from "./containers-token.ts"
+export { LOGIN_HINT }
 const API = "https://api.cloudflare.com/client/v4"
 
 export type CloudflareLogin = { token: string; accountId: string; email: string | undefined }

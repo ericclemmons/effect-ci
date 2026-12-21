@@ -27,6 +27,7 @@ import { homedir } from "node:os"
 import { join, relative } from "node:path"
 import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
+import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
@@ -66,6 +67,7 @@ export const prepareDeployment = async () => {
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
     if (deployFromMain()) await assertCanCreateTokens(login.token, process.env.CLOUDFLARE_API_TOKEN ? "token" : "login")
+    else if (!await containersTokenAllowed(login.token, login.accountId)) process.env.EFFECT_CI_CONTAINERS_TOKEN = "off"
     process.env.EFFECT_CI_TOKEN_ISSUER = login.token
   }
   process.env.CLOUDFLARE_API_TOKEN = login.token
@@ -257,7 +259,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     return { issuer, deployToken }
   }) : undefined
   // Without the issuer, one account token reaches the Containers API: image builds and snapshot deletes.
-  const containersToken = tokens ? undefined : yield* Cloudflare.ApiToken.AccountApiToken("ContainersToken", {
+  const containersToken = tokens || process.env.EFFECT_CI_CONTAINERS_TOKEN === "off" ? undefined : yield* Cloudflare.ApiToken.AccountApiToken("ContainersToken", {
     name: `effect-ci ${profile.name} containers`, accountId,
     policies: [{ effect: "allow", permissionGroups: ["Workers Containers Write"], resources: { [`com.cloudflare.api.account.${accountId}`]: "*" } }],
   })
