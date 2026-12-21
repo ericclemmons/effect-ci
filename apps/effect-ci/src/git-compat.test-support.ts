@@ -32,6 +32,8 @@ export interface MatrixOptions {
   readonly git?: string;
   /** Run only the cases whose name matches. */
   readonly only?: RegExp;
+  /** A target of its own for each case, so cases can run at once against a server that races on one repository. */
+  readonly perCase?: (slug: string) => Target;
   /** Cases at once (main cases always run one at a time, last). */
   readonly concurrency?: number;
   /** Longest a git command may take (ms). */
@@ -406,7 +408,7 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
     if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.output}`);
     return run.stdout.trim();
   };
-  const context = (name: string, caseDir: string): Context => {
+  const context = (name: string, caseDir: string, target: Target): Context => {
     const slug = name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 40);
     let repos = 0;
     const self: Context = {
@@ -449,7 +451,8 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
     const started = Date.now();
     let result: Result;
     try {
-      await entry.run(context(entry.name, caseDir));
+      const slug = entry.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 40);
+      await entry.run(context(entry.name, caseDir, options.perCase?.(slug) ?? target));
       result = { target: target.name, case: entry.name, ok: true, ms: Date.now() - started, detail: "" };
     } catch (error) {
       result = { target: target.name, case: entry.name, ok: false, ms: Date.now() - started,

@@ -16,10 +16,11 @@ test("git compatibility: a plain Git server and the host answer every git comman
   t.after(context.close);
   const plain = context.plainRemote("plain");
   const [server, host] = await Promise.all([
-    // One case at a time against plain Git: its http-backend races itself when one case deletes a ref
+    // A bare repository per case against plain Git: its http-backend races itself when one case deletes a ref
     // another case's push is reading ("remote: fatal: bad object refs/heads/…" on a loaded machine).
-    runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 1 }),
-    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 4 }),
+    runMatrix({ name: "plain git", remote: plain, seed: plain }, { ...(git ? { git } : {}), concurrency: 8,
+      perCase: slug => { const remote = context.plainRemote(`plain-${slug}`); return { name: "plain git", remote, seed: remote }; } }),
+    runMatrix({ name: "host", remote: context.remote, seed: context.plainRemote("app"), host: "green" }, { ...(git ? { git } : {}), concurrency: 8 }),
   ]);
   t.diagnostic(`\n${matrixTable([{ title: "plain git", results: server }, { title: "host", results: host }])}`);
   assert.equal(report(server), "", "the cases hold against plain Git");
