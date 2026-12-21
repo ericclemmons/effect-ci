@@ -45,10 +45,10 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-export const validate = () => CI.all([check, test, oracles, build, tutorial]);
+export const validate = CI.all([check, test, oracles, build, tutorial]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
-  yield* validate();
+  yield* validate;
   const workspace = (yield* install).directory(`apps/${app}`);
   yield* workspace.exec("pnpm build");
   yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt");
@@ -60,11 +60,13 @@ const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* (
 }, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }));
 
 export const deploy = CI.step<void>("deploy", function* () {
-  yield* validate();
+  yield* validate;
   for (const deployment of deployments) yield* deployment;
 });
 
 // What every push runs, on the Effect CI host too (.github/workflows/monorepo.yml
 // pushes each PR and main there). Deploys aren't part of it: host.yml deploys the
 // host, and the GitHub App enrollment adds `deploy` on main (ci/app-cd.ts).
-export default CI.workflow("monorepo", validate);
+export default CI.workflow("monorepo", function* () {
+  yield* validate;
+});

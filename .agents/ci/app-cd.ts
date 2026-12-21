@@ -5,7 +5,7 @@ import { deploy, validate } from "../ci.ts";
 // root checks, then the platform apps' deploy on main. Not .agents/ci.ts's default,
 // which the Effect CI host runs on every push, main included.
 export default CI.workflow("monorepo", function* () {
-  yield* validate();
+  yield* validate;
   yield* CI.when(CI.Condition.all(
     CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"),
   ), deploy);
