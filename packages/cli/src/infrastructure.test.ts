@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { runInfrastructure, setupText, type SetupDependencies } from "./infrastructure.ts"
+import { runInfrastructure, runTeardown, setupText, teardownText, type SetupDependencies } from "./infrastructure.ts"
 
 const url = "https://effect-ci.example.workers.dev"
 const credentialsFile = "/home/me/.config/effect-ci/effect-ci.env"
@@ -106,4 +106,36 @@ test("setup --plan lists only planned changes", () => {
   assert.equal(setupText({ plan: [{ action: "noop", resource: "Access" }, { action: "update", resource: "Host" }] }),
     "Planned changes:\n  update Host\n  (1 unchanged)")
   assert.equal(setupText({ plan: [{ action: "noop", resource: "Access" }] }), "No changes.")
+})
+
+test("teardown lists what setup created and deletes it only with --yes", async () => {
+  const calls: Array<{ confirm: boolean; name: string | undefined }> = []
+  const teardown = async (args: string[]) => {
+    const lines: string[] = []
+    await runTeardown(args, { source, format: "text" }, {
+      destroy: async (_source, { confirm }) => {
+        calls.push({ confirm, name: process.env.EFFECT_CI_WORKER_NAME })
+        return { host: "scratch", removed: confirm, plan: [{ action: "delete", resource: "Host" }, { action: "delete", resource: "Access" }] }
+      },
+      log: line => lines.push(...line.split("\n")),
+    })
+    return lines
+  }
+  const previous = process.env.EFFECT_CI_WORKER_NAME
+  try {
+    assert.deepEqual(await teardown(["--name", "scratch"]), ["Host scratch would remove:", "  delete Host", "  delete Access", "",
+      "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "Delete them: ci teardown --name scratch --yes"])
+    assert.equal((await teardown(["--name", "scratch", "--yes"]))[0], "Removed host scratch:")
+    assert.deepEqual(calls, [{ confirm: false, name: "scratch" }, { confirm: true, name: "scratch" }])
+  } finally { if (previous === undefined) delete process.env.EFFECT_CI_WORKER_NAME; else process.env.EFFECT_CI_WORKER_NAME = previous }
+  assert.equal(teardownText({ host: "effect-ci", removed: false, plan: [] }), "Nothing recorded for host effect-ci: setup state is in ~/.config/effect-ci.")
+})
+
+test("teardown names the Artifacts commands for the repositories it keeps", () => {
+  assert.deepEqual(teardownText({ host: "scratch", removed: true, artifactsNamespace: "scratch", plan: [{ action: "delete", resource: "Host" }] }).split("\n").slice(3, 7), [
+    "Kept: Artifacts repositories (your pushed code) in namespace scratch. To delete them too:",
+    "  cf artifacts namespaces repos list --namespace scratch",
+    "  cf artifacts namespaces repos delete <repo> --namespace scratch --force    # each repo",
+    "Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.",
+  ])
 })

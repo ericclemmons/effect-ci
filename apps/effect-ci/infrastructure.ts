@@ -22,7 +22,7 @@ import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
 import { execFileSync } from "node:child_process"
 import { createPrivateKey, randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
 import { parseEnv } from "node:util"
@@ -367,6 +367,30 @@ export const deployHost = async (source: HostSource, options: { plan: boolean; a
     return yield* Alchemist.apply(plan)
   })
   // Setup supplies the cf login's credentials itself: don't announce them as environment variables.
-  return Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true),
-    Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped))
+  return runAlchemist(program)
+}
+
+const runAlchemist = <A>(program: Effect.Effect<A, unknown, any>) =>
+  Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true),
+    Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped) as Effect.Effect<A>)
+
+/** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
+ * Artifacts repositories and the GitHub environment are retained. */
+export const destroyHost = async (source: HostSource, options: { confirm: boolean }) => {
+  await prepareDeployment()
+  const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
+  const program = Effect.gen(function* () {
+    const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" })
+    // Actions (lookups, the agent env file) have nothing to delete: destroy only forgets their record.
+    const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
+      ...plan.actions.map(action => ({ action: "forget", resource: action.fqn }))]
+    if (options.confirm && resources.length) {
+      yield* Alchemist.apply(plan)
+      // The agent token the AgentCredentials action wrote: its service token is gone.
+      rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
+    }
+    const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
+    return { host, removed: options.confirm, plan: resources, ...(profile.profile === "standalone" ? { artifactsNamespace: profile.artifactsNamespace } : {}) }
+  })
+  return runAlchemist(program)
 }

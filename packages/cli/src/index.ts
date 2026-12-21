@@ -499,6 +499,7 @@ const help = (workflowId: string): string => `Effect CI: ${workflowId}
 Usage:
   ci setup [--name <worker>]    Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   ci setup --plan               Preview infrastructure changes
+  ci teardown [--name <worker>] List what setup created; --yes deletes it
   ci login [url]                Sign in to your Effect CI host (Cloudflare Access) and remember it
   ci git-credential get         Git's credential helper for the host (ci login installs it)
   ci push [--to <git remote>]   Push HEAD to Cloudflare Artifacts and follow its CI run
@@ -1150,7 +1151,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup"].includes(command ?? "")) {
+    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "teardown"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1211,6 +1212,13 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await runInfrastructure(args.slice(1), { source: packagedSource(), format: format === "json" ? "json" : "text" })
+      return
+    }
+    if (args[0] === "teardown") {
+      const { packagedSource, runTeardown } = await import("./infrastructure.ts")
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await runTeardown(args.slice(1), { source: packagedSource(), format: format === "json" ? "json" : "text" })
       return
     }
     if (args[0] === "oidc") {
