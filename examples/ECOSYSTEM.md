@@ -29,9 +29,7 @@ receipts that let a later run skip a check.
 can remove hand-written input/output globs for cache-enabled tasks. Arbitrary
 commands still need explicit environment-variable tracking when it affects results.
 
-[Vercel CI](https://vercel.com/blog/introducing-vercel-ci) uses Turbo's task graph
-and cache, then schedules uncached tasks on separate machines. Turbo's graph and
-cache are not the hosted scheduler. The [distributed Turbo prototype](./turbo-distributed)
-proves local graph-driven fan-out with filesystem snapshots, not hosted scheduling
-or Vercel's reported speedups. The [Turbo split benchmark](./turbo-split-bench) measures hosted splitting:
+Turbo's task graph and cache are not a hosted scheduler that runs uncached tasks
+on separate machines. The [distributed Turbo prototype](./turbo-distributed)
+proves local graph-driven fan-out with filesystem snapshots, not hosted scheduling. The [Turbo split benchmark](./turbo-split-bench) measures hosted splitting:
 slower than one Container below about 30 packages, up to 4.7× faster on large graphs.

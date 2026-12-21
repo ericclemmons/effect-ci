@@ -2,7 +2,7 @@
 
 From January 2027, npm stops direct publishing with granular tokens. Outside
 [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub Actions,
-GitLab and CircleCI cloud runners), CI runs
+GitLab and a few other hosted runners), CI runs
 [`npm stage publish`](https://docs.npmjs.com/staged-publishing), and a maintainer
 approves the staged version with 2FA.
 
