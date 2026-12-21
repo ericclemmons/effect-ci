@@ -2,15 +2,19 @@
 
 effect-ci runs each `workspace.exec` command under a tracer
 ([`effect-ci-trace`](../../packages/trace/README.md), built on fspy) and stores
-its result by the files the command read. The next run replays it while every one
-of those files is unchanged, even in a fresh checkout. Nobody declares the inputs.
+its result by the files the trace saw. The next run can replay it while those files
+are unchanged, even in a fresh checkout. Nobody declares the inputs.
+
+> [!NOTE]
+> This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
+> run with `--force` or pipe the step through `CI.always`.
 
 Two commands show the two ways a trace can go wrong:
 
 - **A folder the command makes is its output, not its input.** `build.mjs` makes
   `out/logs/`, like a cargo build script makes `target/…/out`. A fresh checkout
   doesn't have that folder. If it counted as an input, the build would never hit.
-- **Every file the command reads is an input.** `bun test` reads
+- **A file the command reads is an input.** `bun test` reads
   `src/greeting.ts` through Bun's module loader. If the trace missed it, a change
   there would replay a stale pass.
 
@@ -63,7 +67,7 @@ The same in Docker on Linux (arm64):
 
 Before this fix, the second `build` missed with `'out/logs' changed`. On Linux,
 `bun test` recorded none of the files Bun read: fspy watched Bun through
-`LD_PRELOAD`, and Bun makes its own syscalls. fspy now traces every Linux program
+`LD_PRELOAD`, and Bun makes its own syscalls. fspy now traces Linux programs
 with seccomp.
 
 ## Test it
@@ -104,5 +108,5 @@ Proven: on macOS (arm64) and in Docker on Linux (arm64), with `effect-ci run`.
 Not proven: Bun on Linux x64. In Docker on a Mac, linux/amd64 runs under
 Rosetta, which can't install fspy's seccomp filter. There `bun test` still runs
 and passes, but isn't cached (`not cached: could not install seccomp filter for
-/usr/local/bin/bun`). That fallback never gives a false hit. The `build` case
+/usr/local/bin/bun`). The `build` case
 passes there.

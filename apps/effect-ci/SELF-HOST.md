@@ -298,7 +298,11 @@ git push origin my-branch             # the helper trades the service token for 
 
 ### The host reuses its own passes
 
-The host reuses a step one of its own runs already passed for the same traced
+> [!NOTE]
+> This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
+> run with `--force` or pipe the step through `CI.always`.
+
+The host can reuse a step one of its own runs already passed for the same traced
 files, with no configuration: zero-config scripts (`ci run lint`, `ci run build`…)
 and every step that runs a package.json script with `workspace.exec("pnpm lint")`.
 That runs through Vite+, which traces what it reads and writes. A step that wrote
@@ -315,13 +319,13 @@ export const lint = CI.step("lint", function* () {
 ```
 
 1. A whole-project host run reports what Vite+ traced each passing check reading:
-   a SHA-256 for every file it read, its directory listings and env vars.
+   a SHA-256 for each file the trace saw it read, its directory listings and env vars.
 2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY` (`host-run:<run>`). Setup
    generates that key once, as a Worker secret. The receipt binds the repository,
    the check, the evidence digest, and the run.
-3. When a later run in the same namespace has the same files, it prints
-   `◆ lint … verified by the receipt for host-run:…` instead of running lint. Any
-   changed input makes the step run, and the run prints the first difference.
+3. When a later run in the same namespace has the same traced files, it prints
+   `◆ lint … verified by the receipt for host-run:…` instead of running lint. When
+   a traced input changed, the step runs, and the run prints the first difference.
 
 Receipts, saved plans and the Vite+ task cache are kept per branch. The evidence
 comes from the run's own container, where the project's code runs beside the CLI
@@ -415,7 +419,7 @@ a token, set `EFFECT_CI_DEPLOY_REFS` to a ref nobody pushes and rerun setup.
 The host can deploy itself: a `deploy host` step in your project's
 `.agents/ci.ts` runs `alchemy deploy` on each commit the host lands on main
 (this repository's [`.agents/ci.ts`](../../.agents/ci.ts) does). Like any step,
-it is reused when its inputs are unchanged. Set it up once with one deploy from
+it can be reused when its traced inputs are unchanged. Set it up once with one deploy from
 a workstation logged in with `cf`:
 
 ```sh

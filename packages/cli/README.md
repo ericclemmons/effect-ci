@@ -64,7 +64,7 @@ failed one `× <step>  <time>  failed`. `--format=json` keeps each step's
 `durationMs` in its plan node.
 
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+
-traces the files a script reads, so the next run replays unchanged scripts
+traces the files a script reads, so the next run can replay unchanged scripts
 without input or output lists:
 
 ```console

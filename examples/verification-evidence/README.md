@@ -3,13 +3,17 @@
 Avoid repeating a step that already passed for the same traced inputs, on any
 commit: after a rebase or a squash merge too.
 
+> [!NOTE]
+> This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
+> run with `--force` or pipe the step through `CI.always`.
+
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
 ## Write the step
 
-Create `.agents/ci/actions.ts`. A step needs no marker: every step is reused
-while its inputs are unchanged ([CI.always](../../packages/ci/ALWAYS.md) opts out):
+Create `.agents/ci/actions.ts`. A step needs no marker: any step can be
+reused while its traced inputs are unchanged ([CI.always](../../packages/ci/ALWAYS.md) opts out):
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {9-13}")
 
@@ -36,7 +40,7 @@ effect-ci run
 
 A trusted runner runs the step with the writer configured and pushes the notes;
 a reader with the enrolled public key can reuse the result while every traced
-input matches. Missing or mismatched signatures, or a changed input, run the
+input matches. Missing or mismatched signatures, or a changed traced input, run the
 step normally.
 
 The host chooses trusted signers and input contracts. A PR cannot enroll its
@@ -49,12 +53,12 @@ receipts. Build-output caching and PR approval are separate decisions.
 ## Survive rebases and squashes
 
 Commit evidence stops matching once a PR is rebased or squashed. Input evidence
-reuses a check run through Vite+ (a package.json script) whenever the files and
-env vars it read are unchanged, on any commit.
+reuses a check run through Vite+ (a package.json script) when the files and
+env vars its trace saw are unchanged, on any commit.
 
 [Source](./.agents/ci/actions.ts#symbol=inputsLint "source")
 
-After the run, the writer asks Vite+ which files the check read and signs a
+After the run, the writer asks Vite+ which files it traced the check reading and signs a
 SHA-256 digest of each. A reader recomputes every digest in its own checkout. It
 needs no Vite+ cache, only the `refs/notes/effect-ci-inputs` ref:
 

@@ -35,8 +35,8 @@ export const install = (options: InstallOptions = {}) =>
 
 ## always
 
-`.pipe(CI.always)` runs a step every time. Every other step is reused while its
-inputs are unchanged. See [CI.always](./ALWAYS.md).
+`.pipe(CI.always)` runs a step every time. Any other step can be reused while its
+traced inputs are unchanged. See [CI.always](./ALWAYS.md).
 
 ## rollback
 

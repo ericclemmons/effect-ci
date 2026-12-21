@@ -163,7 +163,7 @@ vp run: 2/2 cache hit (100%), 2/2 successful.
 ✓ build depends on install
 ```
 
-Vite+ traced the files each command read, so there are no cache keys to write.
+Vite+ traces the files a command reads, so there are no cache keys to write.
 The cache follows file contents, not timestamps. `touch` changes nothing:
 
 ```console frame="terminal"
@@ -680,7 +680,7 @@ To rerun one failed step and only what depends on it, see
 ## 13. Conditional steps
 
 You don't need a condition for "build only when the source changed": Vite+
-replays the commands whose files didn't change (step 4). A condition is for a
+can replay commands whose files didn't change (step 4). A condition is for a
 decision about the event, such as deploying only from main. Put it in the
 workflow, around the step:
 

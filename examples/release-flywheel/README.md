@@ -86,7 +86,8 @@ reads those bytes and versions. Environment is empty; the reviewed test imports 
 its sibling module and Node builtins. OS/architecture are outside this narrow test's
 policy; this is not a general cross-platform equivalence claim.
 
-Missing/invalid/revoked evidence or changed inputs runs tests normally. The build
+Missing, invalid or revoked evidence runs tests normally, and so does a change to an input
+listed above. The build
 always executes. The separate signed build receipt attests the operator uploaded
 those exact bytes as the candidate version; it is developer/agent provenance, not
 independent hardware attestation or hosted artifact compilation.
