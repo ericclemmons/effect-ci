@@ -496,17 +496,19 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
   const nodes = [
     node("checkout"), node("install", ["checkout"]), node("lint", ["install"]), node("unit tests", ["install"]),
-    node("build", ["install"]), node("deploy", ["build"], { after: ["unit tests"] }), node("restore", ["checkout"], { rollbackFor: "deploy" }),
+    node("build", ["install"], { secrets: ["NPM_TOKEN"] }), node("deploy", ["build"], { after: ["unit tests"], secrets: ["CLOUDFLARE_API_TOKEN"] }),
+    node("restore", ["checkout"], { rollbackFor: "deploy" }),
     node("e2e", ["build"], { optional: true }),
   ];
   // What `effect-ci run` selects: export names, each the action its own plan runs.
   const targets = { lint: "lint", test: "unit tests", build: "build", deploy: "deploy", e2e: "e2e" };
   const planned = (goals: ReadonlyArray<string> = [], exported: object = targets) => plannedChecks({ plan: { plan: { nodes } }, targets: exported }, goals);
   assert.deepEqual(planned(), [
-    { target: "lint", stepId: "lint", after: [], optional: false },
-    { target: "test", stepId: "unit tests", after: [], optional: false },
-    { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false },
-    { target: "e2e", stepId: "e2e", after: [], optional: true },
+    { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [] },
+    // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
+    { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
+    { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
   ]);
   // Goals: only those, and a goal another goal runs on its way is not run twice.
   assert.deepEqual(planned(["build", "deploy"])?.map(check => check.target), ["deploy"]);
@@ -514,7 +516,7 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   assert.equal(planned([], { lint: "lint", test: "unit tests", deploy: "deploy" }), undefined);
   // A project action named like a host step keeps its target, under another step name.
   assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout")] } }, targets: { checkout: "checkout" } }, []),
-    [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false }]);
+    [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false, secrets: [] }]);
   assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } }, targets: {} }, []), undefined);
 });
 
@@ -541,8 +543,8 @@ test("a check whose run has a trace: false command runs untraced on the host", (
     node("build", ["install"], [{ command: "pnpm build" }]), node("test", ["install"], [{ command: "node --test", trace: false }])];
   const checks = plannedChecks({ plan: { plan: { nodes } }, targets: { build: "build", test: "test" } }, []);
   assert.deepEqual(checks, [
-    { target: "build", stepId: "build", after: [], optional: false },
-    { target: "test", stepId: "test", after: [], optional: false, untraced: true },
+    { target: "build", stepId: "build", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "test", after: [], optional: false, untraced: true, secrets: [] },
   ]);
 });
 

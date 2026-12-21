@@ -186,6 +186,9 @@ export interface PlannedCheck {
   readonly optional: boolean;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
+  /** The secrets its steps declare, prerequisites included: the host grants its `effect-ci run`
+   * these and no others, and nothing else in its Container any. */
+  readonly secrets: ReadonlyArray<string>;
 }
 
 interface PlanNodeShape {
@@ -196,7 +199,22 @@ interface PlanNodeShape {
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
+  /** The secrets its body declares (CI.secret, CI.env), by name. */
+  readonly secrets?: ReadonlyArray<string>;
 }
+
+const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The secrets `ids` declare, sorted: what a command running them is granted, and nothing more. */
+const declaredSecrets = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): ReadonlyArray<string> =>
+  [...new Set([...ids].flatMap(id => (nodes.get(id)?.secrets ?? []).filter(name => typeof name === "string" && secretName.test(name))))].sort();
+
+/** Every secret a planned workflow declares: what the host grants a run of the whole workflow. */
+export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
+  const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } } | undefined)?.plan?.plan?.nodes;
+  if (!Array.isArray(nodes)) return [];
+  const byId = new Map((nodes as ReadonlyArray<PlanNodeShape>).filter(node => typeof node?.id === "string").map(node => [node.id, node] as const));
+  return declaredSecrets(byId, byId.keys());
+};
 
 /** `install` in a container that may have started from an installed-workspace snapshot
  * (@effect-ci/cloudflare's installCommandMarker first line): its node_modules are used
@@ -287,7 +305,7 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
     return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
-      ...(untraced ? { untraced: true as const } : {}) };
+      ...(untraced ? { untraced: true as const } : {}), secrets: declaredSecrets(byId, own) };
   });
 };
 
@@ -416,18 +434,19 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       "$r run", ...goals, ...flags,
       "--format=text"].join(" ");
 
-  /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, untraced = false) => {
+  /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
+   * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, untraced = false) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, untraced), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, untraced), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>, untraced: boolean) => Effect.gen(function* () {
+    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, untraced: boolean) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -448,7 +467,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // while it waits, and restored to run again with that one step approved.
     // Rejection fails the run.
     const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, any> =>
-      target.exec(command(approved)).pipe(Effect.catchIf(
+      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
@@ -496,9 +515,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (fanOut && planning)
       // The Worker's own plan can't see the project's checks: a stand-in marks the
       // checkout as forked. Each check checks the commit out in its own Container.
-      return { checks: [{ target: "planned checks", stepId: "planned checks", after: [], optional: false }] };
+      return { checks: [{ target: "planned checks", stepId: "planned checks", after: [], optional: false, secrets: [] }] };
     const workspace = yield* install(repository);
     const goals = yield* goalsOf(workspace);
+    // The whole workflow in one command (no plan to fork): granted every secret the plan declares.
+    let declared: ReadonlyArray<string> = [];
     if (fanOut) {
       // The plan goes in the repository's own `.git`, above a monorepo project's directory.
       const written = root === "." ? planFile : `${root.split("/").map(() => "..").join("/")}/${planFile}`;
@@ -516,13 +537,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       let plan: unknown;
       try { plan = text ? JSON.parse(text) : undefined; } catch { plan = undefined; }
       const checks = plannedChecks(plan, goals, options.event);
+      declared = planSecrets(plan);
       if (checks?.length) {
         const trace = options.plans ? yield* repository.readFile(planTraceFile).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
         if (trace) yield* Effect.promise(() => options.plans!.save(checks, trace, workspace.cwd).catch(() => undefined));
         return { checks };
       }
     }
-    yield* runGoals(workspace, goals, false);
+    yield* runGoals(workspace, goals, false, declared);
     return {};
   });
   /** One planned check, in its own Container: a fresh checkout of the commit in the
@@ -549,7 +571,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       yield* Effect.ensuring(Effect.gen(function* () {
         const repository = yield* checkout;
-        yield* runGoals(yield* install(repository), [check.target], true, check.untraced);
+        yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check.untraced);
       }), release);
       return { check: check.target };
     });
