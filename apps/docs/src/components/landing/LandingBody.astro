@@ -36,11 +36,10 @@ const slowest = Math.max(...events.map(event => event.scene.median.github))
 const supersedeRun = read("examples/supersede-by-inputs/data/branch-run.txt").split("\n")
   .map(line => line.replace(/^\[(check-\w)\] node check\.mjs \w: /, "$1: "))
 // The walkthrough's deploy (examples/demo/tutorial/ci.conditional.ts), written for intent.
-// `CI.Event` and `event.branch` are proposed in draft #663, pending design; the shipped form is CI.when(CI.Condition.ref(…)).
+// The workflow's `event` and `event.branch` merged in #663, release pending; the shipped form is CI.when(CI.Condition.ref(…)).
 const conditional = `import * as CI from "effect-ci"
 
-export default CI.workflow("ci", function* () {
-  const event = yield* CI.Event
+export default CI.workflow("ci", function* ({ event }) {
   yield* CI.all([lint, build])
   if (event.branch === "main") yield* deploy
 })
@@ -231,7 +230,7 @@ const approvalDiff = `export default CI.workflow("ci", function* () {
   docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
   <Fragment slot="pitch">
     <p>Steps are values: <code>deploy</code> asks for <code>lint</code> and <code>build</code> and gets the built workspace back, typed. <code>if (event.branch === "main")</code> keeps the deploy, and its approval, on <code>main</code>, and <code>ci plan</code> shows that condition. Lint and build are reused when their inputs are unchanged; <code>CI.always</code> makes deploy run every time.</p>
-    <p class="note">Proposed API: <code>CI.always</code> is in draft <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>; <code>CI.Event</code> and <code>event.branch</code> are a draft in <a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>, pending design. Today the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
+    <p class="note"><code>CI.always</code> is proposed in draft <a href="https://github.com/ericclemmons/effect-ci/pull/664">#664</a>; <code>event.branch</code> is merged (<a href="https://github.com/ericclemmons/effect-ci/pull/663">#663</a>), release pending. In the released CLI, the condition is written <code>CI.when(CI.Condition.ref("refs/heads/main"), deploy)</code>.</p>
   </Fragment>
   <Fragment slot="typical">
     <Code code={typicalDeploy} lang="yaml" meta='title="a typical deploy job"' />
