@@ -1,4 +1,3 @@
-import type { GitPackStore } from "@effect-ci/cloudflare";
 import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
@@ -161,14 +160,25 @@ const startRun = async (
   }
 };
 
+/** A GitPackStore Object's RPC methods (packages/cloudflare/src/git-pack-store.ts). */
+interface PackStub {
+  take(): Promise<Uint8Array | undefined>;
+  put(pack: Uint8Array): Promise<void>;
+  release(): Promise<void>;
+}
+
 /** A started run's commit pack, filled into the GitPackStore now, before its Workflow even
  * starts its plan's Container: the plan's and checks' checkouts read it (~0.5 s) instead of
  * Artifacts (3.2-4.5 s cold). Best effort: a checkout that misses fetches for itself. */
+/** `cloudflare:workers`, as an untyped module: its full types make `.then` infinitely circular (TS5115). */
+const workersModule = (): Promise<unknown> => import("cloudflare:workers");
+
 const prefetchRunCheckout = (repository: string, repo: string, revision: string) => {
   const started = Date.now();
   const work = (async () => {
-    const workers = await import("cloudflare:workers").catch(() => undefined);
-    const packs = (workers?.exports as unknown as { readonly GitPackStore?: DurableObjectNamespace<GitPackStore> } | undefined)?.GitPackStore;
+    const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
+    // A plain stub type: DurableObjectNamespace<GitPackStore>'s RPC types are infinitely circular (TS5115).
+    const packs = (workers?.exports as unknown as { readonly GitPackStore?: { getByName(name: string): PackStub } } | undefined)?.GitPackStore;
     const binding = (workers?.env as ArtifactsEnvironment | undefined)?.ARTIFACTS;
     if (!packs || !binding) return;
     const { prefetchCheckout } = await import("@effect-ci/cloudflare/git-checkout-proxy");
@@ -183,7 +193,7 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
     finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
     console.info("[push-prefetch]", { revision: revision.slice(0, 12), ms: Date.now() - started });
   })().catch(error => console.warn("[push-prefetch] failed", String(error)));
-  import("cloudflare:workers").then(workers => workers.waitUntil(work), () => undefined);
+  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
 };
 
 /** Workflow `events` delivery: the dispatcher instance Artifacts starts for each
