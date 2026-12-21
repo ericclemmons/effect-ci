@@ -98,6 +98,19 @@ const defaultRef = async (environment: Environment, parameters: GitHubCloudflare
 
 /** Whether this run is its default branch's run of a commit the host landed there (artifacts-push.ts
  * landedRun): only that run deploys, writes the default branch's receipts and its installed snapshot. */
+/** The default image, or the CI.image a workflow asked for on its rerun: the name a host deploy
+ * bound, or the digest this host built in a run. An image build runs in the default image plus Docker Engine. */
+const hostContainer = (environment: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const host = environment as Environment;
+  return {
+    ...(GitHubCloudflare.runBuild(parameters) ? imageBuilderContainerOptions(host.EFFECT_CI_WORKSPACE_IMAGE || undefined)
+      : selfHostContainerOptions(builtImageRef((parameters as { imageRef?: unknown }).imageRef, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
+        GitHubCloudflare.runImage(parameters) ?? (host.EFFECT_CI_WORKSPACE_IMAGE || undefined),
+        host.EFFECT_CI_CLI_VERSION || undefined)),
+    instance: instance(host),
+  };
+};
+
 const hostLandedRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
   const main = await defaultRef(environment, parameters);
   if (parameters.trigger === "remote" && parameters.event) return false;
@@ -440,6 +453,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: stepId => (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
           .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).interrupt("Check finished"),
+        installedWorkspace: async () => await hostLandedRun(environment as unknown as Environment, exports, parameters) &&
+          await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+            .getByName(Cloudflare.forkedWorkspaceName(instanceId, "installed workspace"))
+            .installedWorkspaceMissing(parameters.repository, parameters.revision, hostContainer(environment, parameters)),
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
@@ -465,16 +482,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // The default image, or the CI.image a workflow asked for on its rerun: the
     // name a host deploy bound, or the digest this host built in a run. An image
     // build runs in the default image plus Docker Engine.
-    container: (environment, parameters) => {
-      const host = environment as unknown as Environment;
-      return {
-        ...(GitHubCloudflare.runBuild(parameters) ? imageBuilderContainerOptions(host.EFFECT_CI_WORKSPACE_IMAGE || undefined)
-          : selfHostContainerOptions(builtImageRef((parameters as { imageRef?: unknown }).imageRef, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
-            GitHubCloudflare.runImage(parameters) ?? (host.EFFECT_CI_WORKSPACE_IMAGE || undefined),
-            host.EFFECT_CI_CLI_VERSION || undefined)),
-        instance: instance(host),
-      };
-    },
+    container: (environment, parameters) => hostContainer(environment, parameters),
     // Only the project's commands (its plan and checks) see the push event, the operator's
     // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
