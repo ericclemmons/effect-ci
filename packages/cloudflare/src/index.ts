@@ -52,9 +52,10 @@ const defaultImage = "cloudflare/debian-trixie"
 export const installCommandMarker = "# effect-ci install\n"
 /** The install command creates this file when it installed and the result may be saved. */
 const installedSnapshotRequest = "/tmp/effect-ci-installed-snapshot"
-/** The largest node_modules (KiB, every directory of the install) saved as a snapshot. Measured
- * on the bench host: a 1.2 GB install restored slower than `pnpm install` ran. */
-const installedSnapshotLimitKiB = 1024 * 1024
+/** The largest node_modules (KiB, every directory of the install) saved as a snapshot. #638 found
+ * a 1.2 GB install restored about as slowly as `pnpm install` ran on the bench host (1 GiB then);
+ * 4 GiB lets this repository's own (~2.4 GB) be measured against its 18-20 s install per check. */
+const installedSnapshotLimitKiB = 4 * 1024 * 1024
 const defaultTargetDirectory = "/workspace/repository"
 const liveRevisionLost = "This workspace revision was never snapshotted and has since changed or stopped. Rerun the workflow, or set workspaceSnapshots: \"every-action\" for workflows that fork a workspace after another action changed it"
 const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("live:") === true
@@ -847,7 +848,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     token?: string,
     cachePaths: ReadonlyArray<string> = [],
   ): Promise<void> {
+    const started = Date.now()
     await this.ensureRunning(options, { repository, revision })
+    const running = Date.now()
     await this.markMutation()
 
     const git = await this.run(containerShell("command -v git", options))
@@ -882,14 +885,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const existing = await this.run(["test", "-d", `${targetDirectory}/.git`])
 
       if (existing.exitCode !== 0) {
-        const clone = await this.run([
-          "git",
-          ...gitPolicy,
-          "clone",
-          "--no-checkout",
-          remote,
-          targetDirectory,
-        ])
+        // An empty repository, not a clone: the shallow fetch below brings the one commit.
+        // A full clone first downloaded the whole history in every check's Container.
+        const clone = await this.run(["sh", "-c", 'git init -q "$1" && git -C "$1" remote add origin "$2"', "sh", targetDirectory, repository])
 
         if (clone.exitCode !== 0) {
           throw token ? new Error(this.gitCheckout?.failure ? `Authenticated git clone failed (${this.gitCheckout.failure})` : authenticatedGitFailure("clone", clone.stderr).message) : new Error(clone.stderr || clone.stdout || "git clone failed")
@@ -940,6 +938,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // Failure, timeout/restart, and cache re-checkout all fail closed. State is
       // deliberately memory-only: snapshots and durable storage contain no token.
       this.gitCheckout = undefined
+      console.info("[phase] checkout", { container: running - started, git: Date.now() - running, installed: this.installedRestored })
     }
   }
 
