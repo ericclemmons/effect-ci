@@ -1,0 +1,3009 @@
+{
+ "about": "effect-ci's own checks (.agents/ci.ts: check, test, oracles, build, tutorial) on its Effect CI host. Events are the run's Workflow events with outputs removed; profile is `ci profile --format=json`; containers are Cloudflare's events.containerMetrics (custom 4 vCPU / 4 GiB / 10 GB).",
+ "host": {
+  "worker": "effect-ci-checks",
+  "version": "1e70c40c"
+ },
+ "pricing": {
+  "source": "https://developers.cloudflare.com/containers/pricing/",
+  "memoryPerGiBSecond": 2.5e-06,
+  "diskPerGBSecond": 7e-08,
+  "cpuPerVcpuSecond": 2e-05,
+  "diskGB": 10
+ },
+ "runs": [
+  {
+   "run": "artifacts-effect-ci-9d1147c067cdb6853652281f85a1eae0de4e44f1",
+   "commit": "9d1147c067cdb6853652281f85a1eae0de4e44f1",
+   "tree": "main 2c4bae25 + the #677 commits (the commit itself lives only in the host's repository)",
+   "branch": "dogfood/after-8",
+   "result": "passed",
+   "reused": "nothing",
+   "profile": {
+    "runId": "artifacts-effect-ci-9d1147c067cdb6853652281f85a1eae0de4e44f1",
+    "totalS": 460.9,
+    "phases": [
+     {
+      "name": "checkout",
+      "startS": 2.1,
+      "prepareS": 0,
+      "runS": 14.8,
+      "endS": 17
+     },
+     {
+      "name": "plan",
+      "startS": 17.1,
+      "prepareS": 0,
+      "runS": 19.3,
+      "endS": 36.5
+     },
+     {
+      "name": "test and build tutorial",
+      "startS": 46.6,
+      "prepareS": 19.1,
+      "runS": 12,
+      "endS": 77.6
+     },
+     {
+      "name": "check",
+      "startS": 46.9,
+      "prepareS": 18.8,
+      "runS": 100.2,
+      "endS": 165.9
+     },
+     {
+      "name": "oracles",
+      "startS": 46.9,
+      "prepareS": 17.4,
+      "runS": 191.1,
+      "endS": 255.4
+     },
+     {
+      "name": "build",
+      "startS": 47,
+      "prepareS": 17.4,
+      "runS": 1.8,
+      "endS": 66.2
+     },
+     {
+      "name": "test",
+      "startS": 47,
+      "prepareS": 18.8,
+      "runS": 392.9,
+      "endS": 458.7
+     }
+    ]
+   },
+   "containers": [
+    {
+     "wallS": 20.0,
+     "cpuS": 24.2,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 30,
+     "cpuS": 35.0,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 40.0,
+     "cpuS": 34.2,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 120.0,
+     "cpuS": 252.7,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 210.0,
+     "cpuS": 306.5,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 410.0,
+     "cpuS": 588.3,
+     "memoryGiB": 4.0
+    }
+   ],
+   "cost": {
+    "containerSeconds": 830.0,
+    "vcpuSeconds": 1240.9,
+    "usd": {
+     "memory": 0.0083,
+     "disk": 0.0006,
+     "cpu": 0.0248,
+     "total": 0.0337
+    }
+   },
+   "events": [
+    {
+     "timestamp": 1797850313739,
+     "type": "workflow_queued"
+    },
+    {
+     "timestamp": 1797850314854,
+     "type": "workflow_started"
+    },
+    {
+     "timestamp": 1797850314933,
+     "type": "workflow_running"
+    },
+    {
+     "timestamp": 1797850315233,
+     "type": "step_started",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850315233,
+     "type": "attempt_started",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850315261,
+     "type": "attempt_completed",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850315261,
+     "type": "step_completed",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850315281,
+     "type": "step_started",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850315281,
+     "type": "attempt_started",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850315533,
+     "type": "attempt_completed",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850315533,
+     "type": "step_completed",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850315850,
+     "type": "step_started",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850315850,
+     "type": "attempt_started",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850330620,
+     "type": "attempt_completed",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850330620,
+     "type": "step_completed",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850330640,
+     "type": "step_started",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850330640,
+     "type": "attempt_started",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850330699,
+     "type": "attempt_completed",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850330699,
+     "type": "step_completed",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850330744,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330744,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330782,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330782,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330804,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330804,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330840,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330840,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850330863,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850330863,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850330882,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850330882,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850330901,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850330901,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850330978,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850330978,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850330998,
+     "type": "wait_started",
+     "stepName": "command:[\"project workflow\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850348431,
+     "type": "wait_completed",
+     "stepName": "command:[\"project workflow\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850348454,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850348454,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850348490,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850348490,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850348511,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850348511,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850348530,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850348530,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850348550,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850348550,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850348596,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850348596,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850348615,
+     "type": "wait_started",
+     "stepName": "command:[\"project workflow\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850350202,
+     "type": "wait_completed",
+     "stepName": "command:[\"project workflow\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850350222,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350222,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350258,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350258,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350281,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350281,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350330,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850350330,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351163,
+     "type": "step_started",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351163,
+     "type": "attempt_started",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351170,
+     "type": "step_started",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351170,
+     "type": "attempt_started",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351188,
+     "type": "step_started",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351188,
+     "type": "attempt_started",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351189,
+     "type": "step_started",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351189,
+     "type": "attempt_started",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351191,
+     "type": "step_started",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850351191,
+     "type": "attempt_started",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360254,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360254,
+     "type": "step_completed",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360275,
+     "type": "step_started",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360275,
+     "type": "attempt_started",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360329,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360329,
+     "type": "step_completed",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360349,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360349,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360367,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360367,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360386,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360386,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360465,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360465,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360486,
+     "type": "wait_started",
+     "stepName": "command:[\"test and build tutorial\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850360551,
+     "type": "attempt_completed",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360551,
+     "type": "step_completed",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360553,
+     "type": "attempt_completed",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360553,
+     "type": "step_completed",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360570,
+     "type": "step_started",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360570,
+     "type": "attempt_started",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360571,
+     "type": "step_started",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360571,
+     "type": "attempt_started",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360621,
+     "type": "attempt_completed",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360621,
+     "type": "step_completed",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360627,
+     "type": "attempt_completed",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360627,
+     "type": "step_completed",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360632,
+     "type": "attempt_completed",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360632,
+     "type": "step_completed",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360647,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360647,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360647,
+     "type": "step_started",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360647,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360648,
+     "type": "step_started",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360648,
+     "type": "attempt_started",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360662,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360662,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360663,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360663,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360679,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360679,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360680,
+     "type": "step_started",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360680,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360681,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360681,
+     "type": "step_completed",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360699,
+     "type": "attempt_completed",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360699,
+     "type": "step_completed",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360700,
+     "type": "step_started",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360700,
+     "type": "attempt_started",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360718,
+     "type": "step_started",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360718,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360737,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360737,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360753,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360753,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360755,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360755,
+     "type": "step_completed",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850360755,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360755,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360758,
+     "type": "step_started",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360758,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360768,
+     "type": "wait_started",
+     "stepName": "command:[\"oracles\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850360772,
+     "type": "step_started",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360772,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360772,
+     "type": "wait_started",
+     "stepName": "command:[\"check\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850360789,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360789,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850360809,
+     "type": "step_started",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360809,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360833,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360833,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360853,
+     "type": "wait_started",
+     "stepName": "command:[\"build\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850360895,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360895,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850360914,
+     "type": "wait_started",
+     "stepName": "command:[\"test\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850377700,
+     "type": "wait_completed",
+     "stepName": "command:[\"oracles\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850377850,
+     "type": "wait_completed",
+     "stepName": "command:[\"build\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850377867,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850377867,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850377884,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850377884,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850377903,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850377903,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850377956,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850377956,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850377974,
+     "type": "wait_started",
+     "stepName": "command:[\"oracles\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850378004,
+     "type": "wait_completed",
+     "stepName": "command:[\"oracles\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850378006,
+     "type": "step_started",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850378006,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850378022,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378022,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378023,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850378023,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850378039,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378039,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378040,
+     "type": "step_started",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850378040,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850378057,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378057,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378091,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850378091,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850378110,
+     "type": "wait_started",
+     "stepName": "command:[\"build\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850378110,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378110,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378129,
+     "type": "wait_started",
+     "stepName": "command:[\"oracles\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850378139,
+     "type": "wait_completed",
+     "stepName": "command:[\"build\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850378158,
+     "type": "step_started",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378158,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378177,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378177,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850378195,
+     "type": "step_started",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378195,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378248,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378248,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850378268,
+     "type": "wait_started",
+     "stepName": "command:[\"build\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850379105,
+     "type": "wait_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850379137,
+     "type": "wait_completed",
+     "stepName": "command:[\"check\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850379276,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379276,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379294,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379294,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379298,
+     "type": "step_started",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379298,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379303,
+     "type": "wait_completed",
+     "stepName": "command:[\"test\",1]:result-1"
+    },
+    {
+     "timestamp": 1797850379311,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379311,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379315,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379315,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379334,
+     "type": "step_started",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379334,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379354,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379354,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379373,
+     "type": "wait_started",
+     "stepName": "command:[\"test and build tutorial\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850379380,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379380,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379398,
+     "type": "wait_started",
+     "stepName": "command:[\"check\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850379400,
+     "type": "wait_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850379420,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379420,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379429,
+     "type": "wait_completed",
+     "stepName": "command:[\"check\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850379437,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379437,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379448,
+     "type": "step_started",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379448,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379454,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379454,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379456,
+     "type": "step_started",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379456,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379463,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379463,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379474,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379474,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797850379481,
+     "type": "step_started",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379481,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379491,
+     "type": "step_started",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379491,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379506,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379506,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379526,
+     "type": "wait_started",
+     "stepName": "command:[\"test and build tutorial\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850379538,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379538,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379539,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379539,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797850379557,
+     "type": "wait_started",
+     "stepName": "command:[\"check\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850379559,
+     "type": "wait_started",
+     "stepName": "command:[\"test\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850379585,
+     "type": "wait_completed",
+     "stepName": "command:[\"test\",2]:result-1"
+    },
+    {
+     "timestamp": 1797850379606,
+     "type": "step_started",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379606,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379625,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379625,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797850379646,
+     "type": "step_started",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379646,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379718,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379718,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797850379738,
+     "type": "wait_started",
+     "stepName": "command:[\"test\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850379983,
+     "type": "wait_completed",
+     "stepName": "command:[\"build\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850380004,
+     "type": "step_started",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850380004,
+     "type": "attempt_started",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850380048,
+     "type": "attempt_completed",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850380048,
+     "type": "step_completed",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850391387,
+     "type": "wait_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850391406,
+     "type": "step_started",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850391406,
+     "type": "attempt_started",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850391449,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850391449,
+     "type": "step_completed",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850479643,
+     "type": "wait_completed",
+     "stepName": "command:[\"check\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850479667,
+     "type": "step_started",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850479667,
+     "type": "attempt_started",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850479712,
+     "type": "attempt_completed",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850479712,
+     "type": "step_completed",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850569135,
+     "type": "wait_completed",
+     "stepName": "command:[\"oracles\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850569172,
+     "type": "step_started",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850569172,
+     "type": "attempt_started",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850569219,
+     "type": "attempt_completed",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850569219,
+     "type": "step_completed",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850772476,
+     "type": "wait_completed",
+     "stepName": "command:[\"test\",3]:result-1"
+    },
+    {
+     "timestamp": 1797850772509,
+     "type": "step_started",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850772509,
+     "type": "attempt_started",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850772552,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850772552,
+     "type": "step_completed",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850774326,
+     "type": "step_started",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797850774326,
+     "type": "attempt_started",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797850774365,
+     "type": "attempt_completed",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797850774365,
+     "type": "step_completed",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797850774383,
+     "type": "step_started",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797850774383,
+     "type": "attempt_started",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797850774612,
+     "type": "attempt_completed",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797850774612,
+     "type": "step_completed",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797850774630,
+     "type": "workflow_completed"
+    }
+   ]
+  },
+  {
+   "run": "artifacts-effect-ci-6f1a0e7bd3c79f9a62f8797d1f34bdc03910afad",
+   "commit": "6f1a0e7bd3c79f9a62f8797d1f34bdc03910afad",
+   "tree": "the same tree as 9d1147c (an empty commit on top)",
+   "branch": "dogfood/noop-2",
+   "result": "passed",
+   "reused": "nothing: the branch never landed, so no receipts apply",
+   "profile": {
+    "runId": "artifacts-effect-ci-6f1a0e7bd3c79f9a62f8797d1f34bdc03910afad",
+    "totalS": 461.4,
+    "phases": [
+     {
+      "name": "checkout",
+      "startS": 2.5,
+      "prepareS": 0,
+      "runS": 7.1,
+      "endS": 9.6
+     },
+     {
+      "name": "plan",
+      "startS": 9.8,
+      "prepareS": 0,
+      "runS": 20.3,
+      "endS": 30
+     },
+     {
+      "name": "build",
+      "startS": 38.2,
+      "prepareS": 15.9,
+      "runS": 2.1,
+      "endS": 56.2
+     },
+     {
+      "name": "test",
+      "startS": 38.4,
+      "prepareS": 15.9,
+      "runS": 404.8,
+      "endS": 459
+     },
+     {
+      "name": "oracles",
+      "startS": 45.6,
+      "prepareS": 16.7,
+      "runS": 200.2,
+      "endS": 262.5
+     },
+     {
+      "name": "test and build tutorial",
+      "startS": 46,
+      "prepareS": 19.5,
+      "runS": 13.4,
+      "endS": 78.9
+     },
+     {
+      "name": "check",
+      "startS": 53.1,
+      "prepareS": 22.5,
+      "runS": 161.4,
+      "endS": 237.1
+     }
+    ]
+   },
+   "containers": [
+    {
+     "wallS": 20,
+     "cpuS": 27.9,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 30.0,
+     "cpuS": 35.5,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 50.0,
+     "cpuS": 35.5,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 180.0,
+     "cpuS": 410.0,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 220.0,
+     "cpuS": 326.5,
+     "memoryGiB": 4.0
+    },
+    {
+     "wallS": 350.0,
+     "cpuS": 498.8,
+     "memoryGiB": 4.0
+    }
+   ],
+   "cost": {
+    "containerSeconds": 850.0,
+    "vcpuSeconds": 1334.2,
+    "usd": {
+     "memory": 0.0085,
+     "disk": 0.0006,
+     "cpu": 0.0267,
+     "total": 0.0358
+    }
+   },
+   "events": [
+    {
+     "timestamp": 1797850989781,
+     "type": "workflow_queued"
+    },
+    {
+     "timestamp": 1797850990950,
+     "type": "workflow_started"
+    },
+    {
+     "timestamp": 1797850991024,
+     "type": "workflow_running"
+    },
+    {
+     "timestamp": 1797850991528,
+     "type": "step_started",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850991528,
+     "type": "attempt_started",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850991562,
+     "type": "attempt_completed",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850991562,
+     "type": "step_completed",
+     "stepName": "workspace-lineage:plan-1"
+    },
+    {
+     "timestamp": 1797850991585,
+     "type": "step_started",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850991585,
+     "type": "attempt_started",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850991927,
+     "type": "attempt_completed",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850991927,
+     "type": "step_completed",
+     "stepName": "supersede:start-1"
+    },
+    {
+     "timestamp": 1797850992253,
+     "type": "step_started",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850992253,
+     "type": "attempt_started",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850999260,
+     "type": "attempt_completed",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850999260,
+     "type": "step_completed",
+     "stepName": "checkout-1"
+    },
+    {
+     "timestamp": 1797850999283,
+     "type": "step_started",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850999283,
+     "type": "attempt_started",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850999341,
+     "type": "attempt_completed",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850999341,
+     "type": "step_completed",
+     "stepName": "checkout:commit-1"
+    },
+    {
+     "timestamp": 1797850999389,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999389,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999441,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999441,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999466,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999466,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999521,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999521,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797850999548,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850999548,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850999569,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850999569,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",1]:id-1"
+    },
+    {
+     "timestamp": 1797850999592,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850999592,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850999677,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850999677,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797850999700,
+     "type": "wait_started",
+     "stepName": "command:[\"project workflow\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851017892,
+     "type": "wait_completed",
+     "stepName": "command:[\"project workflow\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851017918,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851017918,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851017969,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851017969,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851017995,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851017995,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851018017,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851018017,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851018039,
+     "type": "step_started",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851018039,
+     "type": "attempt_started",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851018088,
+     "type": "attempt_completed",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851018088,
+     "type": "step_completed",
+     "stepName": "command:[\"project workflow\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851018110,
+     "type": "wait_started",
+     "stepName": "command:[\"project workflow\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851019818,
+     "type": "wait_completed",
+     "stepName": "command:[\"project workflow\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851019842,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019842,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019894,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019894,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",4,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019921,
+     "type": "step_started",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019921,
+     "type": "attempt_started",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019984,
+     "type": "attempt_completed",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851019984,
+     "type": "step_completed",
+     "stepName": "file:[\"project workflow\",5,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020827,
+     "type": "step_started",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020827,
+     "type": "attempt_started",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020828,
+     "type": "step_started",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020828,
+     "type": "attempt_started",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020830,
+     "type": "step_started",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020830,
+     "type": "attempt_started",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020845,
+     "type": "step_started",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020845,
+     "type": "attempt_started",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020845,
+     "type": "step_started",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851020845,
+     "type": "attempt_started",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851027935,
+     "type": "attempt_completed",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851027935,
+     "type": "step_completed",
+     "stepName": "file:[\"build\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851027957,
+     "type": "step_started",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851027957,
+     "type": "attempt_started",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851027999,
+     "type": "attempt_completed",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851027999,
+     "type": "step_completed",
+     "stepName": "file:[\"build\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028025,
+     "type": "step_started",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028025,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028046,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028046,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028046,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028046,
+     "type": "step_completed",
+     "stepName": "file:[\"test\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028066,
+     "type": "step_started",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028066,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028067,
+     "type": "step_started",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028067,
+     "type": "attempt_started",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028131,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028131,
+     "type": "step_completed",
+     "stepName": "file:[\"test\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851028147,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028147,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028152,
+     "type": "step_started",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028152,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028167,
+     "type": "wait_started",
+     "stepName": "command:[\"build\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851028172,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028172,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851028194,
+     "type": "step_started",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028194,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028307,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028307,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851028329,
+     "type": "wait_started",
+     "stepName": "command:[\"test\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851035284,
+     "type": "attempt_completed",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035284,
+     "type": "step_completed",
+     "stepName": "file:[\"oracles\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035307,
+     "type": "step_started",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035307,
+     "type": "attempt_started",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035351,
+     "type": "attempt_completed",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035351,
+     "type": "step_completed",
+     "stepName": "file:[\"oracles\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035374,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035374,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035394,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035394,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035415,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035415,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035522,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035522,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035544,
+     "type": "wait_started",
+     "stepName": "command:[\"oracles\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851035651,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035651,
+     "type": "step_completed",
+     "stepName": "file:[\"test and build tutorial\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035673,
+     "type": "step_started",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035673,
+     "type": "attempt_started",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035724,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035724,
+     "type": "step_completed",
+     "stepName": "file:[\"test and build tutorial\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851035748,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035748,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035770,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035770,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851035792,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035792,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035905,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035905,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851035927,
+     "type": "wait_started",
+     "stepName": "command:[\"test and build tutorial\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851042809,
+     "type": "attempt_completed",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851042809,
+     "type": "step_completed",
+     "stepName": "file:[\"check\",1,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851042831,
+     "type": "step_started",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851042831,
+     "type": "attempt_started",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851042880,
+     "type": "attempt_completed",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851042880,
+     "type": "step_completed",
+     "stepName": "file:[\"check\",2,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851042903,
+     "type": "step_started",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851042903,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851042923,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851042923,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",1]:id-1"
+    },
+    {
+     "timestamp": 1797851042944,
+     "type": "step_started",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851042944,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851043051,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851043051,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",1]:launch-1"
+    },
+    {
+     "timestamp": 1797851043072,
+     "type": "wait_started",
+     "stepName": "command:[\"check\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851043640,
+     "type": "wait_completed",
+     "stepName": "command:[\"build\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851043685,
+     "type": "wait_completed",
+     "stepName": "command:[\"test\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851043813,
+     "type": "step_started",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043813,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043834,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043834,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043849,
+     "type": "step_started",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043849,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043853,
+     "type": "step_started",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043853,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043868,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043868,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851043890,
+     "type": "step_started",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043890,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043903,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043903,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043925,
+     "type": "wait_started",
+     "stepName": "command:[\"build\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851043934,
+     "type": "wait_completed",
+     "stepName": "command:[\"build\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851043943,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043943,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851043955,
+     "type": "step_started",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851043955,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851043964,
+     "type": "wait_started",
+     "stepName": "command:[\"test\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851043975,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851043975,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851043984,
+     "type": "wait_completed",
+     "stepName": "command:[\"test\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851043995,
+     "type": "step_started",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851043995,
+     "type": "attempt_started",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044005,
+     "type": "step_started",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851044005,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851044027,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851044027,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851044049,
+     "type": "step_started",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044049,
+     "type": "attempt_started",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044051,
+     "type": "attempt_completed",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044051,
+     "type": "step_completed",
+     "stepName": "command:[\"build\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044073,
+     "type": "wait_started",
+     "stepName": "command:[\"build\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851044107,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044107,
+     "type": "step_completed",
+     "stepName": "command:[\"test\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851044129,
+     "type": "wait_started",
+     "stepName": "command:[\"test\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851046016,
+     "type": "wait_completed",
+     "stepName": "command:[\"build\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851046038,
+     "type": "step_started",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851046038,
+     "type": "attempt_started",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851046076,
+     "type": "attempt_completed",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851046076,
+     "type": "step_completed",
+     "stepName": "file:[\"build\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851051726,
+     "type": "wait_completed",
+     "stepName": "command:[\"oracles\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851051902,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851051902,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851051923,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851051923,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851051944,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851051944,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851051995,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851051995,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851052017,
+     "type": "wait_started",
+     "stepName": "command:[\"oracles\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851052025,
+     "type": "wait_completed",
+     "stepName": "command:[\"oracles\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851052047,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851052047,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851052068,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851052068,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851052092,
+     "type": "step_started",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851052092,
+     "type": "attempt_started",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851052149,
+     "type": "attempt_completed",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851052149,
+     "type": "step_completed",
+     "stepName": "command:[\"oracles\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851052170,
+     "type": "wait_started",
+     "stepName": "command:[\"oracles\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851054904,
+     "type": "wait_completed",
+     "stepName": "command:[\"test and build tutorial\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851055102,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851055102,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851055123,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851055123,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851055144,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851055144,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851055202,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851055202,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851055222,
+     "type": "wait_started",
+     "stepName": "command:[\"test and build tutorial\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851055232,
+     "type": "wait_completed",
+     "stepName": "command:[\"test and build tutorial\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851055254,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851055254,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851055276,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851055276,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851055297,
+     "type": "step_started",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851055297,
+     "type": "attempt_started",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851055355,
+     "type": "attempt_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851055355,
+     "type": "step_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851055376,
+     "type": "wait_started",
+     "stepName": "command:[\"test and build tutorial\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851065128,
+     "type": "wait_completed",
+     "stepName": "command:[\"check\",1]:result-1"
+    },
+    {
+     "timestamp": 1797851065300,
+     "type": "step_started",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851065300,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851065321,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851065321,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",2]:id-1"
+    },
+    {
+     "timestamp": 1797851065343,
+     "type": "step_started",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851065343,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851065394,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851065394,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",2]:launch-1"
+    },
+    {
+     "timestamp": 1797851065416,
+     "type": "wait_started",
+     "stepName": "command:[\"check\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851065423,
+     "type": "wait_completed",
+     "stepName": "command:[\"check\",2]:result-1"
+    },
+    {
+     "timestamp": 1797851065445,
+     "type": "step_started",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851065445,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851065467,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851065467,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",3]:id-1"
+    },
+    {
+     "timestamp": 1797851065488,
+     "type": "step_started",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851065488,
+     "type": "attempt_started",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851065543,
+     "type": "attempt_completed",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851065543,
+     "type": "step_completed",
+     "stepName": "command:[\"check\",3]:launch-1"
+    },
+    {
+     "timestamp": 1797851065564,
+     "type": "wait_started",
+     "stepName": "command:[\"check\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851068673,
+     "type": "wait_completed",
+     "stepName": "command:[\"test and build tutorial\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851068696,
+     "type": "step_started",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851068696,
+     "type": "attempt_started",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851068739,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851068739,
+     "type": "step_completed",
+     "stepName": "file:[\"test and build tutorial\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851226852,
+     "type": "wait_completed",
+     "stepName": "command:[\"check\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851226881,
+     "type": "step_started",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851226881,
+     "type": "attempt_started",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851226923,
+     "type": "attempt_completed",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851226923,
+     "type": "step_completed",
+     "stepName": "file:[\"check\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851252250,
+     "type": "wait_completed",
+     "stepName": "command:[\"oracles\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851252291,
+     "type": "step_started",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851252291,
+     "type": "attempt_started",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851252331,
+     "type": "attempt_completed",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851252331,
+     "type": "step_completed",
+     "stepName": "file:[\"oracles\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851448793,
+     "type": "wait_completed",
+     "stepName": "command:[\"test\",3]:result-1"
+    },
+    {
+     "timestamp": 1797851448830,
+     "type": "step_started",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851448830,
+     "type": "attempt_started",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851448878,
+     "type": "attempt_completed",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851448878,
+     "type": "step_completed",
+     "stepName": "file:[\"test\",3,\"read\"]-1"
+    },
+    {
+     "timestamp": 1797851450783,
+     "type": "step_started",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797851450783,
+     "type": "attempt_started",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797851450829,
+     "type": "attempt_completed",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797851450829,
+     "type": "step_completed",
+     "stepName": "supersede:end-1"
+    },
+    {
+     "timestamp": 1797851450850,
+     "type": "step_started",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797851450850,
+     "type": "attempt_started",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797851451122,
+     "type": "attempt_completed",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797851451122,
+     "type": "step_completed",
+     "stepName": "revoke deploy credentials-1"
+    },
+    {
+     "timestamp": 1797851451143,
+     "type": "workflow_completed"
+    }
+   ]
+  }
+ ],
+ "samecommitRepush": {
+  "branch": "dogfood/noop-1",
+  "commit": "9d1147c067cdb6853652281f85a1eae0de4e44f1",
+  "seconds": 5,
+  "usd": 0,
+  "note": "the host answered with the existing run; no Workflow or Container started"
+ }
+}
