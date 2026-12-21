@@ -156,14 +156,13 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   for (const [html] of stats) for (const card of html.split(/<li>|<a class="stat"/).slice(1)) assert.match(card, /class="bars"/, card.slice(0, 120))
   // Every real-world example links its proof: a run, the commit, the results file. effect-ci's
   // own CI (dogfood) links its green host run, and every number in it links there too.
-  for (const id of ["vite-app", "effect-case"]) {
+  for (const id of ["vite-app", "effect-case", "dogfood-case"]) {
     const block = landing.slice(landing.indexOf(`id="${id}"`), landing.indexOf("</section>", landing.indexOf(`id="${id}"`)))
     assert.match(block, /class="proofs"[^]*?\/commit\/[0-9a-f]{40}[^]*?Results file/, `${id} links its proof`)
   }
   const dogfood = landing.slice(landing.indexOf('id="dogfood"'), landing.indexOf("</section>", landing.indexOf('id="dogfood"')))
-  const hostRun = /effect-ci-checks\.[^"]*\/runs\/artifacts-effect-ci-[0-9a-f]{40}/
-  assert.match(dogfood, new RegExp(`class="proofs"[^]*?${hostRun.source}`), "dogfood links its green host run")
-  for (const [, href] of dogfood.matchAll(/<a class="stat" href="([^"]+)"/g)) assert.match(href, hostRun, "each dogfood number links the run")
+  assert.match(dogfood, /class="proofs"[^]*?effect-ci-checks\.[^"]*\/runs\/artifacts-effect-ci-[0-9a-f]{40}/, "dogfood links its green host run")
+  for (const [, href] of dogfood.matchAll(/<a class="stat" href="([^"]+)"/g)) assert.match(href, /\/blob\/[0-9a-f]{40}\/apps\/effect-ci\/case-study\//, "each dogfood number links the results file")
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })
 
