@@ -29,7 +29,7 @@ test("a step past the host's Container cap waits for its slot before its Contain
           checkout:async()=>{},hasForkCheckout:async()=>false,exists:async()=>true,claimLineage:async()=>false,
           commitLive:async(n)=>({id:'live:'+name+n,name:n,size:0}),
           checkpoint:async(n)=>({id:'snap-'+name+n,name:n,size:1}),realizeLive:async(id)=>({id:'snap-'+id,size:1}),
-          checkoutFork:async()=>{},
+          checkoutFork:async()=>{},startFork:async()=>{},
           checkSupersede:async()=>undefined,
           launchCheck:async(launch)=>{log.push('launch '+launch.stepId+' '+launch.command);},
         });

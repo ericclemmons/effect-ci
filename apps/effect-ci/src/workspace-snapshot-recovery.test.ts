@@ -50,6 +50,33 @@ test("recorded execution can be pending during workspace startup without treatin
   } finally { finish({ exitCode: 0, stdout: '', stderr: '' }); await Promise.all(background); }
 });
 
+test("a fork's start returns when its Container answers; its checkout waits for the setup, starting nothing twice", async () => {
+  const events: string[] = [], stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
+  let finishSetup!: () => void;
+  const setup = new Promise<void>(resolve => { finishSetup = resolve; });
+  const container = { running: false, images: {}, start() { this.running = true; events.push("start"); },
+    exec: async (argv: string[]) => ({ output: async () => {
+      if (argv.includes("the setup")) { await setup; events.push("setup done"); }
+      return { exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
+    } }) };
+  class Forking extends WorkspaceContainer {
+    constructor() { super({ container, exports: {}, waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: any, value: unknown) => { stored.set(key, value); }, delete: async () => true } }, {}); }
+    async checkout() { events.push("checkout"); }
+  }
+  const fork = new Forking();
+  const options = { setupCommand: "the setup" };
+  await fork.startFork("live:1", "https://example.invalid/r.git", "a".repeat(40), options);
+  assert.deepEqual(events, ["start"]);
+  const checkedOut = fork.checkoutFork("live:1", "https://example.invalid/r.git", "a".repeat(40), undefined, options);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(events, ["start"]);
+  finishSetup();
+  await checkedOut;
+  assert.deepEqual(events, ["start", "setup done", "checkout"]);
+  await Promise.all(background);
+});
+
 test("a replacement workspace DO retrieves the same command after losing its live exec connection", async () => {
   const root = await mkdtemp(join(tmpdir(), "effect-ci-replaced-execution-"));
   const boot = join(root, "boot"), effects = join(root, "effects");

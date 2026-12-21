@@ -108,6 +108,7 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
       async checkSupersede(){return undefined;}
       async claimLineage(){return false;}
       async hasForkCheckout(id){return !!await this.ctx.storage.get('running')&&await this.ctx.storage.get('forkCheckout')===id;}
+      async startFork(){}
       async checkoutFork(id){await this.ctx.storage.put('forkCheckout',id);await this.ctx.storage.put('running',true);await push(this.ctx.storage,'log','checkout');}
       async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
       async execute(text){
