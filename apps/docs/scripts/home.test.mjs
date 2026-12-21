@@ -154,14 +154,16 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Every number is drawn as a bar.
   const stats = [...landing.matchAll(/<a class="stat"[^]*?<\/a>/g), ...homepage.matchAll(/<ul class="stats"[^]*?<\/ul>/g)]
   for (const [html] of stats) for (const card of html.split(/<li>|<a class="stat"/).slice(1)) assert.match(card, /class="bars"/, card.slice(0, 120))
-  // Every real-world example links its proof: a run, the commit, the results file. The
-  // dogfood slot holds no numbers until its host runs are green.
+  // Every real-world example links its proof: a run, the commit, the results file. effect-ci's
+  // own CI (dogfood) links its green host run, and every number in it links there too.
   for (const id of ["vite-app", "effect-case"]) {
     const block = landing.slice(landing.indexOf(`id="${id}"`), landing.indexOf("</section>", landing.indexOf(`id="${id}"`)))
     assert.match(block, /class="proofs"[^]*?\/commit\/[0-9a-f]{40}[^]*?Results file/, `${id} links its proof`)
   }
   const dogfood = landing.slice(landing.indexOf('id="dogfood"'), landing.indexOf("</section>", landing.indexOf('id="dogfood"')))
-  assert.doesNotMatch(dogfood, /\d+(\.\d+)?\s*(%|s\b|min)/, "no dogfood numbers before green host runs")
+  const hostRun = /effect-ci-checks\.[^"]*\/runs\/artifacts-effect-ci-[0-9a-f]{40}/
+  assert.match(dogfood, new RegExp(`class="proofs"[^]*?${hostRun.source}`), "dogfood links its green host run")
+  for (const [, href] of dogfood.matchAll(/<a class="stat" href="([^"]+)"/g)) assert.match(href, hostRun, "each dogfood number links the run")
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })
 
