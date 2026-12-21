@@ -6,6 +6,7 @@
 // packages' own `tsc --noEmit` (their `check` scripts, for working in one package) isn't repeated
 // here. What check-effect doesn't cover runs beside it.
 import { spawn } from "node:child_process"
+import { packageBuild } from "./machine-slots.ts"
 
 const tasks: ReadonlyArray<readonly [name: string, command: string]> = [
   ["effect validation", "pnpm run prepare && node --test scripts/effect-validation.test.ts && node scripts/check-effect.ts"],
@@ -18,7 +19,14 @@ const tasks: ReadonlyArray<readonly [name: string, command: string]> = [
   ["scripts", "node --test scripts/example-ergonomics.test.ts scripts/cf-only.test.ts scripts/temp-cleanup.test.ts"],
 ]
 
-const run = ([name, command]: readonly [string, string]) => new Promise<boolean>((resolve) => {
+// The tutorial test packs the package this one builds, on the same machine when a GitHub runner runs both.
+const run = async (task: readonly [string, string]) => {
+  if (task[0] !== "effect-ci package") return runTask(task)
+  const release = await packageBuild()
+  try { return await runTask(task) } finally { release() }
+}
+
+const runTask = ([name, command]: readonly [string, string]) => new Promise<boolean>((resolve) => {
   const started = Date.now()
   const child = spawn(command, { shell: true, stdio: ["ignore", "pipe", "pipe"] })
   let output = ""
