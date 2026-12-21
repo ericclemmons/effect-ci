@@ -49,7 +49,7 @@ const host = () => {
       git(root, "clone", "--quiet", storage, ".");
       git(root, "checkout", "--quiet", params.revision);
       const options = branchSupersede({ namespace, repository: params.repository, ref: params.ref, revision: params.revision,
-        ...(params.queue ? { queue: params.queue } : {}), defaultBranch: "main", tracer: tracer!,
+        ...(params.queue ? { queue: params.queue } : {}), defaultBranch: "main", environment: "image", tracer: tracer!,
         changes: async (from, to) => Supersede.changesOf(from, to, git(storage, "diff", "--name-status", "--no-renames", from, to)
           .split("\n").filter(Boolean).map(line => line.split("\t") as [string, string])) });
       const command = {
