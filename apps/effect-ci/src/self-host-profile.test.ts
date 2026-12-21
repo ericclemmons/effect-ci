@@ -92,11 +92,26 @@ test("the self-host provisions the managed image as root, then runs project comm
   assert.equal(options.image, "cloudflare/debian-trixie");
   assert.equal(options.user, "node");
   assert.match(options.readyCommand, /process\.getuid\(\)!==1000/);
-  for (const tool of ["git", "effect-ci", "pnpm", "vp", "mise", "sudo"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
+  for (const tool of ["git", "pnpm", "vp", "mise", "sudo"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
+  assert.match(selfHostContainerOptions().setupCommand, /command -v effect-ci/);
   // Like the ubuntu-latest runner user, node may sudo without a password.
   assert.match(options.setupCommand, /node ALL=\(ALL\) NOPASSWD:ALL/);
   // A BYO Dockerfile is the named image "workspace", provisioned the same way.
   assert.equal(selfHostContainerOptions("workspace").image, "workspace");
+});
+
+test("a baked image's effect-ci CLI is kept only at the host's version", () => {
+  const line = selfHostContainerOptions(undefined, "0.1.2").setupCommand.split("\n").find(line => line.includes("effect-ci@0.1.2"))!;
+  const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
+  try {
+    writeFileSync(join(bin, "npm"), "#!/bin/sh\necho installed $*\n", { mode: 0o755 });
+    const run = (version: string) => {
+      writeFileSync(join(bin, "effect-ci"), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
+      return execFileSync("/bin/sh", ["-c", line], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    };
+    assert.equal(run("0.1.2"), "");
+    assert.match(run("0.1.1"), /installed .*effect-ci@0\.1\.2/);
+  } finally { rmSync(bin, { recursive: true, force: true }); }
 });
 
 test("only images with Docker Engine start a daemon; node may use it", () => {

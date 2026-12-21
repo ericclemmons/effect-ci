@@ -77,7 +77,8 @@ export const standaloneSetup = (cliVersion: string) => [
     "bash ca-certificates curl git python3 sudo >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
   // Like the ubuntu-latest runner user, `node` may run `sudo` without a password.
   "[ -f /etc/sudoers.d/node ] || { echo 'node ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/node && chmod 0440 /etc/sudoers.d/node; }",
-  `command -v effect-ci >/dev/null || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
+  // A baked image's CLI is used only when it is this host's version.
+  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ]`} || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
