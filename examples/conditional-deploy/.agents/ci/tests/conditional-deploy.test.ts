@@ -84,11 +84,12 @@ for (const [paths, shouldDeploy] of [
 }
 
 // A plain `if (event.branch === "main")`: a plan or a run takes the branch its event takes.
-for (const [name, ref, deploys] of [
-  ["push", "refs/heads/main", true],
-  ["workflow_dispatch", "refs/heads/main", true],
-  ["push", "refs/heads/feature", false],
-  ["pull_request", "refs/pull/1/merge", false],
+for (const [name, ref, deploys, commands] of [
+  ["push", "refs/heads/main", true, 2],
+  // The example handles Push and MergeQueue only: a manual run or a pull request runs nothing.
+  ["workflow_dispatch", "refs/heads/main", false, 0],
+  ["push", "refs/heads/feature", false, 1],
+  ["pull_request", "refs/pull/1/merge", false, 0],
 ] as const) {
   const event = CIInternal.eventFromName(name, { provider: "github", ref })
   const planned = await CI.runPromise(ifEvent, { event, mode: "plan", output: "silent" })
@@ -101,7 +102,7 @@ for (const [name, ref, deploys] of [
     output: "silent",
     source: { checkout: Effect.succeed(CI.Workspace.local("/fixture")) },
   })
-  assert.equal(executions, deploys ? 2 : 1)
+  assert.equal(executions, commands)
   assert.equal(result.plan.nodes.some(node => node.id === "deploy"), deploys)
 }
 
