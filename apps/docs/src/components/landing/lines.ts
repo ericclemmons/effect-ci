@@ -1,20 +1,28 @@
-// Terminal lines, timed and classified the same way everywhere. Icons: ▸ ran ·
+// Terminal lines, timed and classified the same way everywhere (Term.astro). Icons: ▸ ran ·
 // ⚡ cached by Vite+ · ↺ reused from a host-signed receipt · ✗ failed · ⏸ waits for a human.
-export type Line = string | { text: string; at?: number }
-export const kind = (text: string) =>
+// `at` is ms after the replay starts; `mark` highlights a line for good (the point of it).
+export type Kind = "cmd" | "err" | "skip" | "ok" | "ask" | "dim" | "meta" | ""
+export type Line = string | { text: string; at?: number; kind?: Kind; mark?: boolean }
+export const kind = (text: string): Kind =>
   /^\$ /.test(text) ? "cmd"
-  : /✗|Error|rejected|cancelled|superseded/.test(text) ? "err"
+  : /✗|Error|rejected|cancelled|Canceling|superseded/.test(text) ? "err"
   : /⚡|↺|keeps running|counts for/.test(text) ? "skip"
   : /✓|passed|→ /.test(text) ? "ok"
-  : /^⏸|\? \[y/.test(text) ? "ask"
-  : /^\s*$|^…$|^#/.test(text) ? "dim"
+  : /^⏸|\[y\/N\]|\[y\/n/.test(text) ? "ask"
+  : /^\s*$|^…$/.test(text) ? "dim"
   : ""
 // A plain string is printed `step` ms after the line before (a command takes longer).
 export const timed = (lines: ReadonlyArray<Line>, step = 240) => {
   let clock = 0
   return lines.map((line) => {
     const text = typeof line === "string" ? line : line.text
-    clock = typeof line === "string" ? clock + (kind(text) === "cmd" ? step * 2.5 : step) : line.at ?? clock + step
-    return { text, at: Math.round(clock), kind: kind(text) }
+    const k = typeof line === "string" ? kind(text) : line.kind ?? kind(text)
+    clock = typeof line === "string" ? clock + (k === "cmd" ? step * 2.5 : step) : line.at ?? clock + step
+    return { text, at: Math.round(clock), kind: k, mark: typeof line === "string" ? false : !!line.mark }
   })
+}
+// Log-style stamp from the start: 0:04.56
+export const stamp = (ms: number) => {
+  const s = ms / 1000
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`
 }

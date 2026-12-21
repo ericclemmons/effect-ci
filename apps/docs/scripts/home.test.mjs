@@ -60,7 +60,7 @@ test("About is separate from Getting started and Install keeps the setup instruc
 test("Effect CI vs GitHub breaks each run into the same steps, each with its reason", () => {
   assert.match(homepage, /id="run-replay"[^>]*>Effect CI vs GitHub</)
   for (const scene of replay.scenes) {
-    const panel = homepage.match(new RegExp(`id="replay-${scene.id}"[^]*?class="row axis"`))?.[0]
+    const panel = homepage.match(new RegExp(`id="replay-${scene.id}"[^]*?class="terms"`))?.[0]
     assert.ok(panel, scene.id)
     const steps = [...panel.matchAll(/data-step="(\w+)"/g)].map(([, key]) => key)
     assert.deepEqual(steps, ["push", "wait", "setup", "install", "checks", "wrapup"], `${scene.id} has the same steps on both sides`)
@@ -69,7 +69,11 @@ test("Effect CI vs GitHub breaks each run into the same steps, each with its rea
     if (scene.effect.phases.some(phase => phase.key === "install")) assert.match(panel, /warm snapshot/)
     else assert.match(panel, /check reuse by tree: these files already passed in \w{7}/)
     assert.match(panel, /waiting for a runner VM/)
+    // The same terminal pane and timeline header as the rest of the page.
+    assert.match(panel, /class="timeline[^"]*axis-only[^]*?Effect CI done/, `${scene.id}: the shared timeline header`)
   }
+  assert.match(homepage, /id="run-replay"[^]*?class="pane[^"]*stamps[^]*?class="ts"[^>]*>0:00\.00</, "the replay's terminals are the shared pane with a timestamp gutter")
+  assert.doesNotMatch(homepage.slice(homepage.indexOf('id="run-replay"')), /nb-success|#3fb950/, "orange and gray, no green")
 })
 
 test("the hero leads straight into the features; the walkthrough stays on Effect CI", () => {
@@ -85,11 +89,13 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const race = landing.indexOf('class="race')
   assert.ok(landing.indexOf("Effect Days") < race, "the banner comes before the hero's side-by-side")
   // The hero runs one merge commit on both CIs and names the checks.
-  const hero = landing.slice(race, landing.indexOf('id="reuse"'))
-  assert.match(hero, /class="dots"[^]*?data-replay-btn[^]*?class="terminal"[^]*?class="axis-lane"[^]*?class="lanes"[^]*?Effect CI[^]*?GitHub Actions/, "the terminal's title bar, the dark terminal, then the timeline: its time axis, one compact lane per CI")
+  const hero = landing.slice(race, landing.indexOf('id="cloudflare"'))
+  assert.match(hero, /class="dots"[^]*?data-replay-btn[^]*?data-pane[^]*?data-pane[^]*?class="timeline[^]*?class="axis"[^]*?class="lane [^]*?Effect CI[^]*?GitHub Actions/, "the terminal's title bar, the dark terminal, then the timeline: its time axis, one compact lane per CI")
+  // Both panes highlight their running line, then their result: each knows when its run is done.
+  assert.equal([...hero.matchAll(/data-pane data-done="\d+"/g)].length, 2, "each pane knows when its run finishes")
   assert.equal([...hero.matchAll(/class="lane /g)].length, 2, "one lane per CI")
   assert.equal([...hero.matchAll(/class="dots"/g)].length, 1, "both runs share one window")
-  assert.match(hero, /class="marker"[^>]*>Effect CI done/, "a finish line marks when Effect CI is done")
+  assert.match(hero, /class="flag"[^>]*>Effect CI done/, "a finish line marks when Effect CI is done")
   assert.doesNotMatch(hero, /remote: Processing|Runner Image|--delete-branch|host-run:/, "only the lines that carry the point")
   assert.match(hero, /▸ lint[^]*?▸ typecheck[^]*?▸ test[^]*?▸ build[^]*?✓ checks succeeded/)
   // Effect CI names each check it reused: ↺ reused from a signed receipt, ⚡ cached.
@@ -112,7 +118,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.ok(sections.length >= 12, `${sections.length} sections`)
   // Features with a GitHub equivalent compare Effect CI on the left with GitHub Actions on the right.
   // One window per comparison, split down the middle: Effect CI left, GitHub Actions right.
-  const split = /class="window[^"]*\b(split|ide)\b|class="terminal"/
+  const split = /class="panes[^"]*\btwo\b|class="window[^"]*\bide\b/
   assert.ok(sections.filter(([html]) => split.test(html)).length >= 7, "features are split-window comparisons")
   assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
   assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="swappable-layers"')), split, "planning has no GitHub equivalent")
@@ -130,7 +136,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
   const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agents"'))
-  for (const tab of ["Terminal", "Slack", "Phone (ntfy)"]) assert.match(approvals, new RegExp(`data-tab-for="[a-z]+"[^>]*>${tab.replace(/[()]/g, "\\$&")}<`), tab)
+  for (const tab of ["Terminal", "Slack", "Phone"]) assert.match(approvals, new RegExp(`data-tab-for="[a-z]+"[^>]*>${tab.replace(/[()]/g, "\\$&")}<`), tab)
   assert.match(approvals, /Approve: Ship it\?[^]*?Reject/, "Slack shows the real Approve and Reject buttons")
   assert.doesNotMatch(approvals, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
   // Every number is drawn as a bar.

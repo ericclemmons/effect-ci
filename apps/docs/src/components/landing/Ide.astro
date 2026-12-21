@@ -2,10 +2,12 @@
 // One IDE window: Effect CI's file and GitHub Actions' workflow side by side as two
 // editor tabs, and one terminal panel below, split on the same line, so each side's
 // output sits under its file. Both editors take the shorter file's natural height; the
-// taller one scrolls inside it. Stacks per side on narrow screens.
+// taller one scrolls inside it. Each editor pane is exactly one scroll container (the code
+// inside never scrolls on its own). Terminal output is the shared pane (Term.astro).
+// Stacks per side on narrow screens.
 import { Code } from "../ui/code"
 import Window from "./Window.astro"
-import Lines from "./Lines.astro"
+import Term from "./Term.astro"
 import type { Line } from "./lines"
 type Side = { file: string; code: string; lang: string; lines: Line[] }
 interface Props { title: string; effect: Side; github: Side; step?: number }
@@ -22,8 +24,8 @@ const taller = rows(effect.code) > rows(github.code) ? "e" : rows(github.code) >
     <div class:list={["editor", { fit: taller === "e" }]} style="grid-area: ee"><Code code={effect.code} lang={effect.lang} /></div>
     <div class:list={["editor g", { fit: taller === "g" }]} style="grid-area: ge"><Code code={github.code} lang={github.lang} /></div>
     <div class="term-head" style="grid-area: th"><span>terminal</span></div>
-    <div class="out" style="grid-area: eo"><Lines lines={effect.lines} step={step} /></div>
-    <div class="out g" style="grid-area: go"><Lines lines={github.lines} step={step} /></div>
+    <div class="out" style="grid-area: eo"><Term lines={effect.lines} step={step} tone="effect" /></div>
+    <div class="out g" style="grid-area: go"><Term lines={github.lines} step={step} tone="github" /></div>
   </div>
 </Window>
 
@@ -35,11 +37,10 @@ const taller = rows(effect.code) > rows(github.code) ? "e" : rows(github.code) >
   .tab { padding: .45rem 1rem; background: var(--nb-card, var(--nb-background)); border-bottom: 1px solid var(--nb-border); font: 600 .74rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
   .tab.e { box-shadow: inset 0 2px 0 #f38020; background: var(--nb-background); color: var(--nb-foreground); }
   .tab.g, .editor.g { border-left: 1px solid var(--nb-border); }
-  .editor { background: var(--nb-background); }
-  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
-  .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; max-height: 24rem; overflow: auto; font-size: .76rem !important; }
-  .editor.fit { height: 0; min-height: 100%; overflow: auto; }
-  .editor.fit :global(pre) { max-height: none; }
+  .editor { background: var(--nb-background); overflow: auto; scrollbar-width: thin; }
+  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; overflow: visible !important; }
+  .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; max-height: none !important; overflow: visible !important; width: max-content; min-width: 100%; font-size: .76rem !important; }
+  .editor.fit { height: 0; min-height: 100%; }
   .term-head, .out { background: #0d1015; }
   .out.g { border-left: 1px solid #1f2630; }
   .term-head { padding: .35rem 1rem; border-bottom: 1px solid #1f2630; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: #5d6776; }
@@ -48,6 +49,6 @@ const taller = rows(effect.code) > rows(github.code) ? "e" : rows(github.code) >
     .tab.g, .editor.g, .out.g { border-left: 0; }
     .tab.g { border-top: 1px solid var(--nb-border); }
     .term-head { display: none; }
-    .editor.fit { height: auto; max-height: 24rem; }
+    .editor, .editor.fit { height: auto; max-height: 24rem; }
   }
 </style>

@@ -342,7 +342,7 @@ $ ci push
 remote: effect-ci: release 99e6ae4: run https://<host>/runs/artifacts-my-app-99e6ae4…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-Ship it? [y/n, Enter to answer later] y
+Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ release 99e6ae4: checks passed
 ```
@@ -350,7 +350,7 @@ remote: effect-ci: ✓ release 99e6ae4: checks passed
 Enter leaves the run waiting: answer later on its run page, from another
 terminal, or in Slack.
 
-A local `ci run` asks `Ship it? [y/N]`. It can't wait, so Enter rejects.
+A local `ci run` asks `Approve? [y/N]`. It can't wait, so Enter rejects.
 Without a terminal it fails unless `EFFECT_CI_APPROVAL_<STEP>` or
 `EFFECT_CI_APPROVAL` answers:
 

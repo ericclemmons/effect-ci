@@ -1,40 +1,31 @@
 ---
-// A terminal that is rendered finished and replays line by line when it scrolls
-// into view (play.client.ts). Every line is real output copied from an example,
-// the walkthrough, or a recorded run.
-// Icons, the same everywhere: ▸ ran · ⚡ cached by Vite+ · ↺ reused from a host-signed
-// receipt · ✗ failed · ⏸ waits for a human.
-import { timed, type Line } from "./lines"
-// `embedded`: part of a larger replay, which owns playback.
-interface Props { title: string; lines: Line[]; step?: number; tall?: boolean; embedded?: boolean }
-const { title, lines, step = 240, tall = false, embedded = false } = Astro.props
-const rows = timed(lines, step)
+// The one terminal window: a dark window (dots, title, replay) holding one pane, or two
+// split 50/50 (Effect CI left, GitHub right; stacked on narrow screens). Anything in the
+// default slot sits under the panes, e.g. a Timeline (a trace). One replay drives both.
+import Window from "./Window.astro"
+import Term from "./Term.astro"
+import type { Line } from "./lines"
+export type Pane = { lines: ReadonlyArray<Line>; label?: string; tone?: "effect" | "github"; done?: number; stamps?: boolean; height?: string }
+interface Props { title: string; panes?: Pane[]; lines?: ReadonlyArray<Line>; step?: number; class?: string; labels?: "always" | "narrow" }
+const { title, step, labels = "narrow" } = Astro.props
+const panes: Pane[] = Astro.props.panes ?? [{ lines: Astro.props.lines ?? [] }]
 ---
-<figure class="term" data-play={embedded ? undefined : ""}>
-  <figcaption>
-    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="title">{title}</span>
-    {!embedded && <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻</button>}
-  </figcaption>
-  <pre class:list={["body", { tall }]}>{rows.map(row => <span class={`l ${row.kind}`} data-at={row.at}>{row.text || " "}</span>)}</pre>
-</figure>
+<Window title={title} class:list={["terminal-window", Astro.props.class]}>
+  <div class:list={["panes", `labels-${labels}`, { two: panes.length > 1 }]}>
+    {panes.map((pane, i) => <Term lines={pane.lines} step={step} label={pane.label} tone={pane.tone ?? (i === 0 ? "effect" : "github")}
+      done={pane.done} stamps={pane.stamps} height={pane.height} />)}
+  </div>
+  <slot />
+</Window>
 
 <style>
-  .term { margin: 0; border-radius: 10px; overflow: hidden; background: #0d1015; color: #d7dce4; border: 1px solid #1f2630; box-shadow: 0 20px 40px -24px rgb(0 0 0 / .45); min-width: 0; }
-  figcaption { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; border-bottom: 1px solid #1f2630; font: 500 .75rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
-  .dots { display: inline-flex; gap: 5px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: #2b3340; }
-  .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .title + .replay { margin-left: auto; }
-  .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .8rem; padding: .1rem .4rem; border-radius: 4px; }
-  .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
-  .body { position: relative; margin: 0; padding: .9rem 1rem 1rem; font: .78rem/1.6 var(--nb-font-mono, ui-monospace, monospace); min-height: 5rem; max-height: 22rem; overflow-y: auto; background: transparent; }
-  .body.tall { max-height: 30rem; }
-  .l { display: block; white-space: pre-wrap; overflow-wrap: anywhere; transition: opacity .18s ease, transform .18s ease; }
-  .cmd { color: #fff; font-weight: 600; }
-  .ok { color: #9cc7ff; }
-  .skip { color: #ffa552; }
-  .err { color: #ff8b8b; }
-  .ask { color: #9cc7ff; }
-  .dim { color: #5d6776; }
-  :global([data-play].playing) .l[data-pending] { opacity: 0; transform: translateY(3px); }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr); background: #0d1015; }
+  .panes.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .panes.two > :global(* + *) { border-left: 1px solid #1f2630; }
+  .labels-narrow :global(.who) { display: none; }
+  @media (max-width: 760px) {
+    .panes.two { grid-template-columns: minmax(0, 1fr); }
+    .panes.two > :global(* + *) { border-left: 0; border-top: 1px solid #1f2630; }
+    .labels-narrow :global(.who) { display: block; }
+  }
 </style>

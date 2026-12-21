@@ -188,7 +188,9 @@ export async function promptApproval(
     const labels = approval.approveLabel || approval.rejectLabel
       ? ` (y: ${approval.approveLabel ?? "approve"}, n: ${approval.rejectLabel ?? "reject"})`
       : ""
-    const answer = (await rl.question(`${approval.title}${labels} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
+    // The request (its title and summary) is printed just above, by this run or by the host's
+    // Git output, so the prompt doesn't repeat the title.
+    const answer = (await rl.question(`Approve?${labels} [${choices}] `, options.signal ? { signal: options.signal } : {})).trim().toLowerCase()
     if (answer === "y" || answer === "yes") return "approved"
     if (answer === "n" || answer === "no" || !options.waiting) return "rejected"
     return undefined
