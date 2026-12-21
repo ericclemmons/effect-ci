@@ -19,6 +19,8 @@ export interface StandaloneProfile {
   readonly maxRuns: number;
   /** Containers one run's checks use at once: each check runs in its own. */
   readonly runContainers: number;
+  /** Check Containers all runs use at once: the bill's hard ceiling. */
+  readonly maxContainers: number;
   /** Space-separated refs whose runs may receive deploy credentials. */
   readonly deployRefs: string;
 }
@@ -60,12 +62,17 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const runContainers = Number(env.EFFECT_CI_RUN_CONTAINERS || "20");
   if (!Number.isInteger(runContainers) || runContainers < 1 || runContainers > 100)
     throw Error("EFFECT_CI_RUN_CONTAINERS must be an integer from 1 to 100");
+  // Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most a host bills
+  // at a time (about $3/h at 4 vCPU and 4 GiB, busy). Further checks wait for a slot.
+  const maxContainers = Number(env.EFFECT_CI_MAX_CONTAINERS || "20");
+  if (!Number.isInteger(maxContainers) || maxContainers < 1 || maxContainers > 1000)
+    throw Error("EFFECT_CI_MAX_CONTAINERS must be an integer from 1 to 1000");
   const deployRefs = env.EFFECT_CI_DEPLOY_REFS || "refs/heads/main";
   if (!deployRefs.split(/\s+/).filter(Boolean).every(ref => /^refs\/heads\/[^\s]{1,200}$/.test(ref)))
     throw Error("EFFECT_CI_DEPLOY_REFS must be space-separated refs/heads/<branch> refs");
   const dockerfile = env.EFFECT_CI_DOCKERFILE;
   const image = env.EFFECT_CI_WORKSPACE_IMAGE;
   if (dockerfile && image) throw Error("Set EFFECT_CI_DOCKERFILE or EFFECT_CI_WORKSPACE_IMAGE, not both");
-  return { profile, name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, deployRefs,
+  return { profile, name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, maxContainers, deployRefs,
     ...(image ? { image } : {}), ...(dockerfile ? { dockerfile } : {}) };
 }

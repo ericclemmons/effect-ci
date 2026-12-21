@@ -251,7 +251,8 @@ export const installedSnapshotInstall = (install: string) => ["# effect-ci insta
   "echo \"$k\" > /workspace/.effect-ci-installed && echo \"${n:-0}\" > /tmp/effect-ci-installed-snapshot",
   ")"].join("\n");
 
-const hostSteps = new Set(["checkout", "project workflow", "planned checks"]);
+/** The host's own steps: they run in the run's own Container, never a check's. */
+export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`

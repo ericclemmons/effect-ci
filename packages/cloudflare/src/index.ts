@@ -1499,6 +1499,13 @@ export interface RunnerOptions {
    * instance; the run waits on `step.waitForEvent` instead of holding an RPC or polling. `context`
    * describes the run to the Object's `checkSupersede`. */
   readonly checkEvents?: { readonly instanceId: string; readonly context?: unknown }
+  /** A host-wide cap on Containers (COST-GUARD): before a step's first event-driven launch, its
+   * run asks for a slot. Refused, the run waits on `eventType(stepId)`, which the host sends when
+   * a slot frees: no poll, no failure. The host frees the slot when the step ends. */
+  readonly containerSlots?: {
+    readonly acquire: (stepId: string) => Promise<boolean>
+    readonly eventType: (stepId: string) => string
+  }
 }
 
 export interface Runner {
@@ -1579,6 +1586,10 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   /** Event-driven commands (`RunnerOptions.checkEvents`): the run's parameters are the context
    * its Container's Durable Object builds the check's supersession from. */
   readonly checkEvents?: boolean
+  /** A host-wide Container cap (`RunnerOptions.containerSlots`), for this run. */
+  readonly containerSlots?: (environment: Environment, context: {
+    readonly exports: unknown; readonly instanceId: string; readonly parameters: Parameters
+  }) => RunnerOptions["containerSlots"]
   /** Host-only checkout credential (an Artifacts read token, say), as `RunnerOptions.withCheckoutToken`. */
   readonly checkout?: (environment: Environment, parameters: Parameters) => RunnerOptions["withCheckoutToken"]
   /** Supersede per check, by inputs, on the run's branch (`branchSupersede`). A run's branch is its
@@ -1657,6 +1668,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   // One route per action: a serial action continues in the run's live workspace
   // (GitHub's one-workspace job); only a parallel consumer forks from the snapshot.
   const routes = new Map<string, Promise<string>>()
+  // Steps that hold (or waited for) a Container slot this run (`containerSlots`).
+  const slotted = new Set<string>()
   const containerFor = async (
     stepId: string,
     workspace?: CI.Workspace,
@@ -1931,6 +1944,14 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
                 throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
               }
+            }
+            // A host-wide Container cap: the step waits for a slot before its Container first starts.
+            if (options.containerSlots && !slotted.has(stepId)) {
+              slotted.add(stepId)
+              const slots = options.containerSlots
+              const at = `slot:${JSON.stringify(stepId)}`
+              if (!await options.step.do(at, () => slots.acquire(stepId)))
+                await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId), timeout: "24 hours" })
             }
             // A platform fault (a deploy or reset restarts the Object, its Container is gone) loses a
             // launch's result, never the check's: it launches again in a fresh Container, the step's

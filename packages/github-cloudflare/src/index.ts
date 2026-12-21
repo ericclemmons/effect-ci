@@ -299,9 +299,12 @@ export const workflowEntrypoint = <A>(
     // A run's image build (CI.image) too.
     const workspaceId = runBuild(event.payload) ? `${event.instanceId}:build-${runBuild(event.payload)}`
       : runImage(event.payload) ? `${event.instanceId}:${runImage(event.payload)}` : event.instanceId
+    // A host-wide Container cap: a check past it waits for a slot (Cloudflare.RunnerOptions.containerSlots).
+    const slots = options.containerSlots?.(this.env, { exports: this.ctx.exports, instanceId: event.instanceId, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
       ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload } } : {}),
+      ...(slots ? { containerSlots: slots } : {}),
       binding,
       ...(options.commandEnvironment ? { commandEnvironment: (stepId: string, secrets: ReadonlyArray<string>) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId, exports: this.ctx.exports, secrets }) } : {}),
       cache: cache ?? { key: "task-cache", keyFiles: [] },

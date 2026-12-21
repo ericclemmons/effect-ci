@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -36,6 +36,9 @@ export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound, DeployOutbou
 import { WorkspaceContainer as HostContainer } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { CheckReceipts } from "./check-receipts-store.ts";
+export { ContainerBudget } from "./container-budget-object.ts";
+import type { ContainerBudget } from "./container-budget-object.ts";
+import { containerSlotEventType } from "./container-budget.ts";
 export { MergeQueueObject } from "./merge-queue-object.ts";
 export { RepositorySchedule } from "./repository-schedule-object.ts";
 import { scheduleAlarm, type RepositorySchedule } from "./repository-schedule-object.ts";
@@ -69,9 +72,15 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_CLI_PACKAGE?: string;
   /** Containers one run's checks use at once. Default 20. */
   readonly EFFECT_CI_RUN_CONTAINERS?: string;
+  /** Check Containers all of the host's runs use at once (container-budget.ts). Default 20. */
+  readonly EFFECT_CI_MAX_CONTAINERS?: string;
   /** Vite+ task results (`<worker>-cache`, created by setup), served to runs at cache.ci. */
   readonly TASK_CACHE?: R2Bucket;
 };
+
+/** The host's Container budget: one Object for all its runs. */
+const containerBudget = (exports: unknown) =>
+  (exports as { readonly ContainerBudget: DurableObjectNamespace<ContainerBudget> }).ContainerBudget.getByName("budget");
 
 /** How many of a run's checks run at once, each in its own Container. */
 const runContainers = (environment: Environment) => {
@@ -451,8 +460,14 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
-        releaseCheck: stepId => (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
-          .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).interrupt("Check finished"),
+        releaseCheck: async stepId => {
+          await Promise.allSettled([
+            (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+              .getByName(Cloudflare.forkedWorkspaceName(instanceId, stepId)).interrupt("Check finished"),
+            // Its slot in the host's Container budget, for the next check waiting (or its place in the queue).
+            containerBudget(exports).release(instanceId, stepId),
+          ]);
+        },
         installedWorkspace: async () => await hostLandedRun(environment as unknown as Environment, exports, parameters) &&
           await (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
             .getByName(Cloudflare.forkedWorkspaceName(instanceId, "installed workspace"))
@@ -475,6 +490,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Each command runs in its Container's Durable Object, which sends the run its result
     // (WorkspaceContainer.notifyRun): the run waits on an event, never on an RPC or a poll.
     checkEvents: true,
+    // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
+    // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
+    containerSlots: (_environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
+      acquire: async stepId => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId),
+      eventType: containerSlotEventType,
+    },
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",

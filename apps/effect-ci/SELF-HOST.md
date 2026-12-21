@@ -150,6 +150,7 @@ lists them.
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
+| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Who may sign in (repeat it) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |

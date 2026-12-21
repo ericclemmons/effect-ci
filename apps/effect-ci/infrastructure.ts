@@ -269,6 +269,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       BranchCoordinator: Cloudflare.DurableObject("BranchCoordinator", { storage: "sqlite" }),
       // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
       GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
+      // One per host: caps the check Containers all its runs use at once (container-budget.ts).
+      ContainerBudget: Cloudflare.DurableObject("ContainerBudget", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
       // writes it, for default-branch runs; every object expires 30 days after upload.
@@ -280,6 +282,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_PROJECT_ROOT: profile.root, ...(profile.instance ? { EFFECT_CI_INSTANCE_TYPE: profile.instance } : {}),
       EFFECT_CI_CLI_VERSION: cliVersion,
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
+      EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
       EFFECT_CI_IMAGES: found.map(image => image.name).join(","),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
