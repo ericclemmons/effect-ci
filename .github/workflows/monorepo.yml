@@ -38,7 +38,8 @@ jobs:
       # A PR checks out GitHub's merge commit: gh/pr-<number>, which reuses main's
       # receipts. main stays main: the host's merge queue lands it only once it passed.
       - run: git checkout -B "${{ github.event_name == 'pull_request' && format('gh/pr-{0}', github.event.pull_request.number) || github.ref_name }}"
-      - run: npx --yes effect-ci@latest push --format=text
+      # A PR's merge commit is new on every update: GitHub owns gh/pr-<number>, so --force replaces it.
+      - run: npx --yes effect-ci@latest push --format=text ${{ github.event_name == 'pull_request' && '--force' || '' }}
         env:
           EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
