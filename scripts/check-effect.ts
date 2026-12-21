@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { availableParallelism } from "node:os"
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
@@ -17,9 +16,9 @@ for (const directory of ["packages", "apps", "test/apps", "examples", "apps/effe
 }
 
 const plugins = JSON.parse(readFileSync("tsconfig.json", "utf8")).compilerOptions.plugins
-// Projects at once: each tsc is mostly one thread, and the check runs on a few vCPUs.
-// At most 4: a Container may report its host's CPUs, not its own, and each tsc takes ~0.5–1 GiB.
-const concurrency = Math.max(1, Number(process.env.EFFECT_VALIDATION_CONCURRENCY ?? Math.min(4, availableParallelism())))
+// One project at a time by default: in `pnpm check` it already runs beside docs and the package build, and in a
+// 4 vCPU / 4 GiB Container 1 was fastest (check 30 s, 2.2 GiB peak anon) vs 4 (44 s, 2.5–2.7 GiB).
+const concurrency = Math.max(1, Number(process.env.EFFECT_VALIDATION_CONCURRENCY ?? 1))
 const check = async (project: string) => {
   // Copy-out examples have standalone tsconfigs. Apply the same lint policy
   // without making their configs depend on this repository's directory layout.
