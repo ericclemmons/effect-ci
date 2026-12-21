@@ -4,11 +4,11 @@
 // git-compat.test.ts) and live (Artifacts itself, and a deployed host:
 // scripts/git-compat-live.ts). Where the host differs on purpose (protected main),
 // the case says so.
-import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWithDeadline } from "./deadline.test-support.ts";
 
 export interface Target {
   readonly name: string;
@@ -47,7 +47,7 @@ const MB = 1024 * 1024;
 
 class Mismatch extends Error {}
 function expect(condition: unknown, message: string, run?: Run): void {
-  if (!condition) throw new Mismatch(`${message}${run ? `\n  exit ${run.status}\n${run.output.trim().split("\n").slice(-12).map(line => `  | ${line}`).join("\n")}` : ""}`);
+  if (!condition) throw new Mismatch(`${message}${run ? `\n  exit ${run.status}\n${run.output.trim().split("\n").slice(run.output.includes("[timed out after ") ? -40 : -12).map(line => `  | ${line}`).join("\n")}` : ""}`);
 }
 
 interface Context {
@@ -397,14 +397,9 @@ export const runMatrix = async (target: Target, options: MatrixOptions = {}): Pr
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(dir, "gitconfig"),
     GIT_AUTHOR_NAME: "compat", GIT_AUTHOR_EMAIL: "compat@example.invalid", GIT_COMMITTER_NAME: "compat", GIT_COMMITTER_EMAIL: "compat@example.invalid" };
   writeFileSync(join(dir, "gitconfig"), "[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[advice]\n\tdetachedHead = false\n");
-  const spawnGit = (args: ReadonlyArray<string>, cwd: string) => new Promise<Run>(resolve => {
-    const child = spawn(gitBin, args, { cwd, env });
-    let stdout = "", stderr = "", output = "";
-    child.stdout.on("data", chunk => { stdout += chunk; output += chunk; });
-    child.stderr.on("data", chunk => { stderr += chunk; output += chunk; });
-    const timer = setTimeout(() => { output += `\n[timed out after ${timeoutMs} ms]`; child.kill("SIGKILL"); }, timeoutMs);
-    child.on("close", status => { clearTimeout(timer); resolve({ status, stdout, stderr, output }); });
-  });
+  // Named without its `-c` settings: a live target's sign-in is one.
+  const label = (args: ReadonlyArray<string>) => `git ${args.filter((arg, index) => arg !== "-c" && args[index - 1] !== "-c").join(" ")}`;
+  const spawnGit = (args: ReadonlyArray<string>, cwd: string): Promise<Run> => runWithDeadline(gitBin, args, { cwd, env, timeoutMs, label: label(args) });
   const local = async (cwd: string, ...args: string[]) => {
     const run = await spawnGit(args, cwd);
     if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.output}`);
