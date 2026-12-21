@@ -35,18 +35,22 @@ for (const commit of commits) {
   // The project's files at that commit: what a checkout of it holds.
   const archive = execFileSync("git", ["archive", "--format=tar", `${revision}:${project}`], { cwd: root, maxBuffer: 1 << 28 })
   const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "image-fanout-"))
-  execFileSync("tar", ["-x", "-C", checkout], { input: archive })
-  const image = dockerfileImageName(path.join(checkout, "Dockerfile"))
-  const tag = `effect-ci-local/${image}`
-  console.log(`${revision.slice(0, 8)}: project/Dockerfile + the files it copies → ${image}`)
-  if ((await docker(["image", "inspect", tag])).code === 0) console.log(`  ${image}: reused, Docker has it`)
-  else {
-    const started = Date.now()
-    const built = await docker(["build", "--quiet", "--tag", tag, checkout])
-    if (built.code !== 0) throw Error(`docker build failed:\n${built.output.slice(-3000)}`)
-    console.log(`  ${image}: built in ${seconds(Date.now() - started)}`)
+  let image: string, tag: string
+  try {
+    execFileSync("tar", ["-x", "-C", checkout], { input: archive })
+    image = dockerfileImageName(path.join(checkout, "Dockerfile"))
+    tag = `effect-ci-local/${image}`
+    console.log(`${revision.slice(0, 8)}: project/Dockerfile + the files it copies → ${image}`)
+    if ((await docker(["image", "inspect", tag])).code === 0) console.log(`  ${image}: reused, Docker has it`)
+    else {
+      const started = Date.now()
+      const built = await docker(["build", "--quiet", "--tag", tag, checkout])
+      if (built.code !== 0) throw Error(`docker build failed:\n${built.output.slice(-3000)}`)
+      console.log(`  ${image}: built in ${seconds(Date.now() - started)}`)
+    }
+  } finally {
+    fs.rmSync(checkout, { recursive: true, force: true })
   }
-  fs.rmSync(checkout, { recursive: true, force: true })
   const started = Date.now()
   const results = await Promise.all(checks.map(async check => {
     const begin = Date.now()

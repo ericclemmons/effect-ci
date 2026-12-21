@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = [];
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
 
 const template = resolve("examples/vite-react-cloudflare");
 
 test("the tiged starter installs, checks and builds outside the monorepo; lint keeps build output", { timeout: 300_000 }, () => {
   // Copy what tiged would copy: tracked files, no install or build state.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-starter-test-")));
+  const root = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-starter-test-")));
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.cloudflare)(?:\/|$)/.test(path) });
   const environment = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !name.startsWith("GITHUB_") && !name.startsWith("EFFECT_CI_")));

@@ -1,16 +1,27 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import test from "node:test"
+import test, { after } from "node:test"
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = []
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix)
+  temporaryDirectories.push(directory)
+  return directory
+}
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
+})
 
 const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 
 function fixture(fail = false) {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-events-"))
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-nested-events-"))
   writeFileSync(join(root, "child.mjs"), `import * as CI from ${JSON.stringify(ci)};
     const action=CI.step('inner',function*(){
       console.log('nested-event-fd='+String(process.env.EFFECT_CI_EVENT_FD));
@@ -53,7 +64,7 @@ test("an actually broken parent event pipe still fails closed", () => {
 })
 
 test("a command a host check runs doesn't inherit the host's control variables", () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-host-control-"))
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-host-control-"))
   writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
     const checkout=CI.step('checkout',function*(){const source=yield*CI.Source;return yield* source.checkout()});
     const command=CI.step('command',function*(){const w=yield*checkout;return yield* w.exec('node -p "JSON.stringify([process.env.EFFECT_CI_IMAGE,process.env.EFFECT_CI_HOSTED_APPROVALS,process.env.EFFECT_CI_HOST_CHECK,process.env.KEEP])"')});

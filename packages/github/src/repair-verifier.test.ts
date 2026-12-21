@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   verifyOwnedRepair,
   OWNED_BASE,
@@ -21,6 +21,17 @@ import {
   repairBlobHash,
   repairTreeHash,
 } from "./repair.ts";
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = [];
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
@@ -152,7 +163,7 @@ function harness() {
       ["repair-demo/health.js", "repair-demo/health.test.mjs", "repair-demo/package.json"],
     );
     if (state.failed) return { exitCode: 1, stdout: "failed", stderr: "secret upstream error" };
-    const directory = mkdtempSync(join(tmpdir(), "effect-ci-native-verifier-test-"));
+    const directory = temporaryDirectory(join(tmpdir(), "effect-ci-native-verifier-test-"));
     mkdirSync(join(directory, "repair-demo"));
     for (const file of files)
       writeFileSync(join(directory, file.path), Buffer.from(file.base64, "base64"), { flag: "wx" });

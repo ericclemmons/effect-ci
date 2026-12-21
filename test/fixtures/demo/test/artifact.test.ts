@@ -7,10 +7,11 @@ import {
   readFileSync,
   symlinkSync,
   writeFileSync,
+  rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   artifactPaths,
   manifestPath,
@@ -18,8 +19,19 @@ import {
   writeBuildManifest,
 } from "../.agents/ci/artifact.ts";
 
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = [];
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
+
 const fixture = () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-demo-artifact-"));
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-demo-artifact-"));
   mkdirSync(join(root, "dist"));
   for (const path of artifactPaths)
     writeFileSync(join(root, path), `actual fixture bytes: ${path}`);
@@ -29,7 +41,7 @@ const fixture = () => {
 test("actual files produce bounded hashes and verify after copying the published output", () => {
   const producer = fixture();
   const manifest = writeBuildManifest(producer);
-  const consumer = mkdtempSync(join(tmpdir(), "effect-ci-demo-artifact-consumer-"));
+  const consumer = temporaryDirectory(join(tmpdir(), "effect-ci-demo-artifact-consumer-"));
   mkdirSync(join(consumer, "dist"));
   for (const path of artifactPaths) copyFileSync(join(producer, path), join(consumer, path));
   mkdirSync(join(consumer, ".effect-ci/artifacts"), { recursive: true });
@@ -49,7 +61,7 @@ test("corrupted restored bytes and foreign metadata fail instead of claiming suc
 });
 
 test("symlinked and oversized outputs are not artifact inputs", () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-demo-artifact-link-"));
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-demo-artifact-link-"));
   mkdirSync(join(root, "dist"));
   writeFileSync(join(root, "outside.html"), "must not read through link");
   symlinkSync("../outside.html", join(root, "dist/index.html"));

@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { test, after } from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { brokerOrigin, exchange, revoke } from "./client.mjs";
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories = [];
+const temporaryDirectory = (prefix) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
 
 const input = { broker: "https://broker.example", worker: "my-worker", scopes: "workers:edit", requestUrl: "https://github.example/token?job=1", requestToken: "github-request-token" };
 const credentials = { token: "temporary-secret", receipt: "revocation-receipt", accountId: "a".repeat(32) };
@@ -52,7 +63,7 @@ test("diagnostics expose only known failure stages, never arbitrary broker error
   }
 });
 test("action exports masked credentials, saves cleanup state, and its post step revokes", () => {
-  const dir = mkdtempSync(join(tmpdir(), "effect-ci-oidc-"));
+  const dir = temporaryDirectory(join(tmpdir(), "effect-ci-oidc-"));
   const envFile = join(dir, "env");
   const stateFile = join(dir, "state");
   const mockedFetch = `globalThis.fetch = async (url) => Response.json(String(url).includes('/revoke') ? {revoked:true} : String(url).includes('/token?') ? {value:'signed-identity'} : ${JSON.stringify(credentials)});`;
@@ -71,7 +82,7 @@ test("action exports masked credentials, saves cleanup state, and its post step 
 });
 
 test("root checkout discovers its host and enrolls before ordinary deployment credentials are exported", () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-auth-journey-"));
+  const root = temporaryDirectory(join(tmpdir(), "effect-ci-auth-journey-"));
   mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
   writeFileSync(join(root, ".cloudflare/ci/oidc.json"), JSON.stringify({ issuer: input.broker }));
   const envFile = join(root, "env");

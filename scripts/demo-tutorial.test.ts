@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
+
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = [];
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
 
 const template = resolve("examples/demo");
 
 test("outside the monorepo: README skips CI, shared TS changes publish once, failed build keeps baseline", { timeout: 120_000 }, () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-tutorial-test-")));
+  const root = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-test-")));
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.vite|\.effect-ci)(?:\/|$)/.test(path) });
   // Install into this copy's own real node_modules. pnpm deliberately refuses
   // a symlinked hoist directory; no app source or install state is inherited.
@@ -47,7 +58,7 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
     assert.equal(result.status, 0, result.stdout + result.stderr + String(result.error ?? ""));
   };
   pack(["exec", "node", "build.ts"]);
-  const packed = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-tutorial-package-")));
+  const packed = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-package-")));
   pack(["pack", "--pack-destination", packed]);
   const [tarball] = readdirSync(packed).filter(name => name.endsWith(".tgz"));
   run("pnpm", ["add", "-D", join(packed, tarball!)]);

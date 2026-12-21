@@ -115,7 +115,7 @@ async function propose() {
       const check = owned.length ? await updateCheck({ token, repository: REPAIR_REPOSITORY, checkId: owned[0].id, ...output }) :
         await createCheck({ token, repository: REPAIR_REPOSITORY, sha: input.commit, name, externalId, ...output })
       verification = { commit: input.commit, sourceDigest: input.sourceDigest, environment: "local-node", command: REPAIR_COMMAND,
-        elapsedMs: checked.elapsedMs, exitCode: checked.exitCode, checkId: check.id, directory: checked.directory }
+        elapsedMs: checked.elapsedMs, exitCode: checked.exitCode, checkId: check.id }
       return { commit: input.commit, sourceDigest: input.sourceDigest, passed: true as const, evidenceId: `github_check_${check.id}` }
     }))
   save(proposalReceipt, { ...result, nativeInstance, verification, flueVerified: false, hostedWriterVerified: false, workersIssuesVerified: false })

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -8,6 +8,7 @@ import {
   writeFileSync,
   symlinkSync,
   chmodSync,
+  rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,8 +21,19 @@ import {
   testPolicyDigest,
 } from "./demo-test-check.ts";
 
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = [];
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix);
+  temporaryDirectories.push(directory);
+  return directory;
+};
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
+});
+
 function fixture() {
-  const cwd = mkdtempSync(join(tmpdir(), "demo-test-policy-unit-"));
+  const cwd = temporaryDirectory(join(tmpdir(), "demo-test-policy-unit-"));
   for (const path of testPaths) {
     const dest = join(cwd, path);
     mkdirSync(dirname(dest), { recursive: true });

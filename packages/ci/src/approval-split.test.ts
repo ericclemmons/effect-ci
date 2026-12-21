@@ -1,13 +1,24 @@
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import test from "node:test"
+import test, { after } from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
 import { ApprovalReplay, formatPlan, type ApprovalReplayInput } from "./internal.ts"
 
-const directory = mkdtempSync(join(tmpdir(), "approval-split-"))
+// Every temporary directory goes, even when a test fails.
+const temporaryDirectories: string[] = []
+const temporaryDirectory = (prefix: string) => {
+  const directory = mkdtempSync(prefix)
+  temporaryDirectories.push(directory)
+  return directory
+}
+after(() => {
+  for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
+})
+
+const directory = temporaryDirectory(join(tmpdir(), "approval-split-"))
 const source = { checkout: Effect.sync(() => CI.Workspace.local(directory)) }
 
 const pipeline = (summary = "Preview is up.") => {
