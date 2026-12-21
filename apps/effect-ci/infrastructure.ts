@@ -457,7 +457,10 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
           if (done) return
         }
       })))
-      for (const repository of imageRepositories) yield* Effect.promise(() => deleteRepositoryImages(repository, credential))
+      // Listed again: an image still building when teardown started was pushed after the first listing.
+      const left = hostImageRepositories(login.accountId, host, yield* Effect.promise(() => registryCatalog(credential)))
+      for (const repository of left) yield* Effect.promise(() => deleteRepositoryImages(repository, credential))
+      resources.push(...left.filter(repository => !imageRepositories.includes(repository)).map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })))
       yield* Effect.promise(() => deleteSnapshotTree({ accountId: login.accountId, token: login.token }, snapshots.snapshots))
       // The agent token the AgentCredentials action wrote: its service token is gone.
       rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
