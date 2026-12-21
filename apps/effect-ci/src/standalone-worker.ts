@@ -31,17 +31,15 @@ import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage,
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
-export { BranchCoordinator, GitPackStore } from "@effect-ci/cloudflare";
+export { GitPackStore } from "@effect-ci/cloudflare";
 export { WorkspaceContainer, CredentialOutbound, TaskCacheOutbound, DeployOutbound, SecretOutbound } from "./host-secrets.ts";
 import { WorkspaceContainer as HostContainer } from "./host-secrets.ts";
 import type { WorkspaceContainer } from "./host-secrets.ts";
 export { Host } from "./host-object.ts";
 import { containerSlotEventType } from "./container-budget.ts";
-export { MergeQueueObject } from "./merge-queue-object.ts";
-export { RepositorySchedule } from "./repository-schedule-object.ts";
-import { scheduleAlarm, type RepositorySchedule } from "./repository-schedule-object.ts";
+export { Branch } from "./branch-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
-import { mergeQueue, nudgeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
+import { mergeQueue, nudgeQueue, scheduleAlarm, type Branch } from "./branch-object.ts";
 import type { Host } from "./host-object.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
@@ -219,7 +217,7 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
-        queue: (repo, branch) => mergeQueue((context.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, branch, origin),
+        queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
           const internal = crypto.randomUUID();
@@ -265,7 +263,7 @@ async function route(request: Request, environment: Environment, context: Execut
       const [repo, branch] = [url.searchParams.get("repo"), url.searchParams.get("branch")];
       const repository = repo && environment.ARTIFACTS ? await artifactsRemote(environment.ARTIFACTS, repo) : undefined;
       if (!repository || !branch) return new Response("Pass ?repo=<name>&branch=<name>\n", { status: 400 });
-      const namespace = (context.exports as unknown as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator;
+      const namespace = (context.exports as unknown as { readonly Branch: DurableObjectNamespace }).Branch;
       return Response.json(await Cloudflare.branchCoordinator(namespace, repository, branch).timeline());
     }
     const token = environment.EFFECT_CI_API_TOKEN;
@@ -310,7 +308,7 @@ export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unkno
     const push = pushedBranch(event.payload, this.env);
     if (push) {
       await step.do("arm schedule", async () => {
-        const schedules = (this.ctx.exports as unknown as { readonly RepositorySchedule: DurableObjectNamespace<RepositorySchedule> }).RepositorySchedule;
+        const schedules = (this.ctx.exports as unknown as { readonly Branch: DurableObjectNamespace<Branch> }).Branch;
         const armed = await armRepositorySchedule(this.env, scheduleAlarm(schedules), push);
         console.info("[schedule] armed", { repo: push.repo, ...armed });
         return armed;
@@ -334,7 +332,7 @@ const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): Required
     path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path } : undefined;
 };
 
-/** Supersede per check, by inputs, on the pushed branch (BranchCoordinator). */
+/** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
   const repo = artifactsRepoName(host, parameters.repository);
@@ -342,7 +340,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   using artifacts = await host.ARTIFACTS.get(repo);
   const { defaultBranch } = await artifacts.info();
   return Cloudflare.branchSupersede({
-    namespace: (exports as { readonly BranchCoordinator: DurableObjectNamespace }).BranchCoordinator,
+    namespace: (exports as { readonly Branch: DurableObjectNamespace }).Branch,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), check: isCheckRun,
   });
@@ -475,7 +473,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // No workspace cache: the run's image is its environment. A check's Container
     // starts from it and checks the commit out itself.
     cache: false,
-    // Supersede per check, by inputs, on the pushed branch (BranchCoordinator). The
+    // Supersede per check, by inputs, on the pushed branch (the Branch Object). The
     // protected default branch never cancels; its commits go through the merge queue.
     supersede: (environment, context) => runSupersede(environment, context),
     // Each command runs in its Container's Durable Object, which sends the run its result
@@ -631,7 +629,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const queue = event.payload.trigger === "remote" ? (event.payload.queue as { readonly base?: unknown } | undefined)?.base : undefined;
       const repo = artifactsRepoName(environment, event.payload.repository);
       if (repo && typeof queue === "string")
-        await nudgeQueue((this.ctx.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, queue)
+        await nudgeQueue((this.ctx.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, queue)
           .catch(error => console.warn("[merge-queue] nudge failed", { repo, queue, error: String(error) }));
       if (deployCredentialsEnabled(environment))
         await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },

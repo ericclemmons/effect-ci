@@ -72,12 +72,12 @@ export const startScheduledRun = async (
 };
 
 /** After a push to `repo`'s default branch: arm or disarm the repository's schedule from its `.agents/ci.ts`. */
-/** The repository's alarm: arms the next tick of `cron`, or disarms when it is undefined. */
+/** The repository's alarm (its default branch's `Branch` Object): arms the next tick of `cron`, or disarms when it is undefined. */
 export interface ScheduleAlarm { set(repo: string, cron: string | undefined): Promise<number | undefined> }
 
 export const armRepositorySchedule = async (
   environment: ArtifactsEnvironment,
-  alarm: (repo: string) => ScheduleAlarm,
+  alarm: (repo: string, defaultBranch: string) => ScheduleAlarm,
   push: { readonly repo: string; readonly ref: string; readonly after: string },
 ): Promise<{ readonly cron?: string; readonly next?: number } | { readonly skipped: string }> => {
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
@@ -86,6 +86,6 @@ export const armRepositorySchedule = async (
   if (push.ref !== `refs/heads/${defaultBranch}`) return { skipped: "not the default branch" };
   const source = await readWorkflowSource(artifacts, push.after, environment.EFFECT_CI_PROJECT_ROOT ?? ".");
   const cron = source === undefined ? undefined : scheduleExport(source);
-  const next = await alarm(push.repo).set(push.repo, cron);
+  const next = await alarm(push.repo, defaultBranch).set(push.repo, cron);
   return { ...(cron ? { cron } : {}), ...(next ? { next } : {}) };
 };
