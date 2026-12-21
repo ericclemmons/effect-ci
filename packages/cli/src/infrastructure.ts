@@ -4,6 +4,9 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
+import { freshAccessToken } from "./git-credential.ts"
+import { readUserConfig, runLogin } from "./login.ts"
+import { cachedAccessToken } from "./remote-auth.ts"
 
 export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSource | undefined => {
   for (let directory = dirname(from); directory !== dirname(directory); directory = dirname(directory)) {
@@ -15,21 +18,39 @@ export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSourc
   }
 }
 
-export const runInfrastructure = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }) => {
+export interface SetupDependencies {
+  readonly deploy?: (source: HostSource, options: { plan: boolean; adopt: boolean }) => Promise<unknown>
+  /** A person is at the terminal (and not CI): only then does setup sign in. */
+  readonly interactive?: boolean
+  /** The existing Access session for the host, never prompting. */
+  readonly accessToken?: (url: string) => string | undefined
+  /** The host \`ci login\` remembered. */
+  readonly configured?: () => string | undefined
+  /** \`ci login <url>\`; the second argument signs in without a browser when the session is still valid. */
+  readonly login?: (url: string, existingSession: boolean) => Promise<void>
+  readonly log?: (line: string) => void
+}
+
+const defaultLogin = (url: string, existingSession: boolean) =>
+  runLogin([url], existingSession ? { login: () => "the existing Access session" } : {})
+
+export const runInfrastructure = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }, deps: SetupDependencies = {}) => {
+  const log = deps.log ?? console.log
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
     adopt: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    console.log(`ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
+    log(`ci setup [--name <worker>] [--email <address>] [--plan] [--adopt]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
 container, Access application, and the API tokens that give runs on main
 short-lived deploy credentials.
 
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
-Rerun pnpx effect-ci@latest setup to update the host.
+In a terminal, setup then signs you in to the host (ci login) unless your Access
+session for it is still valid. Rerun pnpx effect-ci@latest setup to update the host.
 
 --name <worker>          Host name (default effect-ci)
 --email <address>        Who may sign in (repeatable; default: your cf login email)
@@ -49,15 +70,66 @@ Deployment state is kept in ~/.config/effect-ci. Artifacts repositories are reta
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
-  const { deployHost } = await import("@effect-ci/app/infrastructure")
-  const result = await deployHost(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false })
-  if ((values.format ?? options.format) === "json") console.log(JSON.stringify({ ok: true, command: "setup", ...result }))
-  else console.log(setupText(result as SetupResult))
+  const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
+  const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false }) as SetupResult
+  if ((values.format ?? options.format) === "json") {
+    log(JSON.stringify({ ok: true, command: "setup", ...result, ...("plan" in result ? {} : { githubActions: githubActionsSettings(result) }) }))
+    return
+  }
+  if ("plan" in result) return log(setupText(result))
+  const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
+  if (!interactive) return log(setupText(result))
+  log(deployedText(result).join("\n"))
+  const origin = new URL(result.url).origin
+  const session = freshAccessToken((deps.accessToken ?? cachedAccessToken)(result.url))
+  const remembered = (deps.configured ?? (() => readUserConfig().remoteUrl))()
+  if (session && remembered !== undefined && new URL(remembered).origin === origin) log(`Already signed in to ${origin}.`)
+  else {
+    log(session ? `Checking your Access session for ${origin}…` : `Signing in to ${origin} (ci login)…`)
+    try { await (deps.login ?? defaultLogin)(result.url, session) } catch (error) {
+      throw new Error(`The host is deployed, but signing in failed: ${error instanceof Error ? error.message : String(error)}\nRun: ci login ${result.url}`)
+    }
+  }
+  log(["", ...nextText(result, true)].join("\n"))
 }
 
 type SetupResult =
   | { readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }> }
   | { readonly host: string; readonly url: string; readonly credentialsFile: string }
+
+type Deployed = Extract<SetupResult, { readonly url: string }>
+
+/** Where the GitHub Actions bridge (examples/github-actions-bridge) gets each value. Never the secret values. */
+export const githubActionsSettings = (result: Deployed) => ({
+  variables: { EFFECT_CI_REMOTE_URL: result.url },
+  secrets: { CF_ACCESS_CLIENT_ID: result.credentialsFile, CF_ACCESS_CLIENT_SECRET: result.credentialsFile },
+  commands: githubActionsCommands(result.credentialsFile),
+})
+
+const shellQuote = (value: string) => /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
+
+/** Copies the host's values into the current GitHub repository; secrets travel through stdin, never argv or output. */
+export const githubActionsCommands = (credentialsFile: string): ReadonlyArray<string> => [
+  `set -a; . ${shellQuote(credentialsFile)}; set +a`,
+  `gh variable set EFFECT_CI_REMOTE_URL --body "$EFFECT_CI_REMOTE_URL"`,
+  `printf %s "$CF_ACCESS_CLIENT_ID" | gh secret set CF_ACCESS_CLIENT_ID`,
+  `printf %s "$CF_ACCESS_CLIENT_SECRET" | gh secret set CF_ACCESS_CLIENT_SECRET`,
+]
+
+const deployedText = (result: Deployed) => [`Effect CI host ${result.host} is deployed at ${result.url}`,
+  `Agent token: ${result.credentialsFile}`]
+
+const nextText = (result: Deployed, signedIn: boolean) => [
+  "Next:",
+  ...(signedIn ? [] : [`  ci login ${result.url}`]),
+  `  git push ${result.url}/git/<repo>.git main    # or: ci push`,
+  "",
+  "GitHub Actions (examples/github-actions-bridge), in your repository:",
+  `  EFFECT_CI_REMOTE_URL     variable  ${result.url}`,
+  `  CF_ACCESS_CLIENT_ID      secret    from ${result.credentialsFile}`,
+  `  CF_ACCESS_CLIENT_SECRET  secret    from ${result.credentialsFile}`,
+  ...githubActionsCommands(result.credentialsFile).map(command => `  ${command}`),
+]
 
 /** What a person sees after `setup`: the plan's changes, or where the host is and what to run next. */
 export const setupText = (result: SetupResult): string => {
@@ -68,8 +140,5 @@ export const setupText = (result: SetupResult): string => {
       ...changes.map(step => `  ${step.action} ${step.resource}`),
       ...(changes.length && unchanged ? [`  (${unchanged} unchanged)`] : [])].join("\n")
   }
-  return [`Effect CI host ${result.host} is deployed at ${result.url}`,
-    `Agent token: ${result.credentialsFile}`, "", "Next:",
-    `  ci login ${result.url}`,
-    `  git push ${result.url}/git/<repo>.git main    # or: ci push`].join("\n")
+  return [...deployedText(result), "", ...nextText(result, false)].join("\n")
 }

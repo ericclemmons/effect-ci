@@ -22,8 +22,10 @@ App, no webhook.
 ## Set up
 
 1. [Deploy a host](../../apps/effect-ci/SELF-HOST.md) (`pnpx effect-ci@latest setup`).
-   Setup writes its Access service token to `~/.config/effect-ci/<worker>.env`.
-2. Copy that file's values into the GitHub repository:
+   Setup writes its Access service token to `~/.config/effect-ci/<worker>.env`
+   and prints these commands with that path filled in.
+2. In your repository, copy that file's values into GitHub (secrets go through
+   stdin, never the command line):
 
    ```sh
    set -a; . ~/.config/effect-ci/<worker>.env; set +a

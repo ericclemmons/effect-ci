@@ -21,7 +21,8 @@ const jwtExpiry = (token: string): number | undefined => {
     return typeof payload.exp === "number" ? payload.exp : undefined
   } catch { return undefined }
 }
-const fresh = (token: string | undefined, now: number): token is string => {
+/** A JWT that has not expired (with a minute to spare). */
+export const freshAccessToken = (token: string | undefined, now = Date.now() / 1000): token is string => {
   if (!token) return false
   const exp = jwtExpiry(token)
   return exp === undefined || exp - 60 > now
@@ -66,12 +67,12 @@ export const hostToken = async (origin: string, sources: TokenSources = {}): Pro
   }
   const read = sources.accessToken ?? ((value: string) => cachedAccessToken(value))
   const session = read(origin)
-  if (fresh(session, now)) return session
+  if (freshAccessToken(session, now)) return session
   if (!origin.startsWith("https:")) return undefined
   if (!(sources.interactive ?? (Boolean(process.stderr.isTTY) && !env.CI))) return undefined
   ;(sources.login ?? loginQuietly)(origin)
   const renewed = read(origin)
-  return fresh(renewed, now) ? renewed : undefined
+  return freshAccessToken(renewed, now) ? renewed : undefined
 }
 
 const loginQuietly = (origin: string) => {
