@@ -11,18 +11,25 @@ export type CommitEntry = { readonly file: Uint8Array } | { readonly dir: Readon
 let checkout = "/workspace/repository";
 let entries: Readonly<Record<string, CommitEntry>> = {};
 const needed = new Set<string>();
+// What a plan used that isn't in the commit: such a plan isn't the commit's, so the host plans in a Container.
+const outside = new Set<string>();
 
-export const provide = (cwd: string, files: Readonly<Record<string, CommitEntry>>) => { checkout = cwd; entries = files; needed.clear(); };
+export const provide = (cwd: string, files: Readonly<Record<string, CommitEntry>>) => { checkout = cwd; entries = files; needed.clear(); outside.clear(); };
 export const takeNeeded = (): ReadonlyArray<string> => [...needed];
+export const takeOutside = (): ReadonlyArray<string> => [...outside];
 
 /** The repository path `path` names, or undefined outside the checkout. */
 const inCheckout = (path: unknown): string | undefined => {
   const text = path instanceof URL ? decodeURIComponent(path.pathname) : typeof path === "string" ? path : undefined;
   if (text === undefined) return undefined;
   const absolute = posix.resolve(checkout, text);
-  return absolute === checkout ? "" : absolute.startsWith(`${checkout}/`) ? absolute.slice(checkout.length + 1) : undefined;
+  if (absolute === checkout) return "";
+  if (absolute.startsWith(`${checkout}/`)) return absolute.slice(checkout.length + 1);
+  if (!/^\/(tmp|bundle|dev)(\/|$)/.test(absolute)) outside.add(`reads ${absolute}, outside the checkout`);
+  return undefined;
 };
 const entryAt = (path: string): CommitEntry => {
+  if (path === ".git" || path.startsWith(".git/")) { outside.add(`reads ${path}, which a commit doesn't have`); return { absent: true }; }
   const entry = entries[path];
   if (!entry) needed.add(path);
   return entry ?? { absent: true };
@@ -92,3 +99,11 @@ export { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSy
   mkdirSync, mkdtempSync, openSync, promises, readFile, readSync, renameSync, rmSync, rmdirSync, symlinkSync, unlinkSync, utimesSync, writeFile,
   writeFileSync, writeSync } from "node:fs";
 export default { ...real, existsSync, readFileSync, readdirSync, statSync, lstatSync, realpathSync, globSync };
+
+/** The project's `node:child_process`: a plan that runs a command depends on more than the commit. */
+const noCommand = (name: string) => (command: unknown): never => {
+  outside.add(`runs a command as it plans (${name} ${String(command).slice(0, 80)})`);
+  throw new Error(`${name} isn't available in the plan sandbox`);
+};
+export const [exec, execFile, execFileSync, execSync, fork, spawn, spawnSync] =
+  ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"].map(noCommand) as Array<(command: unknown) => never>;
