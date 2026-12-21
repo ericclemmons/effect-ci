@@ -385,6 +385,12 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     const outcome = await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
     if (outcome !== "running") {
+      // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
+      if (outcome === "failed") {
+        const status = await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
+        const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
+        if (typeof message === "string") for (const line of eventLines({ error: { message } })) progress(line);
+      }
       progress(outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed`);
       return outcome;
     }
