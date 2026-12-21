@@ -20,7 +20,7 @@ import { makeHostAttemptHandler, type HostAttemptHandler } from "./host-attempt.
 export { makeHostAttemptHandler, type HostAttemptHandler, type HostAttemptContext } from "./host-attempt.ts"
 import { makeCommandStepExecutor } from "./command-step.ts"
 import { executeRecordedCommandStep } from "./recorded-command-step.ts"
-import { commandFailure } from "./command-error.ts"
+import { commandFailure, nativeCommandError } from "./command-error.ts"
 import { cacheIdentity } from "./cache-identity.ts"
 import { taskCacheProgram } from "@effect-ci/ci/task-cache"
 import { makeActionExecutor } from "./action-step.ts"
@@ -1766,7 +1766,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             }
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
             const result = { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr }
-            if (result.exitCode !== 0) throw commandFailure({ stepId, command, workspace }, result)
+            // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
+            if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)
             if (result.stderr) onOutput("stderr", result.stderr)
             return result

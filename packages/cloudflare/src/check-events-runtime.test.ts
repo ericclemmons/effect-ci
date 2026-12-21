@@ -73,7 +73,9 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
         assert.ok(status.output.length < 300_000, String(status.output.length))
       } else {
         assert.equal(status.status, "errored", JSON.stringify(status))
-        if (mode === "nonzero") assert.match(status.error.message, /7|original failure/)
+        // The failed command's output reaches the run's error (and `git push`), not only "Command failed (7)".
+        if (mode === "nonzero") for (const part of ["[effect-ci-command-error-v1]", "original failure", "xxxend", '"exitCode":7'])
+          assert.ok(status.error.message.includes(part), `${part} in ${status.error.message}`)
       }
       const actual = await call("inspect", mode)
       assert.equal(actual.launches, 1, `${mode}: the command ran once`)
