@@ -29,7 +29,7 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
-import { keepSettings, liveSettings } from "./live-settings.ts"
+import { keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, deployedContent, workflowImages } from "./workflow-images.ts"
@@ -62,11 +62,20 @@ const assertCanCreateTokens = async (token: string, source: "token" | "login") =
   cf auth login --force`)
 }
 
+/** The effect-ci version a deploy of `source` puts on the host. */
+const sourceVersion = (source: HostSource): string => source.kind === "prebuilt" ? source.cliVersion
+  : (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
+
 /** Authenticate with the cf login and default the operator to the logged-in user. For the host itself
- * (`host`), settings this deploy doesn't name stay as the live host has them. */
-export const prepareDeployment = async (options: { readonly host?: boolean } = {}) => {
+ * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
+ * older than the live host is refused. */
+export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource } = {}) => {
   const login = await cloudflareLogin()
-  if (options.host) keepSettings(process.env, await liveSettings(login, process.env.EFFECT_CI_WORKER_NAME || "effect-ci", process.env))
+  if (options.host) {
+    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env)
+    if (options.source) refuseOlder(process.env, name, live?.version, sourceVersion(options.source), options.source.kind)
+    keepSettings(process.env, live?.settings ?? {})
+  }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
     if (deployFromMain()) await assertCanCreateTokens(login.token, process.env.CLOUDFLARE_API_TOKEN ? "token" : "login")
@@ -282,8 +291,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
-  const cliVersion = source.kind === "prebuilt" ? source.cliVersion : yield* Effect.promise(() => publishedCliVersion(
-    (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version))
+  const cliVersion = source.kind === "prebuilt" ? source.cliVersion : yield* Effect.promise(() => publishedCliVersion(sourceVersion(source)))
   const worker = yield* Cloudflare.Worker("Host", {
     name: profile.name, workersDev: true,
     entrypoints: { GitCheckoutOutbound: {}, CredentialOutbound: {}, TaskCacheOutbound: {} },
@@ -318,6 +326,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       }) } : {}),
       EFFECT_CI_PROJECT_ROOT: profile.root, ...(profile.instance ? { EFFECT_CI_INSTANCE_TYPE: profile.instance } : {}),
       EFFECT_CI_CLI_VERSION: cliVersion,
+      // What deployed this host, which a source deploy may be before npm has it: an older one is refused.
+      EFFECT_CI_HOST_VERSION: sourceVersion(source),
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
@@ -399,7 +409,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }))
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  await prepareDeployment({ host: true })
+  await prepareDeployment({ host: true, source })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",

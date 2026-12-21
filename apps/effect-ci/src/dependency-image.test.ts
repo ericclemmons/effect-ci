@@ -121,7 +121,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const name = await dependencyImageName("app", dependencies);
   const { key } = dependencies;
   const choose = (current: DependencyImage | undefined, landed: boolean) =>
-    chooseDependencies({ repo: "app", landed: async () => landed, key: async () => dependencies, current: async () => current });
+    chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => dependencies, current: async () => current });
   // An unlanded branch: never builds, installs, and says why.
   const branch = await choose(undefined, false);
   assert.equal(branch.build, undefined);
@@ -140,7 +140,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.equal((await choose({ image: { name, ref: "ref-a", key }, failed: { name: "y", run: "r" } }, false)).imageRef, "ref-a");
   // The host has a newer CLI: the image is used as it is, and a landed run builds the one with that CLI.
   const newer = { ...dependencies, cliVersion: "2.0.0" };
-  const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
+  const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
   assert.deepEqual(await upgraded(false), { key, imageRef: "ref-a" });
   assert.deepEqual(await upgraded(true), { key, imageRef: "ref-a", build: { name: await dependencyImageName("app", newer), dependencies: newer } });
 });
@@ -302,4 +302,11 @@ test("a check in its project's image installs nothing and runs the project's scr
     writeFileSync(dependencyScripts.replace("/workspace", root), "set -e\nfalse\n");
     assert.notEqual(run({ EFFECT_CI_DEPENDENCY_KEY: "key-1" }).status, 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a run that gave up on a slow read has no image and starts no build, and its landing agrees with it", async () => {
+  const image = { name: "dependencies-a", ref: "ref-a", key: "a" };
+  const queued = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
+  assert.deepEqual(queued, { reason: "the host took too long to read the commit's dependencies" });
+  assert.equal(landedDependencies({ key: "a", imageRef: "ref-a" }, queued).imageRef, undefined);
 });

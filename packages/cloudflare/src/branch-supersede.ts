@@ -632,6 +632,10 @@ type AskedCheck = Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" |
 /** It runs a `CI.always` step: no pass stands in for it. */
 const runsAlways = (check: Pick<SupersededCommand, "command">) => check.command.includes(alwaysCheckMarker)
 
+/** A person just approved it: it runs. An older pass, from before something else shipped, never
+ * stands in for that answer. */
+const justApproved = (check: Pick<SupersededCommand, "command">) => check.command.includes(CIInternal.approvedRequestPrefix)
+
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */
 const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt, result: CheckResult, why: string): Promise<CheckResult> => {
   const id = `${check.run}\n${proven.key}`
@@ -690,12 +694,13 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
 
   // The merge queue passed this exact commit and landed it: that pass is this run's.
   // (Only awaited when there is one: an extra await here reorders BranchState's log writes.)
-  const landed = options.landedFrom && !runsAlways(check) ? await landedResult(options, check) : undefined
+  const fresh = runsAlways(check) || justApproved(check)
+  const landed = options.landedFrom && !fresh ? await landedResult(options, check) : undefined
   if (landed) return landed
 
   // An earlier run's attempt that counts for this commit.
-  const earlier = runsAlways(check) ? undefined : await coordinator.latest(key, check.run)
-  const queued = options.landings && !earlier && !runsAlways(check) ? await queuedResult(options, check) : undefined
+  const earlier = fresh ? undefined : await coordinator.latest(key, check.run)
+  const queued = options.landings && !earlier && !fresh ? await queuedResult(options, check) : undefined
   if (queued) return queued
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
     const changes = await options.changes(earlier.commit, check.commit)

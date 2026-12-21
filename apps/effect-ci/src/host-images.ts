@@ -17,6 +17,8 @@
  * retries it. Images a run built are kept while a run used them in the last 14
  * days; each build deletes the rest from the registry and the host's list. */
 
+import { checkedBefore } from "./standalone-program.ts"
+
 /** The Workflow step API the image path uses. */
 export interface ImageSteps {
   do<T>(name: string, callback: () => Promise<T>): Promise<T>
@@ -115,8 +117,8 @@ export const inRequiredImage = async <P, R>(
         return []
       }))
     }
-    const chosen = await dependencies(needed)
-    return await run({ ...event, payload: { ...event.payload, image, imageName: needed.name, imageRef: chosen.imageRef ?? ref,
+    const chosen = await dependencies(needed), checked = checkedBefore(error)
+    return await run({ ...event, payload: { ...event.payload, image, ...(checked.length ? { checked } : {}), imageName: needed.name, imageRef: chosen.imageRef ?? ref,
       dependencies: { ...chosen, fallback: ref } } as P }, image)
   }
 }

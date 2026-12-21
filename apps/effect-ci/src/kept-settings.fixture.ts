@@ -29,9 +29,13 @@ globalThis.fetch = async (input: string | URL | Request) => {
   } as Record<string, unknown>)[pathname];
   return result ? Response.json({ success: true, errors: [], messages: [], result }) : Response.json({ success: false, errors: [{ code: 10007, message: "not found" }] }, { status: 404 });
 };
+const app = fileURLToPath(new URL("..", import.meta.url));
+// `SETUP_VERSION`: a packaged CLI of that version (`ci setup`). Without it, this checkout (`deploy host`).
+const { SETUP_VERSION } = process.env;
+const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SETUP_VERSION } as const : { kind: "source", app } as const;
 try {
-  await prepareDeployment({ host: true });
-  const stack = await Effect.runPromise(hostStack({ kind: "source", app: fileURLToPath(new URL("..", import.meta.url)) }).pipe(
+  await prepareDeployment({ host: true, source });
+  const stack = await Effect.runPromise(hostStack(source).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped));
   const resources = stack.resources as Record<string, any>;
   const { env } = resources.Host.Props, secrets = Object.keys(resources.RunSecrets?.Props.secrets ?? {}).sort();

@@ -153,6 +153,18 @@ All settings are optional. Flags win over the environment. `pnpx effect-ci@lates
 lists them. A setting you don't pass keeps the host's current value, on a rerun and
 when the host [deploys itself](#deploy-from-main-with-short-lived-credentials); a new host gets the default.
 
+An older version never replaces a newer host by accident:
+
+```console
+$ pnpx effect-ci@latest setup
+Host effect-ci runs version 0.1.200, and this CLI is the older 0.1.95. Nothing was changed.
+Run this instead, with the same flags:
+  pnpx effect-ci@0.1.200 setup
+To roll back on purpose, add --allow-older.
+```
+
+For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFFECT_CI_ALLOW_OLDER=1` does the same.
+
 | Flag | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name` | `EFFECT_CI_WORKER_NAME` | `effect-ci` | Worker, Workflow, Access application and Artifacts namespace name |
@@ -228,7 +240,7 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - workflows with their own `CI.image`, for now
+  - steps that run in their own `CI.image`, for now
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package
@@ -596,7 +608,8 @@ never rebuilt, and a branch can't choose the image `main` runs in. Give the
 Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
 A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
-in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
+in the named image. When only a later step asks for it, the checks before that step run first, in the
+host's image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
 A host deploy (Docker required) builds every `CI.image` named in the project's
