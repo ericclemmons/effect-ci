@@ -64,8 +64,14 @@ jobs:
           fi
           npm pkg set version="$next"
           echo "next=$next" >> "$GITHUB_OUTPUT"
-      # pnpm pack runs prepack (dist build) and rewrites workspace: specifiers; npm publish does the OIDC exchange.
-      - run: pnpm --filter effect-ci pack --pack-destination "$RUNNER_TEMP"
+      # pack.ts runs pnpm pack and ships Alchemy without workerd; npm publish does the OIDC exchange.
+      - run: node packages/effect-ci/pack.ts "$RUNNER_TEMP"
+      # pnpm refuses a package whose dependencies have install scripts; in a terminal, pnpx would stop and ask.
+      - name: The package installs without a question, and setup starts
+        run: |
+          mkdir "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty" && echo '{"private":true}' > package.json
+          pnpm add --config.strict-dep-builds=true --config.minimum-release-age=0 "$RUNNER_TEMP"/effect-ci-*.tgz
+          for chunk in node_modules/effect-ci/dist/chunks/infrastructure*.js; do node "$chunk"; done
       - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public
       # Pushes made with GITHUB_TOKEN don't start workflows, so this commit doesn't publish again.
       - name: Commit, tag and release

@@ -11,8 +11,6 @@ cf auth login
 pnpx effect-ci@latest setup
 ```
 
-pnpm 12 first asks `Choose which packages to build` (`workerd`): press Enter, setup doesn't need it.
-
 That deploys the host from npm: no clone, no build, no Docker. In a terminal it
 then signs you in (`effect-ci login`), unless your Access session for that host is
 still valid. A browser tab opens; if none does, open the link setup prints:
@@ -278,6 +276,10 @@ JWT signed by your team with the host app's audience, or the host API token.
 Setup pins the team: it reads `https://<team>.cloudflareaccess.com` from Access's
 login redirect and stores it as the Worker secret `EFFECT_CI_ACCESS_ISSUER`. A JWT
 from any other team, a host without that secret, or an expired token gets a 401.
+
+Cloudflare's security page warns of an "Overprovisioned Access Policy" for `/git` and `/events`.
+That's expected: Git and event senders can't use the browser sign-in, so the Worker checks each
+request itself: the sign-in above for `/git`, a signature or shared secret for `/events`.
 
 ```console
 $ curl -si https://effect-ci.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
