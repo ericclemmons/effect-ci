@@ -355,7 +355,7 @@ export default CI.on({
 })`
 // The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
 const matrix = [
-  { name: "Fast", href: "#speed", typical: "Cache keys, concurrency groups and sharding, by hand", effect: "Reuses every check whose inputs didn't change" },
+  { name: "Fast", href: "#speed", typical: "Cache keys, concurrency groups and sharding, by hand", effect: "Reuses a check whose inputs didn't change, on its branch and on main" },
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
   { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
