@@ -28,6 +28,7 @@ import { join, relative } from "node:path"
 import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { hostProfile } from "./host-profile.ts"
+import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, workflowImages } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
@@ -240,8 +241,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
-  const cliVersion = source.kind === "prebuilt" ? source.cliVersion :
-    (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
+  const cliVersion = source.kind === "prebuilt" ? source.cliVersion : yield* Effect.promise(() => publishedCliVersion(
+    (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version))
   const worker = yield* Cloudflare.Worker("Host", {
     name: profile.name, workersDev: true,
     // Deletes Container snapshots no run reuses, and orphans (snapshot-sweep.ts).
