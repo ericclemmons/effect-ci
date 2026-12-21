@@ -81,6 +81,14 @@ export interface WorkflowStepConfig {
    * A host bills provisioned memory, so ask for what the step uses. Locally it does nothing.
    */
   readonly memory?: `${number} GiB`
+  /**
+   * On a host, each step's commands run as that step's own user, without `sudo`, so they
+   * can't read the CLI's or another step's environment. `true` runs this step's commands as
+   * the image user with `sudo`, as on `ubuntu-latest` (`sudo apt-get install`). They are
+   * outside that isolation: with `sudo`, they can read any process's environment while they
+   * run. Prefer `CI.image` for system packages. Locally it does nothing.
+   */
+  readonly sudo?: boolean
 }
 
 export type StepOptions = WorkflowStepConfig
@@ -2070,7 +2078,7 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
   supportsEnv: true,
-  execute: ({ bindings, command, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  execute: ({ bindings, command, onOutput, options, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     // This descriptor belongs to the current runtime/reporter process pair.
@@ -2095,7 +2103,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     // On a host, the launcher runs it as its step's own uid (step-users.ts): no other
     // step's command, nor this one, can read this process's or each other's environment.
     const spawner = process.env[stepSpawnerVariable]
-    const asStepUser = spawner ? spawnAsStepUser(spawner, { step: stepId, command, cwd: workspace.cwd, env }) : undefined
+    const asStepUser = spawner ? spawnAsStepUser(spawner, { step: stepId, command, cwd: workspace.cwd, env, ...(options.sudo === true ? { sudo: true } : {}) }) : undefined
     const child: CommandProcess = asStepUser
       ?? spawn(command, { cwd: workspace.cwd, env, shell: true, stdio: ["inherit", "pipe", "pipe"] })
 
@@ -2845,6 +2853,8 @@ const makeRuntime = (
                 ...(definitionOptions?.timeout === undefined
                   ? {}
                   : { timeout: definitionOptions.timeout }),
+                // Who the command runs as on a host (step-users.ts): the step's own user, or with sudo.
+                ...(definitionOptions?.sudo === true ? { sudo: true } : {}),
               },
               stepId,
               workflowId,

@@ -12,10 +12,12 @@
 // over a Unix socket in a directory only that user can open
 // (`EFFECT_CI_STEP_SPAWNER`). Step uids share the image user's group, and files are
 // group-writable (umask 002), so steps share the checkout and HOME as before.
-// Step uids have no sudo.
+// Step uids have no sudo; a step that asks for it (`CI.step(…, { sudo: true })`) runs as the
+// image user, with its sudo, outside that isolation. A step without it that runs `sudo` fails
+// with a hint to use `CI.image` or `{ sudo: true }`.
 //
 // Protocol: one connection per command. The CLI sends one JSON line,
-// `{ step, command, cwd, env }`; the launcher answers with JSON lines `{ o }`
+// `{ step, command, cwd, env, sudo? }`; the launcher answers with JSON lines `{ o }`
 // (stdout), `{ e }` (stderr), and last `{ exit, signal }` or `{ error }`.
 // Closing the connection stops the command and its process group.
 import { EventEmitter } from "node:events"
@@ -62,6 +64,8 @@ const stream = (): StepUserStream => {
  * `close` (code) like a ChildProcess, or `error` when the launcher cannot run it. */
 export const spawnAsStepUser = (socket: string, request: {
   readonly step: string; readonly command: string; readonly cwd: string; readonly env: NodeJS.ProcessEnv
+  /** `CI.step(…, { sudo: true })`: as the image user, with its `sudo`, outside the isolation. */
+  readonly sudo?: boolean
 }): StepUserProcess => {
   const child = Object.assign(new EventEmitter(), {
     stdout: stream(), stderr: stream(), exitCode: null as number | null, signalCode: null as string | null,
@@ -159,13 +163,25 @@ const server = createServer(connection => {
     if (end < 0) return
     let request
     try { request = JSON.parse(buffer.slice(0, end)) } catch { send({ error: "Malformed step request" }); return connection.end() }
+    const sudo = request.sudo === true
     child = spawn(String(request.command), { shell: true, cwd: request.cwd, env: request.env,
-      uid: uidOf(String(request.step)), gid: owner.gid, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+      uid: sudo ? owner.uid : uidOf(String(request.step)), gid: owner.gid, detached: true, stdio: ["ignore", "pipe", "pipe"] })
     if (child.pid) groups.add(child.pid)
+    let deniedSudo = false
     child.stdout.setEncoding("utf8").on("data", data => send({ o: data }))
-    child.stderr.setEncoding("utf8").on("data", data => send({ e: data }))
+    child.stderr.setEncoding("utf8").on("data", data => {
+      if (!sudo && /^sudo: |is not in the sudoers file/m.test(data)) deniedSudo = true
+      send({ e: data })
+    })
     child.once("error", error => { send({ error: error.message }); connection.end() })
-    child.once("close", (exit, signal) => { groups.delete(child.pid); send({ exit, signal }); connection.end() })
+    child.once("close", (exit, signal) => {
+      groups.delete(child.pid)
+      if (deniedSudo && exit !== 0) send({ e: "\neffect-ci: step " + JSON.stringify(String(request.step)) + " has no sudo on this host:" +
+        " its commands run as a user of their own, so they can't read another step's secrets. Install system packages" +
+        " with CI.image(...), or give the step sudo with CI.step(..., { sudo: true }) (its commands then run outside that isolation).\n" })
+      send({ exit, signal })
+      connection.end()
+    })
   })
   connection.on("close", () => { if (child?.pid && child.exitCode === null && child.signalCode === null) stop(child.pid) })
 })
