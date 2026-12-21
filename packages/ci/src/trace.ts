@@ -114,16 +114,26 @@ export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
 /** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
 const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)
 
-/**
- * A written folder on the way to a tool's cache, and nothing else: `mkdir -p node_modules/.vite`.
- * On Linux, fspy reports every mkdir as a write, even of a folder that's already there.
- */
-const toolCacheParent = (path: string, written: ReadonlyArray<string>) =>
-  written.some(other => other.startsWith(`${path}/`) && toolCache(other)) &&
-  !written.some(other => other.startsWith(`${path}/`) && !toolCache(other) && !written.some(deeper => deeper.startsWith(`${other}/`) && toolCache(deeper)))
+/** Every folder above `path`, nearest first. */
+const ancestors = function* (path: string) {
+  for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) yield path.slice(0, at)
+}
 
-/** Written paths that are a tool's cache, or only the folders that lead to one. */
-const notInstalls = (written: ReadonlyArray<string>) => (path: string) => toolCache(path) || toolCacheParent(path, written)
+/**
+ * Written paths that are a tool's cache, or only the folders that lead to one: `mkdir -p
+ * node_modules/.vite`. On Linux, fspy reports every mkdir as a write, even of a folder that's
+ * already there. Linear in the writes: a big build writes tens of thousands of paths.
+ */
+const notInstalls = (written: Iterable<string>) => {
+  const list = [...written]
+  // Folders holding a written tool cache.
+  const leadToCache = new Set<string>()
+  for (const path of list) if (toolCache(path)) for (const folder of ancestors(path)) leadToCache.add(folder)
+  // Folders holding a written path that is neither a tool cache nor on the way to one.
+  const holdOther = new Set<string>()
+  for (const path of list) if (!toolCache(path) && !leadToCache.has(path)) for (const folder of ancestors(path)) holdOther.add(folder)
+  return (path: string) => toolCache(path) || (leadToCache.has(path) && !holdOther.has(path))
+}
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 
@@ -260,9 +270,15 @@ const dirDigest = (path: string): string | null => {
   }
 }
 
-/** Whether `path` is `written` or a folder holding a written path. */
-const covers = (path: string, written: ReadonlySet<string>) =>
-  written.has(path) || [...written].some(output => output.startsWith(`${path}/`))
+/** Whether a path is written, or a folder holding a written path. */
+const coverage = (written: Iterable<string>) => {
+  const covered = new Set<string>()
+  for (const path of written) {
+    covered.add(path)
+    for (const folder of ancestors(path)) covered.add(folder)
+  }
+  return (path: string) => covered.has(path)
+}
 
 /**
  * The checkout paths a traced run read (files) and listed (folders), relative to `root`. What it
@@ -275,15 +291,19 @@ const covers = (path: string, written: ReadonlySet<string>) =>
 export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">) => {
   const written = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
   // A tool's cache is written, so its folders are no input, but it is no output either.
-  const cache = notInstalls([...written])
+  const cache = notInstalls(written)
   const writes = new Set([...written].filter(path => !cache(path)))
+  const covers = coverage(written)
   let installed = false
   // A path inside a folder the command made didn't exist before it ran: the command wrote it, even
   // when the tracer saw only a read (macOS `cp` copies with a call fspy doesn't see as a write).
-  const made = (path: string) => [...writes].some(output => path.startsWith(`${output}/`))
+  const made = (path: string) => {
+    for (const folder of ancestors(path)) if (writes.has(folder)) return true
+    return false
+  }
   const input = (path: string): string | undefined => {
     const relativePath = inside(root, path)
-    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath, written) || made(relativePath)) return undefined
+    if (relativePath === undefined || toolCache(relativePath) || covers(relativePath) || made(relativePath)) return undefined
     if (!isInstalledDependency(relativePath)) return relativePath
     installed = true
     return undefined
