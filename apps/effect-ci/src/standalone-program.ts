@@ -49,7 +49,7 @@ export const nextApproval = (approved: ReadonlyArray<HostApproval>, request: Pic
 };
 
 /** The request the workspace CLI reported on stderr, or (an older CLI) its error. */
-const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
+export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
   const output = `${error.output?.stderr ?? ""}\n${error.details ?? ""}`;
   const line = output.split("\n").reverse().find(line => line.startsWith(CIInternal.approvalRequestMarker));
   if (line) {

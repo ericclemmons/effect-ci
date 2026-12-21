@@ -14,7 +14,7 @@ test("BranchCoordinator pushes its events to watching Containers", { timeout: 60
     import {DurableObject} from 'cloudflare:workers';
     export {BranchCoordinator} from './branch-coordinator.ts';
     export class WorkspaceContainer extends DurableObject {
-      async branchEvent(event){const seen=await this.ctx.storage.get('seen')??[];seen.push(event);await this.ctx.storage.put('seen',seen);}
+      async branchEvent(event){const seen=await this.ctx.storage.get('seen')??[];seen.push(event);await this.ctx.storage.put('seen',seen);return true;}
       async seen(){return await this.ctx.storage.get('seen')??[];}
     }
     export default{async fetch(request,env,ctx){
@@ -48,7 +48,7 @@ test("BranchCoordinator pushes its events to watching Containers", { timeout: 60
 // A watcher is a Durable Object: it can always be reached, so a failed delivery is transient. It is
 // retried and the watcher kept (supersede-events.tla.ts waiterHearsTheFinish). Only a watcher that
 // says it no longer listens is dropped.
-test("BranchCoordinator retries a failed delivery and keeps the watcher; drops one that stopped listening", { timeout: 60_000 }, async () => {
+test("BranchCoordinator retries a failed delivery and keeps the watcher; drops one that does not say it listens", { timeout: 60_000 }, async () => {
   const require = createRequire(import.meta.url)
   const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
@@ -61,21 +61,23 @@ test("BranchCoordinator retries a failed delivery and keeps the watcher; drops o
         const calls=(await this.ctx.storage.get('calls')??0)+1;await this.ctx.storage.put('calls',calls);
         if(calls===1)throw Error('transient');
         const seen=await this.ctx.storage.get('seen')??[];seen.push(event);await this.ctx.storage.put('seen',seen);
-        return !(await this.ctx.storage.get('stopped'));
+        const stopped=await this.ctx.storage.get('stopped');
+        return stopped==='mute'?undefined:!stopped;
       }
-      async stop(){await this.ctx.storage.put('stopped',true);}
+      async stop(how){await this.ctx.storage.put('stopped',how??true);}
       async seen(){return await this.ctx.storage.get('seen')??[];}
     }
     export default{async fetch(request,env,ctx){
       const coordinator=ctx.exports.BranchCoordinator.getByName('repo\\nfeature');
-      for(const name of['check','gone'])await coordinator.watch(ctx.exports.WorkspaceContainer.idFromName(name).toString());
+      for(const name of['check','gone','mute'])await coordinator.watch(ctx.exports.WorkspaceContainer.idFromName(name).toString());
       await ctx.exports.WorkspaceContainer.getByName('gone').stop();
+      await ctx.exports.WorkspaceContainer.getByName('mute').stop('mute');
       await coordinator.push('c1');
       await new Promise(resolve=>setTimeout(resolve,2500));
       await coordinator.push('c2');
       await new Promise(resolve=>setTimeout(resolve,500));
       const seen=async name=>(await ctx.exports.WorkspaceContainer.getByName(name).seen()).map(event=>event.head);
-      return Response.json({check:await seen('check'),gone:await seen('gone')});}}
+      return Response.json({check:await seen('check'),gone:await seen('gone'),mute:await seen('mute')});}}
   ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
   const runtime = new Miniflare({ workers: [{ config: {
     name: "branch-coordinator-retry", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
@@ -84,7 +86,8 @@ test("BranchCoordinator retries a failed delivery and keeps the watcher; drops o
   } }] })
   try {
     const seen = await (await runtime.dispatchFetch("https://fixture.invalid")).json() as Record<string, Array<string>>
-    // c1 failed once for each, then landed; c2 reaches the watcher that still listens, not the other.
-    assert.deepEqual(seen, { check: ["c1", "c2"], gone: ["c1"] })
+    // c1 failed once for each, then landed; c2 reaches the watcher that still listens, not the one
+    // that said it stopped, nor one that didn't say it listens (no older Containers to keep).
+    assert.deepEqual(seen, { check: ["c1", "c2"], gone: ["c1"], mute: ["c1"] })
   } finally { await runtime.dispose() }
 })
