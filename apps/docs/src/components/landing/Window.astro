@@ -10,7 +10,7 @@ const { title, split = false, play = true, light = false } = Astro.props
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="title">{title}</span>
-    {play && <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>}
+    {play && <button type="button" class="replay" data-replay-btn aria-label={title ? `Replay ${title}` : "Replay"}>↻ replay</button>}
   </figcaption>
   <div class="content"><slot /></div>
 </figure>
