@@ -22,9 +22,7 @@ const repository = fileURLToPath(new URL("../../../", import.meta.url));
 // Reads the project on disk through the test's own service, as the host reads the pushed commit.
 const worker = `
 import { planInIsolate } from "./plan-isolate.ts";
-import { landManifests, manifestScopes, planEvent, workflowManifest } from "./plan-manifest.ts";
-const stored = new Map();
-const store = { manifest: async (repo, key) => stored.get(repo + key), setManifest: async (repo, key, value) => { stored.set(repo + key, structuredClone(value)); } };
+import { planEvent, workflowManifest } from "./plan-manifest.ts";
 /** Artifacts, over a local Git repository. */
 const artifacts = { get: async repo => {
   const git = async (...args) => (await fetch("http://git/" + encodeURIComponent(repo) + "/" + args.map(encodeURIComponent).join("/"))).arrayBuffer();
@@ -40,12 +38,8 @@ const artifacts = { get: async repo => {
 const plans = { workflowPath: ".agents/ci.ts", goals: [], cwd: "/workspace/repository" };
 export default { async fetch(request, env) {
   if (new URL(request.url).pathname === "/push") {
-    const { repo, revision, run, landed } = await request.json();
-    const started = performance.now();
-    const manifest = await workflowManifest({ ...plans, loader: env.LOADER, artifacts, store, repo, revision, event: planEvent(run), scopes: main => manifestScopes(run.ref, main) });
-    const ms = performance.now() - started;
-    if (landed) await landManifests(store, repo, revision, [{ ...plans, event: planEvent(run) }, { ...plans, event: planEvent(landed) }]);
-    return Response.json({ ...manifest, ms });
+    const { repo, revision, run } = await request.json();
+    return Response.json(await workflowManifest({ ...plans, loader: env.LOADER, artifacts, repo, revision, event: planEvent({ ...run, revision }) }));
   }
   const { project, ...options } = await request.json();
   const read = async path => {
@@ -82,7 +76,7 @@ const gitObject = (url: string) => {
   return new Response(execFileSync("git", args, { cwd: repo }));
 };
 type Planned = { planned?: { plan: { plan: { nodes: ReadonlyArray<{ id: string; condition?: unknown }> }; error?: { message: string } }; targets: Record<string, string> };
-  goals: ReadonlyArray<string>; reads: ReadonlyArray<string>; dirs: ReadonlyArray<string>; refused?: string; reused?: true; timings?: unknown };
+  goals: ReadonlyArray<string>; reads: ReadonlyArray<string>; dirs: ReadonlyArray<string>; refused?: string; timings?: unknown };
 const plan = async (project: string, options: { event?: { name: string; ref?: string }; image?: string } = {}) =>
   (await host.dispatchFetch("http://host/", { method: "POST", body: JSON.stringify({ project, ...options }) })).json() as Promise<Planned>;
 
@@ -125,65 +119,153 @@ const history = () => {
     git("add", "-A"); git("commit", "-qm", "change");
     return git("rev-parse", "HEAD");
   };
-  const candidate = (revision: string) => ({ ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } });
-  const push = async (revision: string, run: object, landed?: object) =>
-    (await host.dispatchFetch("http://host/push", { method: "POST", body: JSON.stringify({ repo, revision, run, ...(landed ? { landed } : {}) }) })).json() as Promise<Planned & { ms: number }>;
-  return { commit, push, queue: (revision: string) => push(revision, candidate(revision)),
-    land: (revision: string) => push(revision, { ref: "refs/heads/main" }, candidate(revision)), dispose: () => rmSync(repo, { recursive: true, force: true }) };
+  const push = async (revision: string, run: object = { ref: "refs/heads/main" }) =>
+    (await host.dispatchFetch("http://host/push", { method: "POST", body: JSON.stringify({ repo, revision, run }) })).json() as Promise<Planned>;
+  return { repo, commit, push, queue: (revision: string) => push(revision, { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } }),
+    dispose: () => rmSync(repo, { recursive: true, force: true }) };
 };
 const ids = (planned: Planned) => planned.planned!.plan.plan.nodes.map(node => node.id);
 
-// 69710386 → f7fa73c0: only a host source file and a package version changed, and the queue run planned again.
-test("a commit that changes nothing a plan read reuses it, in the queue and on main; one that does plans again", async () => {
-  const { commit, queue, land, push, dispose } = history();
+/** A ci.ts that always runs `build`, and `test` when `more`, which `top` works out as the module loads. */
+const withTop = (top: string) => ({ ".agents/ci.ts": `import * as CI from "@effect-ci/ci"
+${top}
+export const build = CI.step("build", function* () {})
+export const test = CI.step("test", function* () {})
+export default CI.workflow("x", function* () { yield* build; if (more) yield* test })
+` });
+/** Plans `files` as one commit, twice: a second plan is as good as the first. */
+const planned = async (files: Record<string, string>) => {
+  const { commit, push, dispose } = history();
   try {
-    const first = commit({ "apps/effect-ci/src/standalone-program.ts": "1", "packages/effect-ci/package.json": '{"version":"0.1.174"}' });
-    assert.equal((await queue(first)).reused, undefined);
-    const landed = await land(first);
-    assert.equal(landed.reused, undefined, "main's push has its own handler: it never takes the candidate's plan");
-    const second = commit({ "apps/effect-ci/src/standalone-program.ts": "2", "packages/effect-ci/package.json": '{"version":"0.1.175"}' });
-    const candidate = await queue(second);
-    assert.equal(candidate.reused, true);
-    assert.ok(ids(candidate).includes("check") && !ids(candidate).includes("deploy host"), "the MergeQueue handler's plan");
-    const again = await land(second);
-    assert.equal(again.reused, true);
-    assert.deepEqual(again.planned, landed.planned);
+    const revision = commit(files);
+    const [first, second] = [await push(revision), await push(revision)];
+    assert.deepEqual([second.refused, second.planned], [first.refused, first.planned]);
+    return first;
+  } finally { dispose(); }
+};
 
-    // Each thing the plan depends on: the Dockerfile its image is named after, and the ref.
-    const third = commit({ [dockerfile]: `${readFileSync(join(repository, dockerfile), "utf8")}\nRUN true\n` });
-    assert.equal((await land(third)).reused, undefined, "a changed Dockerfile");
-    assert.equal((await push(third, { ref: "refs/heads/release" })).reused, undefined, "another branch's push");
-    assert.equal((await push(commit({ "README.md": "x" }), { ref: "refs/heads/release" })).reused, true, "the same branch's next push");
+test("a commit that adds a file ci.ts looks for at its top level plans the check it needs, on a branch and in the queue", async () => {
+  const { commit, push, queue, dispose } = history();
+  try {
+    const without = commit(withTop(`import { existsSync } from "node:fs"\nconst more = existsSync("flag" + ".txt")`));
+    for (const run of [push, queue]) assert.deepEqual(ids(await run(without)), ["build"]);
+    const added = commit({ "flag.txt": "x" });
+    for (const run of [push, queue]) assert.deepEqual(ids(await run(added)), ["build", "test"]);
   } finally { dispose(); }
 });
 
-test("main never takes the plan of a commit that hasn't landed", async () => {
-  const { commit, queue, land, push, dispose } = history();
+test("a merge-queue candidate's plan sees its own commit", async () => {
+  const { commit, queue, dispose } = history();
   try {
-    const main = { ref: "refs/heads/main" };
-    const unlanded = commit({ "a.txt": "1" });
-    await queue(unlanded);
-    await push(unlanded, main);
-    await push(unlanded, { ref: "refs/heads/feature" });
-    const next = commit({ "a.txt": "2" });
-    assert.equal((await queue(next)).reused, undefined, "the next candidate");
-    assert.equal((await land(next)).reused, undefined, "main's own run");
-    assert.equal((await queue(commit({ "a.txt": "3" }))).reused, true, "once it landed");
+    const revision = commit({ ".agents/ci.ts": `import * as CI from "@effect-ci/ci"
+const { merge_group } = JSON.parse(process.env.EFFECT_CI_EVENT_PAYLOAD!)
+export const build = CI.step(["build", process.env.GITHUB_REF!.split("/").pop(), merge_group.head_sha].join(" "), function* () {})
+export default CI.workflow("x", function* () { yield* build })\n` });
+    assert.deepEqual(ids(await queue(revision)), [`build ${revision} ${revision}`]);
   } finally { dispose(); }
 });
 
-for (const [what, code, reason] of [
-  ["runs a command", `import { execSync } from "node:child_process"\ntry { execSync("git rev-parse HEAD") } catch {}`, /runs a command as it plans \(execSync git rev-parse HEAD\)/],
-  ["reads Git data", `import { existsSync } from "node:fs"\nexistsSync(".git/HEAD")`, /reads \.git\/HEAD/],
-  ["reads outside the checkout", `import { existsSync } from "node:fs"\nexistsSync("/etc/hosts")`, /reads \/etc\/hosts, outside the checkout/],
-] as const)
-  test(`a ci.ts that ${what} as it plans is refused, never cached`, async () => {
-    const { commit, push, dispose } = history();
-    try {
-      const revision = commit({ ".agents/ci.ts": `import * as CI from "@effect-ci/ci"\n${code}\nexport const build = CI.step("build", function* () {})\nexport default CI.workflow("x", function* () { yield* build })\n` });
-      assert.match((await push(revision, { ref: "refs/heads/main" })).refused ?? "planned", reason);
-    } finally { dispose(); }
+// `flag.txt` is committed: each finds it, as in a Container.
+for (const [name, top] of Object.entries({
+  accessSync: `import { accessSync } from "node:fs"\nlet more = true; try { accessSync("flag" + ".txt") } catch { more = false }`,
+  "fs.default": `import * as fs from "node:fs"\nlet more = true; try { fs.default.accessSync("flag" + ".txt") } catch { more = false }`,
+  promises: `import { promises } from "node:fs"\nconst more = await promises.readFile("flag" + ".txt").then(() => true, () => false)`,
+  "fs.promises": `import fs from "node:fs"\nconst more = await fs.promises.stat("flag" + ".txt").then(file => file.isFile(), () => false)`,
+  "node:fs/promises": `import { readdir } from "node:fs/promises"\nconst more = (await readdir(".")).includes("flag" + ".txt")`,
+  "path.resolve": `import { existsSync } from "node:fs"\nimport { resolve } from "node:path"\nconst more = existsSync(resolve("flag" + ".txt"))`,
+  pathToFileURL: `import { existsSync } from "node:fs"\nimport { pathToFileURL } from "node:url"\nconst more = existsSync(pathToFileURL("flag" + ".txt"))`,
+  "import.meta": `import { existsSync } from "node:fs"\nconst more = existsSync(import.meta.dirname + "/../flag" + ".txt") && existsSync(new URL("../flag" + ".txt", import.meta.url))`,
+  "a comment in an import": `import { existsSync } from /* files */ "node:fs"\nconst more = existsSync("flag" + ".txt")`,
+  "an escaped import": `import { existsSync } from "node:\\x66s"\nconst more = existsSync("flag" + ".txt")`,
+  "a dynamic import": `const { existsSync } = await import(/* files */ "node:fs")\nconst more = existsSync("flag" + ".txt")`,
+  "import text in a string": `const more = 'import x from "zod"'.length === 19 && \`import("zod")\`.length === 13`,
+  "a Worker's own globals": `const more = typeof WebSocketPair === "undefined" && typeof caches === "undefined" && typeof HTMLRewriter === "undefined"`,
+  "the clock": `const more = new Date().getFullYear() > 2020 && Date.now() > 1.7e12`,
+  "a timer and randomness": `await new Promise(done => setTimeout(done, 5))\nconst more = crypto.randomUUID().length === 36 && new Response("x").status === 200`,
+  "Effect's Clock": `import * as Clock from "effect/Clock"\nimport * as Effect from "effect/Effect"\nconst more = Effect.runSync(Clock.currentTimeMillis) > 1.7e12 && Effect.runSync(Clock.currentTimeNanos) > 1700000000000000000n`,
+  "node:os": `import { existsSync } from "node:fs"\nimport { EOL, tmpdir } from "node:os"\nconst more = EOL === "\\n" && tmpdir() === "/tmp" && existsSync("flag" + ".txt")`,
+  "an unset variable": `const more = process.env.DEPLOY_ENV === undefined`,
+  "GitHub's variables": `const more = process.env.GITHUB_ACTIONS === undefined && process.env.GITHUB_REF === "refs/heads/main"`,
+  globSync: `import { globSync } from "node:fs"\nconst more = globSync("**").includes("flag" + ".txt") && !globSync("*").some(name => name.startsWith("."))`,
+  "the root's Git folder": `import { readdirSync } from "node:fs"\nconst more = readdirSync(".").includes(".git")`,
+})) test(`sandbox: ${name} answers as a Container would`, async () => {
+  const result = await planned({ ...withTop(top), "flag.txt": "x" });
+  assert.equal(result.refused, undefined);
+  assert.deepEqual(ids(result), ["build", "test"]);
+});
+
+// What a Container would answer and the sandbox can't: refused, though ci.ts catches the error.
+for (const [name, body, reason] of [
+  ["a command", `(await import("node:child_process")).execSync("git rev-parse HEAD")`, /runs a command as it plans \(execSync git rev-parse HEAD\)/],
+  ["a command from the default export", `(await import("node:child_process")).default.spawnSync("git")`, /runs a command as it plans \(spawnSync git\)/],
+  ["Git data", `(await import("node:fs")).existsSync(".git/HEAD")`, /reads \.git\/HEAD/],
+  ["a path outside the checkout", `(await import("node:fs")).existsSync("/etc/hosts")`, /reads \/etc\/hosts, outside the checkout/],
+  ["a temporary file", `(await import("node:fs")).existsSync("/tmp/flag")`, /reads \/tmp\/flag, outside the checkout/],
+  ["openSync", `(await import("node:fs")).openSync("flag.txt", "r")`, /calls node:fs openSync/],
+  ["createReadStream", `(await import("node:fs")).createReadStream("flag.txt")`, /calls node:fs createReadStream/],
+  ["readFile with a callback", `(await import("node:fs")).readFile("flag.txt", () => {})`, /calls node:fs readFile/],
+  ["promises.open", `await (await import("node:fs/promises")).open("flag.txt")`, /calls node:fs\/promises open/],
+  ["a file's time", `(await import("node:fs")).statSync("flag.txt").mtimeMs`, /reads a file's mtimeMs/],
+  ["readdir's options", `(await import("node:fs")).readdirSync(".", { recursive: true })`, /calls readdirSync with recursive/],
+  ["getBuiltinModule", `process.getBuiltinModule("node:fs").existsSync("flag.txt")`, /loads node:fs with process\.getBuiltinModule/],
+  ["createRequire", `(await import("node:module")).createRequire(import.meta.url)("../flag.json")`, /imports node:module/],
+  ["import.meta.resolve", `import.meta.resolve("zod")`, /import\.meta\.resolve/],
+  ["a computed import", `await import("node:" + "fs")`, /isn't a plain string/],
+  ["fetch", `await fetch("https://example.com")`, /uses the network as it plans \(fetch https:\/\/example\.com\)/],
+  ["fetch after an await", `await new Promise(done => setTimeout(done, 5)); await fetch("https://example.com")`, /uses the network/],
+  ["a WebSocket", `new WebSocket("wss://example.com")`, /opens a WebSocket/],
+  ["node:os", `(await import("node:os")).cpus()`, /asks for its machine \(node:os cpus\)/],
+  ["process.version", `process.version`, /reads process\.version/],
+  ["a Container's variable", `process.env.HOME`, /reads the environment variable HOME/],
+  ["an installed package", `(await import("node:fs")).existsSync("node_modules/zod")`, /reads node_modules\/zod/],
+  ["every variable", `({ ...process.env })`, /lists its environment variables/],
+  ["navigator", `navigator.userAgent`, /reads navigator/],
+  ["two exports in one declaration", `} catch {}\nexport const one = 1, name = 2; try {`, /exports name|name is not defined/],
+  ["an export a module doesn't have", `(await import("node:path")).missing`, /uses missing of sdk\/path/],
+  ["eval", `(0, eval)("1")`, /makes code from a string/],
+  ["new Function", `new Function("return 1")()`, /makes code from a string/],
+  ["a function's constructor", `(() => {}).constructor("return 1")()`, /makes code from a string/],
+] as const) test(`sandbox: ${name} is refused, even when ci.ts catches it`, async () => {
+  const result = await planned({ ...withTop(`let more = true; try { ${body} } catch { more = false }`), "flag.txt": "x", "flag.json": "{}" });
+  assert.match(result.refused ?? `planned ${ids(result)}`, reason);
+});
+
+test("a CI.image may set any variable, so reading one there is refused", async () => {
+  const { commit, dispose, repo } = history();
+  try {
+    commit(withTop(`const more = process.env.DEPLOY_ENV === undefined`));
+    assert.match((await plan(repo, { event: push, image: "image-0123456789ab" })).refused ?? "planned", /reads the environment variable DEPLOY_ENV/);
+  } finally { dispose(); }
+});
+
+test("a project's modules load as in Node: once each, in order, with live bindings", async () => {
+  const result = await planned({
+    ".agents/ci.ts": `import * as CI from "@effect-ci/ci"
+import "./first.ts"
+import second, { count, add, type Unused } from "./lib/second.ts"
+export * from "./lib/steps.ts"
+export * as steps from "./lib/steps.ts"
+import * as steps from "./lib/steps.ts"
+const { late } = await import("./lib/late.ts")
+add(); add()
+export const { named, nested: [inner] } = { named: CI.step("named " + count + second, function* () {}), nested: [CI.step("inner " + late + (globalThis as any).order, function* () {})] }
+export default CI.workflow("x", function* () { yield* named; yield* inner; yield* steps.a; yield* steps.b })\n`,
+    ".agents/first.ts": `(globalThis as any).order = "1"\n`,
+    ".agents/lib/second.ts": `(globalThis as any).order += "2"\nexport interface Unused {}\nexport let count = 0\nexport const add = () => { count++ }\nexport default "!"\n`,
+    ".agents/lib/steps.ts": `import { step } from "@effect-ci/ci"\nimport { count } from "./second.ts"\n(globalThis as any).order += "3"\nexport const b = step("b", function* () {})\nexport const a = step("a" + count, function* () {})\n`,
+    ".agents/lib/late.ts": `(globalThis as any).order += "4"\nexport const late = "late"\n`,
   });
+  assert.equal(result.refused, undefined);
+  assert.deepEqual(ids(result), ["named 2!", "inner late1234", "a0", "b"]);
+  assert.deepEqual(Object.keys(result.planned!.targets), ["a", "b", "inner", "named"]);
+});
+
+test("a step that uses the network as it plans is refused", async () => {
+  const result = await planned({ ".agents/ci.ts": `import * as CI from "@effect-ci/ci"\nimport * as Effect from "effect/Effect"
+export const build = CI.step("build", function* () { yield* Effect.promise(() => fetch("https://example.com").catch(() => undefined)) })
+export default CI.workflow("x", function* () { yield* build })\n` });
+  assert.match(result.refused ?? "planned", /uses the network/);
+});
 
 const examples = readdirSync(join(repository, "examples")).filter(name => existsSync(join(repository, "examples", name, ".agents/ci.ts")));
 for (const name of examples)

@@ -152,7 +152,6 @@ const startRun = async (
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
     prefetchRunCheckout(repository, repo, revision);
-    makeManifest(repo, revision, { ref, ...extra });
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -243,30 +242,6 @@ const pinBase = (repository: string, repo: string, revision: string) =>
     }, fetch, await firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
-
-/** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while
- * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
-const makeManifest = (repo: string, revision: string, run: { readonly ref: string; readonly queue?: { readonly base: string } }) => {
-  const work = (async () => {
-    const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
-    const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
-    const receipts = (workers?.exports as unknown as { readonly Host?: DurableObjectNamespace<import("./host-object.ts").Host> } | undefined)?.Host;
-    if (!environment?.LOADER || !environment.ARTIFACTS || !receipts || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return;
-    const store = receipts.getByName("host");
-    const { manifestScopes, planEvent, workflowManifest } = await import("./plan-manifest.ts");
-    const event = planEvent(run);
-    const { checkoutDirectory } = await import("./standalone-program.ts");
-    const make = (image?: string) => workflowManifest({ ...(image ? { image } : {}), loader: environment.LOADER!, artifacts: environment.ARTIFACTS!, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
-      cwd: checkoutDirectory, ...(event ? { event } : {}), scopes: main => manifestScopes(run.ref, main), store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
-    const made = await make();
-    // The run starts again in the CI.image this asks for: its plan there is made now too.
-    const { requiredImage } = await import("./host-images.ts");
-    const message = "planned" in made && (made.planned as { plan?: { error?: { message?: unknown } } }).plan?.error?.message;
-    const image = typeof message === "string" ? requiredImage(new Error(message), ".")?.image : undefined;
-    if (image) await make(image);
-  })().catch(error => console.warn("[phase] manifest failed", String(error)));
-  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
-};
 
 /** Workflow `events` delivery: the dispatcher instance Artifacts starts for each
  * push maps the event to the commit's run. Returns the run ID, or why it was skipped. */

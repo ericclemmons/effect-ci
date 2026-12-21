@@ -18,8 +18,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, revoke
 
 import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
-import { planCacheOf } from "./plan-cache.ts";
-import { landManifests, manifestScopes, planEvent, workflowManifest, type WorkflowManifest } from "./plan-manifest.ts";
+import { planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
@@ -250,7 +249,7 @@ async function route(request: Request, environment: Environment, context: Execut
       if (request.method !== "POST") return new Response("POST a signed event\n", { status: 405 });
       const index = runIndex(context.exports);
       const result = await ingestEvent(request, environment, effectCIWorkflow(context), (repo, branch, revision) => index.landed!(repo, branch, revision),
-        eventRoutes(environment, context.exports));
+        eventRoutes(environment));
       console.info("[events]", result);
       const origin = new URL(request.url).origin;
       return Response.json(result.status === "started" ? { ...result, url: `${origin}/runs/${result.instanceId}` } : result,
@@ -367,64 +366,25 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).
 HostContainer.supersedeWith = runSupersede as typeof HostContainer.supersedeWith;
 
-/** The host's plan cache (plan-cache.ts), keyed by everything outside the checkout that shapes a
- * plan (project, goals, CLI, image, event): the plans of projects the sandbox refuses. */
-const planCache = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters,
-  root: string, targets: ReadonlyArray<string>, workflow: string | undefined) => {
-  const repo = artifactsRepoName(environment, parameters.repository);
-  const artifacts = environment.ARTIFACTS;
-  // An event's payload shapes its plan (`enabled ? announce : CI.ignore`), and the key has no payload.
-  if (!repo || !artifacts || GitHubCloudflare.runBuild(parameters) || (parameters.trigger === "remote" && parameters.event)) return undefined;
-  const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
-  // The event too: which checks a plan forks depends on its CI.when conditions (a main push
-  // forks deploy; a queue candidate reading main's plans must not).
-  const event = projectEvent(parameters).event;
-  // "checks-v2": a planned check carries its declared secrets (least privilege).
-  const key = (event: CI.Event | undefined) => JSON.stringify(["checks-v2", root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
-    environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null,
-    ...(event ? [event._tag, event.ref ?? null] : [])]);
-  return planCacheOf({ store, repo, revision: parameters.revision, key, ...(event ? { event } : {}),
-    namespaces: reuseNamespaces(environment, exports, parameters), changed: Cloudflare.artifactsReadsChanged(artifacts, repo),
-    readsOf: (cwd, trace) => Cloudflare.checkReadsOf(checkoutDirectory, cwd, trace as Parameters<typeof Cloudflare.checkReadsOf>[2]) });
-};
-
 /** The landed head's workflow manifest: which events its CI.on workflows handle (event-ingest.ts). */
-const eventRoutes = (environment: Environment, exports: unknown): EventRoutes => async (repo, revision) => {
+const eventRoutes = (environment: Environment): EventRoutes => async (repo, revision) => {
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
   if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return undefined;
-  const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
-  const manifest = await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
-    cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
+  const manifest = await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [], cwd: checkoutDirectory });
   return "refused" in manifest ? undefined : manifest.on;
 };
 
-/** Plans with no Container (plan-manifest.ts): the commit's manifest, made at push or now. */
-const isolatePlanner = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
+/** Plans the run's commit with no Container (plan-manifest.ts). */
+const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
   const repo = artifactsRepoName(environment, parameters.repository);
   const artifacts = environment.ARTIFACTS;
   if (!loader || !repo || !artifacts || GitHubCloudflare.runBuild(parameters) || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
-  const store = (exports as { readonly Host: DurableObjectNamespace<Host> }).Host.getByName("host");
-  const run = parameters.trigger === "remote" ? { ...(parameters.ref ? { ref: parameters.ref } : {}), ...(parameters.queue ? { queue: parameters.queue } : {}),
-    ...(parameters.schedule ? { schedule: parameters.schedule } : {}), ...(parameters.event ? { event: parameters.event } : {}) } : {};
-  const event = planEvent(run);
-  const image = GitHubCloudflare.runImage(parameters);
-  const manifests = { manifest: (repo: string, key: string) => store.manifest(repo, key),
-    setManifest: (repo: string, key: string, manifest: WorkflowManifest) => store.setManifest(repo, key, manifest) };
-  return async (goals: ReadonlyArray<string>, workflowPath: string) => {
-    const plan = { workflowPath, goals, cwd: checkoutDirectory };
-    const manifest = await workflowManifest({ ...plan, event, image, loader, artifacts, repo, revision: parameters.revision,
-      scopes: main => manifestScopes(run.ref, main), store: manifests });
-    // The landed run of this commit: its plans become main's, for later commits with the same inputs.
-    void (async () => {
-      const { own, promote } = await reuseNamespaces(environment, exports, parameters);
-      if (!own || !promote) return;
-      const base = run.ref!.slice("refs/heads/".length);
-      const queued = planEvent({ ref: queueRef(base, parameters.revision), queue: { base } });
-      await landManifests(manifests, repo, parameters.revision, [{ ...plan, event, image }, { ...plan, event: queued }]);
-    })().catch(error => console.warn("[phase] manifests not landed", String(error)));
-    return manifest;
-  };
+  const event = planEvent(parameters.trigger === "remote" ? { revision: parameters.revision, ...(parameters.ref ? { ref: parameters.ref } : {}),
+    ...(parameters.queue ? { queue: parameters.queue } : {}), ...(parameters.schedule ? { schedule: parameters.schedule } : {}),
+    ...(parameters.event ? { event: parameters.event } : {}) } : {});
+  return (goals: ReadonlyArray<string>, workflowPath: string) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
+    image: GitHubCloudflare.runImage(parameters), loader, artifacts, repo, revision: parameters.revision });
 };
 
 /** The host's name and account, for a project step that deploys the host (.agents/ci.ts `deploy host`).
@@ -464,12 +424,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
-    const plans = remote?.force ? undefined : planCache(environment as unknown as Environment, exports, parameters, project?.root ?? root, targets, project?.workflow);
-    // Looked up now, while the Workflow journals its first steps: a reused plan is ready when `project workflow` asks.
-    plans?.lookup().catch(() => undefined);
-    // And the commit's manifest, in case the lookup misses: usually the push made it already.
-    const planInIsolate = isolatePlanner(environment as unknown as Environment, exports, parameters);
-    if (planInIsolate && plans && (project?.root ?? root) === ".") planInIsolate(targets, project?.workflow ?? ".agents/ci.ts").catch(() => undefined);
+    const planInIsolate = isolatePlanner(environment as unknown as Environment, parameters);
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
         const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
@@ -487,7 +442,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         console.info("[host-receipts]", { instanceId, namespace: own, signed });
       },
       // The host runs each check: it plans the project in a Container, then forks each check.
-      // An unchanged plan or check, by what it read, starts no Container at all.
+      // An unchanged check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
         ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
@@ -507,7 +462,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
             { ...check, run: instanceId, commit: parameters.revision });
         },
-        ...(plans ? { plans } : {}),
         planInIsolate }).workflow;
   },
   {
