@@ -1,0 +1,140 @@
+// End to end, on this machine: nothing a run writes outside its Container lets anyone guess a
+// variable's value. The real CLI under the real Vite+ runs steps that get a short PIN every way a
+// step can: declared by a Vite+ task, bound by CI.env, in an untracked .env.local and in a VITE_
+// variable. Then everything stored or sent is searched for the PIN and its plain hashes: the output, the
+// report to the host, its receipts, Git notes pushed to a remote, Vite+'s remote cache and Effect CI's cache.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import { issueHostReceipts, signReceipt, trustedEvidence } from "./check-receipts.ts";
+
+const bin = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
+const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)));
+const ci = new URL("../../../packages/ci/src/index.ts", import.meta.url).href;
+const repository = "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/effect-ci/pin.git";
+const main = "refs/heads/main";
+const pin = "4821-pin", envFile = `PIN=${pin}\n`;
+
+/** Where the PIN, the whole .env.local, or a plain hash of either appears. */
+const found = (places: Readonly<Record<string, Buffer>>) => Object.entries(places).flatMap(([place, bytes]) =>
+  Object.entries({ PIN: pin, ".env.local": envFile }).flatMap(([name, value]) => {
+    const hash = (encoding: "hex" | "base64" | "base64url") => createHash("sha256").update(value).digest(encoding);
+    return Object.entries({ value: Buffer.from(value.trim()), bytes: Buffer.from(hash("hex"), "hex"), hex: Buffer.from(hash("hex")),
+      base64: Buffer.from(hash("base64").slice(0, 40)), base64url: Buffer.from(hash("base64url").slice(0, 40)) })
+      .filter(([, needle]) => bytes.includes(needle)).map(([kind]) => `${place}: ${name} as ${kind}`);
+  }));
+
+const files = (directory: string): Record<string, Buffer> => Object.fromEntries(
+  readdirSync(directory, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name)).map(path => [path, Buffer.concat([Buffer.from(path), readFileSync(path)])]));
+
+test("a short secret can't be guessed from anything a run stores or sends", { timeout: 300_000 }, async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-no-value-hashes-")));
+  const root = join(base, "project"), remote = join(base, "remote.git"), home = join(base, "home");
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  for (const folder of ["src", "scripts", ".agents"]) mkdirSync(join(root, folder), { recursive: true });
+  mkdirSync(home);
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pin", private: true, type: "module",
+    scripts: { lint: "node scripts/read.js", env: "node scripts/env.js", inherited: "vp run declared" },
+    packageManager: "pnpm@12.8.1", devDependencies: { "vite-plus": `link:${vitePlus}` } }));
+  writeFileSync(join(root, "vite.config.ts"), `export default { run: { cache: { scripts: true, tasks: true },
+  tasks: { declared: { command: "node scripts/read.js", cache: { env: ["PIN"] } } } } }\n`);
+  writeFileSync(join(root, "scripts/read.js"), `import { readFileSync } from "node:fs"\nreadFileSync("src/app.txt")\nconsole.log("read", (process.env.PIN ?? "").length)\n`);
+  writeFileSync(join(root, "scripts/env.js"), `import { readFileSync } from "node:fs"\nreadFileSync("src/app.txt"); readFileSync(".env.local")\n`);
+  writeFileSync(join(root, "src/app.txt"), "hello\n");
+  writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+const lint = CI.step("lint", function* () { const w = yield* CI.workspace; yield* w.exec("npm run lint") })
+const inherited = CI.step("inherited", function* () { const w = yield* CI.workspace; yield* w.exec("npm run inherited") })
+const file = CI.step("file", function* () { const w = yield* CI.workspace; yield* w.exec("npm run env") })
+const traced = CI.step("traced", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/env.js") })
+const bound = CI.step("bound", function* () {
+  const w = yield* CI.workspace
+  yield* CI.env("PIN")
+  yield* w.exec("node_modules/.bin/vp run --cache declared", { trace: false })
+})
+export default CI.workflow("pin", function* () { yield* lint; yield* inherited; yield* file; yield* traced; yield* bound })
+`);
+  writeFileSync(join(root, ".gitignore"), "node_modules\n.effect-ci\n.env.local\n");
+  writeFileSync(join(root, ".env.local"), envFile);
+  execFileSync("pnpm", ["install"], { cwd: root, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  execFileSync("git", ["init", "-q", "--bare", remote]);
+
+  // Vite+'s remote cache: keeps everything it is sent.
+  const sent: Array<Buffer> = [];
+  const server = createServer((request, response) => {
+    sent.push(Buffer.from(request.url ?? ""));
+    request.on("data", (chunk: Buffer) => { sent.push(chunk); }).on("end", () => { response.statusCode = 404; response.end(); });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+
+  const keys = generateKeyPairSync("ed25519");
+  const evidence = join(base, "evidence.jsonl");
+  const run = (env: Readonly<Record<string, string>>) => new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, [bin, "run", "--format=text"], { cwd: root, env: { ...process.env, AI_AGENT: "", HOME: home,
+      VP_REMOTE_CACHE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, VP_REMOTE_CACHE: "read-write", ...env } });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
+    child.on("close", status => status === 0 ? resolve(output) : reject(new Error(output)));
+  });
+  const hosted = { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOST_EVIDENCE: evidence, EFFECT_CI_ENV: "PIN", PIN: pin, VITE_PIN: pin };
+  // A GitHub Actions runner that signs evidence into Git notes.
+  const runner = { GITHUB_ACTIONS: "true", ACTIONS_ID_TOKEN_REQUEST_URL: "x", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "x", EFFECT_CI_ENV: "PIN", PIN: pin, VITE_PIN: pin,
+    EFFECT_CI_CHECK_PUBLIC_KEY: keys.publicKey.export({ type: "spki", format: "pem" }) as string,
+    EFFECT_CI_CHECK_PRIVATE_KEY: keys.privateKey.export({ type: "pkcs8", format: "pem" }) as string };
+
+  const host = { EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })), EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" };
+  const receipts: Array<CheckReceipt> = [];
+  const exports = { Host: { getByName: () => ({ forRepository: async () => receipts,
+    add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } }) } };
+
+  const output = await run(hosted);
+  assert.match(output, /read 8/, "the bound command got the PIN");
+  const report = readFileSync(evidence, "utf8");
+  await issueHostReceipts(host, exports, { repository }, "run", report, main, "image");
+  assert.ok(receipts.some(receipt => receipt.claim.subject.stepId === "lint"), "a step that reads no variable still gets its receipt");
+
+  const actions = await run({ ...runner, GITHUB_REPOSITORY: "acme/pin" });
+  git("push", "-q", remote, "refs/notes/*:refs/notes/*");
+  const notes = execFileSync("git", ["cat-file", "--batch-all-objects", "--batch"], { cwd: remote, maxBuffer: 64 * 1024 * 1024 });
+  assert.match(notes.toString(), /src\/app\.txt/, "evidence was pushed");
+  assert.ok(sent.length > 0, "the remote cache was used");
+
+  assert.deepEqual(found({ output: Buffer.from(output), actions: Buffer.from(actions), report: Buffer.from(report),
+    receipts: Buffer.from(JSON.stringify(receipts)), notes, "remote cache": Buffer.concat(sent), ...files(join(root, ".effect-ci")) }), []);
+
+  // A step's record is named by a hash that covers VITE_PIN. Only this machine's own key makes it: another's differs.
+  const steps = () => new Set(readdirSync(join(root, ".effect-ci/cache/node_modules/steps")));
+  const here = steps();
+  rmSync(join(root, ".effect-ci"), { recursive: true });
+  const elsewhere = join(base, "elsewhere");
+  mkdirSync(elsewhere);
+  await run({ ...hosted, HOME: elsewhere });
+  const there = steps();
+  assert.ok(there.size > 0);
+  assert.deepEqual([...there].filter(name => here.has(name)), []);
+
+  // An older CLI's report, and a receipt from an older host, hold a hash: neither is stored or handed on.
+  const [line] = report.trim().split("\n").map(text => JSON.parse(text));
+  const old = { ...line.evidence, env: { PIN: createHash("sha256").update(pin).digest("hex") } };
+  assert.equal(await issueHostReceipts(host, exports, { repository }, "old", JSON.stringify({ ...line, evidence: old }), main, "image"), 0);
+  const trusted = () => trustedEvidence(host, exports, { repository }, { own: main, reads: [main] }, "image");
+  const before = await trusted();
+  assert.ok(before.length > 0);
+  receipts.push(await signReceipt(host, { ...receipts[0]!.claim.subject }, old, "host-run:old"));
+  assert.deepEqual(await trusted(), before);
+});
