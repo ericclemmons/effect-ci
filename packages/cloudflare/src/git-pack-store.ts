@@ -7,8 +7,14 @@ const keep = 60 * 60 * 1000
 
 /** One per pack key (`gitPackCache`): a run's checks fetch their commit's pack from Artifacts once. */
 export class GitPackStore extends DurableObject {
+  /** The pack once read or written: concurrent checks' takes skip SQLite and the 16 MB copy. */
+  #memory: Uint8Array | undefined
   readonly #fill = new PackFill({
-    read: () => {
+    read: () => this.#memory ??= this.#read(),
+    write: pack => { this.#write(pack); this.#memory = pack },
+  })
+
+  #read(): Uint8Array | undefined {
       const sql = this.ctx.storage.sql
       sql.exec("CREATE TABLE IF NOT EXISTS pack (part INTEGER PRIMARY KEY, bytes BLOB NOT NULL)")
       const parts = sql.exec<{ bytes: ArrayBuffer }>("SELECT bytes FROM pack ORDER BY part").toArray().map(row => new Uint8Array(row.bytes))
@@ -16,18 +22,19 @@ export class GitPackStore extends DurableObject {
       const pack = new Uint8Array(parts.reduce((size, part) => size + part.byteLength, 0))
       parts.reduce((offset, part) => (pack.set(part, offset), offset + part.byteLength), 0)
       return pack
-    },
-    write: pack => {
+  }
+
+  #write(pack: Uint8Array) {
       const sql = this.ctx.storage.sql
       sql.exec("CREATE TABLE IF NOT EXISTS pack (part INTEGER PRIMARY KEY, bytes BLOB NOT NULL)")
       sql.exec("DELETE FROM pack")
       for (let offset = 0; offset < pack.byteLength; offset += chunk) sql.exec("INSERT INTO pack (part, bytes) VALUES (?, ?)", offset / chunk, pack.slice(offset, offset + chunk))
-    },
-  })
+  }
 
   take() { return this.#fill.take() }
   /** Stored, without claiming the fill (a checkout's baseline). */
   has(): boolean {
+    if (this.#memory) return true
     const sql = this.ctx.storage.sql
     sql.exec("CREATE TABLE IF NOT EXISTS pack (part INTEGER PRIMARY KEY, bytes BLOB NOT NULL)")
     return sql.exec<{ parts: number }>("SELECT count(*) AS parts FROM pack").one().parts > 0
@@ -37,5 +44,5 @@ export class GitPackStore extends DurableObject {
     await this.ctx.storage.setAlarm(Date.now() + keep)
   }
   release() { this.#fill.release() }
-  async alarm() { await this.ctx.storage.deleteAll() }
+  async alarm() { this.#memory = undefined; await this.ctx.storage.deleteAll() }
 }
