@@ -45,6 +45,8 @@ mutant gate.tla.ts F2-any-run 's/if \(queueRun\[c\] === "passed" \|\| landed\[c\
 mutant gate.tla.ts F3-schedule 's/if \(landed\[main\]\) scheduledCred\[main\] = true;/scheduledCred[main] = true;/'
 # POST /runs: a main run deploys whether the host landed the commit or not.
 mutant gate.tla.ts post-runs 's/const mainRun = \(c: C\) => \{ if \(landed\[c\]\) cred\[c\] = true; \};/const mainRun = (c: C) => { cred[c] = true; };/'
+# F1: a raw push that creates main (before all zeros, read as A) passes through ungated.
+mutant gate.tla.ts F1-create 's/^const gateCreate = true;/const gateCreate = false;/m'
 # F4: the approval runs the rerun's request, whatever the approver saw.
 mutant approval.tla.ts F4-by-step 's/const bound = request === shown;/const bound = true;/'
 # A documented gap, not a fix: supersede may cancel with no trace yet or a stale prediction.
