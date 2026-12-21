@@ -100,9 +100,18 @@ const defaultRef = async (environment: Environment, parameters: GitHubCloudflare
  * landedRun): only that run deploys, writes the default branch's receipts and its installed snapshot. */
 const hostLandedRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
   const main = await defaultRef(environment, parameters);
+  if (parameters.trigger === "remote" && parameters.event) return false;
   return landedRun(runIndex(exports), artifactsRepoName(environment, parameters.repository), main?.replace(/^refs\/heads\//, ""),
     { ...(parameters.ref ? { ref: parameters.ref } : {}), revision: parameters.revision,
       ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue } : {}) });
+};
+
+/** An event run (event-ingest.ts) of a commit the host landed on its default branch: its handler runs
+ * landed code, so a step that declares CLOUDFLARE_API_TOKEN deploys. Its receipts and snapshot stay off. */
+const landedEventRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+  const main = await defaultRef(environment, parameters);
+  const repo = artifactsRepoName(environment, parameters.repository);
+  return !!main && landedRun(runIndex(exports), repo, main.replace(/^refs\/heads\//, ""), { ref: main, revision: parameters.revision });
 };
 
 /** reuseNamespacesOf for this run: the default branch from its Artifacts repository. */
@@ -489,7 +498,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           // deploy token is minted for it.
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
             { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-              landed: grantsDeployToken(run.secrets) && await hostLandedRun(environment as unknown as Environment, run.exports, parameters),
+              landed: grantsDeployToken(run.secrets) && (parameters.trigger === "remote" && parameters.event
+                ? await landedEventRun(environment as unknown as Environment, run.exports, parameters)
+                : await hostLandedRun(environment as unknown as Environment, run.exports, parameters)),
               ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
               ...(parameters.trigger === "remote" && parameters.event ? { event: parameters.event } : {}),
               ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) });

@@ -11,7 +11,7 @@ const secret = "test-events-secret";
 const ciTs = `import * as CI from "@effect-ci/ci"
 import { checks, announce } from "./ci/actions.ts"
 
-export default CI.on("app", {
+export default CI.on({
   Push: () => checks,
   FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
 })
@@ -95,11 +95,12 @@ test("an event with no handler, a bad signature, or an unlanded head starts noth
   assert.equal(created.length, 0);
 });
 
-test("an event run gets no deploy token and writes no receipts, even when landed is claimed", async () => {
-  const issuer = { CLOUDFLARE_TOKEN_ISSUER: "issuer", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32), EFFECT_CI_DEPLOY_REFS: "refs/heads/main" };
-  const environment = await runEnvironment(issuer as never,
-    { instanceId: "event-app-1", landed: true, event: { type: "flag_changed", payload: { flag: "x", enabled: true } } },
-    (() => { throw new Error("no token is minted"); }) as never);
-  assert.deepEqual(environment, { EFFECT_CI_EVENT: "flag_changed", EFFECT_CI_EVENT_PAYLOAD: '{"flag":"x","enabled":true}' });
+test("an event run deploys only when its landed handler is granted the token; it never writes receipts", async () => {
+  const fixed = { CLOUDFLARE_DEPLOY_TOKEN: "deploy-token", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32), EFFECT_CI_DEPLOY_REFS: "refs/heads/main" };
+  const event = { type: "flag_changed", payload: { flag: "x", enabled: true } };
+  const payload = { EFFECT_CI_EVENT: "flag_changed", EFFECT_CI_EVENT_PAYLOAD: '{"flag":"x","enabled":true}' };
+  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: false, event }), payload);
+  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: true, event }),
+    { ...payload, CLOUDFLARE_API_TOKEN: "deploy-token", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) });
   assert.deepEqual(reuseNamespacesOf({ trigger: "remote", revision: head }, "refs/heads/main", false), { reads: ["refs/heads/main"] });
 });

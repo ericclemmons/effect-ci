@@ -15,7 +15,7 @@ const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
   yield* Effect.logInfo(`announced ${flag}`)
 })
 
-export default CI.on("event-routing", {
+export default CI.on({
   Push: () => test,
   MergeQueue: () => test,
   WorkersAlert: ({ worker }) => CI.step("page", function* () {

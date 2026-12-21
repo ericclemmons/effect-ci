@@ -21,7 +21,7 @@ export type EventName = keyof typeof eventTags;
 const allTags = ["Push", "PullRequest", "MergeQueue", "Dispatch", "Schedule", ...Object.values(eventTags)] as const;
 
 /**
- * The tags `source`'s `CI.on("…", { … })` handles: its handler keys. Prototype: read from the
+ * The tags `source`'s `CI.on({ … })` handles: its handler keys. Prototype: read from the
  * text, as `export const schedule` is. A handler record built elsewhere and imported is missed
  * (the event is then ignored, never run by mistake).
  */

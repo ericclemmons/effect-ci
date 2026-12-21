@@ -2054,11 +2054,13 @@ export const ignore: Effect.Effect<void> = Effect.void
 
 /**
  * Routes each event to its own handler, like `Effect.catchTags`:
- * `CI.on("app", { Push: () => checks, FlagChanged: ({ flag }) => announce(flag) })`.
+ * `export default CI.on({ Push: () => checks, FlagChanged: ({ flag }) => announce(flag) })`.
  * An event with no handler runs nothing. On a host it starts no run at all, so
  * push-only work (checkout, install, checks) never runs for an alert or a flag.
+ * It has no name: the CLI names a default export after the project, and a named
+ * export after its export name (`export const nightly = CI.on({ Schedule })` is "nightly").
  */
-export const on = (id: string, handlers: EventHandlers): Workflow<void> => {
+export const on = (handlers: EventHandlers): Workflow<void> => {
   const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, event => {
     const handler = handlers[event._tag] as ((event: Event) => unknown) | undefined
     if (!handler) return Effect.void
@@ -2068,7 +2070,7 @@ export const on = (id: string, handlers: EventHandlers): Workflow<void> => {
       return workflowDefinitions.has(result as never) ? (result as Workflow<unknown>).effect : result as never
     }))
   })
-  const definition = defineWorkflow(id, effect, []) as Workflow<void>
+  const definition = defineWorkflow("ci", effect, []) as Workflow<void>
   workflowRoutes.set(definition, Object.keys(handlers).filter(tag => handlers[tag as EventTag]) as Array<EventTag>)
   return definition
 }

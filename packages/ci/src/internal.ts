@@ -15,6 +15,11 @@ export { eventFromName } from "./event.ts"
 export const routesOf = (workflow: Workflow<unknown>): ReadonlyArray<Event["_tag"]> => workflowRoutes.get(workflow) ?? []
 /** The event tags each `CI.on` workflow handles. */
 export const workflowRoutes = new WeakMap<object, ReadonlyArray<Event["_tag"]>>()
+/** Names an unnamed `CI.on` workflow: the CLI passes the project's name for a default export, the export name otherwise. */
+export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
+  if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
+}
+const named = new WeakSet<object>()
 export { grantedSecrets, uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
