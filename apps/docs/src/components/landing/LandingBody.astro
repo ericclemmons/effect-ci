@@ -226,6 +226,35 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx turbo run build check --filter=@turbo-ci/\${{ matrix.package }}...`
+// A Vite+ project with no .agents/ci.ts: run.tasks in vite.config.ts are the actions.
+// `ci list` and `ci run lint test build`, run locally with vite-plus 1.8.0; each task
+// runs through `vp run --cache` after one shared install.
+const viteConfig = `import { defineConfig } from "vite-plus"
+
+export default defineConfig({
+  run: {
+    tasks: {
+      lint: { command: "node scripts/lint.mjs" },
+      test: { command: "node scripts/test.mjs" },
+      build: { command: "node scripts/build.mjs" },
+    },
+  },
+})`
+const viteMatrix = `on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        task: [lint, test, build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vp run \${{ matrix.task }}`
 const turboLanes: Lane[] = [
   { name: "build", tone: "effect", total: { at: 0.768, text: "768ms" }, steps: [{ label: "turbo run build · core, web, admin", start: 0, end: 0.768 }] },
   { name: "check", tone: "effect", total: { at: 0.819, text: "819ms" }, steps: [{ label: "turbo run check · core, web, admin", start: 0, end: 0.819 }] },
@@ -302,20 +331,29 @@ const caseLanes: Lane[] = [
 <Section id="self-host" wide kicker="Built on Cloudflare Artifacts" title="Your CI host is a Git remote on your Cloudflare account."
   docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
   <div class="install">
-    <Terminal title="one command" lines={[
+    <!-- ci setup in a terminal, effect-ci 0.1.109 (#690): it signs in to the host it
+         deployed, then prints where the bridge's variable and secrets come from. -->
+    <Terminal title="one command · effect-ci 0.1.109" lines={[
       "$ cf auth login",
       "$ pnpx effect-ci@latest setup",
       "Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev",
-      { text: "Agent token: ~/.config/effect-ci/effect-ci.env", mark: true },
+      "Agent token: /Users/you/.config/effect-ci/effect-ci.env",
+      "Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…",
+      "Saved https://effect-ci.<subdomain>.workers.dev to /Users/you/.config/effect-ci/config.json",
+      "Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)",
       "",
       "Next:",
-      "  ci login https://effect-ci.<subdomain>.workers.dev",
       "  git push https://effect-ci.<subdomain>.workers.dev/git/<repo>.git main    # or: ci push",
+      "",
+      "GitHub Actions (examples/github-actions-bridge), in your repository:",
+      { text: "  EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev", mark: true },
+      { text: "  CF_ACCESS_CLIENT_ID      secret    from /Users/you/.config/effect-ci/effect-ci.env", mark: true },
+      { text: "  CF_ACCESS_CLIENT_SECRET  secret    from /Users/you/.config/effect-ci/effect-ci.env", mark: true },
     ]} />
     <div class="bridge">
       <Code code={githubBridge} lang="yaml" meta='title="Already on GitHub? .github/workflows/ci.yml"' />
-      <Terminal title="copy the agent token into GitHub" lines={[
-        "$ set -a; . ~/.config/effect-ci/effect-ci.env; set +a",
+      <Terminal title="setup prints these; secrets go through stdin" lines={[
+        "$ set -a; . /Users/you/.config/effect-ci/effect-ci.env; set +a",
         "$ gh variable set EFFECT_CI_REMOTE_URL --body \"$EFFECT_CI_REMOTE_URL\"",
         "✓ Created variable EFFECT_CI_REMOTE_URL for you/my-app",
         "$ printf %s \"$CF_ACCESS_CLIENT_ID\" | gh secret set CF_ACCESS_CLIENT_ID",
@@ -417,40 +455,84 @@ const caseLanes: Lane[] = [
 
 <Section id="monorepos" wide kicker="Turborepo and Vite+ workspaces" title="Monorepos too. Independent tasks run at once."
   docs={{ label: "Turborepo in one workspace", href: "/examples/turbo-ci/" }}>
-  <Ide title="a Turborepo, no ci.ts"
-    effect={{ file: "turbo.json", code: turboJson, lang: "json", lines: [
-      "$ ci list",
-      "Workflow: my-monorepo",
-      "Run commands:",
-      "  ci run build",
-      "  ci run check",
-      "",
-      "$ ci run build check",
-      "@turbo-ci/core:build: > tsc -p tsconfig.json",
-      "@turbo-ci/core:check: > tsc -p tsconfig.json --noEmit",
-      "@turbo-ci/web:build: > esbuild src/main.ts --bundle --minify",
-      "@turbo-ci/admin:check: > tsc -p tsconfig.json --noEmit",
-      " Tasks:    3 successful, 3 total",
-      " Tasks:    4 successful, 4 total",
-      "✓ build depends on install",
-      "✓ check depends on install",
-    ] }}
-    github={{ file: ".github/workflows/ci.yml", code: turboMatrix, lang: "yaml", lines: [
-      "$ git push",
-      "queued, waiting for a runner",
-      "▸ check (core) · npm ci",
-      "▸ check (web) · npm ci",
-      "▸ check (admin) · npm ci",
-      "▸ check (core) · turbo run build check",
-      "▸ check (web) · turbo run build check",
-      "▸ check (admin) · turbo run build check",
-      "✓ check (core)",
-      "✓ check (web)",
-      "✓ check (admin)",
-    ] }} />
-  <Window title="ci run build check · after one shared install" light class="timeline-window">
-    <Timeline lanes={turboLanes} max={0.9} ms={2500} tick={{ every: 0.2, unit: "s" }} label="18rem" />
-  </Window>
+  <div class="events" data-tabs>
+    <div class="tabs" role="tablist" aria-label="Workspace">
+      <button type="button" role="tab" data-tab-for="turbo" aria-selected="true">Turborepo</button>
+      <button type="button" role="tab" data-tab-for="vite-plus" aria-selected="false">Vite+</button>
+    </div>
+    <div class="events" data-tab-panel="turbo">
+      <Ide title="a Turborepo, no ci.ts"
+        effect={{ file: "turbo.json", code: turboJson, lang: "json", lines: [
+          "$ ci list",
+          "Workflow: my-monorepo",
+          "Run commands:",
+          "  ci run build",
+          "  ci run check",
+          "",
+          "$ ci run build check",
+          "@turbo-ci/core:build: > tsc -p tsconfig.json",
+          "@turbo-ci/core:check: > tsc -p tsconfig.json --noEmit",
+          "@turbo-ci/web:build: > esbuild src/main.ts --bundle --minify",
+          "@turbo-ci/admin:check: > tsc -p tsconfig.json --noEmit",
+          " Tasks:    3 successful, 3 total",
+          " Tasks:    4 successful, 4 total",
+          "✓ build depends on install",
+          "✓ check depends on install",
+        ] }}
+        github={{ file: ".github/workflows/ci.yml", code: turboMatrix, lang: "yaml", lines: [
+          "$ git push",
+          "queued, waiting for a runner",
+          "▸ check (core) · npm ci",
+          "▸ check (web) · npm ci",
+          "▸ check (admin) · npm ci",
+          "▸ check (core) · turbo run build check",
+          "▸ check (web) · turbo run build check",
+          "▸ check (admin) · turbo run build check",
+          "✓ check (core)",
+          "✓ check (web)",
+          "✓ check (admin)",
+        ] }} />
+      <Window title="ci run build check · after one shared install" light class="timeline-window">
+        <Timeline lanes={turboLanes} max={0.9} ms={2500} tick={{ every: 0.2, unit: "s" }} label="18rem" />
+      </Window>
+    </div>
+    <div class="events" data-tab-panel="vite-plus" hidden>
+      <Ide title="a Vite+ project, no ci.ts"
+        effect={{ file: "vite.config.ts", code: viteConfig, lang: "ts", lines: [
+          "$ ci list",
+          "Workflow: my-app",
+          "Run commands:",
+          "  ci run build",
+          "  ci run lint",
+          "  ci run test",
+          "",
+          "$ ci run lint test build",
+          "$ node scripts/test.mjs",
+          "$ node scripts/lint.mjs",
+          "$ node scripts/build.mjs",
+          "lint: 12 files, 0 problems",
+          "build: dist/index.js",
+          "test: 24 passed",
+          "✓ install depends on checkout",
+          "✓ build depends on install",
+          "✓ lint depends on install",
+          "✓ test depends on install",
+        ] }}
+        github={{ file: ".github/workflows/ci.yml", code: viteMatrix, lang: "yaml", lines: [
+          "$ git push",
+          "queued, waiting for a runner",
+          "▸ check (lint) · npm ci",
+          "▸ check (test) · npm ci",
+          "▸ check (build) · npm ci",
+          "▸ check (lint) · npx vp run lint",
+          "▸ check (test) · npx vp run test",
+          "▸ check (build) · npx vp run build",
+          "✓ check (lint)",
+          "✓ check (test)",
+          "✓ check (build)",
+        ] }} />
+    </div>
+  </div>
 </Section>
 
 <Section id="parallel-tests" wide kicker="Parallel, when it pays" title="Splitting across Containers wins on big graphs and loses on small ones."
@@ -631,6 +713,7 @@ const caseLanes: Lane[] = [
   .case-note { margin: 0; padding: .55rem .8rem .7rem; border-top: 1px solid var(--nb-border); font-size: .74rem; color: var(--nb-muted-foreground); background: var(--nb-background); }
   @media (max-width: 900px) { .install { grid-template-columns: minmax(0, 1fr); } }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-items: start; }
+  .events[hidden] { display: none; }
   .events { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
   .tabs button { all: unset; cursor: pointer; display: grid; gap: .15rem; padding: .45rem .8rem; border: 1px solid var(--nb-border); border-radius: 8px; font-size: .86rem; font-weight: 600; color: var(--nb-muted-foreground); }
