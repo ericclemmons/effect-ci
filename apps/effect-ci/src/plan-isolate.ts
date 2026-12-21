@@ -11,9 +11,9 @@
  * Anything it can't load this way (an npm dependency, a non-literal dynamic import, a file over
  * the limits) is `refused` with the reason, and the host plans in a Container and says why.
  */
-// sucrase, bundled into one ESM module by scripts/plan-sdk.mjs.
-import { transform } from "./ts-strip.generated.js";
-import { planSdkModules, planSdkSpecifiers, planSdkVersion } from "./plan-sdk.generated.ts";
+// sucrase and es-module-lexer, bundled into one ESM module by scripts/plan-sdk.mjs.
+import { parse, transform } from "./ts-strip.generated.js";
+import { planSdkModules, planSdkSpecifiers } from "./plan-sdk.generated.ts";
 import { contextSources } from "@effect-ci/ci/internal";
 import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
@@ -21,7 +21,7 @@ import type { EventSpec } from "./plan-runtime.ts";
 export interface IsolatePlan {
   /** planScript's output: { plan: { plan }, targets }. */
   readonly planned: unknown;
-  /** Every path the evaluation read, found or not: what a later commit must leave alone to reuse it. */
+  /** Every path the evaluation read, found or not: a Dockerfile among them. */
   readonly reads: ReadonlyArray<string>;
   /** Every folder it listed. */
   readonly dirs: ReadonlyArray<string>;
@@ -36,7 +36,6 @@ export interface PlanRefused { readonly refused: string }
 class Refused extends Error {}
 
 const limits = { files: 64, bytes: 1024 * 1024, readFiles: 512, readBytes: 8 * 1024 * 1024, rounds: 12 };
-const importPattern = /(\bimport\s*(?:[\w*{}\s,$]+\s*from\s*)?|\bexport\s*(?:\*\s*(?:as\s+[\w$]+\s*)?|\{[^}]*\}\s*)from\s*|\bimport\s*\(\s*)(["'])([^"']+)\2/g;
 
 const normalize = (path: string) => {
   const parts: Array<string> = [];
@@ -53,7 +52,13 @@ const relative = (from: string, to: string) => {
 
 /** The SDK module a bare specifier names, the way sdk-loader.ts resolves it; undefined for anything else. */
 const sdkModule = (specifier: string): string | undefined => {
-  if (/^(node:)?(fs|child_process)$/.test(specifier)) return "sdk/files.js";
+  if (/^(node:)?fs$/.test(specifier)) return "sdk/project-fs.js";
+  if (/^(node:)?fs\/promises$/.test(specifier)) return "sdk/fs-promises.js";
+  if (/^(node:)?path(\/posix)?$/.test(specifier)) return "sdk/path.js";
+  if (/^(node:)?url$/.test(specifier)) return "sdk/url.js";
+  if (/^(node:)?os$/.test(specifier)) return "sdk/os.js";
+  if (/^(node:)?crypto$/.test(specifier)) return "sdk/crypto.js";
+  if (/^(node:)?child_process$/.test(specifier)) return "sdk/commands.js";
   if (specifier === "effect") return "sdk/effect/index.js";
   // The SDK is `@effect-ci/ci` in this workspace and `effect-ci` on npm.
   const own = planSdkSpecifiers[specifier.replace(/^effect-ci(?=\/|$)/, "@effect-ci/ci")];
@@ -61,8 +66,10 @@ const sdkModule = (specifier: string): string | undefined => {
   const match = /^effect\/([A-Za-z0-9]+)$/.exec(specifier);
   return match && planSdkModules[`sdk/effect/${match[1]}.js`] !== undefined ? `sdk/effect/${match[1]}.js` : undefined;
 };
-/** Node modules workerd has, and a plan can use. node:fs is the pushed commit's (plan-files.ts). */
-const nodeModule = /^node:(assert|assert\/strict|buffer|crypto|events|module|os|path|path\/posix|process|querystring|stream|string_decoder|timers|timers\/promises|url|util|zlib)$/;
+/** Node modules that answer the same in workerd as in a plan Container, or fail and are refused
+ * (plan-machine.ts `viewOf`). node:fs is the pushed commit's
+ * (plan-files.ts); one about the machine (node:module, node:net …) is refused. */
+const nodeModule = /^node:(assert|assert\/strict|buffer|events|querystring|string_decoder|timers|timers\/promises|util)$/;
 
 const sdkImport = /(?:\bimport|\bexport)\s*(?:[\w*{}\s,$]+?\s*from\s*)?["'](\.[^"']+)["']|\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
 const closures = new Map<string, ReadonlyArray<string>>();
@@ -85,35 +92,60 @@ const sdkClosure = (roots: ReadonlyArray<string>): ReadonlyArray<string> => {
 };
 
 const mainModule = (project: string) => `import { WorkerEntrypoint } from "cloudflare:workers";
-import { provide, takeNeeded, takeOutside } from "./sdk/files.js";
+import { provide, takeNeeded, takeRefusals } from "./sdk/files.js";
+import { enter, evaluate } from "./sdk/machine.js";
 import { planProgram } from "./sdk/runtime.js";
 // A plan is its result: what it prints would go to the host's own logs.
 for (const method of ["debug", "error", "info", "log", "trace", "warn"]) console[method] = () => {};
 export class Planner extends WorkerEntrypoint {
   async plan(goals, cwd, event, image, files) {
-    process.cwd = () => cwd;
-    // The variables a plan Container has (deploy-credentials.ts runEnvironment), all of them in the plan's key.
-    process.env.EFFECT_CI_IMAGE = image;
-    if (event) {
-      process.env.EFFECT_CI_EVENT = event.name;
-      if (event.ref) process.env.GITHUB_REF = event.ref;
-      if (event.payload !== undefined) process.env.EFFECT_CI_EVENT_PAYLOAD = JSON.stringify(event.payload);
-    }
     provide(cwd, files);
+    // The variables a plan Container has (deploy-credentials.ts runEnvironment).
+    enter(cwd, { EFFECT_CI_IMAGE: image, ...(event ? { EFFECT_CI_EVENT: event.name } : {}), ...(event?.ref ? { GITHUB_REF: event.ref } : {}),
+      ...(event?.payload !== undefined ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(event.payload) } : {}) });
+    let answer;
     try {
       ${project}
-      const planned = await planProgram(project, goals, cwd, event);
-      return { planned: JSON.stringify(planned), needed: takeNeeded(), outside: takeOutside() };
-    } catch (error) { return { failed: String(error?.message ?? error), needed: takeNeeded(), outside: takeOutside() }; }
+      answer = { planned: JSON.stringify(await planProgram(project, goals, cwd, event)) };
+    } catch (error) { answer = { failed: String(error?.message ?? error) }; }
+    return { ...answer, needed: takeNeeded(), refusals: takeRefusals() };
   }
 }
 `;
-interface Answer { readonly planned?: string; readonly failed?: string; readonly needed: ReadonlyArray<string>; readonly outside: ReadonlyArray<string> }
+interface Answer { readonly planned?: string; readonly failed?: string; readonly needed: ReadonlyArray<string>; readonly refusals: ReadonlyArray<string> }
 
 /** A file the project names beside its workflow: read with the workflow, so planning it takes one evaluation. */
 const urlLiteral = /new\s+URL\(\s*(["'`])(\.[^"'`$]+)\1\s*,\s*import\.meta\.url\s*\)/g;
-/** Stands for a merge-queue candidate's own commit in the event a plan sees (plan-manifest.ts planEvent). */
-export const candidate = "0".repeat(40);
+/**
+ * `code` as a function of its exports and imports (plan-machine.ts `evaluate`), so it runs in the
+ * request and never at a Worker module's top level. Every import is parsed and renamed by `resolve`:
+ * one this missed would reach workerd's own modules, which know nothing of the commit.
+ */
+const asFunction = (path: string, code: string, resolve: (specifier: string) => string): string => {
+  const failed = (error: unknown) => new Refused(`${path} doesn't parse: ${error instanceof Error ? error.message : String(error)}`);
+  let imports: ReturnType<typeof parse>[0], exported: ReturnType<typeof parse>[1];
+  try { [imports, exported] = parse(code, path); } catch (error) { throw failed(error); }
+  if (/\btypeof\s+(require|module|exports)\b/.test(code)) throw new Refused(`${path} asks whether it is CommonJS`);
+  const names: Record<string, string> = {}, first: Array<string> = [];
+  const edits: Array<{ readonly start: number; readonly end: number; readonly text: string }> = [];
+  for (const found of imports) {
+    // The lexer calls an import.meta among a call's arguments dynamic, with no import start.
+    if (found.type === "import-meta" || (found.type === "dynamic" && found.dynamicStart < 0)) continue;
+    // A computed specifier can't be resolved ahead of time.
+    if (found.specifier === undefined || (found.type === "dynamic" && found.glob) || found.phase) throw new Refused(`${path} has an import() whose module isn't a plain string`);
+    names[found.specifier] = resolve(found.specifier);
+    if (found.type !== "dynamic") { if (!first.includes(found.specifier)) first.push(found.specifier); continue; }
+    edits.push({ start: found.importStart, end: found.importEnd, text: `__effectCiImport(${JSON.stringify(found.specifier)})` });
+  }
+  // sucrase writes `export const { a } = b` as `({ a: … } = b)`, which would call what the line before it ends with.
+  for (const start of new Set(exported.flatMap(found => "exportStart" in found ? [found.exportStart] : []))) edits.push({ start, end: start, text: ";" });
+  let out = "", at = 0;
+  for (const edit of edits.sort((a, b) => a.start - b.start)) { out += code.slice(at, edit.start) + edit.text; at = edit.end; }
+  let body: string;
+  try { body = transform(out + code.slice(at), { transforms: ["imports"], disableESTransforms: true, keepUnusedImports: true, preserveDynamicImport: true }).code; }
+  catch (error) { throw failed(error); }
+  return `export const imports = ${JSON.stringify(first)}, names = ${JSON.stringify(names)}, exported = ${JSON.stringify(exported.flatMap(found => "name" in found && typeof found.name === "string" ? [found.name] : []))}; export const run = async function (exports, require, __effectCiImport) { ${body}\n};`;
+};
 const usualScripts = ["check", "lint", "test", "build"];
 
 export const planInIsolate = async (options: {
@@ -151,10 +183,15 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
     return new TextDecoder().decode(found.file);
   };
 
+  // These change a file as Git checks it out, and the sandbox reads the commit's own.
+  const attributes = await read(".gitattributes");
+  if ("file" in attributes && /^[^#\n]*\s(eol=crlf|ident|working-tree-encoding=\S+)(\s|$)/m.test(new TextDecoder().decode(attributes.file)))
+    throw new Refused(".gitattributes changes files as they are checked out (eol=crlf, ident or working-tree-encoding)");
   const modules: Record<string, { js: string }> = {};
-  const sdkRoots = new Set(["sdk/runtime.js", "sdk/files.js"]);
+  const sdkRoots = new Set(["sdk/runtime.js", "sdk/files.js", "sdk/machine.js"]);
+  const nodeModules = new Set<string>();
   let goals = options.goals;
-  let project = `const project = await import("./project/${entry}");`;
+  let project: string | undefined;
   const beside = new Set<string>();
   if (!(await text(entry)).trim()) {
     // An empty marker: the project's package.json scripts (the CLI's inferJavaScriptProgram).
@@ -177,32 +214,31 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
         const source = await text(path, from);
         bytes += source.length;
         let code: string;
+        // An import whose names aren't used still loads its module, as Node's type stripping has it.
         try {
           code = /\.[mc]?tsx?$/.test(path)
-            ? transform(source, { transforms: ["typescript"], disableESTransforms: true, keepUnusedImports: false }).code
+            ? transform(source, { transforms: ["typescript"], disableESTransforms: true, keepUnusedImports: true }).code
             : source;
         } catch (error) { throw new Refused(`${path} doesn't parse: ${error instanceof Error ? error.message : String(error)}`); }
         const folder = path.split("/").slice(0, -1).join("/");
         for (const match of code.matchAll(urlLiteral)) { const target = normalize(`${folder}/${match[2]}`); if (target) beside.add(target); }
-        code = code.replace(importPattern, (whole, prefix: string, quote: string, specifier: string) => {
+        code = asFunction(path, code, specifier => {
           if (specifier.startsWith(".")) {
             const target = normalize(`${folder}/${specifier}`);
             if (!target) throw new Refused(`${path} imports ${specifier}, outside the repository`);
             pending.push([target, path]);
-            return `${prefix}${quote}${relative(`project/${path}`, `project/${target}`)}${quote}`;
+            return `project/${target}`;
           }
-          if (nodeModule.test(specifier)) return whole;
+          if (nodeModule.test(specifier)) { nodeModules.add(specifier); return specifier; }
           const sdk = sdkModule(specifier);
           if (!sdk) throw new Refused(`${path} imports ${specifier}, which the sandbox doesn't have`);
           sdkRoots.add(sdk);
-          return `${prefix}${quote}${relative(`project/${path}`, sdk)}${quote}`;
+          return sdk;
         });
-        // A dynamic import of a computed specifier can't be resolved ahead of time.
-        if (/\bimport\s*\(\s*[^"'\s)]/.test(code)) throw new Refused(`${path} has an import() whose module isn't a plain string`);
         // workerd's modules have no import.meta.url: it is the file's own place in the checkout, as in Node.
         const at = `${options.cwd}/${path}`;
-        modules[`project/${path}`] = { js: `import.meta.url = ${JSON.stringify(new URL(`file://${at}`).href)}; import.meta.filename = ${JSON.stringify(at)}; ` +
-          `import.meta.dirname = ${JSON.stringify(at.slice(0, at.lastIndexOf("/")))}; ${code}` };
+        modules[`project/${path}`] = { js: `import { refuse as __effectCiRefuse } from "/sdk/files.js"; import.meta.url = ${JSON.stringify(new URL(`file://${at}`).href)}; import.meta.filename = ${JSON.stringify(at)}; ` +
+          `import.meta.dirname = ${JSON.stringify(at.slice(0, at.lastIndexOf("/")))}; import.meta.main = false; import.meta.resolve = name => __effectCiRefuse("resolves " + name + " with import.meta.resolve"); ${code}` };
       }));
       if (Object.keys(modules).length > limits.files) throw new Refused(`it imports more than ${limits.files} files`);
       if (bytes > limits.bytes) throw new Refused(`its files are over ${limits.bytes / 1024 / 1024} MiB`);
@@ -216,28 +252,30 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
       await Promise.all(context.map(async source => { const target = normalize([...folder, source].join("/")); if (target !== undefined) await read(target); }));
     }));
   }
+  project ??= `const [modules, provided] = await Promise.all([[${Object.keys(modules).map(name => JSON.stringify(name)).join(", ")}], ` +
+    `[${[...sdkRoots, ...nodeModules].map(name => JSON.stringify(name)).join(", ")}]].map(async names => Object.fromEntries(await Promise.all(names.map(async name => ` +
+    `[name, await import(name.startsWith("node:") ? name : "./" + name)])))));
+      const project = await evaluate(modules, provided, ${JSON.stringify(`project/${entry}`)});`;
   const readMs = Date.now() - started;
   const sources = { "main.js": { js: mainModule(project) }, ...modules };
   for (let round = 1; round <= limits.rounds; round++) {
-    // A fresh isolate for each set of files: a module that read one at its top level reads it again.
-    const id = `plan-${planSdkVersion}-${await digest(JSON.stringify([sources, image, options.event ?? null, await Promise.all(Object.entries(files).map(async ([path, found]) =>
-      [path, "file" in found ? await digest(found.file) : found]))]))}`;
-    const worker = options.loader.get(id, async () => ({
+    // A fresh isolate for each evaluation, never one that planned before: a module's top level runs once
+    // per isolate, so a second plan there would miss what it read, and what it was refused.
+    const worker = options.loader.load({
       compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
       mainModule: "main.js",
       modules: { ...Object.fromEntries(sdkClosure([...sdkRoots]).map(name => [name, { js: planSdkModules[name]! }])), ...sources },
       // Nothing to reach: no bindings, no environment, no outbound network.
       env: {}, globalOutbound: null,
       limits: { cpuMs: 2_000, subRequests: 0 },
-    }));
+    });
     const planner = worker.getEntrypoint("Planner") as unknown as {
       plan(goals: ReadonlyArray<string>, cwd: string, event: EventSpec | undefined, image: string, files: Readonly<Record<string, CommitEntry>>): Promise<Answer> };
     const answer = await planner.plan([...goals], options.cwd, options.event, image, files);
     // It read something not sent: only a plan that saw all it asked for counts.
     const needed = answer.needed.filter(path => !files[path]);
     if (needed.length) { await Promise.all(needed.map(read)); continue; }
-    if (answer.outside.length) throw new Refused(`it ${answer.outside[0]}`);
-    if (answer.planned?.includes(candidate)) throw new Refused("its plan depends on the merge-queue candidate's own commit");
+    if (answer.refusals.length) throw new Refused(`it ${answer.refusals[0]}`);
     if (answer.planned === undefined) throw new Refused(answer.failed ?? "it returned no plan");
     const paths = Object.keys(files);
     return { planned: JSON.parse(answer.planned), goals, reads: paths.filter(path => !("dir" in files[path]!)), dirs: paths.filter(path => "dir" in files[path]!),
@@ -245,6 +283,3 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
   }
   throw new Refused(`it still asks for files after ${limits.rounds} tries`);
 };
-
-const digest = async (data: string | Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", typeof data === "string" ? new TextEncoder().encode(data) : data as Uint8Array<ArrayBuffer>))]
-  .slice(0, 12).map(byte => byte.toString(16).padStart(2, "0")).join("");

@@ -7,7 +7,7 @@ body gates every step the workflow yields after it.
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ```console
-$ ci plan
+$ ci plan   # on main; a branch only builds
 ○ build
   $ echo built
 ○ deploy before Ship it? depends on build

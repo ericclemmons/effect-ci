@@ -1,6 +1,6 @@
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
-import type { ArtifactsEnvironment } from "./artifacts-push.ts";
+import { hostRunId, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 // Events that are not pushes: a flag going live, a Workers alert, a Slack reaction, any signed
 // webhook. `POST /events/<repo>` with a body `{ "type": "flag_changed", … }`, signed with the
@@ -24,7 +24,7 @@ const allTags = ["Push", "PullRequest", "MergeQueue", "Dispatch", "Schedule", ..
  * `CI.on({ … })` keys (plan-manifest.ts, from evaluating the landed ci.ts in a sandbox), or "all"
  * for a `CI.workflow`. Undefined when there is no manifest.
  */
-export type EventRoutes = (repo: string, revision: string) => Promise<Readonly<Record<string, ReadonlyArray<string> | "all">> | undefined>;
+export type EventRoutes = (repo: string, revision: string) => Promise<{ readonly on: Readonly<Record<string, ReadonlyArray<string> | "all">> } | { readonly refused: string }>;
 
 /** Whether `on` routes `tag`. An event that is not a push never goes to a catch-all `CI.workflow` ("all"):
  * only a handler written for it runs, so push work never runs for a flag or an alert. */
@@ -139,14 +139,14 @@ export const ingestEvent = async (
   // Only landed code handles events, as with schedules: a raw push the gate hasn't checked never does.
   if (!await landed(repo, defaultBranch, head.hash))
     return { status: "ignored", reason: `${defaultBranch} is at ${head.hash.slice(0, 7)}, which the host did not land` };
-  const on = await routes(repo, head.hash);
-  if (!on || !handles(on, tag)) return { status: "ignored", reason: `no ${tag} handler in ${defaultBranch}'s .agents/ci.ts` };
+  const planned = await routes(repo, head.hash);
+  if ("refused" in planned) return { status: "ignored", reason: `${defaultBranch}'s .agents/ci.ts can't be planned without a Container, so its ${tag} handlers aren't known: ${planned.refused}` };
+  if (!handles(planned.on, tag)) return { status: "ignored", reason: `no ${tag} handler in ${defaultBranch}'s .agents/ci.ts` };
   const delivery = received.delivery ?? hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
   const params: RemoteWorkflowParameters = {
     trigger: "remote", repository: remote, revision: head.hash, event: { type: name, payload: { ...received.fields, delivery } },
   };
-  const key = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${repo}\n${name}\n${delivery}`))).slice(0, 24);
-  const instanceId = `event-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32)}-${key}`;
+  const instanceId = hostRunId("event", repo, name, delivery);
   try {
     await workflow.create({ id: instanceId, params });
   } catch (error) {

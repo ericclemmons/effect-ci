@@ -7,8 +7,8 @@ since a pass, the step can be reused, and the files it wrote come back:
 > This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
 > run with `--force` or pipe the step through `CI.always`.
 >
-> The clock and random numbers aren't inputs. A step that uses them can be reused, and so can
-> the plan of a `ci.ts` that does.
+> The clock and random numbers aren't inputs. A step that uses them can be reused.
+> The host makes the plan of your `ci.ts` again for every run.
 
 | Step, same traced inputs as an earlier pass on its branch | What happens |
 | --- | --- |

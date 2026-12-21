@@ -165,7 +165,37 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
-  assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-\w+\/approvals\/deploy-request$/);
+  assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-[\w-]+\/approvals\/deploy-request$/);
+});
+
+test("effect-ci merge in a terminal: every run's approval gets its own prompt, main's own run last", { skip: !python && "needs python3 for a terminal", timeout: 90_000 }, async t => {
+  const context = await setup();
+  const { work, port, commit, run, decisions, storageHead, storageGit, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "retitle");
+  // Three runs ask "Ship it?" with the same request id, as on a host (`hosted-ci:deploy:deploy`):
+  // the branch's own, main's queue run, and main's own run once it landed.
+  commit("ship it");
+  const { bin, env } = cli(context);
+  let answered = 0;
+  const merged = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
+    process.execPath, bin, "merge", "--format=text"], { command: "python3", env, timeout: 40_000, onOutput: (output, child) => {
+    const prompts = output.split("[y/n, Enter to answer later]").length - 1;
+    for (; answered < prompts; answered++) child.stdin.write("y\n");
+  } });
+  const shown = merged.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
+  assert.equal(merged.status, 0, shown);
+  const runs = decisions.map(({ path }) => path.split("/")[2]!);
+  assert.equal(new Set(runs).size, 3, shown);
+  assert.match(runs.at(-1)!, /-main$/, "main's own run asks last, after it landed");
+  assert.deepEqual(decisions.map(({ body }) => body), Array(3).fill({ decision: "approved" }));
+  assert.equal(shown.split("  Approved.").length - 1, 3, shown);
+  // A request that waited behind another prompt is named again at its own, with its run.
+  for (const [prompt] of shown.matchAll(/[^\n]*\n[^\n]*\nApprove\?/g)) assert.match(prompt, /Run: |Answer: /, shown);
+  assert.equal(storageGit("log", "-1", "--format=%s", storageHead("refs/heads/main")!), "retitle");
 });
 
 test("effect-ci push in a terminal, answered elsewhere: the question goes away when the run ends", { skip: !python && "needs python3 for a terminal" }, async t => {
@@ -268,7 +298,7 @@ test("effect-ci merge ends once main decides, even while the branch pushed with 
   const answered = new Set<string>();
   const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env, timeout: 40_000, onOutput: output => {
     // main's: the queue run, then main's own run of the landed commit, which the push follows after landing.
-    for (const [, url] of output.matchAll(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+(?:artifacts-queue-\S+|-main\/approvals\/\S+))/g)) {
+    for (const [, url] of output.matchAll(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+(?:artifacts-(?:queue|landed)-\S+))/g)) {
       if (answered.has(url!)) continue;
       answered.add(url!);
       void fetch(url!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
@@ -278,6 +308,6 @@ test("effect-ci merge ends once main decides, even while the branch pushed with 
   assert.equal(merged.status, 0, merged.output);
   assert.match(merged.output, /remote: effect-ci: ✓ main \w{7}: checks passed/, merged.output);
   assert.match(merged.output, /remote: effect-ci: ✓ main → \w{7}/, merged.output);
-  assert.match(merged.output, /remote: effect-ci: retitle \w{7}: still running; follow it at http:\/\/127\.0\.0\.1:\d+\/runs\/artifacts-app-\w+/, merged.output);
+  assert.match(merged.output, /remote: effect-ci: retitle \w{7}: still running; follow it at http:\/\/127\.0\.0\.1:\d+\/runs\/artifacts-app-[\w-]+/, merged.output);
   assert.equal(storageGit("log", "-1", "--format=%s", storageHead("refs/heads/main")!), "retitle");
 });

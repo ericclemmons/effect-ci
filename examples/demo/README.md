@@ -289,8 +289,8 @@ worker/index.ts:13:14 - error TS2322: Type 'string' is not assignable to type 'n
 Error [CI_COMMAND_FAILED]: Command failed (2): pnpm build
 ```
 
-Commit and push with Git. The run streams back to your terminal, with each
-check's result:
+Commit and push with Git. The push waits for the checks, moves main, then
+follows main's own run:
 
 ```console frame="terminal"
 $ git add .
@@ -298,15 +298,11 @@ $ git commit -m "ci: Lint and build"
 $ git push --set-upstream origin main
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (nothing yet)
-remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…
-…
-remote: effect-ci: ✓ install
-remote: effect-ci: ✓ build depends on install
-…
-remote: effect-ci: ✓ install
-remote: effect-ci: ✓ lint depends on install
+remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
+remote: effect-ci: <commit> on main: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>-main
+remote: effect-ci: ✓ <commit> on main: checks passed
  * [new branch]      main -> main
 ```
 
@@ -346,7 +342,7 @@ remote: effect-ci: checking <commit> on main (<commit>)
 remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint
 remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.
 remote: effect-ci: ✗ main was not updated: <commit> did not pass
- ! [remote rejected] main -> main (checks failed (https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>…))
+ ! [remote rejected] main -> main (checks failed (https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>))
 ```
 
 Main stays on the last commit that passed. Undo yours:
@@ -357,10 +353,11 @@ git reset --hard HEAD~1
 
 ## 9. Ship with a human in the loop
 
-Add a deploy that waits for lint and build, then asks you:
+Add a deploy for main that waits for lint and build, then asks you:
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16-17,19-22,24-25}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16-17,19-22,24-25,31}")
 
+`CI.when` deploys only from main; branches just lint and build.
 `CI.Approval` asks a person before the deploy runs. `CI.env` gives the
 commands after it `CLOUDFLARE_API_TOKEN`, and keeps the value out of logs. On
 your host, a run on `main` gets a short-lived token. `cf deploy --prebuilt` deploys the files `build` made, without building
@@ -378,6 +375,7 @@ $ ci plan
   $ pnpm lint
 ⏸ Ship it? depends on build, lint
 ○ deploy if approved
+  if: ref in [refs/heads/main]
   secrets: CLOUDFLARE_API_TOKEN
   $ pnpm exec cf deploy --prebuilt
 ```
@@ -389,7 +387,7 @@ flowchart LR
   step_build["build"]
   step_lint["lint"]
   approval_deploy{"Ship it?"}
-  step_deploy["deploy"]
+  step_deploy["deploy (conditional)"]
   step_install --> step_build
   step_install --> step_lint
   step_build --> approval_deploy
@@ -404,7 +402,7 @@ digraph "walkthrough" {
   "1" [label="build"];
   "2" [label="lint"];
   "3" [label="⏸ Ship it?"];
-  "4" [label="deploy"];
+  "4" [label="deploy (conditional)"];
   "0" -> "1" [label="dependency"];
   "0" -> "2" [label="dependency"];
   "1" -> "3" [label="dependency"];
@@ -423,7 +421,7 @@ $ ci plan
       { "id": "build", "kind": "step", "label": "build" },
       { "id": "lint", "kind": "step", "label": "lint" },
       { "id": "deploy approval", "kind": "approval", "label": "Ship it?", "status": "planned" },
-      { "id": "deploy", "kind": "step", "label": "deploy" }
+      { "id": "deploy", "kind": "step", "label": "deploy (conditional)" }
     ],
     "edges": [
       { "from": "install", "to": "build", "kind": "dependency" },
@@ -442,7 +440,7 @@ flowchart LR
   step_build["build"]
   step_lint["lint"]
   approval_deploy{"Ship it?"}
-  step_deploy["deploy"]
+  step_deploy["deploy (conditional)"]
   step_install --> step_build
   step_install --> step_lint
   step_build --> approval_deploy
@@ -450,7 +448,8 @@ flowchart LR
   approval_deploy -- approved --> step_deploy
 ```
 
-Commit, and push with `ci push`. The run pauses and asks; answer `y`:
+Commit, and push with `ci push`. Main moves once lint and build pass. Then
+main's run asks; answer `y`:
 
 ```console frame="terminal"
 $ git add .
@@ -458,41 +457,38 @@ $ git commit -m "ci: Ship with approval"
 $ ci push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 543ab1d on main (d6e673d)
-remote: effect-ci: main 543ab1d: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…
-remote: effect-ci: $ vp lint
-remote: effect-ci: $ tsc -b && vp build
-remote: effect-ci: ⏸ Approval requested: Ship it?
-remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…
-remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…/approvals/hosted-ci%3Adeploy%3Adeploy
-Approve? [y/n, Enter to answer later] y
-remote: effect-ci: ✓ install
-remote: effect-ci: ✓ build depends on install
-remote: effect-ci: ✓ lint depends on install
-remote: effect-ci: ✓ Ship it? depends on build, lint
-remote: effect-ci: ✓ deploy if approved
-remote: effect-ci: │  Uploaded walkthrough
-remote: effect-ci: │  Deployed walkthrough triggers
-remote: effect-ci: │    https://walkthrough.<subdomain>.workers.dev
-remote: effect-ci: ◆  Deploy complete
+remote: effect-ci: main 543ab1d: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-543ab1d…
 remote: effect-ci: ✓ main 543ab1d: checks passed
 remote: effect-ci: ✓ main → 543ab1d
+remote: effect-ci: 543ab1d on main: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
+remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
+remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main/approvals/hosted-ci%3Adeploy%3Adeploy
+Approve? [y/n, Enter to answer later] y
+  Approved.
+remote: effect-ci: ✓ 543ab1d on main: checks passed
    d6e673d..543ab1d  HEAD -> main
 ```
 
-Open the URL. The page's **Name from API** button calls the Worker under
-`/api/`, and shows the name you set in step 4:
+Your app is live. Its **Name from API** button calls the Worker under `/api/`,
+and shows the name you set in step 4:
 
 ```console frame="terminal"
 $ curl https://walkthrough.<subdomain>.workers.dev/api/
 {"name":"Walkthrough"}
 ```
 
-While it waits, the host snapshots the workspace and frees the container. Press
-Enter to leave it waiting, and answer later from the **Run** link
-([how](../../packages/cli/README.md#approvals)). Answer `n` and nothing deploys;
-the push fails with the run. Only `ci push` in a terminal asks; a plain
-`git push` leaves the run waiting for an answer from the **Run** link.
+While it waits, the host snapshots the workspace and frees the container.
+
+- **`y`** deploys.
+- **`n`** deploys nothing. Main keeps the commit, and `ci push` exits 1.
+- **Enter** leaves it waiting. Answer later from the **Run** link
+  ([how](../../packages/cli/README.md#approvals)). The push keeps following;
+  Ctrl-C is safe, since main already moved.
+
+Only `ci push` and `ci merge` in a terminal ask. A plain `git push` prints the
+**Run** link to answer from.
 
 ## 10. Interactive or agent approvals
 
@@ -573,27 +569,27 @@ $ ci merge
 Error [CI_BRANCH_DIRTY]: You have uncommitted changes. Commit them, then ci merge.
 ```
 
-Commit, then merge. `ci merge` pushes the branch if the host doesn't have it
-yet. Your branch's checks don't need to pass first; main's do:
+Commit, then merge. `ci merge` pushes the branch too if the host doesn't have it
+yet. Main's checks decide the merge, not your branch's. Only main's run asks to
+ship:
 
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page"
 $ ci merge
+remote: effect-ci: retitle 275f16d: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking 14382c8 on main (543ab1d)
-remote: effect-ci: main 14382c8: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-14382c8…
+remote: effect-ci: checking 376f4ef on main (543ab1d)
+remote: effect-ci: main 376f4ef: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-376f4ef…
+remote: effect-ci: ✓ retitle 275f16d: checks passed
+remote: effect-ci: ✓ main 376f4ef: checks passed
+remote: effect-ci: ✓ main → 376f4ef
+remote: effect-ci: 376f4ef on main: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-376f4ef…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
+…
 Approve? [y/n, Enter to answer later] y
-remote: effect-ci: ✓ install
-remote: effect-ci: ✓ build depends on install
-remote: effect-ci: ✓ lint depends on install
-remote: effect-ci: ✓ Ship it? depends on build, lint
-remote: effect-ci: ✓ deploy if approved
-remote: effect-ci: │  ✨ Success! Uploaded 1 file (7 already uploaded)
-remote: effect-ci: │    https://walkthrough.<subdomain>.workers.dev
-remote: effect-ci: ✓ main 14382c8: checks passed
-remote: effect-ci: ✓ main → 14382c8
+  Approved.
+remote: effect-ci: ✓ 376f4ef on main: checks passed
 ```
 
 Main gets one commit, named after the branch, listing its commits:
@@ -601,12 +597,11 @@ Main gets one commit, named after the branch, listing its commits:
 ```console frame="terminal"
 $ git fetch origin main
 $ git log -1 --format='%h %s%n%b' origin/main
-14382c8 retitle
+376f4ef retitle
 * feat: Retitle the page
 ```
 
-Lint and build ran again on the merged commit, and only the changed page
-uploaded; the other 7 assets were already there. To reuse passes instead, see
+Lint and build ran again on the merged commit. To reuse passes instead, see
 [receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)
 and [Reuse verified checks](../verification-evidence).
 
@@ -681,10 +676,9 @@ To rerun one failed step and only what depends on it, see
 
 You don't need a condition for "build only when the source changed": Vite+
 can replay commands whose files didn't change (step 4). A condition is for a
-decision about the event, such as deploying only from main. Put it in the
-workflow, around the step:
+decision about the event, like step 9's deploy from main:
 
-[`.agents/ci.ts`](./tutorial/ci.conditional.ts "source {30-31}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {30-31}")
 
 A plain `if` works too, but the plan can't see it: on a branch, the deploy
 disappears from the plan. `CI.when` keeps it in the plan with its condition, so

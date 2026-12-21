@@ -27,8 +27,8 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         await host.release("run-1", "check");
         const after = await host.inspect();
         // A repository's dependency image: a replaced one is kept a while, a failed build keeps the one in use.
-        await host.setDependencyImage("repo", { name: "image-1", ref: "ref-1" }, 1000);
-        await host.setDependencyImage("repo", { name: "image-2", ref: "ref-2" }, 2000);
+        await host.setDependencyImage("repo", { name: "image-1", ref: "ref-1", key: "k" }, 1000);
+        await host.setDependencyImage("repo", { name: "image-2", ref: "ref-2", key: "k" }, 2000);
         await host.failDependencyImage("repo", { name: "image-3", run: "run-3" });
         const dependencies = { now: await host.dependencyImage("repo"), other: await host.dependencyImage("repo-2") ?? null,
           early: await host.replacedDependencyImages(2000), due: await host.replacedDependencyImages(2001) };
@@ -53,7 +53,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
       first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true,
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],
-      dependencies: { now: { image: { name: "image-2", ref: "ref-2" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["ref-1"], left: [] },
+      dependencies: { now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["ref-1"], left: [] },
     });
   } finally { await runtime.dispose(); }
 });

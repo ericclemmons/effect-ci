@@ -157,7 +157,7 @@ const host = () => {
       new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
-      events: (id, cursor) => events(id, cursor), queue, pollMs: 5,
+      events: (id, cursor) => events(id, cursor), queue, pollMs: 5, containerWaitMs: 100,
     });
     let bytes = new Uint8Array();
     const reader = response.body!.getReader();
@@ -260,6 +260,23 @@ test("a run whose checks passed but whose deploy credentials are not revoked doe
   assert.deepEqual((await again).report, ["unpack ok", "ok refs/heads/main"]);
 });
 
+test("a commit pushed straight to Artifacts lands only once its run's deploy credentials are revoked, and not when that fails", async t => {
+  const { refs, workflow, environment, index, dispatch, restore } = host();
+  t.after(restore);
+  const run = async (revision: string, revoke: () => Promise<unknown>) => {
+    await dispatch(revision);
+    assert.equal(refs.get("refs/heads/main"), base, "taken back while it is checked");
+    return settleRun({ passed: true, revoke, nudge: async () => {},
+      land: () => landPendingMerge(environment, index, "walkthrough", revision, workflow, { queue: { base: "main" } }) });
+  };
+  await assert.rejects(run(fresh, async () => { throw Error("Cloudflare API 500"); }), /could not be revoked/);
+  assert.equal(refs.get("refs/heads/main"), base, "main does not move");
+  let atRevoke: string | undefined;
+  await run(other, async () => { atRevoke = refs.get("refs/heads/main"); });
+  assert.equal(atRevoke, base, "nothing lands before its credentials are revoked");
+  assert.equal(refs.get("refs/heads/main"), other);
+});
+
 test("two pushes race for main: both land, in line; the second is rebased onto the first and told its new sha", async t => {
   const { refs, created, push, filesAt, history, restore } = host();
   t.after(restore);
@@ -311,9 +328,9 @@ test("a run waiting for approval at the front: pushes behind it hear why they wa
   for (const result of [a, b, c]) assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
   assert.deepEqual(history(), ["next", "fresh", "base"]);
   const landed = refs.get("refs/heads/main")!;
-  assert.deepEqual(created.filter(id => !id.endsWith("-main")), [queueRunId("walkthrough", fresh), queueRunId("walkthrough", landed)],
+  assert.deepEqual(created.filter(id => !id.startsWith("artifacts-landed-")), [queueRunId("walkthrough", fresh), queueRunId("walkthrough", landed)],
     "the re-push started no run of its own");
-  assert.deepEqual(created.filter(id => id.endsWith("-main")).sort(),
+  assert.deepEqual(created.filter(id => id.startsWith("artifacts-landed-")).sort(),
     [landedRunId("walkthrough", "main", fresh), landedRunId("walkthrough", "main", landed)].sort(), "each landed commit gets main's own run");
   assert.deepEqual(b.progress.filter(line => line.includes("queued for main")), ["effect-ci: queued for main: first in line"], b.progress.join("\n"));
   const waiting = `effect-ci: waiting: ${fresh.slice(0, 7)} ahead waits for approval at https://host.invalid/runs/${queueRunId("walkthrough", fresh)}`;
@@ -491,6 +508,31 @@ test("git push of a run that already ended before the push followed it still pri
   const passed = progress.findIndex(line => line.includes("checks passed"));
   assert.ok(passed > 0, progress.join("\n"));
   assert.ok(progress.slice(0, passed).some(line => line.endsWith("MergeQueue into main")), progress.join("\n"));
+});
+
+test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {
+  const { push, holdRuns, release, setEvents, restore } = host();
+  t.after(restore);
+  holdRuns();
+  let n = 0;
+  const event = (type: string, stepName: string) => `${JSON.stringify({ eventId: ++n, type, stepName })}\n`;
+  let later: ReturnType<typeof setTimeout> | undefined;
+  const slow = ["lint", "test 1 of 2", "test 2 of 2", "build"].map(check => `image-0a1b:start:${JSON.stringify(check)}-1`);
+  setEvents(async () => new Response(new ReadableStream<Uint8Array>({
+    cancel() { clearTimeout(later); },
+    start(controller) {
+      const send = (...lines: string[]) => controller.enqueue(new TextEncoder().encode(lines.join("")));
+      send(event("step_started", 'start:"quick"-1'), event("step_completed", 'start:"quick"-1'), event("step_started", 'command:["lint",1]-1'),
+        ...slow.map(name => event("step_started", name)));
+      later = setTimeout(() => send(event("step_started", 'start:"docs"-1')), 300);
+    },
+  })));
+  const pushing = push("refs/heads/feature", zero, fresh);
+  await new Promise(resolve => setTimeout(resolve, 900));
+  release();
+  const { progress } = await pushing;
+  assert.deepEqual(progress.filter(line => /Containers? starting/.test(line)).map(line => line.replace(/^effect-ci: /, "")),
+    ["4 Containers starting: lint, test 1 of 2, test 2 of 2 and 1 more", "Container starting: docs"]);
 });
 
 /** The host's /runs/<id>/events while a run is held: one step's output at a time, until it ends. */

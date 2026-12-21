@@ -40,6 +40,9 @@ export const approve = CI.step("approve", function* () {
 })
 
 export default CI.on({
-  Push: () => approve,
+  Push: function* () {
+    yield* pack
+    yield* CI.when(CI.Condition.ref("refs/heads/main"), approve)
+  },
   MergeQueue: () => pack,
 })

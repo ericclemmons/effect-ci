@@ -87,7 +87,9 @@ export interface PushResult {
 }
 
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
-export type OnPushApproval = (approval: PushApproval, signal: AbortSignal) => Promise<unknown>
+export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
+  /** It waited behind another request, so other output came after the lines that introduced it. */
+  waited: boolean) => Promise<unknown>
 
 /** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
  * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking. */
@@ -98,6 +100,7 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
   const approvals: PushApproval[] = []
   const stop = new AbortController()
   let answering: Promise<unknown> = Promise.resolve()
+  let unanswered = 0
   let buffer = ""
   // One line with its ending, so Git's progress (`\r`) shows as Git wrote it.
   let notFound = false
@@ -110,9 +113,14 @@ export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArra
       if (line !== undefined) lines.push(line)
       return
     }
-    if (approvals.some(({ requestId }) => requestId === approval.requestId)) return
+    // By its route, which names the run: a request id names only the workflow and step, so a branch's
+    // run and main's run of the same step share it.
+    if (approvals.some(({ url }) => url === approval.url)) return
     approvals.push(approval)
-    if (onApproval) answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal)).catch(() => undefined)
+    if (!onApproval) return
+    const waited = unanswered++ > 0
+    answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited))
+      .catch(() => undefined).finally(() => { unanswered-- })
   }
   child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
   // Decoded across chunks, so a character split between two reads stays whole.

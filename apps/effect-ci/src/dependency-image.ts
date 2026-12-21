@@ -1,15 +1,16 @@
 /** A project's dependencies, installed once into an image of its own, so its checks install nothing.
  *
- * - The key is everything that shapes an install: the lockfile, every workspace manifest's install
- *   fields, .npmrc, pnpm settings, pnpmfile, patches, and the image and tools it installs with.
- *   The host computes it from the commit (Artifacts) before a run's Containers start.
+ * - The build sees only the files the key hashes: the lockfile, manifests, .npmrc, pnpm settings,
+ *   patches, `file:` dependencies and workspace programs. A file missing from the key is missing from
+ *   the build, never stale in the image. The project's own scripts never run in it.
+ * - The host computes the key from the commit (Artifacts) before a run's Containers start.
  * - Only a commit the host landed on the default branch builds an image: install scripts run a
  *   branch's code. Any run of that repository with the same key starts in it.
  * - The build is a run of its own (`dependencies-<name>`): no push or landing waits for it.
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
-import type { RequiredImage } from "./host-images.ts";
-import { dependencyMarker, dependencyScripts, standaloneSetup } from "./standalone-program.ts";
+import type { IdentifiedImage } from "./host-images.ts";
+import { dependencyMarker, dependencyScripts, managedImage, needsInstall, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
 export const dependencyBase = "node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600";
@@ -22,8 +23,14 @@ export interface Dependencies {
   readonly lockfile: string;
   /** The project's own install scripts, in order: what a check runs instead of an install. */
   readonly scripts: ReadonlyArray<{ readonly directory: string; readonly script: string }>;
+  /** All the image's install can read: files and directories of the commit, each hashed in the key. */
+  readonly inputs: ReadonlyArray<string>;
+  /** Programs of workspace packages that aren't in the commit: no image links them (see projectScripts). */
+  readonly builtPrograms: ReadonlyArray<string>;
+  /** The CLI the image holds. Not in the key: it changes no install. */
+  readonly cliVersion: string;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
-  readonly base?: RequiredImage;
+  readonly base?: IdentifiedImage;
 }
 export type DependencyKey = Dependencies | { readonly reason: string };
 
@@ -37,16 +44,20 @@ export interface DependencySource {
 const hex = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
   byte => byte.toString(16).padStart(2, "0")).join("");
 
-/** A project's scripts an install runs, in order. They read its source, so no image can hold their result:
- * a check whose dependencies came from an image runs them itself. */
-export const installScripts = ["preinstall", "install", "postinstall", "prepare"] as const;
+/** The project's own scripts each package manager's install runs, in order. No image holds their result, so
+ * a check whose dependencies came from an image runs them itself, on its own checkout. */
+export const installScripts: Readonly<Record<DependencyManager, ReadonlyArray<string>>> = {
+  pnpm: ["preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare"],
+  npm: ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"],
+};
+/** Run once, from the root, before the others (pnpm) or after the dependencies changed (npm). */
+const rootScript: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm:devPreinstall", npm: "dependencies" };
 
-/** A manifest without what no install reads: its version (releases bump it), docs and other scripts.
+/** A manifest without what no install in an image reads: its version (releases bump it), docs and scripts.
  * A field not known to be harmless stays in the key. */
 export const installManifest = (text: string): unknown => {
-  const { version: _version, description: _description, scripts, ...rest } = JSON.parse(text) as Record<string, unknown>;
-  const own = Object.fromEntries(Object.entries((scripts ?? {}) as Record<string, unknown>).filter(([name]) => (installScripts as ReadonlyArray<string>).includes(name)));
-  return { ...rest, ...(Object.keys(own).length ? { scripts: own } : {}) };
+  const { version: _version, description: _description, scripts: _scripts, ...rest } = JSON.parse(text) as Record<string, unknown>;
+  return rest;
 };
 
 /** The workspace's project directories, as its lockfile lists them. */
@@ -58,11 +69,12 @@ export const lockedProjects = (manager: DependencyManager, lockfile: string): Re
   return [...new Set([...importers.matchAll(/^ {2}(?! )(.+?):(?: \{\})?$/gm)].map(match => match[1]!.replace(/^(['"])(.*)\1$/, "$2")))];
 };
 
-interface Manifest { readonly name?: unknown; readonly scripts?: Record<string, unknown>; readonly dependencies?: object; readonly devDependencies?: object; readonly optionalDependencies?: object }
+interface Manifest { readonly name?: unknown; readonly scripts?: Record<string, unknown>; readonly dependencies?: object; readonly devDependencies?: object;
+  readonly optionalDependencies?: object; readonly bin?: string | Record<string, unknown>; readonly directories?: { readonly bin?: unknown } }
 
-/** Every install script of the workspace's projects, a project after the ones it depends on and the
- * root last, as a package manager runs them. */
-export const orderedScripts = (projects: ReadonlyArray<{ readonly path: string; readonly manifest: unknown }>): Dependencies["scripts"] => {
+/** Every install script of the workspace's projects, in the order the package manager runs them: a project
+ * after the ones it depends on, the root last. npm runs each script for every project before the next one. */
+export const orderedScripts = (manager: DependencyManager, projects: ReadonlyArray<{ readonly path: string; readonly manifest: unknown }>): Dependencies["scripts"] => {
   const named = new Map(projects.map(project => [(project.manifest as Manifest | null)?.name, project] as const));
   const ordered = new Set<typeof projects[number]>();
   const visiting = new Set<typeof projects[number]>();
@@ -78,15 +90,47 @@ export const orderedScripts = (projects: ReadonlyArray<{ readonly path: string; 
   };
   for (const project of projects) if (project.path !== ".") visit(project);
   for (const project of projects) visit(project);
-  return [...ordered].flatMap(({ path, manifest }) => installScripts
-    .filter(script => typeof (manifest as Manifest | null)?.scripts?.[script] === "string").map(script => ({ directory: path, script })));
+  const has = (manifest: unknown, script: string) => typeof (manifest as Manifest | null)?.scripts?.[script] === "string";
+  const root = projects.find(({ path, manifest }) => path === "." && has(manifest, rootScript[manager]));
+  const first = root ? [{ directory: ".", script: rootScript[manager] }] : [];
+  if (manager === "pnpm") return [...first, ...[...ordered].flatMap(({ path, manifest }) =>
+    installScripts.pnpm.filter(script => has(manifest, script)).map(script => ({ directory: path, script })))];
+  const of = (directories: ReadonlyArray<typeof projects[number]>, scripts: ReadonlyArray<string>) => scripts.flatMap(script =>
+    directories.filter(({ manifest }) => has(manifest, script)).map(({ path }) => ({ directory: path, script })));
+  return [...of([...ordered].filter(({ path }) => path !== "."), ["preinstall", "prepare", "install", "postinstall"]), ...first,
+    ...of([...ordered].filter(({ path }) => path === "."), installScripts.npm)];
+};
+
+/** The commit's own files an install copies dependencies from: `file:` directories and tarballs. */
+export const localDependencies = (manager: DependencyManager, lockfile: string): { readonly directories: ReadonlyArray<string>; readonly tarballs: ReadonlyArray<string> } | undefined => {
+  const directories = new Set<string>(), tarballs = new Set<string>();
+  const clean = (path: string) => path.trim().replace(/^(['"])(.*)\1$/, "$2").replace(/^file:/, "").replace(/^\.\//, "");
+  if (manager === "npm") {
+    for (const { resolved, link } of Object.values((JSON.parse(lockfile) as { packages?: Record<string, { resolved?: unknown; link?: unknown }> }).packages ?? {}))
+      if (typeof resolved === "string" && resolved.startsWith("file:") && !link) (/\.(?:tgz|tar\.gz|tar)$/.test(resolved) ? tarballs : directories).add(clean(resolved));
+  } else {
+    for (const [, resolution] of lockfile.matchAll(/^\s+resolution: \{(.*)\}\s*$/gm)) {
+      const directory = /(?:^|, )directory: ([^,]+)/.exec(resolution!), tarball = /(?:^|, )tarball: (['"]?file:[^,]+)/.exec(resolution!);
+      if (directory) directories.add(clean(directory[1]!));
+      if (tarball) tarballs.add(clean(tarball[1]!));
+    }
+    // Written in some way this doesn't read: say so rather than miss one.
+    if ((lockfile.match(/type: directory/g) ?? []).length > (lockfile.match(/^\s+resolution: \{.*type: directory.*\}\s*$/gm) ?? []).length) return undefined;
+  }
+  return { directories: [...directories].sort(), tarballs: [...tarballs].sort() };
+};
+
+const normalize = (path: string) => {
+  const parts: string[] = [];
+  for (const part of path.split("/")) if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop(); else if (part && part !== ".") parts.push(part);
+  return parts.join("/");
 };
 
 /** An .npmrc that logs in, or reads a variable: its install needs a credential no image build gets. */
 const npmrcCredential = /_auth|_password|username|\$\{|:\/\/[^/\s]*@/i;
 
 /** The key of `revision`'s dependencies, for a project at the repository's root. */
-export const dependencyKey = async (source: DependencySource, revision: string): Promise<DependencyKey> => {
+export const dependencyKey = async (source: DependencySource, revision: string, cliVersion: string, base?: IdentifiedImage): Promise<DependencyKey> => {
   const commit = await source.readCommit(revision);
   if (!commit) return { reason: "the commit isn't readable yet" };
   const trees = new Map<string, Promise<ReadonlyArray<{ readonly name: string; readonly type: string; readonly hash: string }>>>();
@@ -123,92 +167,135 @@ export const dependencyKey = async (source: DependencySource, revision: string):
   const projects = [...new Set([".", ...lockedProjects(manager, locked)])].sort();
   if (projects.some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
     return { reason: "a workspace project's directory is outside the repository or has an unusual name" };
-  const manifests = await Promise.all(projects.map(async path => {
-    const [manifest, npmrc] = await Promise.all([read(`${path}/package.json`), read(`${path}/.npmrc`)]);
-    return { path, npmrc: npmrc ?? null, manifest: manifest === undefined ? null : installManifest(manifest) };
+  const texts = await Promise.all(projects.map(async path => {
+    const [manifest, npmrc, gyp] = await Promise.all([read(`${path}/package.json`), read(`${path}/.npmrc`), find(`${path}/binding.gyp`)]);
+    return { path, npmrc: npmrc ?? null, manifest: manifest ?? null, gyp: !!gyp };
   }));
-  if (manifests.some(({ npmrc }) => npmrc && npmrcCredential.test(npmrc))) return { reason: "its .npmrc needs a registry credential, which no image build gets" };
+  if (texts.some(({ npmrc }) => npmrc && npmrcCredential.test(npmrc))) return { reason: "its .npmrc needs a registry credential, which no image build gets" };
+  if (texts.some(({ gyp }) => gyp)) return { reason: "a workspace project compiles native code when it is installed" };
+  const settings = await read("pnpm-workspace.yaml") ?? "";
+  // A pnpmfile is code that may read anything: nothing here can say what its install depends on.
+  if (manager === "pnpm" && ([".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"].some(has) || [settings, ...texts.map(({ npmrc }) => npmrc ?? "")].some(text => /pnpmfile/i.test(text))))
+    return { reason: "its pnpmfile can change what an install does" };
+  // Its install script reads the project's schema and writes its client into node_modules.
+  if (/(?:^|["'/\s])@prisma\/client(?:@|["'])/m.test(locked)) return { reason: "Prisma generates its client from the project's schema when it is installed" };
+  const local = localDependencies(manager, locked);
+  if (!local) return { reason: "a `file:` dependency in its lockfile isn't readable" };
+  if (local.directories.some(path => projects.includes(path))) return { reason: "a workspace project is installed as a copy (injected)" };
+  const manifests = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : JSON.parse(manifest) as Manifest }));
+  if (manifests.some(({ manifest }) => manifest?.directories?.bin)) return { reason: "a workspace project lists its programs with directories.bin" };
+  // An install links a workspace package's programs, and reads how each one starts.
+  const programs = [...new Set(manifests.flatMap(({ path, manifest }) => (typeof manifest?.bin === "string" ? [manifest.bin] : Object.values(manifest?.bin ?? {}))
+    .filter((file): file is string => typeof file === "string").map(file => normalize(`${path}/${file}`))))].sort();
+  const patches = [...`${settings}\n${texts.find(({ path }) => path === ".")?.manifest ?? ""}`.matchAll(/[\w@+./-]+\.(?:patch|diff)\b/g)].map(([path]) => normalize(path));
+  const wanted = [...new Set(["pnpm-workspace.yaml", "patches", ".node-version", ".nvmrc", ".tool-versions", ...patches, ...programs, ...local.directories, ...local.tarballs])].sort();
+  if ([...wanted].some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
+    return { reason: "an install reads a file outside the repository or with an unusual name" };
   // By content hash: none is parsed here.
-  const files = await Promise.all(["pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", "patches", ".node-version", ".nvmrc", ".tool-versions", "mise.toml"]
-    .map(async path => [path, (await find(path))?.hash ?? null] as const));
+  const files = await Promise.all(wanted.map(async path => [path, (await find(path))?.hash ?? null] as const));
+  const missing = new Set(files.filter(([, hash]) => hash === null).map(([path]) => path));
+  if ([...local.directories, ...local.tarballs].some(path => missing.has(path))) return { reason: "a `file:` dependency isn't in the commit" };
+  // Its context is the whole repository: every commit would need an image of its own.
+  if (base && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
+  const keyed = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : installManifest(manifest) }));
+  const scripts = orderedScripts(manager, manifests);
+  const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v1", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, manifests, files])), manager, lockfile,
-    scripts: orderedScripts(manifests) };
+  return { key: await hex(JSON.stringify(["v2", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, base ? [base.path, base.name] : null, scripts, builtPrograms])),
+    manager, lockfile, scripts, builtPrograms, cliVersion, ...(base ? { base } : {}),
+    inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
+      // A file inside a directory that is itself an input comes with it.
+      ...wanted.filter(path => !missing.has(path) && !wanted.some(other => path.startsWith(`${other}/`)))] };
 };
 
-/** The image's name and registry tag, one per repository and key: repositories never share an image.
- * Never `image-…`: those are CI.image names, which any branch's build may push. */
-export const dependencyImageName = async (repo: string, key: string, base?: RequiredImage) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, ...(base ? [base.image, base.path] : [])]))).slice(0, 12)}`;
+/** The image's name and registry tag, one per repository, key and CLI version: repositories never share an image.
+ * Never `image-…`: those are CI.image names. */
+export const dependencyImageName = async (repo: string, { key, base, cliVersion }: Pick<Dependencies, "key" | "base" | "cliVersion">) =>
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliVersion, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
-export const dependencySlot = (repo: string, base?: RequiredImage) => base ? `${repo}#${base.path}` : repo;
+export const dependencySlot = (repo: string, base?: IdentifiedImage) => base ? `${repo}#${base.path}` : repo;
 
 /** @effect-ci/cloudflare's bakedNodeModulesMarker: its checkout keeps this lockfile's node_modules. */
 const nodeModulesMarker = "/workspace/.effect-ci-node-modules";
 /** Cloudflare refuses a layer with over 100,000 hard links. */
 const maximumHardLinks = 90_000;
 
-/** What `dependencyScripts` holds: the project's own install scripts, run from its checkout. */
-export const projectScripts = ({ manager, scripts }: Pick<Dependencies, "manager" | "scripts">): string => ["set -e",
-  ...scripts.map(({ directory, script }) => `(cd './${directory}' && ${manager === "pnpm" ? "pnpm --config.verify-deps-before-run=false" : "npm"} run ${script})`)].join("\n");
+/** What `dependencyScripts` holds: the project's own install scripts, run from its checkout. A program one
+ * of them built isn't linked in the image: exit 75, and the check installs. */
+export const projectScripts = ({ manager, scripts, builtPrograms }: Pick<Dependencies, "manager" | "scripts" | "builtPrograms">): string => ["set -e",
+  // Each script alone: the list already has its pre and post scripts.
+  ...scripts.map(({ directory, script }) => `(cd './${directory}' && ${manager === "pnpm" ? "pnpm --config.verify-deps-before-run=false --config.enable-pre-post-scripts=false" : "npm --ignore-scripts"} run '${script}')`),
+  ...(scripts.length ? builtPrograms.map(path => `[ ! -e './${path}' ] || exit ${needsInstall}`) : [])].join("\n");
 
 const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci" };
 
-/** The image: the host's tools, then one layer with the commit's node_modules. The checkout is mounted
- * for that one command, never copied into a layer. Copies of a package pnpm keeps for different peers
- * stay hard-linked to one file. */
-export const dependencyDockerfile = (options: Dependencies & { readonly cliVersion: string }): string => {
+/** The image: the host's tools, then one layer with the commit's node_modules. The key's inputs, all
+ * the build is given of the checkout (writtenBuildCommand), are mounted for that one command, never copied
+ * into a layer. Copies of a package pnpm keeps for different peers stay hard-linked to one file. */
+export const dependencyDockerfile = (options: Dependencies): string => {
   const install = installs[options.manager];
   return `FROM ${options.base ? `effect-ci/${options.base.image}
 USER root` : dependencyBase}
 RUN <<'DEPENDENCIES_SETUP'
+[ -e /root/.npm ] || npm=/root/.npm
 ${standaloneSetup(options.cliVersion)}
-rm -rf /root/.npm /tmp/*
+rm -rf ${"${npm:-}"}
 DEPENDENCIES_SETUP
 RUN --mount=type=bind,source=.,target=/mnt/source <<'DEPENDENCIES_INSTALL'
 set -eu
 install -d -o node -g node /workspace /workspace/repository
-cat > /tmp/install.sh <<'DEPENDENCIES_NODE'
+cat > /workspace/.install.sh <<'DEPENDENCIES_NODE'
 set -eu
 export HOME=/home/node CI=true
 cp -R /mnt/source/. /workspace/repository/
 cd /workspace/repository
+# The project's own scripts run in each check, on its own checkout: not here.
+node -e 'const fs = require("node:fs"); for (const path of ${JSON.stringify(options.inputs.filter(path => path === "package.json" || path.endsWith("/package.json")))}) {
+  const { scripts, ...manifest } = JSON.parse(fs.readFileSync(path, "utf8")); fs.writeFileSync(path, JSON.stringify(manifest)) }'
+# What the install adds outside node_modules goes; what the project's own image already had stays.
+added=""
+for path in /home/node/.npm /home/node/.cache/pnpm /home/node/.cache/node /home/node/.config/pnpm; do [ -e "$path" ] || added="$added $path"; done
+${options.manager === "pnpm" ? 'store="$(pnpm store path)"; [ -e "$store" ] || added="$added $store"' : ""}
 ${install}
-${options.manager === "pnpm" ? `store="$(pnpm store path)"
-rm -rf "$store"
-# The copies of one file share it. Too many links for one layer: every copy its own file.
+${options.manager === "pnpm" ? `# The copies of one file share it. Too many links for one layer: every copy its own file.
+case "$added" in *"$store"*) rm -rf "$store";; esac
 if [ "$(find . -type f -links +1 | wc -l)" -gt ${maximumHardLinks} ]; then
   find . -name node_modules -type d -prune -exec rm -rf {} +
   ${install} --package-import-method=copy
-  rm -rf "$(pnpm store path)"
 fi` : ""}
 echo "${options.lockfile} $(sha256sum ${options.lockfile} | cut -c1-64)" > ${nodeModulesMarker}
 cat > ${dependencyScripts} <<'DEPENDENCIES_SCRIPTS'
 ${projectScripts(options)}
 DEPENDENCIES_SCRIPTS
 echo ${options.key} > ${dependencyMarker}
-# Only node_modules stays: no source, no output of the project's own scripts, no package cache.
+# Only node_modules stays: no source, no package cache.
 find . -name node_modules -prune -o \\( -type f -o -type l \\) -print0 | xargs -0 -r rm -f
-# Of the caches, only pnpm's record that this exact lockfile passed its supply-chain policies: without
+# Of the package manager's caches, only pnpm's record that this exact lockfile passed its supply-chain policies: without
 # it, a workflow's own \`pnpm install\` checks every package with the registry again (~8 s).
 verified=/home/node/.cache/pnpm/lockfile-verified.jsonl
 [ ! -f "$verified" ] || cp "$verified" /tmp/lockfile-verified.jsonl
-rm -rf /home/node/.npm /home/node/.cache /home/node/.npmrc /home/node/.config/pnpm
-[ ! -f /tmp/lockfile-verified.jsonl ] || { mkdir -p "$(dirname "$verified")" && cp /tmp/lockfile-verified.jsonl "$verified"; }
+rm -rf $added
+[ ! -f /tmp/lockfile-verified.jsonl ] || { mkdir -p "$(dirname "$verified")" && mv /tmp/lockfile-verified.jsonl "$verified"; }
 DEPENDENCIES_NODE
-su node -s /bin/sh /tmp/install.sh
-rm -rf /tmp/* /root/.npm
+su node -s /bin/sh /workspace/.install.sh
+rm /workspace/.install.sh
 DEPENDENCIES_INSTALL
 `;
 };
 
 
+/** Why a host builds no dependency images, if it can't, from the environment its deploy gives it: that always
+ * names a workspace image, the managed one unless the owner chose another. */
+export const noDependencyImages = (host: { readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
+  (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
+    : containersApi ? undefined : "this host has no Containers token to build images with";
+
 /** What a repository's dependency image is now (Host object, `#dependencies/<repo>`). */
 export interface DependencyImage {
-  /** The image in use: its name and digest-pinned reference. */
-  readonly image?: { readonly name: string; readonly ref: string };
+  /** The image in use: its name, digest-pinned reference and dependency key. */
+  readonly image?: { readonly name: string; readonly ref: string; readonly key: string };
   /** The last build that failed: the image it was for, and its run. The image in use stays. */
   readonly failed?: { readonly name: string; readonly run: string };
 }
@@ -227,18 +314,16 @@ export interface DependencyChoice {
 /** Choose a run's image. Only `landed` (a commit the host landed on the default branch) builds one. */
 export const chooseDependencies = async (options: {
   readonly repo: string;
-  /** The run's own CI.image. */
-  readonly base?: RequiredImage;
   readonly landed: () => Promise<boolean>;
   readonly key: () => Promise<DependencyKey>;
   readonly current: () => Promise<DependencyImage | undefined>;
 }): Promise<DependencyChoice> => {
-  const { base } = options;
-  const keyed = await options.key();
-  if ("reason" in keyed) return { reason: keyed.reason };
-  const dependencies: Dependencies = base ? { ...keyed, base } : keyed;
-  const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies.key, base), options.current(), options.landed()]);
-  if (current?.image?.name === name) return { key: dependencies.key, imageRef: current.image.ref };
+  const dependencies = await options.key();
+  if ("reason" in dependencies) return { reason: dependencies.reason };
+  const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
+  // The same dependencies with an older CLI: used while a landed run builds the one with this host's.
+  if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
+    ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
   if (current?.failed?.name === name) return { reason: `the image build failed (run ${current.failed.run})`, ...build };
   return { reason: landed ? "no image has these dependencies yet; this run started its build"
@@ -261,7 +346,7 @@ export const setupDependencies = async (options: {
   if (!head.landed) return { message: "the default branch has a commit this host didn't check; the next one that lands builds the project's image" };
   const dependencies = await options.key(head.revision);
   if ("reason" in dependencies) return { message: `no project image, each check installs: ${dependencies.reason}` };
-  const [name, current] = await Promise.all([dependencyImageName(options.repo, dependencies.key), options.current()]);
+  const [name, current] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current()]);
   if (current?.image?.name === name) return { message: "the project's image is ready: checks install nothing" };
   return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed`, build: { name, dependencies, revision: head.revision } };
 };

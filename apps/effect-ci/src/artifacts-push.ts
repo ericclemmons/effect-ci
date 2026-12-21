@@ -1,4 +1,5 @@
 import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
+import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 import { runEventName } from "./deploy-credentials.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
@@ -80,16 +81,21 @@ export const pushedBranch = (body: unknown, environment: ArtifactsEnvironment) =
   return { repo: event.source.repoName, ref: event.payload.ref, after: event.payload.after };
 };
 
+/** A run's id: a readable start, then a hash of what kind of run it is and exactly whose. Finding a
+ * run by its id is how the host reuses it, so no other repository, commit or kind may have the same
+ * one. The start is only for people: `my.app` and `my-app` look alike in it. At most 90 characters,
+ * which leaves room for a retry's suffix (Workflows take 100). */
+export const hostRunId = (kind: string, repo: string, ...values: ReadonlyArray<string>): string =>
+  [kind, repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 16), ...values.slice(0, 1).map(value => value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 13)),
+    sharedDigest(`run ${kind}`, repo, ...values).slice(0, 40)].join("-");
+
 /** Same commit, same run: redelivered events and pushes to several branches
- * reuse one Workflow instance. `effect-ci push` derives the same ID, so a CLI
- * start and the push event's dispatch never run the same commit twice. */
-export const artifactsRunId = (repo: string, revision: string): string =>
-  `artifacts-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 48)}-${revision}`;
+ * reuse one Workflow instance. */
+export const artifactsRunId = (repo: string, revision: string): string => hostRunId("artifacts", repo, revision);
 
 /** A commit's MergeQueue run: its own, never one of its push runs. Steps can depend on the
  * event, so a feature branch's Push run says nothing about what the queue checks. */
-export const queueRunId = (repo: string, revision: string): string =>
-  `artifacts-queue-${repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32)}-${revision}`;
+export const queueRunId = (repo: string, revision: string): string => hostRunId("artifacts-queue", repo, revision);
 /** The run index key of a commit's MergeQueue run (its retries). */
 export const queueRunKey = (revision: string) => `queue/${revision}`;
 
@@ -152,7 +158,6 @@ const startRun = async (
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
     prefetchRunCheckout(repository, repo, revision);
-    makeManifest(repo, revision, { ref, ...extra });
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -243,30 +248,6 @@ const pinBase = (repository: string, repo: string, revision: string) =>
     }, fetch, await firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
-
-/** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while
- * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
-const makeManifest = (repo: string, revision: string, run: { readonly ref: string; readonly queue?: { readonly base: string } }) => {
-  const work = (async () => {
-    const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
-    const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
-    const receipts = (workers?.exports as unknown as { readonly Host?: DurableObjectNamespace<import("./host-object.ts").Host> } | undefined)?.Host;
-    if (!environment?.LOADER || !environment.ARTIFACTS || !receipts || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return;
-    const store = receipts.getByName("host");
-    const { manifestScopes, planEvent, workflowManifest } = await import("./plan-manifest.ts");
-    const event = planEvent(run);
-    const { checkoutDirectory } = await import("./standalone-program.ts");
-    const make = (image?: string) => workflowManifest({ ...(image ? { image } : {}), loader: environment.LOADER!, artifacts: environment.ARTIFACTS!, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
-      cwd: checkoutDirectory, ...(event ? { event } : {}), scopes: main => manifestScopes(run.ref, main), store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
-    const made = await make();
-    // The run starts again in the CI.image this asks for: its plan there is made now too.
-    const { requiredImage } = await import("./host-images.ts");
-    const message = "planned" in made && (made.planned as { plan?: { error?: { message?: unknown } } }).plan?.error?.message;
-    const image = typeof message === "string" ? requiredImage(new Error(message), ".")?.image : undefined;
-    if (image) await make(image);
-  })().catch(error => console.warn("[phase] manifest failed", String(error)));
-  (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
-};
 
 /** Workflow `events` delivery: the dispatcher instance Artifacts starts for each
  * push maps the event to the commit's run. Returns the run ID, or why it was skipped. */
@@ -401,8 +382,7 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
 };
 
 /** The id of `branch`'s own run of a commit the queue landed: not the queue run's. */
-export const landedRunId = (repo: string, branch: string, revision: string) =>
-  `${artifactsRunId(repo, revision)}-${branch.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 100);
+export const landedRunId = (repo: string, branch: string, revision: string) => hostRunId("artifacts-landed", repo, revision, branch);
 
 /** After the queue moved `branch` to `revision`: the branch's own `Push` run. Its checks replay
  * from the queue run's receipts; what only runs on the branch (deploy) runs now. */

@@ -20,6 +20,7 @@ import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { sharedKey } from "./shared-key.ts"
 
 export interface CheckResult {
   readonly exitCode: number
@@ -179,11 +180,11 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
 /** The coordinator for `repository`'s `branch`. Named by what made its records, then by each part on
  * its own: whatever a branch is called, it never names a merge queue candidate's (queueCoordinator). */
 export const branchCoordinator = (namespace: DurableObjectNamespace, repository: string, branch: string): BranchCoordinatorApi =>
-  namespace.getByName(JSON.stringify(["branch", repository, branch])) as unknown as BranchCoordinatorApi
+  namespace.getByName(sharedKey("branch", repository, branch)) as unknown as BranchCoordinatorApi
 
 /** The coordinator of one merge queue candidate: `commit`, waiting to land on `repository`'s `base`. */
 export const queueCoordinator = (namespace: DurableObjectNamespace, repository: string, base: string, commit: string): BranchCoordinatorApi =>
-  namespace.getByName(JSON.stringify(["queue", repository, base, commit])) as unknown as BranchCoordinatorApi
+  namespace.getByName(sharedKey("queue", repository, base, commit)) as unknown as BranchCoordinatorApi
 
 /** Git objects are content-addressed: one read per isolate serves every check and run after it
  * (each check builds its own diff). Bounded: the oldest go first past `sharedLimit`. */

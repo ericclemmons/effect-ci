@@ -52,16 +52,16 @@ const published = async () => {
   };
   // Install the package this checkout releases, packed as npm would publish it,
   // as the walkthrough installs effect-ci. No link back into the monorepo's sources.
-  // `pnpm pack` builds the package itself (prepack); it runs while the fixture installs and checks.
+  // pack.ts builds the package itself (prepack); it runs while the fixture installs and checks.
   const packed = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-package-")));
   // Take the lock before the commands below: they block this process's event loop.
   const release = await packageBuild();
   const packing = new Promise<string>(done => {
-    const child = spawn("pnpm", ["pack", "--pack-destination", packed], { cwd: resolve("packages/effect-ci"), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("node", ["pack.ts", packed], { cwd: resolve("packages/effect-ci"), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", chunk => { output += chunk; });
     child.stderr.on("data", chunk => { output += chunk; });
-    child.on("close", status => done(status === 0 ? "" : `pnpm pack failed (${status})\n${output}`));
+    child.on("close", status => done(status === 0 ? "" : `pack.ts failed (${status})\n${output}`));
   }).finally(release);
   run("pnpm", ["install", "--prefer-offline"]);
   run("pnpm", ["check"]);

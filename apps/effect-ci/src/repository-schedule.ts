@@ -2,7 +2,7 @@ import * as Cron from "effect/Cron";
 import * as Result from "effect/Result";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
-import type { ArtifactsEnvironment } from "./artifacts-push.ts";
+import { hostRunId, type ArtifactsEnvironment } from "./artifacts-push.ts";
 
 // A repository's `.agents/ci.ts` may `export const schedule = "0 3 * * *"`. On a
 // push that moves the default branch, the host reads that file as text (never
@@ -62,7 +62,7 @@ export const startScheduledRun = async (
     trigger: "remote", repository: remote, ref, revision: head.hash, schedule: { cron: state.cron, scheduledTime },
   };
   // One run per tick, even when an alarm is retried.
-  const id = `schedule-${state.repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 32)}-${scheduledTime}`;
+  const id = hostRunId("schedule", state.repo, String(scheduledTime));
   try {
     await workflow.create({ id, params });
   } catch (error) {

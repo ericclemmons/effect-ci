@@ -34,13 +34,14 @@ export const redactAccessTokens = (text: string): string => text.replace(accessT
 // Runs the tool with its stdout piped through redactAccessTokens, streamed: `cf`/`cloudflared access
 // login` print the sign-in URL while they wait, then the token itself, which must never reach a
 // terminal, a log or a recording. Text after the last whitespace is held until more arrives, so a
-// token split across chunks is still caught. Exits with the tool's status; 127 when it isn't installed.
+// token split across chunks is still caught. Its stderr has the sign-in link between lines of its own:
+// say that this is waiting, then the link alone on a line. Exits with the tool's status; 127 when it isn't installed.
 const redactor = `
 const { spawn } = require("node:child_process")
 const [file, ...args] = process.argv.slice(1)
 const pattern = new RegExp(${JSON.stringify(accessTokenPattern.source)}, "g")
 const redact = text => text.replace(pattern, "[Access token, not shown]")
-const child = spawn(file, args, { stdio: ["inherit", "pipe", "inherit"] })
+const child = spawn(file, args, { stdio: ["inherit", "pipe", "pipe"] })
 let held = ""
 child.stdout.setEncoding("utf8")
 child.stdout.on("data", chunk => {
@@ -49,11 +50,25 @@ child.stdout.on("data", chunk => {
   held = text.slice(cut)
   process.stdout.write(redact(text.slice(0, cut)))
 })
+const around = /^(A browser window should have opened|If the browser failed to open)/
+const signIn = /^https:\\/\\/\\S+\\/cdn-cgi\\/access\\/cli\\?/
+const say = line => around.test(line) ? "" : signIn.test(line)
+  ? "\\nWaiting for you to sign in in the browser. If no tab opened, open this link:\\n\\n" + line : redact(line)
+let partial = "", idle
+child.stderr.setEncoding("utf8")
+child.stderr.on("data", chunk => {
+  clearTimeout(idle)
+  const lines = (partial + chunk).split(/(?<=\\n)/)
+  partial = lines.at(-1).endsWith("\\n") ? "" : lines.pop()
+  for (const line of lines) process.stderr.write(say(line))
+  // A question ends without a newline: show it.
+  idle = setTimeout(() => { if (!/^(A brow|If the|https:)|eyJ/.test(partial)) { process.stderr.write(redact(partial)); partial = "" } }, 200)
+})
 child.on("error", () => process.exit(127))
-child.on("close", code => { process.stdout.write(redact(held)); process.exit(code ?? 1) })
+child.on("close", code => { clearTimeout(idle); process.stderr.write(say(partial)); process.stdout.write(redact(held)); process.exit(code ?? 1) })
 `
 
-/** Runs a login tool with its stdout redacted and sent to `stdout` (1, or 2 when stdout is Git's). */
+/** Runs a login tool with its output redacted, its stdout sent to `stdout` (1, or 2 when stdout is Git's). */
 export const redactedSpawn = (stdout: 1 | 2 = 1): Spawn => (file, args) => {
   const result = spawnSync(process.execPath, ["-e", redactor, file, ...args], { stdio: [stdout === 2 ? "ignore" : "inherit", stdout, "inherit"] })
   if (result.error) return result

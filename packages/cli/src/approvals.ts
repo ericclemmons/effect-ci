@@ -275,6 +275,8 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly origin: string
   readonly headers: () => Promise<HeadersInit>
   readonly signal: AbortSignal
+  /** Another request's prompt was open when this one came: name it again, with its run. */
+  readonly waited?: boolean
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch
 }): Promise<CI.ApprovalDecision | undefined> => {
@@ -282,6 +284,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   if (!options.interactive) return undefined
   const route = new URL(approval.url)
   if (route.origin !== options.origin) return undefined
+  if (options.waited) process.stderr.write(pushApprovalText(approval))
   const ask = options.prompt ?? ((request, signal) => promptApproval(request, { waiting: true, signal }))
   const decision = await ask(approval, options.signal).catch(() => undefined)
   if (options.signal.aborted) return undefined

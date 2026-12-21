@@ -13,13 +13,18 @@ pnpx effect-ci@latest setup
 
 That deploys the host from npm: no clone, no build, no Docker. In a terminal it
 then signs you in (`effect-ci login`), unless your Access session for that host is
-still valid:
+still valid. A browser tab opens; if none does, open the link setup prints:
 
 ```console
 $ pnpx effect-ci@latest setup
 Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev
 Agent token: ~/.config/effect-ci/effect-ci.env
 Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…
+
+Waiting for you to sign in in the browser. If no tab opened, open this link:
+
+https://effect-ci.<subdomain>.workers.dev/cdn-cgi/access/cli?…
+
 Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
 
 Next:
@@ -213,16 +218,19 @@ start from it:
 - **To build it now:** run `effect-ci setup` in your project. It builds from the last landed commit
   and needs no Docker on your machine.
 
-- **What makes a new image:** the lockfile, a workspace manifest's dependencies or install scripts,
-  `.npmrc`, pnpm settings, patches, or the package manager's version.
-- **Your own `postinstall` and `prepare`** still run in each check, on its own checkout.
+- **What makes a new image:** the lockfile, a workspace manifest, `.npmrc`, pnpm settings, patches,
+  `file:` dependencies, a workspace package's programs, or a new host version. The build sees only
+  these files.
+- **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
+  its own checkout.
 - **Each check says which it did:** `dependencies: from the project's image, no install`, or
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **A workflow with its own `CI.image`** gets an image too: its Dockerfile's, with the dependencies on top.
-- **These install in each check:** Yarn and Bun projects, an `.npmrc` that needs a credential,
-  hosts with their own workspace image, and projects in a subdirectory.
+- **These install in each check:** Yarn and Bun projects, projects in a subdirectory, hosts with their
+  own workspace image, an `.npmrc` that needs a credential, and installs that depend on more than those
+  files: a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package.
 
 `effect-ci teardown` deletes the images.
 
@@ -268,6 +276,10 @@ JWT signed by your team with the host app's audience, or the host API token.
 Setup pins the team: it reads `https://<team>.cloudflareaccess.com` from Access's
 login redirect and stores it as the Worker secret `EFFECT_CI_ACCESS_ISSUER`. A JWT
 from any other team, a host without that secret, or an expired token gets a 401.
+
+Cloudflare's security page warns of an "Overprovisioned Access Policy" for `/git` and `/events`.
+That's expected: Git and event senders can't use the browser sign-in, so the Worker checks each
+request itself: the sign-in above for `/git`, a signature or shared secret for `/events`.
 
 ```console
 $ curl -si https://effect-ci.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
@@ -574,9 +586,11 @@ export default CI.on({ Push: runImage, MergeQueue: runImage })
 ```
 
 The path resolves from the workflow file; a missing Dockerfile fails the plan,
-locally too. Each image is named after its Dockerfile's content
-(`image-<sha256[:12]>`), so identical Dockerfiles share one image and an
-unchanged one is never rebuilt. A run starts in the host's image; `CI.image`
+locally too. A run starts only in an image built from its own commit's
+Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
+never rebuilt, and a branch can't choose the image `main` runs in. Give the
+Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
+A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.

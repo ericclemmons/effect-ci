@@ -1,6 +1,6 @@
 import * as CI from "@effect-ci/ci"
 
-import { deploy } from "./ci.ts"
+import { build, deploy, lint } from "./ci.ts"
 
 // A notifier of your own: post when the run waits for you, and when it ends.
 const ntfy = CI.notifier("ntfy", async (event) => {
@@ -18,5 +18,8 @@ const ntfy = CI.notifier("ntfy", async (event) => {
 })
 
 export default CI.on({
-  Push: () => deploy,
+  Push: function* () {
+    yield* CI.all([lint, build])
+    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+  },
 }).pipe(CI.provide(ntfy))

@@ -28,6 +28,8 @@ const runExample = async (environment: NodeJS.ProcessEnv) => {
   console.error = () => {}
   const run = CI.runPromise(workflow.pipe(CI.provide(CI.notifier("seen", (event) => { events.push(event) }))), {
     output: "silent",
+    // The example deploys only from main.
+    event: CI.Event.Push({ ref: "refs/heads/main" }),
     source: { checkout: Effect.sync(() => CI.Workspace.local(example)) },
     approval: environmentApprovalHandler(environment, undefined, "ci run", () => links),
     secrets: { resolve: (name) => Effect.fail(new CI.SecretError(name)) },

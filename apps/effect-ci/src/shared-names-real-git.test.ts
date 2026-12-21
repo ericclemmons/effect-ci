@@ -122,3 +122,36 @@ test("a run started with X's queue ref (POST /runs, any commit) never supplies X
   assert.equal(await checks({ id: "posted", params: { repository, ref: `refs/effect-ci/queue/main/${x}`, revision: e }, storage: storagePath }), true);
   await refused();
 });
+
+// Another repository of the same host is another project's: its runs say nothing about this one's.
+for (const [name, other] of [["app", "queue-app"], ["my-app", "my.app"], ["acme-corporation-customer-portal-web", "acme-corporation-customer-portal-api"],
+  [`${"long-".repeat(12)}web`, `${"long-".repeat(12)}api`]] as const)
+  test(`repository ${other} never supplies ${name}'s runs: a commit that passes there is checked here, and each lands with a run of its own`, { timeout: 60_000 }, async t => {
+    const runs: Array<{ readonly repo: string; readonly ref: string | undefined; readonly revision: string }> = [];
+    let red: string | undefined;
+    const s = await setup({ checks: async ({ params }) => {
+      const repo = new URL(params.repository).pathname.slice(1, -".git".length);
+      runs.push({ repo, ref: params.ref, revision: params.revision });
+      return !(repo === name && params.revision === red);
+    } });
+    t.after(s.close);
+    const remote = (repo: string) => s.remote.replace("/app.git", `/${repo}.git`);
+    const push = (repo: string, ref: string) => s.run(s.work, ["push", remote(repo), `HEAD:refs/heads/${ref}`]);
+    const main = async (repo: string) => (await s.run(s.work, ["ls-remote", remote(repo), "refs/heads/main"])).output.match(/^[0-9a-f]{40}(?=\trefs\/heads\/main$)/m)?.[0];
+    const first = s.commit("first");
+    for (const repo of [other, name]) {
+      const landed = await push(repo, "main");
+      assert.equal(landed.status, 0, landed.output);
+      assert.equal(await main(repo), first);
+    }
+    const settled = async () => { for (let i = 0; i < 100 && runs.filter(run => run.ref === "refs/heads/main").length < 2; i++) await new Promise(resolve => setTimeout(resolve, 20)); };
+    await settled();
+    assert.deepEqual(runs.filter(run => run.ref === "refs/heads/main").map(run => run.repo).sort(), [name, other].sort(), "each repository's main has a landed run of its own");
+    red = s.commit("X");
+    for (const ref of ["x", "main"]) assert.equal((await push(other, ref)).status, 0, `X passes in ${other}`);
+    const landing = await push(name, "main");
+    assert.notEqual(landing.status, 0, landing.output);
+    assert.match(landing.output, /\[remote rejected\]/);
+    assert.equal(await main(name), first, "main never moved to X");
+    assert.equal(runs.filter(run => run.repo === name && run.revision === red).length, 1, "X's own check ran");
+  });

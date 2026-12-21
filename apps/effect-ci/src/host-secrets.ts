@@ -20,6 +20,8 @@ import type { SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import type { DependencySource } from "./dependency-image.ts";
+import { installedWorkspaceKey } from "./installed-workspace.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 import { SecretProxy, secretHosts, secretPlaceholder } from "./secret-proxy.ts";
 
@@ -49,12 +51,8 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
   }
 }
 
-/** The files a locked install reads at the repository root, by Git blob hash. */
-const installInputs = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package-lock.json", "npm-shrinkwrap.json",
-  "yarn.lock", "bun.lock", "bun.lockb", ".npmrc"]);
-
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
- * prefix per reuse namespace (standalone-worker.ts reuseNamespaces). `write` and `reads` are the
+ * prefix per repository and reuse namespace (task-cache.ts taskCacheGrant, standalone-worker.ts reuseNamespaces). `write` and `reads` are the
  * host's per-command grant (WorkspaceContainer.configureOutbound): a run stores into its own
  * branch's namespace and reads its own, then the default branch's. */
 export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string> }> {
@@ -133,19 +131,13 @@ export class WorkspaceContainer extends Base {
       : new Response("Deployment proxy inactive", { status: 403 });
   }
 
-  /** A commit's installed workspace: its root lockfile and install inputs, read from Artifacts
-   * before its container starts. The install command checks every manifest itself. */
+  /** A commit's installed workspace, read from Artifacts before its container starts. */
   protected override async installedSnapshotKey(repository: string, revision: string): Promise<string | undefined> {
     const environment = this.env as ArtifactsEnvironment;
     const repo = artifactsRepoName(environment, repository);
     if (!repo || !environment.ARTIFACTS || !/^[0-9a-f]{40}$/.test(revision)) return undefined;
     using artifacts = await environment.ARTIFACTS.get(repo);
-    const commit = await artifacts.readCommit(revision);
-    const inputs = commit && (await artifacts.readTree(commit.treeHash))?.filter(entry => installInputs.has(entry.name))
-      .map(entry => [entry.name, entry.hash] as const).sort(([a], [b]) => a < b ? -1 : 1);
-    if (!inputs?.some(([name]) => /lock/.test(name))) return undefined;
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(inputs)));
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return installedWorkspaceKey(artifacts as unknown as DependencySource, repo, revision);
   }
 
   /** Up to 20 first parents of `revision`, nearest first, read from Artifacts (a checkout's baseline). */

@@ -96,12 +96,12 @@ The host is the Git remote: `/git/<repo>.git` serves Git's smart HTTP behind
 Cloudflare Access and forwards it to the repository in the host's Artifacts
 namespace (the Worker name) with tokens the host mints and revokes; the first push
 creates the repository. After a push the host starts each pushed commit's run
-(`artifacts-<repo>-<sha>`) and streams it on Git's progress channel, so `git push`
+(`artifacts-<repo>-<commit>-<hash>`) and streams it on Git's progress channel, so `git push`
 and `effect-ci push` are the same thing. The default branch is protected: its push
 waits in the branch's merge queue on `refs/effect-ci/queue/<branch>/<sha>` and runs as a
 `MergeQueue` event (no deploy credentials; `ref` is the queue ref). The host moves the
 branch only when that run passed, then starts the branch's own `Push` run
-(`artifacts-<repo>-<sha>-<branch>`): checks replay from receipts and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
+(`artifacts-landed-<repo>-<commit>-<hash>`): checks replay from receipts and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
 See the [Git endpoint](./src/git-endpoint.ts "source").
 
 The host's `ArtifactsPushWorkflow` is still subscribed to `cf.artifacts.repo.pushed`
