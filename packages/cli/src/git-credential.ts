@@ -1,6 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { realpathSync } from "node:fs"
-import { accessLogin, readUserConfig } from "./login.ts"
+import { accessLogin, redactedSpawn, readUserConfig } from "./login.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 
 /** Git's credential helper for an effect-ci host: `git push` asks it for the
@@ -77,7 +77,7 @@ export const hostToken = async (origin: string, sources: TokenSources = {}): Pro
 
 const loginQuietly = (origin: string) => {
   // Git reads the helper's stdout; the browser login talks on stderr.
-  accessLogin(origin, (file, args) => spawnSync(file, args, { stdio: ["ignore", 2, 2] }))
+  accessLogin(origin, redactedSpawn(2))
 }
 
 /** `ci git-credential <get|store|erase>` (Git's helper protocol on stdin/stdout). */
