@@ -369,6 +369,9 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  /** Whether this run leaves the commit's installed workspace (a landed run, none saved yet for its
+   * lockfile): asked after its checks, it then installs once in a Container the host snapshots. */
+  readonly installedWorkspace?: () => Promise<boolean>;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
@@ -645,6 +648,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     checks.set(check.stepId, action);
     return action;
   };
+  /** One install in a Container of its own, which the host saves as the installed workspace. */
+  const installedWorkspace = CI.step("installed workspace", function* () {
+    yield* Effect.ensuring(Effect.gen(function* () { yield* install(yield* checkout); }),
+      Effect.promise(() => options.releaseCheck?.("installed workspace").catch(() => undefined) ?? Promise.resolve()));
+  });
   return {
     workflow: CI.workflow("hosted-ci", function* () {
       const planned = yield* project;
@@ -656,6 +664,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       yield* Effect.forEach(planned.checks, check => Effect.exit(checkAction(check, all)),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
       yield* Effect.forEach(planned.checks, check => checkAction(check, all), { discard: true });
+      // Every check passed (reused or run). A landed run with no installed workspace for its
+      // lockfile leaves one, so the next runs' checks start installed (no install at all).
+      if (fanOut && options.installedWorkspace && (yield* Effect.promise(() => options.installedWorkspace!().catch(() => false))))
+        yield* Effect.exit(installedWorkspace);
     }),
   };
 }

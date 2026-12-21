@@ -704,6 +704,18 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return { ...cached(`provisioned:v1:${digest}`), slot: `provisioned:${await sha256([image, setupCommand])}`, installed: (key: string) => cached(`installed:v1:${digest}:${key}`) }
   }
 
+  /** Whether `revision`'s installed workspace is missing for this week's provisioned image: none
+   * saved, none declined. A landed run whose checks all reused starts no Container, so it leaves
+   * one then (standalone-program's "installed workspace" step); otherwise every check installs. */
+  async installedWorkspaceMissing(repository: string, revision: string, options: WorkspaceContainerOptions): Promise<boolean> {
+    if (!options.setupCommand) return false
+    const imageName = options.image ?? defaultImage
+    const key = await this.installedSnapshotKey(repository, revision).catch(() => undefined)
+    const store = key && (await this.provisionedImage(this.container().images[imageName] ?? imageName, options.setupCommand))?.installed(key)
+    if (!store) return false
+    return !await store.get() && !await store.declined()
+  }
+
   /** The installed-workspace key of `revision`, from the host's own read of its lockfiles,
    * before the container starts. Undefined: no installed-workspace snapshot. */
   protected async installedSnapshotKey(_repository: string, _revision: string): Promise<string | undefined> { return undefined }
