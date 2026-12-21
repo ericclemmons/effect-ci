@@ -62,7 +62,10 @@ export class Run extends WorkflowEntrypoint {
   async run(event, step) {
     for (let n = 1; n <= 4; n++)
       await step.do("check " + n, async () => { await new Promise(resolve => setTimeout(resolve, 400)); return { stdout: "check " + n + " passed on " + event.payload.revision.slice(0, 7) }; });
-    if (!event.payload.revision.startsWith("d")) return;
+    // What the project's commands would read as their event (deploy-credentials.ts runEnvironment).
+    const seen = event.payload.queue ? "MergeQueue into " + event.payload.queue.base + " on " + event.payload.ref : "Push on " + event.payload.ref;
+    await step.do("event", async () => ({ stdout: seen }));
+    if (!event.payload.revision.startsWith("d")) return { seen };
     await step.do("approval:request:deploy", async () => ({ approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?",
       summary: "Lint and build passed.", path: "runs/" + event.instanceId + "/approvals/deploy-request" } }));
     const answer = await step.waitForEvent("approval:deploy", { type: "approval-deploy-request", timeout: "1 minute" });
@@ -82,6 +85,8 @@ export class Queue extends DurableObject {
 
 export default {
   async fetch(request, env) {
+    const run = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/status$/);
+    if (run) return Response.json(await (await env.RUN.get(run[1])).status().catch(() => ({ status: "missing" })));
     const approval = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/approvals\\/deploy-request$/);
     if (approval && request.method === "POST") {
       const { decision } = await request.json();
@@ -185,4 +190,23 @@ test("in workerd, a run that waits for approval streams the request; its answer 
     `effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://host.invalid/runs/${id}/approvals/deploy-request`,
   ].join("\n")), shown);
   assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed$/, shown);
+});
+
+test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, then starts main's own Push run", { timeout: 60_000 }, async t => {
+  const host = await runtime();
+  t.after(() => host.dispose());
+  const after = "e".repeat(40);
+  const { lines, report } = await push(host, "refs/heads/main", after);
+  const shown = lines.map(line => line.text).join("\n");
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"], shown);
+  assert.match(shown, new RegExp(`effect-ci: MergeQueue into main on refs/effect-ci/queue/main/${after}`), shown);
+  assert.doesNotMatch(shown, /Push on refs\/heads\/main/, "nothing ran as main before it landed");
+  const landed = `artifacts-app-${after}-main`;
+  let status: { status: string; output?: { seen?: string } } = { status: "missing" };
+  for (let tries = 0; tries < 100 && status.status !== "complete"; tries++) {
+    status = await (await host.dispatchFetch(`https://host.invalid/runs/${landed}/status`)).json() as typeof status;
+    if (status.status !== "complete") await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(status.status, "complete", JSON.stringify(status));
+  assert.equal(status.output?.seen, "Push on refs/heads/main");
 });

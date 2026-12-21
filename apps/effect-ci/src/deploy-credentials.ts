@@ -62,9 +62,17 @@ const permissionGroups = async (fetcher: Fetch, environment: DeployCredentialsEn
  * an issuer, a fresh deploy token. Called by the trusted Workflow only. */
 export const runEnvironment = async (
   environment: DeployCredentialsEnvironment,
-  run: { readonly instanceId: string; readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number } },
+  run: { readonly instanceId: string; readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
+    readonly queue?: { readonly base: string }; readonly revision?: string },
   fetcher: Fetch = fetch,
 ): Promise<Record<string, string>> => {
+  // A commit waiting in a merge queue has not landed: a MergeQueue event (GitHub's
+  // merge_group) on its queue ref, and never a deploy token, whatever its base.
+  if (run.queue) return {
+    EFFECT_CI_EVENT: "merge_group", ...(run.ref ? { GITHUB_REF: run.ref } : {}),
+    EFFECT_CI_EVENT_PAYLOAD: JSON.stringify({ merge_group: { base_ref: `refs/heads/${run.queue.base}`,
+      ...(run.ref ? { head_ref: run.ref } : {}), ...(run.revision ? { head_sha: run.revision } : {}) } }),
+  };
   // `effect-ci push` and Artifacts push events are pushes to a branch, and a
   // repository's `export const schedule` firing is a Schedule. ci.ts reads them
   // as `CI.WorkflowEvent` (`CI.Condition.event("Push")`, `.ref(...)`).

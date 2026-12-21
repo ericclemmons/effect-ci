@@ -47,12 +47,13 @@ is missing:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source")
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-8}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-10}")
 
 | Kind | When | Extra fields |
 | --- | --- | --- |
 | `Push` | A push to a branch or tag | `before` |
 | `PullRequest` | A pull request opens or updates | `number`, `base`, `action` |
+| `MergeQueue` | A commit waiting in a merge queue to land on `base`: GitHub's `merge_group`, or a push to the host's protected branch. Its `ref` is the queue's (`refs/effect-ci/queue/main/<sha>`), never the branch's; once it lands, the branch runs it as a `Push` | `base` |
 | `Dispatch` | `effect-ci run` on your machine, or a manual run on the host | |
 | `Schedule` | A [nightly run](#nightly-runs) | `cron`, `scheduledTime` |
 | `Other` | Any other provider event, such as `release` | `name` |

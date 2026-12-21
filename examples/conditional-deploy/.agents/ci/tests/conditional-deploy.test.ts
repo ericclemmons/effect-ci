@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect"
 
 import workflow, { production } from "../../ci.ts"
 import ifElse from "../if-else.ts"
+import ifEvent from "../if-event.ts"
 
 for (const name of ["pull_request", "push", "release"] as const) {
   for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/tags/v1"] as const) {
@@ -13,6 +14,18 @@ for (const name of ["pull_request", "push", "release"] as const) {
       name === "push" && ref === "refs/heads/main",
     )
   }
+}
+
+// A commit waiting in a merge queue has not landed: no production deploy, on GitHub
+// (merge_group, gh-readonly-queue ref) or on the host (merge_queue ref).
+for (const [ref, payload] of [
+  ["refs/heads/gh-readonly-queue/main/pr-1-abc", { merge_group: { base_ref: "refs/heads/main", head_ref: "refs/heads/gh-readonly-queue/main/pr-1-abc" } }],
+  ["refs/effect-ci/queue/main/abc", { merge_group: { base_ref: "refs/heads/main" } }],
+] as const) {
+  const queued = CIInternal.eventFromName("merge_group", { provider: "github", ref, payload })
+  assert.equal(queued._tag, "MergeQueue")
+  assert.equal(CI.Event.$is("MergeQueue")(queued) && queued.base, "main")
+  assert.equal(CIInternal.matchesCondition(production, queued), false)
 }
 
 const planned = await CI.runPromise(workflow, {
@@ -67,4 +80,26 @@ for (const [paths, shouldDeploy] of [
   } })
   assert.equal(executions, shouldDeploy ? 1 : 0)
   assert.equal(result.plan.nodes.some(node => node.id === "deploy"), shouldDeploy)
+}
+
+// A plain `if (event.branch === "main")`: a plan or a run takes the branch its event takes.
+for (const [name, ref, deploys] of [
+  ["push", "refs/heads/main", true],
+  ["workflow_dispatch", "refs/heads/main", true],
+  ["push", "refs/heads/feature", false],
+  ["pull_request", "refs/pull/1/merge", false],
+] as const) {
+  const event = CIInternal.eventFromName(name, { provider: "github", ref })
+  const planned = await CI.runPromise(ifEvent, { event, mode: "plan", output: "silent" })
+  assert.equal(planned.plan.nodes.some(node => node.id === "deploy"), deploys)
+
+  executions = 0
+  const result = await CI.runPromise(ifEvent, {
+    event,
+    executor,
+    output: "silent",
+    source: { checkout: Effect.succeed(CI.Workspace.local("/fixture")) },
+  })
+  assert.equal(executions, deploys ? 2 : 1)
+  assert.equal(result.plan.nodes.some(node => node.id === "deploy"), deploys)
 }

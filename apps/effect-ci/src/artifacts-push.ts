@@ -119,9 +119,9 @@ type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
  * A failed or stopped run is never reused. */
 const startRun = async (
   workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
-  existing: ExistingRun, repo: string, index?: RunIndex,
+  existing: ExistingRun, repo: string, index?: RunIndex, extra: Pick<RemoteWorkflowParameters, "queue"> = {},
 ): Promise<RunStart> => {
-  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision };
+  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision, ...extra };
   const { own, current, state, finished } = existing;
   const failed = state === "errored" || state === "terminated";
   if (state && !(failed && index)) return { instanceId: current, started: false, ...finished };
@@ -184,8 +184,9 @@ export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters:
 // own passing run, then moves the branch with a compare-and-swap. Main is never
 // at a commit that has not passed.
 
-/** Where `effect-ci` parks a commit while the host checks it. Internal refs start no run. */
-export const candidateRef = (revision: string) => `refs/effect-ci/candidates/${revision}`;
+/** Where `effect-ci` parks a commit waiting to land on `branch` while the host checks it: the
+ * merge queue's ref, like GitHub's `gh-readonly-queue/<base>/…`. Internal refs start no run. */
+export const queueRef = (branch: string, revision: string) => `refs/effect-ci/queue/${branch}/${revision}`;
 
 const pktLine = (text: string) => {
   const bytes = new TextEncoder().encode(text);
@@ -261,6 +262,39 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   return "retry" in result ? undefined : result;
 };
 
+/** The run of a commit waiting in `branch`'s merge queue: a `MergeQueue` event on its queue
+ * ref, so steps for `branch` (deploys) and its deploy credentials wait until it lands. */
+export const startQueueRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
+  index: RunIndex | undefined, repo: string, branch: string, revision: string) => {
+  const binding = environment.ARTIFACTS!;
+  const [at, existing] = await Promise.all([repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index)]);
+  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
+  return "retry" in result ? undefined : result;
+};
+
+/** The id of `branch`'s own run of a commit the queue landed: not the queue run's. */
+export const landedRunId = (repo: string, branch: string, revision: string) =>
+  `${artifactsRunId(repo, revision)}-${branch.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 100);
+
+/** After the queue moved `branch` to `revision`: the branch's own `Push` run. Its checks replay
+ * from the queue run's receipts; what only runs on the branch (deploy) runs now. */
+export const startLandedRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
+  repo: string, branch: string, revision: string) => {
+  const id = landedRunId(repo, branch, revision);
+  if (await runState(workflow, id)) return { instanceId: id, started: false };
+  const { remote } = await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`);
+  const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision };
+  try {
+    await workflow.create({ id, params });
+    console.info("[artifacts-run] landed", { id, branch, revision });
+    return { instanceId: id, started: true };
+  } catch (error) {
+    if (await runState(workflow, id)) return { instanceId: id, started: false };
+    console.error("[artifacts-run] landed start failed", { id, error: String(error) });
+    return undefined;
+  }
+};
+
 /** Whether a run passed, failed, or is still going. */
 export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
   const state = await runState(workflow, instanceId);
@@ -279,17 +313,17 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
-  if (moved === "ok") await dropCandidate(environment, repo, revision);
+  if (moved === "ok") await dropCandidate(environment, repo, branch, revision);
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
 };
 
-/** A candidate ref has done its job, landed or not. */
-export const dropCandidate = async (environment: ArtifactsEnvironment, repo: string, revision: string) => {
+/** A queue ref has done its job, landed or not. */
+export const dropCandidate = async (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) => {
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const { remote } = await artifacts.info();
   const write = await artifacts.createToken("write", 60);
-  try { await updateRef(remote, write.plaintext, candidateRef(revision), revision, zero); }
+  try { await updateRef(remote, write.plaintext, queueRef(branch, revision), revision, zero); }
   catch { /* already gone */ }
   finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
 };
@@ -324,23 +358,26 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Park the commit first, so it is never only on a branch the host is about to move.
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const write = await artifacts.createToken("write", 120);
-  try { await updateRef(repository, write.plaintext, candidateRef(after), zero, after); }
+  try { await updateRef(repository, write.plaintext, queueRef(defaultBranch, after), zero, after); }
   finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
   const reverted = await hostUpdateRef(environment, index, repo, defaultBranch, after, before);
   // Someone moved the branch again since: theirs is gated by its own event.
   if (reverted !== "ok") { console.info("[artifacts-gate] not reverted", { repo, after, reverted }); return undefined; }
   await index.setPendingMerge(repo, after, { branch: defaultBranch, base: before });
-  const started = await startRun(workflow, repository, ref, after, existing, repo, index);
+  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, existing, repo, index, { queue: { base: defaultBranch } });
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
   console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, after, instanceId: started.instanceId });
   return { instanceId: started.instanceId, started: started.started, gated: true };
 };
 
 /** After a passing run: land the raw push gateRawPush took back, if the branch is still where it was. */
-export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string) => {
+export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string,
+  workflow?: Workflow<WorkflowParameters>) => {
   const pending = await index.takePendingMerge?.(repo, revision);
   if (!pending || !environment.ARTIFACTS) return null;
   const moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
+  // It ran as a MergeQueue event; on the branch now, the branch's own run.
+  if (moved === "ok" && workflow) await startLandedRun(environment, workflow, repo, pending.branch, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };
 };

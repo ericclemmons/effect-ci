@@ -371,7 +371,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       : run.stepId !== "checkout"
       ? { ...allowSecrets({ ...hostSecrets(environment), ...await runEnvironment(environment as unknown as Environment,
           { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}) }) },
+            ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
+            ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) }) },
           [...Object.keys(hostSecrets(environment)), "CLOUDFLARE_API_TOKEN"]),
         ...await taskCacheEnvironment(environment as unknown as Environment, parameters),
         ...await defaultBranchRun(environment as unknown as Environment, parameters) ? { EFFECT_CI_INSTALLED_SNAPSHOT: "write" } : {},
@@ -471,7 +472,8 @@ export class EffectCIWorkflow extends RunWorkflow {
         (event, image) => super.run(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step));
       // A failed run throws above. A plain git push the host took back off the default branch lands now that it passed.
       const repo = artifactsRepoName(environment, event.payload.repository);
-      if (repo) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision));
+      if (repo) await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
+        effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4]));
       return result;
     }
     finally {

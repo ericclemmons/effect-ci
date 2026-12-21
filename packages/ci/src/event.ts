@@ -9,6 +9,8 @@ export type EventProvider = "local" | "github" | "gitlab" | "artifacts" | "cloud
 export interface EventFields {
   /** The branch or tag, such as `refs/heads/main`. Local runs read the current branch; a detached HEAD has none. */
   readonly ref?: string
+  /** The branch name when `ref` is a branch: `"main"` for `refs/heads/main`. Built events derive it from `ref`. */
+  readonly branch?: string
   /** The commit. Local runs use `HEAD`. */
   readonly sha?: string
   /** Local runs only: the working tree has uncommitted changes, so `sha` alone does not describe the files. */
@@ -25,10 +27,15 @@ export interface EventFields {
   }
 }
 
-/** What started a run: a push, a pull request, a manual or local run, a schedule, or another provider event. */
+/** What started a run: a push, a pull request, a merge-queue check, a manual or local run, a schedule, or another provider event. */
 export type Event = Data.TaggedEnum<{
   Push: EventFields & { readonly before?: string }
   PullRequest: EventFields & { readonly number?: number; readonly base?: string; readonly action?: string }
+  /**
+   * A commit waiting in a merge queue to land on `base`: it has not landed yet, so
+   * its `ref` is the queue's ref, never `refs/heads/<base>`. GitHub's `merge_group`.
+   */
+  MergeQueue: EventFields & { readonly base?: string }
   Dispatch: EventFields
   Schedule: EventFields & { readonly cron?: string; readonly scheduledTime?: number }
   Other: EventFields & { readonly name: string }
@@ -61,7 +68,8 @@ export const eventFromName = (
   const body = record(payload)
   // A GitHub push payload carries the ref when the adapter did not pass one.
   const ref = common.ref ?? text(body.ref)
-  const shared = { ...common, ...(ref ? { ref } : {}), raw: { provider, ...(unnamed ? {} : { name }), ...(payload === undefined ? {} : { payload }) } }
+  const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : undefined
+  const shared = { ...common, ...(ref ? { ref } : {}), ...(branch ? { branch } : {}), raw: { provider, ...(unnamed ? {} : { name }), ...(payload === undefined ? {} : { payload }) } }
   switch (name) {
     case "push": {
       const before = text(body.before)
@@ -74,6 +82,14 @@ export const eventFromName = (
       const base = text(record(pull.base).ref)
       const action = text(body.action)
       return Event.PullRequest({ ...shared, ...(number ? { number } : {}), ...(base ? { base } : {}), ...(action ? { action } : {}) })
+    }
+    case "merge_group":
+    case "merge_queue": {
+      // GitHub: { merge_group: { base_ref: "refs/heads/main", head_ref: "refs/heads/gh-readonly-queue/main/pr-1-…" } }
+      const group = record(body.merge_group)
+      const head = text(group.head_ref)
+      const base = text(group.base_ref)?.replace(/^refs\/heads\//, "")
+      return Event.MergeQueue({ ...shared, ...(!shared.ref && head ? { ref: head } : {}), ...(base ? { base } : {}) })
     }
     case "workflow_dispatch":
       return Event.Dispatch(shared)
