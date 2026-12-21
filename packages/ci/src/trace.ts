@@ -391,17 +391,53 @@ const listing = (root: string, path: string): ReadonlyArray<string> | null => {
 /** The machine itself: devices and kernel state, never a file someone edits. */
 const machine = /^\/(dev|proc|sys)(\/|$)/
 
+/** Node's compile cache: `v24.20.0-x64-<hash>-<uid>/<source hash>`. */
+const compileCache = String.raw`v\d+\.\d+\.\d+[^/]*-[a-z0-9]+-[0-9a-f]{8}(-\d+)?(/[0-9a-f]{1,8}(\.[^/]+)?)?`
+
 /**
- * What a runtime or tool unpacks for itself outside the checkout, by exact name. Each file is named by
+ * What tools keep for themselves in the temporary folder, by exact name. Each cached file is named by
  * its content or source, and what it was made from is a read (or an installed dependency) of its own.
  */
-const unpacked = [
-  // Node's compile cache: `node-compile-cache/v24.20.0-x64-<hash>-<uid>/<source hash>`; NODE_COMPILE_CACHE renames the outer folder.
-  /\/node-compile-cache$/,
-  /\/v\d+\.\d+\.\d+[^/]*-[a-z0-9]+-[0-9a-f]{8}(-\d+)?(\/[0-9a-f]{1,8}(\.[^/]+)?)?$/,
+const temporary = [
+  new RegExp(`^node-compile-cache(/${compileCache})?$`),
+  // The compile cache Yarn 1 and other tools bring along (v8-compile-cache), which checks the source's hash too.
+  /^v8-compile-cache-\d+(\/[^/]+(\/[^/]+\.(BLOB|MAP|LOCK))?)?$/,
+  // The `node` and `yarn` commands Yarn 1 writes for each run: a new folder every time.
+  /^yarn--\d{13}-0\.\d+(\/(node|yarn))?$/,
   // What Vite+ copies out of its installed package on first use: its native module, shell and tracer (the hash has no leading zeros).
-  /\/vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,32}(\.[a-z]+)?)?$/,
+  /^vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,32}(\.[a-z]+)?)?$/,
 ]
+
+/** npm's own log of a run. */
+const npmLog = /^\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d{3}Z-debug-\d+\.log$/
+
+/** Whether a path outside the checkout is a tool's own cache or log, where that tool keeps it. */
+const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
+  const { env } = process
+  const real = (path: string) => { try { return realpathSync(path) } catch { return path } }
+  const below = (folder: string, path: string) => path === folder ? "" : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined
+  const named = (folder: string, names: ReadonlyArray<RegExp>) => both(folder).map(at => (path: string) => {
+    const name = below(at, path)
+    return name !== undefined && names.some(pattern => pattern.test(name))
+  })
+  // As given, and with links followed: a trace may name either.
+  const both = (path: string) => [resolve(path), real(path)]
+  const npmCache = env.npm_config_cache || env.NPM_CONFIG_CACHE || join(homedir(), ".npm")
+  const npmLogs = both(env.npm_config_logs_dir || env.NPM_CONFIG_LOGS_DIR || join(npmCache, "_logs"))
+  const npmChecked = both(npmCache).map(folder => join(folder, "_update-notifier-last-checked"))
+  // npm writes its log beside older ones, then lists that folder to delete some.
+  const log = (path: string) => npmLogs.includes(dirname(path)) && npmLog.test(basename(path)) && written.has(path)
+  const logged = [...written].some(log)
+  const rules = [
+    ...named(tmpdir(), temporary),
+    ...(env.NODE_COMPILE_CACHE ? named(env.NODE_COMPILE_CACHE, [new RegExp(`^(${compileCache})?$`)]) : []),
+    log,
+    (path: string) => logged && npmLogs.includes(path),
+    // When npm last looked for a newer npm.
+    (path: string) => npmChecked.includes(path),
+  ]
+  return path => rules.some(rule => rule(path))
+}
 
 /**
  * What a traced run read (files) and listed (folders), relative to `root`, with the lockfiles from
@@ -453,6 +489,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
   }
   // The node_modules folders it read. Without `before`, nothing says which of their files Git tracks.
   const packages = new Set<string>()
+  const own = toolFiles(new Set(trace.writes.map(path => resolve(root, path))))
   const files = new Set<string>(), dirs = new Set<string>(), outside = new Set<string>(), outsideDirs = new Set<string>()
   const sort = (inner: Set<string>, outer: Set<string>, listed: boolean) => (path: string) => {
     const absolute = isAbsolute(path) ? resolve(path) : resolve(root, path)
@@ -468,7 +505,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
     if (below === "" || !(below.startsWith("..") || isAbsolute(below))) {
       const found = input(absolute)
       if (found !== undefined) inner.add(found)
-    } else if (!machine.test(absolute) && !unpacked.some(name => name.test(absolute))) outer.add(absolute)
+    } else if (!machine.test(absolute) && !own(absolute)) outer.add(absolute)
   }
   trace.reads.forEach(sort(files, outside, false))
   trace.readDirs.forEach(sort(dirs, outsideDirs, true))

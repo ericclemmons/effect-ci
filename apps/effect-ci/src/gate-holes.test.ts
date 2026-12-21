@@ -79,21 +79,21 @@ const host = () => {
 type Host = ReturnType<typeof host>;
 
 const deployEnv = { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_DEPLOY_TOKEN: "local-placeholder" };
-/** The token and receipt namespace a run gets, decided as the host Workflow decides them. */
+/** The token a run gets and the receipts it trusts, decided as the host Workflow decides them. */
 const trustOf = async (h: Host, id: string) => {
   const { params } = h.runs.get(id)!;
   const landed = await push.landedRun(h.index, "demo", "main", params);
   const environment = await runEnvironment(deployEnv, { instanceId: id, ref: params.ref, revision: params.revision, landed,
     ...(params.queue ? { queue: params.queue } : {}) });
-  return { token: environment.CLOUDFLARE_API_TOKEN, own: reuseNamespacesOf({ trigger: "remote", ...params }, main, landed).own };
+  return { token: environment.CLOUDFLARE_API_TOKEN, receipts: reuseNamespacesOf({ trigger: "remote", ...params }, main, landed).reads };
 };
-/** No run of an unchecked commit has the deploy token or writes main's receipts. */
+/** No run of an unchecked commit has the deploy token or trusts a receipt. */
 const noUncheckedTrust = async (h: Host, ...unchecked: string[]) => {
   for (const [id, run] of h.runs) {
     if (!unchecked.includes(run.params.revision)) continue;
     const trust = await trustOf(h, id);
     assert.equal(trust.token, undefined, `${id} (${run.params.ref}) gets no deploy token`);
-    assert.notEqual(trust.own, main, `${id} writes no main receipts`);
+    assert.deepEqual(trust.receipts, [], `${id} trusts no receipts`);
   }
 };
 

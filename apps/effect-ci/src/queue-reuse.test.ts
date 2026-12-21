@@ -87,7 +87,7 @@ const approvals = () => {
   const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN"] }] } }, targets: { ship: "ship" } });
   let runs = 0;
   /** The run of `files`: how often a person was asked, and how often it shipped. */
-  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true,
+  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, asks = true,
     ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", signing = receiptKey } = {}) => {
     const revision = commit(files);
     let asked = 0, shipped = 0;
@@ -104,7 +104,7 @@ const approvals = () => {
         const options = branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: url, ref: supersede.context.ref, revision,
           defaultBranch: "main", changes: artifactsChanges(artifacts, "app"), environment: supersede.context.imageContents })!;
         // As the CLI does: the decision counts only for the request it was given for.
-        const key = sha(title).slice(0, 16), approved = command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
+        const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
         const exitCode = !approved ? 4 : ends === "fails" ? 1 : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, interrupt: async () => {},
@@ -137,4 +137,17 @@ test("an approved step always runs: a yes never counts an older pass, from befor
     assert.equal(await push({ ...files, "app.txt": "2" }, { answer: "rejected" }), "failed: asked 1, shipped 0");
     assert.equal(await push(files), ran);
   });
+});
+
+for (const [name, how] of [
+  ["changes a file", {}],
+  ["also changes the image, its dependencies or the CLI", { version: "1.2.4" }],
+  ["fails halfway", { ends: "fails" }],
+  ["loses its Container halfway", { ends: "stops" }],
+] as const) test(`a revert deploys the older commit's files again, after a commit that ${name}`, async () => {
+  const push = approvals(), plain = { asks: false }, shipped = "passed: asked 0, shipped 1";
+  assert.equal(await push(files, plain), shipped);
+  assert.match(await push({ ...files, "app.txt": "2" }, { ...plain, ...how }), /asked 0, shipped [1-9]/);
+  assert.equal(await push(files, plain), shipped, "the older files are live again");
+  assert.equal(await push({ ...files, "readme.txt": "2" }, plain), "passed: asked 0, shipped 0", "and an unchanged deploy is still reused");
 });

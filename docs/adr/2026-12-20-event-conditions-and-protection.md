@@ -125,7 +125,7 @@ A TLA-ts check (VERIFY-1) found four ways around §2. GATE-1 closes them. Models
 |---|---|
 | Main is only at a commit that passed, except while a raw push's own event is still in flight | `mainOnlyAtPassedCommits` |
 | Only a passing **MergeQueue run** of the commit lands it | `landsOnlyMergeQueueRuns` |
-| The deploy token and main's receipt namespace go only to a commit the host **landed** | `noCredentialBeforeLanding` |
+| The deploy token and a queue run's receipts go only to a commit the host **landed** | `noCredentialBeforeLanding` |
 | A schedule runs only a head the host landed | `noScheduledCredentialBeforeLanding` |
 | A host approval runs the request the approver saw | `hostApprovesWhatWasShown` |
 
@@ -136,7 +136,7 @@ A TLA-ts check (VERIFY-1) found four ways around §2. GATE-1 closes them. Models
 - The host records `landed(repo, branch, commit)` when its compare-and-swap moves the branch to a commit whose MergeQueue run passed.
 - `landed` alone decides trust:
   - the deploy token (`runEnvironment`)
-  - main's receipt namespace (`reuseNamespacesOf`)
+  - trust in the commit's queue receipts (`reuseNamespacesOf`)
   - the installed snapshot
   - schedule runs
   - `POST /runs` as `refs/heads/main` (403 otherwise)
@@ -184,7 +184,7 @@ export default CI.on({
 | `ref` | `refs/heads/main` | queue ref | none |
 | Deploy token | when a step declares `CLOUDFLARE_API_TOKEN` | never | **when a step declares `CLOUDFLARE_API_TOKEN`** (Eric: "ci.ts declares it") |
 | Other secrets | declared per step (#741) | declared per step | declared per step |
-| Writes receipts / task cache / snapshot | yes | queue namespace | **no**: payload-shaped steps never seed a skip |
+| Writes receipts / task cache / snapshot | its own run's cache, snapshot | receipts for its commit, its own run's cache | **no**: payload-shaped steps never seed a skip |
 | Step replay key | tree | tree | tree **+ event payload** (each delivery runs once; a retry replays) |
 
 - Only landed code handles events, as with schedules. A branch can't add a handler that sees payloads, secrets or the deploy token.

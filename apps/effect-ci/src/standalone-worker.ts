@@ -16,8 +16,8 @@ type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
-import { taskCacheGrant } from "./task-cache.ts";
+import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -175,18 +175,13 @@ const landedEventRun = async (environment: Environment, exports: unknown, parame
 export const reuseNamespaces = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) =>
   reuseNamespacesOf(parameters, await defaultRef(environment, parameters), await hostLandedRun(environment, exports, parameters));
 
-/** Vite+'s remote cache at cache.ci: every run reads its own namespace and the default
- * branch's, and writes its own, so a branch's tasks never seed what another replays
- * (taskCacheGrant, TaskCacheOutbound). */
-const taskCacheEnvironment = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+/** Vite+'s remote cache at cache.ci, for this run alone: its checks share what they build, and a
+ * task's result counts only in the image it ran in (taskCacheNamespace, TaskCacheOutbound). */
+const taskCacheEnvironment = (environment: Environment, instanceId: string, parameters: GitHubCloudflare.WorkflowParameters): Record<string, string> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   if (!environment.TASK_CACHE || !repo) return {};
-  const { write, reads } = taskCacheGrant(repo, await reuseNamespaces(environment, exports, parameters));
-  // A task's result counts only in the image it ran in.
-  const image = imageContents(parameters);
-  const within = (namespace: string) => `${namespace}@${image}`;
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: write ? "read-write" : "read",
-    ...(write ? { EFFECT_CI_CACHE_WRITE: within(write) } : {}), EFFECT_CI_CACHE_READS: reads.map(within).join(" ") };
+  const own = `${taskCacheNamespace(repo, instanceId)}@${imageContents(parameters)}`;
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: own, EFFECT_CI_CACHE_READS: own };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -456,14 +451,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
         const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
-        // The default branch's run of a commit the queue landed: what that queue run proved is now the default branch's.
-        if (namespaces.promote && namespaces.own) {
-          const promoted = await promoteHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, namespaces.promote, namespaces.own);
-          if (promoted) console.info("[host-receipts] promoted", { instanceId, from: namespaces.promote, promoted });
-        }
         return trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters, namespaces, imageContents(parameters));
       },
-      // The run's own passing checks become receipts in its own namespace: its branch's next run of the same files replays them.
+      // The run's own passing checks become receipts, for main's run of the commit it landed (reuseNamespacesOf).
       async lines => {
         const { own } = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
         const signed = await issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines, own, imageContents(parameters));
@@ -544,7 +534,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
-        ...await taskCacheEnvironment(environment as unknown as Environment, run.exports, parameters),
+        ...taskCacheEnvironment(environment as unknown as Environment, run.instanceId, parameters),
         EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
         ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
         ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),

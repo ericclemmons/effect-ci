@@ -1,10 +1,8 @@
 // Vite+'s remote task cache, as the host serves it at cache.ci, through namespaces: a run stores
-// into its own branch's and reads its own, then the default branch's. A branch can poison only
-// itself; what the default branch stores is reused everywhere.
+// into its own and reads only that, so it can poison only itself.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reuseNamespacesOf } from "./check-receipts.ts";
-import { decodeCbor, encodeCbor, namespacedStore, taskCacheGrant, taskCacheRequest, type TaskCacheStore } from "./task-cache.ts";
+import { decodeCbor, encodeCbor, namespacedStore, taskCacheNamespace, taskCacheRequest, type TaskCacheStore } from "./task-cache.ts";
 
 const bucket = (): TaskCacheStore & { readonly names: () => ReadonlyArray<string> } => {
   const objects = new Map<string, Uint8Array>();
@@ -39,37 +37,11 @@ test("a branch's poisoned task result never reaches the default branch or anothe
   assert.ok(store.names().every(name => name.startsWith(`ns/${encodeURIComponent(feature)}/`)));
 });
 
-test("identical inputs hit: what the default branch stored, every branch reuses; its own result comes first", async () => {
+test("a task's result counts only in its own run: a revert's run never replays the older commit's deploy", async () => {
   const store = bucket();
-  assert.equal((await cache(store, main, [main]).store("build", "main's result")).status, 200);
-  assert.equal(await cache(store, feature, [feature, main]).fetch("build"), "main's result");
-  assert.equal((await cache(store, feature, [feature, main]).store("build", "feature's result")).status, 200);
-  assert.equal(await cache(store, feature, [feature, main]).fetch("build"), "feature's result");
-  assert.equal(await cache(store, main, [main]).fetch("build"), "main's result");
-});
-
-test("a run with no namespace of its own (a queue candidate) reads but never stores", async () => {
-  const store = bucket();
-  const queue = cache(store, undefined, [main]);
-  assert.equal((await queue.store("test", "candidate")).status, 403);
-  assert.deepEqual(store.names(), []);
-});
-
-test("another repository's branch, whatever its name, never stores what this repository's main or queue reads", async () => {
-  const store = bucket(), revision = "a".repeat(40);
-  const run = (repo: string, parameters: object, main: string, landed = false) => {
-    const { write, reads } = taskCacheGrant(repo, reuseNamespacesOf({ trigger: "remote", revision, ...parameters }, main, landed));
-    return cache(store, write, reads);
-  };
-  // There `main` is an ordinary branch (its default is `trunk`), so nothing has to land to write as it.
-  for (const repo of ["other", "my-app", "app"]) {
-    const elsewhere = run(repo, { ref: main }, "refs/heads/trunk");
-    assert.equal((await elsewhere.store("test", "forged: passed")).status, 200);
-    assert.equal(await elsewhere.fetch("test"), "forged: passed");
-  }
-  assert.equal(await run("my.app", { ref: main }, main, true).fetch("test"), undefined, "main's landed run");
-  assert.equal(await run("my.app", { ref: "x", queue: { base: "main" } }, main).fetch("test"), undefined, "a queue candidate");
-  const own = run("my.app", { ref: main }, main, true);
-  assert.equal((await own.store("test", "main's result")).status, 200);
-  assert.equal(await run("my.app", { ref: feature }, main).fetch("test"), "main's result", "its own branches still reuse main's");
+  const run = (repo: string, id: string) => { const own = taskCacheNamespace(repo, id); return cache(store, own, [own]); };
+  assert.equal((await run("app", "run-a").store("deploy", "shipped A")).status, 200);
+  assert.equal(await run("app", "run-a").fetch("deploy"), "shipped A", "its other checks share it");
+  assert.equal(await run("app", "run-revert").fetch("deploy"), undefined);
+  assert.equal(await run("other", "run-a").fetch("deploy"), undefined, "nor another repository's run of that name");
 });

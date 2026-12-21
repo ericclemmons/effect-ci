@@ -42,9 +42,9 @@ export default CI.on({ Push: () => step })
     exists: (path: string) => existsSync(join(root, path)),
     remove: (path: string) => rmSync(join(root, path), { recursive: true }),
     /** Runs the step: whether it was reused, and what it printed. */
-    run: () => {
+    run: (env: Readonly<Record<string, string>> = {}) => {
       const result = spawnSync(process.execPath, [cli, "run", "step", "--format=text", "-v"], {
-        cwd: root, encoding: "utf8", env: { ...localRunEnv(), AI_AGENT: "", EFFECT_CI_REMOTE_URL: "" },
+        cwd: root, encoding: "utf8", env: { ...localRunEnv(), AI_AGENT: "", EFFECT_CI_REMOTE_URL: "", ...env },
       })
       const output = result.stdout + result.stderr
       assert.equal(result.status, 0, output)
@@ -172,15 +172,50 @@ test("a file outside the checkout is an input", { skip }, () => {
 test("Node's compile cache is no input; the source it holds is", { skip }, () => {
   const cache = mkdtempSync(join(tmpdir(), "effect-ci-compile-cache-"))
   try {
-    using at = project([`NODE_COMPILE_CACHE=${cache} node main.mjs`], { "main.mjs": "import './part.mjs'\n", "part.mjs": "console.log('one')\n" })
-    assert.doesNotMatch(at.run().output, /not cached/)
+    using at = project(["node main.mjs"], { "main.mjs": "import './part.mjs'\n", "part.mjs": "console.log('one')\n" })
+    assert.doesNotMatch(at.run({ NODE_COMPILE_CACHE: cache }).output, /not cached/)
     assert.ok(readdirSync(cache).length, "Node wrote its cache")
-    assert.equal(at.run().reused, true)
+    assert.equal(at.run({ NODE_COMPILE_CACHE: cache }).reused, true)
     at.write("part.mjs", "console.log('two')\n")
-    const second = at.run()
+    const second = at.run({ NODE_COMPILE_CACHE: cache })
     assert.equal(second.reused, false)
     assert.match(second.output, /two/)
   } finally { rmSync(cache, { recursive: true, force: true }) }
+})
+
+test("npm's own logs are no input; another file beside its cache is", { skip }, () => {
+  const cache = mkdtempSync(join(tmpdir(), "effect-ci-npm-cache-"))
+  const other = mkdtempSync(join(tmpdir(), "effect-ci-outside-"))
+  try {
+    writeFileSync(join(other, "2026.log"), "one\n")
+    using at = project(["npm run list"], {})
+    at.write("package.json", JSON.stringify({ name: "npm-logs", type: "module", scripts: { list: `ls ${other}` } }))
+    assert.doesNotMatch(at.run({ npm_config_cache: cache }).output, /not cached/)
+    assert.ok(readdirSync(join(cache, "_logs")).length, "npm wrote its log")
+    execFileSync("npm", ["root"], { env: { ...process.env, npm_config_cache: cache } })
+    assert.equal(at.run({ npm_config_cache: cache }).reused, true)
+    writeFileSync(join(other, "2027.log"), "two\n")
+    const second = at.run({ npm_config_cache: cache })
+    assert.equal(second.reused, false)
+    assert.match(second.output, /2027\.log/)
+    assert.equal(at.run({ npm_config_cache: cache }).reused, true)
+  } finally { for (const folder of [cache, other]) rmSync(folder, { recursive: true, force: true }) }
+})
+
+test("a file outside the checkout that is only named like a tool's cache is an input", { skip }, () => {
+  const outside = mkdtempSync(join(tmpdir(), "effect-ci-outside-"))
+  try {
+    for (const name of ["v2.0.1-linux-1a2b3c4d/1.json", "vp_run-1/schema_0123456789abcdef.json", "_logs/2026-12-21T22_39_16_738Z-debug-0.log"]) {
+      const path = join(outside, name)
+      mkdirSync(join(path, ".."), { recursive: true })
+      writeFileSync(path, "one\n")
+      using at = project([`cat in.txt ${path}`], { "in.txt": "in\n" })
+      at.run()
+      assert.equal(at.run().reused, true, name)
+      writeFileSync(path, "two\n")
+      assert.equal(at.run().reused, false, name)
+    }
+  } finally { rmSync(outside, { recursive: true, force: true }) }
 })
 
 test("a folder the step lists is an input, even the root or one it writes into", { skip }, () => {

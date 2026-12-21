@@ -85,8 +85,7 @@ const isEvidence = (value: unknown): value is InputEvidence => {
     !!evidence.env && typeof evidence.env === "object" && Object.values(evidence.env).every(value => value === null);
 };
 
-/** Where a run's receipts go and come from. `own` is undefined for a run that may write
- * none; `reads` always ends with the default branch's namespace. */
+/** Where a run's receipts go and come from: `own` is undefined for a run that writes none. */
 export interface ReuseNamespaces {
   readonly own?: string;
   readonly reads: ReadonlyArray<string>;
@@ -96,35 +95,24 @@ export interface ReuseNamespaces {
 export const queueNamespace = (revision: string) => `queue:${revision}`;
 
 /**
- * Where a run's reuse (receipts, plans, Vite+'s task cache) is written and read. Its own
- * container can forge what it reports, so each branch writes only its own namespace and reads
- * its own and the default branch's (`main`, its ref): a branch fools only itself. The default
- * branch's run of a commit the host landed there (`landed`) writes the default branch's, and
- * promotes what its commit's queue run proved (`promote`). Any other run as the default branch
- * (a raw push, `POST /runs`) only reads. A queue candidate
- * writes only its own: one that never lands never reaches the default branch. A tag or
- * detached run writes nothing.
+ * Receipts count for one commit: its queue run writes them, and the default branch's run of that
+ * commit, once the host landed it (`landed`), reads them. Never across commits: after a commit and
+ * its revert, the older receipt matches again, and would skip the deploy that takes the commit back.
+ * A run's own container can forge what it reports, so no other run writes or reads any.
  */
 export const reuseNamespacesOf = (parameters: {
   readonly trigger?: string; readonly ref?: string; readonly revision?: string; readonly queue?: unknown;
-}, main: string | undefined, landed: boolean): ReuseNamespaces & { readonly promote?: string } => {
-  if (!main) return { reads: [] };
-  if (parameters.trigger === "remote" && parameters.queue && parameters.revision) {
-    const own = queueNamespace(parameters.revision);
-    return { own, reads: [own, main] };
-  }
-  if (parameters.ref === main) return landed
-    ? { own: main, reads: [main], ...(parameters.revision ? { promote: queueNamespace(parameters.revision) } : {}) }
-    : { reads: [main] };
-  if (parameters.ref?.startsWith("refs/heads/")) return { own: parameters.ref, reads: [parameters.ref, main] };
-  return { reads: [main] };
+}, main: string | undefined, landed: boolean): ReuseNamespaces => {
+  if (!main || !parameters.revision) return { reads: [] };
+  if (parameters.trigger === "remote" && parameters.queue) return { own: queueNamespace(parameters.revision), reads: [] };
+  return { reads: parameters.ref === main && landed ? [queueNamespace(parameters.revision)] : [] };
 };
 
 /**
  * Receipts for a host run's own passing steps. The run's container
  * reports one `{ subject, evidence }` line per reusable step that ran and passed (the CLI's
- * EFFECT_CI_HOST_EVIDENCE); the host signs each as `host-run:<run>`. A later run of
- * the same files, on any ref, replays those steps instead of running them. Side effects
+ * EFFECT_CI_HOST_EVIDENCE); the host signs each as `host-run:<run>`. The run
+ * that may read them (reuseNamespacesOf) replays those steps instead of running them. Side effects
  * (a deploy on main) report nothing and still run. Returns the receipts signed.
  */
 export const issueHostReceipts = async (environment: ReceiptEnvironment, exports: unknown,
@@ -175,26 +163,4 @@ export const trustedEvidence = async (environment: ReceiptEnvironment, exports: 
     trusted.push({ subject: check, evidence: receipt.evidence, agent: receipt.claim.agent, issuedAt: receipt.claim.issuedAt });
   }
   return trusted;
-};
-
-/**
- * A queue candidate landed: its run's receipts become the default branch's. Called by the
- * default branch's own run of exactly that commit, so a candidate that never landed (one that
- * passed some checks and failed others) never reaches the default branch's namespace.
- * Returns the receipts re-signed.
- */
-export const promoteHostReceipts = async (environment: ReceiptEnvironment, exports: unknown,
-  parameters: { readonly repository: string }, from: string, to: string): Promise<number> => {
-  const repo = artifactsRepoName(parameters.repository, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
-  if (!repo || !environment.EFFECT_CI_RECEIPT_KEY || from === to) return 0;
-  let promoted = 0;
-  for (const receipt of await store(exports).forRepository(repo)) {
-    const subject = receipt.claim?.subject;
-    if (subject?.repo !== repo || subject.namespace !== from || !isEvidence(receipt.evidence) || !receipt.claim.agent?.startsWith("host-run:") ||
-      !await verifyReceipt(environment, subject, receipt)) continue;
-    const bound: ReceiptSubject = { ...subject, namespace: to };
-    await store(exports).add(repo, await subjectKey(bound), await signReceipt(environment, bound, receipt.evidence, receipt.claim.agent));
-    promoted++;
-  }
-  return promoted;
 };

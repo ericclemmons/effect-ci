@@ -21,7 +21,7 @@ const standIns: Readonly<Record<string, ReadonlyArray<string>>> = {
   sharp: ["default"],
 }
 
-interface Manifest { name: string; version: string; dependencies?: Record<string, string>; bundleDependencies?: string[]; [field: string]: unknown }
+interface Manifest { name: string; version: string; dependencies?: Record<string, string>; [field: string]: unknown }
 const read = (directory: string) => JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as Manifest
 const write = (directory: string, manifest: object) => writeFileSync(join(directory, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
 
@@ -35,12 +35,13 @@ export const pack = (destination: string): string => {
     execFileSync("tar", ["-xzf", join(work, file), "-C", work])
     const root = join(work, "package")
     const manifest = read(root)
+    const vendored = join(root, "dist", "node_modules")
     const dependencies = { ...manifest.dependencies }
     const providersAt = realpathSync(join(here, "node_modules", providers))
     // A package's own dependencies are its siblings in pnpm's layout.
     const runtimeAt = realpathSync(join(providersAt, "..", "..", runtime))
     for (const [name, from] of [[providers, providersAt], [runtime, runtimeAt]] as const) {
-      const to = join(root, "node_modules", name)
+      const to = join(vendored, name)
       cpSync(from, to, { recursive: true, filter: path => !path.slice(from.length).startsWith("/node_modules") && !/\.(map|d\.[cm]?ts)$/.test(path) })
       const { dependencies: own = {}, devDependencies: _dev, scripts: _scripts, ...rest } = read(to)
       for (const [dependency, range] of Object.entries(own)) {
@@ -50,14 +51,13 @@ export const pack = (destination: string): string => {
       write(to, rest)
     }
     for (const [name, exports] of Object.entries(standIns)) {
-      const to = join(root, "node_modules", name)
+      const to = join(vendored, name)
       mkdirSync(to, { recursive: true })
       write(to, { name, version: "0.0.0-effect-ci", type: "module", exports: "./index.js" })
       writeFileSync(join(to, "index.js"), exports.map(value => value === "default" ? 'export default ""\n' : `export const ${value} = undefined\n`).join(""))
     }
-    const bundled = [providers, runtime, ...Object.keys(standIns)]
-    for (const name of bundled) dependencies[name] = read(join(root, "node_modules", name)).version
-    write(root, { ...manifest, dependencies: Object.fromEntries(Object.entries(dependencies).sort(([a], [b]) => a < b ? -1 : 1)), bundleDependencies: bundled })
+    for (const name of [providers, runtime]) delete dependencies[name]
+    write(root, { ...manifest, dependencies: Object.fromEntries(Object.entries(dependencies).sort(([a], [b]) => a < b ? -1 : 1)) })
     mkdirSync(output, { recursive: true })
     execFileSync("tar", ["-czf", join(output, file), "-C", work, "package"], { env: { ...process.env, COPYFILE_DISABLE: "1" } })
     return join(output, file)

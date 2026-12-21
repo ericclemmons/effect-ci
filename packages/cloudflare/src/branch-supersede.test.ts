@@ -423,6 +423,33 @@ test("before it starts a check's Container, main's run of a commit its queue lan
     "another commit, even with c2's tree, isn't what the queue proved")
 })
 
+// c4 may have deployed under another name (a step that wraps this one), so nothing of it is on record here.
+test("a pass doesn't count again after a commit that changed what it read, though a revert restored it", async () => {
+  const main = newState()
+  const run = async (name: string, commit: string) => {
+    let ran = false
+    const check = { stepId: "deploy", command: "deploy", cwd: root, run: name, commit }
+    if (await reusedResult(branch(main, "main"), check)) return "reused"
+    await runSuperseded(branch(main, "main"), { ...check, root, interrupt: async () => {},
+      execute: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "" } },
+      readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+    return ran ? "ran" : "reused"
+  }
+  await main.push("c1")
+  assert.equal(await run("one", "c1"), "ran")
+  await main.push("c2")
+  assert.equal(await run("two", "c2"), "reused", "c2 left b/ alone")
+  await main.push("c4") // changes b/; its run never asks for this step
+  await main.push("c3") // c2's files again
+  assert.equal(await run("three", "c3"), "ran")
+  // An older commit's run again: it is the last thing that shipped.
+  await main.push("c4")
+  await main.push("c2")
+  assert.equal(await run("four", "c2"), "ran")
+  for (let pushed = 0; pushed < 60; pushed++) await main.push(pushed % 2 ? "c2" : "c3")
+  assert.equal(await run("five", "c2"), "ran", "more commits since than it keeps: it can't tell")
+})
+
 // RETENTION: snapshots go after ~1 day idle (the snapshot ledger's alarm). Reuse never reads
 // one: a branch's pass lives in its BranchCoordinator (and receipts in the Host Object), both
 // Durable Object storage with no expiry. Only the first push after the sweep starts colder.
