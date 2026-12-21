@@ -31,5 +31,4 @@ commands still need explicit environment-variable tracking when it affects resul
 
 Turbo's task graph and cache are not a hosted scheduler that runs uncached tasks
 on separate machines. The [distributed Turbo prototype](./turbo-distributed)
-proves local graph-driven fan-out with filesystem snapshots, not hosted scheduling. The [Turbo split benchmark](./turbo-split-bench) measures hosted splitting:
-slower than one Container below about 30 packages, up to 4.7× faster on large graphs.
+proves local graph-driven fan-out with filesystem snapshots, not hosted scheduling.

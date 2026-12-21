@@ -103,7 +103,7 @@ connects the runs: a new commit on a branch is handed to the run in flight
 there, and each check makes the same decision as above.
 
 - A run hands its commit to its branch when it starts. A check in flight sees
-  the branch head move within a second. If the new commit changed what the
+  the branch head move. If the new commit changed what the
   check read last time, the check is cancelled (its Container is stopped).
   Otherwise it keeps running, and its result counts for the new commit.
 - The new commit's run asks the branch about each check first. A passed check
@@ -125,7 +125,7 @@ A run on the personal account
 ([`effect-ci-supersede.ericclemmons.workers.dev`](https://effect-ci-supersede.ericclemmons.workers.dev)),
 with the same three commits as above (main first, so each check has a trace):
 
-[`data/cloudflare-run.txt`](./data/cloudflare-run.txt "source")
+[`data/cloudflare-run.txt`](./data/cloudflare-run.txt)
 
 Run it again:
 
@@ -159,7 +159,7 @@ cd examples/supersede-by-inputs
 node scripts/host-proof.ts   # needs Docker
 ```
 
-[`data/host-run.txt`](./data/host-run.txt "source")
+[`data/host-run.txt`](./data/host-run.txt)
 
 - `run1`: commit 2 changed `a/`, so `check-a` was cancelled (exit 130). `check-b`
   kept running and counts for commit 2.
@@ -176,7 +176,7 @@ so commit 2 lands while both run):
 node scripts/host-cloudflare-proof.ts <your-host>   # a deployed host and its agent credentials
 ```
 
-[`data/host-cloudflare-run.txt`](./data/host-cloudflare-run.txt "source")
+[`data/host-cloudflare-run.txt`](./data/host-cloudflare-run.txt)
 
 - `main` (commit 0): both checks ran at once, each in its own Container, and
   recorded what they read.
@@ -238,6 +238,3 @@ Not yet:
   own checkout and install.
 - The branch head is the last commit whose run started. Two runs started out
   of order can move it back; nothing checks ancestry yet.
-
-[`data/github-week.json`](./data/github-week.json) holds Effect-TS/effect's
-measured GitHub Actions week, copied from the effect-replay data.

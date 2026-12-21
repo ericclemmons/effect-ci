@@ -156,7 +156,7 @@ $ ci run build
 $ tsc -b ⚡ cached
 $ vp build ⚡ cached
 …
-vp run: 2/2 cache hit (100%), 2/2 successful, 5.29s saved.
+vp run: 2/2 cache hit (100%), 2/2 successful.
 
 ✓ checkout
 ✓ install depends on checkout
@@ -471,8 +471,8 @@ remote: effect-ci: ✓ build depends on install
 remote: effect-ci: ✓ lint depends on install
 remote: effect-ci: ✓ Ship it? depends on build, lint
 remote: effect-ci: ✓ deploy if approved
-remote: effect-ci: │  Uploaded walkthrough (5.27 sec)
-remote: effect-ci: │  Deployed walkthrough triggers (1.57 sec)
+remote: effect-ci: │  Uploaded walkthrough
+remote: effect-ci: │  Deployed walkthrough triggers
 remote: effect-ci: │    https://walkthrough.<subdomain>.workers.dev
 remote: effect-ci: ◆  Deploy complete
 remote: effect-ci: ✓ main 543ab1d: checks passed
@@ -590,7 +590,7 @@ remote: effect-ci: ✓ build depends on install
 remote: effect-ci: ✓ lint depends on install
 remote: effect-ci: ✓ Ship it? depends on build, lint
 remote: effect-ci: ✓ deploy if approved
-remote: effect-ci: │  ✨ Success! Uploaded 1 file (7 already uploaded) (0.83 sec)
+remote: effect-ci: │  ✨ Success! Uploaded 1 file (7 already uploaded)
 remote: effect-ci: │    https://walkthrough.<subdomain>.workers.dev
 remote: effect-ci: ✓ main 14382c8: checks passed
 remote: effect-ci: ✓ main → 14382c8

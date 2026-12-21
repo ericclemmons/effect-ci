@@ -2,7 +2,6 @@
 import LandingHero from "../components/landing/LandingHero.astro";
 import LandingBody from "../components/landing/LandingBody.astro";
 import LandingEnd from "../components/landing/LandingEnd.astro";
-import SupersedeVsGitHub from "../components/SupersedeVsGitHub.astro";
 import ReadinessMatrix from "../components/ReadinessMatrix.astro";
 import DocsLayout from "../layouts/DocsLayout.astro";
 import {
@@ -46,12 +45,8 @@ const lastUpdated = entry.data.lastUpdated ??
 // that boolean narrowing to the value here — re-check it so `getTOC` only
 // ever sees its options object (or undefined), never `false`.
 const tocConfig = entry.data.tableOfContents;
-const pageHeadings = entry.id === "index"
-  ? [{ depth: 2, slug: "run-replay", text: "Effect CI vs GitHub" }, ...headings]
-  : entry.id === "examples/features"
+const pageHeadings = entry.id === "examples/features"
   ? [{ depth: 2, slug: "readiness-title", text: "Is Effect CI ready yet?" }, ...headings]
-  : entry.id === "examples/supersede-by-inputs"
-  ? [...headings, { depth: 2, slug: "supersede-vs-github", text: "GitHub Actions on Effect's week" }]
   : headings;
 // The features comparison needs the full width for side-by-side code.
 const toc = tocOn && tocConfig !== false && entry.id !== "examples/features" ? getTOC(pageHeadings, tocConfig) : false;
@@ -79,9 +74,8 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   collection={entry.collection}
   entryId={entry.id}
 >
-  {/* The homepage is a landing page: the payoff with both CIs running one commit,
-      then one comparison per feature, each with
-      its proof running, and the real-world runs last. The docs sit behind it. */}
+  {/* The homepage is a landing page: the payoff, then one comparison
+      per feature, each with its proof running. The docs sit behind it. */}
   {entry.id === "index" && <div class="landing">
     <LandingHero />
     <LandingBody />
@@ -89,7 +83,6 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   </div>}
   {entry.id !== "index" && <Content components={components} />}
   {entry.id === "examples/features" && <ReadinessMatrix />}
-  {entry.id === "examples/supersede-by-inputs" && <SupersedeVsGitHub />}
 </DocsLayout>
 
 <style is:global>

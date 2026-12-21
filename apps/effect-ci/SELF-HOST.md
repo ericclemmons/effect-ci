@@ -164,11 +164,8 @@ lists them.
 ### Instance size
 
 Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
-That is the CPU of a public GitHub `ubuntu-latest` runner, so a default host is
-not slower than GitHub by construction. Memory and disk are billed on what a
-container is given, used or not. effect-ci's own heaviest check (its test suite)
-peaks near 2.8 GiB, so 4 GiB costs 29% less a push than `standard-4`'s 12 GiB,
-at the same speed.
+That is the CPU of a public GitHub `ubuntu-latest` runner. Memory and disk are billed on what a
+container is given, used or not.
 
 A check that needs more asks for it on its step:
 
@@ -301,7 +298,7 @@ git push origin my-branch             # the helper trades the service token for 
 
 ### The host reuses its own passes
 
-The host reuses every step one of its own runs already passed for the same
+The host reuses a step one of its own runs already passed for the same traced
 files, with no configuration: zero-config scripts (`ci run lint`, `ci run build`…)
 and every step that runs a package.json script with `workspace.exec("pnpm lint")`.
 That runs through Vite+, which traces what it reads and writes. A step that wrote
@@ -340,7 +337,7 @@ itself.
 
 Every push to the protected default branch goes through the merge queue, which
 lands exactly the commit its run checked. The default branch's run of that commit
-reuses the queue run's passes. A check the branch changed runs once more in the
+reuses the queue run's traced passes. A step it couldn't trace runs again there. A check the branch changed runs once more in the
 queue, on top of the latest default branch; checks it didn't change reuse the
 default branch's passes. Two branches never reuse each other's traced passes, but
 the same commit is answered by one run wherever it is pushed.
@@ -452,7 +449,7 @@ with the same variables, so each of its deploys stores them again.
 A deploy restarts the host, and with it the run that deploys it. The run starts
 the step again, and that deploy finds nothing left to change. The step asks for
 an image with Docker Engine (`CI.image`), so a changed `CI.image` Dockerfile is
-built and deployed from the host too; an unchanged one is a ~1 s no-op.
+built and deployed from the host too.
 
 ## Secrets
 
@@ -498,16 +495,15 @@ The first command in each fresh container installs, as root, what the image
 lacks: Git, curl and Python 3 (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
 and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
 1000). The host has no `sudo`: Cloudflare runs containers with `no_new_privs`,
-so nothing in a check can become root. Setup takes 30–90 seconds, once: the host then snapshots the provisioned container,
-before any checkout, and every later container starts from that snapshot in
-about 1 second. A new host version (its CLI) or a new week provisions again.
+so nothing in a check can become root. Setup runs once: the host then snapshots the provisioned container,
+before any checkout, and every later container starts from that snapshot. A new host version (its CLI) or a new week provisions again.
 An image that already has the tools skips the setup. To install a system package once instead of in
 every run, name a [Dockerfile for the workflow](#an-image-for-one-workflow), as
 [Install system tools](../../examples/system-package) does.
 
 ### Bring your own image
 
-To preinstall tools (for faster cold starts) or add system packages, build your
+To preinstall tools or add system packages, build your
 own image. [`Dockerfile.workspace`](./Dockerfile.workspace "source") starts
 `FROM` the same Node.js trixie image Cloudflare manages:
 

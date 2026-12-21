@@ -1,4 +1,4 @@
-// The one replay clock behind every terminal and timeline (play.client.ts, RunReplay).
+// The one replay clock behind every terminal and timeline (play.client.ts).
 // `paint(root, t)` shows the world at `t` ms:
 //   [data-at]                → hidden (data-pending) until t ≥ at
 //   [data-start][data-end]   → --p, 0..1, how far a timeline segment has run

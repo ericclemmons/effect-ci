@@ -64,7 +64,7 @@ $ EFFECT_CI_ENV=NPM_TOKEN ci run
 > @acme/greet@1.0.0 build
 Built dist/index.js
 > @acme/greet@1.0.0 test
-✔ greets a person (0.91975ms)
+✔ greets a person
 acme-greet-1.0.0.tgz
 npm notice Staging to http://localhost:4874/ with tag latest and default access
 

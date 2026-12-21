@@ -142,10 +142,7 @@ external identity, completed status and **SUCCESS**. The complete native receipt
 is retained privately in `/private/tmp/effect-ci-owned-node-verifier-20261014-receipt.json`;
 it is not uploaded or reusable cache authorization.
 
-Observed queue **3,708 ms**, native execution **5,171 ms**, total **8,879 ms**,
-one sample on October 14, 2026 UTC. These include GitHub API operations, container
-preparation and check publication; they are not isolated Node test latency or a
-full repair benchmark. No raw container output was published. The scoped verifier
+No raw container output was published. The scoped verifier
 token was revoked before the completed Workflow returned.
 
 This verifies native exact-commit Node execution, not native writer/PR creation,
@@ -235,14 +232,8 @@ the persisted result, without another evidence/model/Git/verification call.
 This proves native persisted-result replay, not forced native process restart
 or reusable CI-check attestation. The saved receipt is not current PR status.
 
-| Native administrative run | Queue | Execution | Total |
-| --- | ---: | ---: | ---: |
-| Proposed PR | 646 ms | 11,933 ms | 12,579 ms |
-| Completed-result replay | 2,094 ms | 151 ms | 2,245 ms |
-
-One sample each on October 14, 2026 UTC. The writer consumes the **earlier**
-04:13 UTC Flue proposal; these timings exclude that model run and are not a fresh
-incident-to-PR benchmark. This is genuine native administrative composition,
+The writer consumes the **earlier**
+04:13 UTC Flue proposal. This is genuine native administrative composition,
 **not** a Workers Issues-triggered repair. `workersIssuesVerified` remains false.
 No Slack or HMD run was started. Independent inspect-only
 `coverage-flue-budget-after-writer-20261014-1` confirmed all four original IDs,

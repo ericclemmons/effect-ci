@@ -13,10 +13,14 @@ export const patterns = [
   "apps/repair-ai/scripts/README.md", "packages/*/*.md", "packages/cloudflare/src/*.md",
 ]
 
+// Old benchmarks and predictions: their numbers aren't what a run gives today, so they stay in
+// the repository (links go to GitHub) and off the docs site.
+const unpublished = new Set(["effect-replay", "turbo-split-bench", "fanout-reuse-bench"])
+
 export const documentationId = (path) => path === "apps/docs/ABOUT.md" ? "index" : path === "README.md" ? "install" : path === "examples/demo/README.md" ? "walkthrough" : path.replace(/(^|\/)README\.md$/, "").replace(/\.md$/, "").toLowerCase() || "index"
 
 export function pages() {
-  return [...new Set(globSync(patterns, { cwd: root }))].filter(path => !path.endsWith("/AGENTS.md")).sort().map((path) => {
+  return [...new Set(globSync(patterns, { cwd: root }))].filter(path => !path.endsWith("/AGENTS.md") && !unpublished.has(path.split("/")[1])).sort().map((path) => {
     const body = readFileSync(resolve(root, path), "utf8")
     const id = documentationId(path)
     return { path, id, body, title: body.match(/^# (.+)$/m)?.[1] ?? path }
@@ -33,9 +37,8 @@ export function sidebar() {
   const byLabel = (a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" })
   const why = new Set([
     "zero-config", "exported-actions", "snapshot-fanout", "image-fanout", "timing-aware-splitting",
-    "turbo-distributed", "turbo-split-bench", "traced-cache", "verification-evidence",
+    "turbo-distributed", "traced-cache", "verification-evidence",
     "dependency-aware-reruns", "supersede-by-inputs", "immutable-attempts", "deploy-changed-output",
-    "effect-replay", "fanout-reuse-bench",
   ])
   const reference = new Set(["workspace", "source-providers", "cache-policy", "retry", "secure-secrets", "secret-outbound"])
   const guides = (include) => [...recipes].filter(([name]) => include(name))

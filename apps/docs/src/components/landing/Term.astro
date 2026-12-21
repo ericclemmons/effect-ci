@@ -1,7 +1,7 @@
 ---
 // The one terminal pane: every terminal on the page is one or more of these (Terminal.astro,
-// the IDE, the case-study replay). Lines are classified (lines.ts), stamped with
-// their time ("0:11.90"), and replayed by the shared clock (engine.ts): the newest line is
+// the IDE). Lines are classified (lines.ts), optionally
+// stamped with their time (`stamps`: only a sourced host run), and replayed by the shared clock (engine.ts): the newest line is
 // highlighted while the run goes on, then the last line once the pane is `done`. `mark`
 // highlights a line for good. Rendered finished: the last line already highlighted.
 import { timed, stamp, type Line } from "./lines"
@@ -9,7 +9,7 @@ interface Props {
   lines: ReadonlyArray<Line>; step?: number; stamps?: boolean; tone?: "effect" | "github"
   label?: string; done?: number; height?: string; maxHeight?: string; class?: string
 }
-const { lines, step, stamps = true, tone = "effect", label, height, maxHeight } = Astro.props
+const { lines, step, stamps = false, tone = "effect", label, height, maxHeight } = Astro.props
 const rows = timed(lines, step)
 const done = Astro.props.done ?? rows.at(-1)?.at ?? 0
 const style = [height && `height:${height}`, maxHeight && `max-height:${maxHeight}`].filter(Boolean).join(";") || undefined

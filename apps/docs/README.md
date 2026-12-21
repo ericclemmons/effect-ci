@@ -20,14 +20,12 @@ them, so HTML, search, and Markdown exports share the same content. The committe
 `nimbus.json` records the reviewed starter version; `.nimbus/` is a generated cache.
 
 The homepage is a landing page (`mode: "custom"`: full width, no sidebar), with the
-docs behind it. It shows rather than tells, with one terminal and one timeline everywhere:
-`Term.astro` is the terminal pane (line kinds, an optional timestamp gutter, highlights),
-`Terminal.astro` the dark window of one pane or two split 50/50 (Effect CI left), and
-`Timeline.astro` the time-axis header over compact lanes. One clock (`engine.ts`) replays
+docs behind it. It shows rather than tells, with one terminal everywhere:
+`Term.astro` is the terminal pane (line kinds, a timestamp gutter that is off by default, highlights),
+and `Terminal.astro` the dark window of one pane or two split 50/50 (Effect CI left). One clock (`engine.ts`) replays
 them all: lines print at their time, the running line is highlighted on each side, then
-the result line once that side is done, and timeline segments fill in. Every proof replays
-each time it scrolls into view (`play.client.ts`); the case-study replay (`RunReplay.astro`)
-drives the same pane and timeline header from its own scrubber. Code examples are an IDE
+the result line once that side is done. Every proof replays
+each time it scrolls into view (`play.client.ts`). Code examples are an IDE
 window, two editor tabs over the terminal (`Ide.astro`; one scroll container per editor,
 the taller one scrolls at the shorter one's height). Approvals are tabs, one per channel
 (`Approvals.astro`), the agent loop is a chat beside its terminal (`AgentLoop.astro`).
@@ -35,39 +33,12 @@ Effect CI output is the CLI's real output, trimmed. Each headline ends with a mu
 "Docs →". Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+, ↺ reused from a
 host-signed receipt. Brand accent is Cloudflare orange against gray; no red/green or
 blue/green pairs.
-"Real world" closes with the paired-run replay and the Effect-TS/effect case study. Brand
-accent is Cloudflare orange; no red/green pairs.
+It states no times or costs: add one only from a host run a user would get today, linked to
+its run id and date. Durations are trimmed from recorded output.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 
 Getting started → Install renders the root README's setup instructions at `/install/`.
-
-Under "Real world", the homepage replays one real run of each scenario (a commit on a branch, then
-each GitHub merge button) at real speed: GitHub's own job log beside what
-`effect-ci push` printed, each line at the moment it appeared. Above them, "Effect
-CI vs GitHub" breaks both runs into the same steps (push, start, setup, install,
-checks, report), each with its real duration and the reason for it, read from that
-side's log or naming the mechanism (workspace snapshot, check reuse by tree).
-Opening a step shows the lines each side printed during it. "How it works" and
-"Why Effect CI?" show example files and captured terminal output in tabs. The data is `src/run-replay.json`, written by `replay.py` in the
-benchmark evidence (`effect-ci-native-comparison-evidence/paired`), which picks
-the paired sample closest to the medians. The page is rendered finished; the
-browser replays the selected tab when it scrolls into view.
-
-[Run replay](./src/components/RunReplay.astro "source")
-
-The hero's "merges verified before they land" number comes from `src/effect-week.json`,
-written by the effect-replay case study's `scripts/effect-week.ts`; its README says what is
-measured and what is predicted.
-
-`/examples/supersede-by-inputs/` ends with "The next push", which compares what
-happens when a new push lands while CI runs. GitHub's column is Effect-TS/effect's
-measured week of `Check` runs, copied from the effect-replay data into
-`examples/supersede-by-inputs/data/github-week.json`. Effect CI's column is its
-behavior on the same pushes, which the example's real terminal output above it
-shows. It shows no estimated Effect CI numbers.
-
-[The next push](./src/components/SupersedeVsGitHub.astro "source")
 
 `/examples/features/` (`examples/FEATURES.md`) is next to About. The comparison
 groups common GitHub Actions tasks by goal. Add a recipe link, a description

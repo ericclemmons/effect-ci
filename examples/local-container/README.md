@@ -37,7 +37,7 @@ cd examples/local-container
 effect-ci run
 ```
 
-Planning does not start a container:
+On your machine, planning doesn't start a container:
 
 ```sh
 effect-ci plan
