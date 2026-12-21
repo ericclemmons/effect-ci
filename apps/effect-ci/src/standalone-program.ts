@@ -66,6 +66,17 @@ export const managedImage = "cloudflare/debian-trixie";
 
 export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alpha"] as const;
 
+/** npm lists a version up to minutes before its download answers, and its CDN keeps that 404 for
+ * five minutes. So a failed install asks for the download with a fresh query, which no cached 404
+ * answers, waits up to five minutes for it, and installs from that address. */
+const installCli = (cliVersion: string) => {
+  const install = "npm install --global --no-fund --no-audit --loglevel=error", download = `https://registry.npmjs.org/effect-ci/-/effect-ci-${cliVersion}.tgz`;
+  return cliVersion === "latest" ? `${install} effect-ci@latest` : `${install} effect-ci@${cliVersion} || { ` +
+    `tries=0; until curl -fsSL -o /dev/null "${download}?t=$(date +%s)"; do tries=$((tries + 1)); ` +
+    `[ $tries -lt 60 ] || { echo "effect-ci ${cliVersion} can't be downloaded from npm" >&2; exit 1; }; sleep 5; done; ` +
+    `${install} "${download}?t=$(date +%s)"; }`;
+};
+
 /** Replaces an installed CLI's own files with `version`'s: one download, unpacked beside it and moved in. Fails, for a
  * whole install, when there is no CLI yet or the new one has other dependencies. */
 const swapCli = (version: string) => `{ d="$(npm root --global)/effect-ci" && [ -f "$d/package.json" ] && t="$(mktemp -d "$d.XXXXXX")" && ` +
@@ -91,7 +102,7 @@ export const standaloneSetup = (cliVersion: string) => [
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
-  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || npm install --global --no-fund --no-audit --loglevel=error effect-ci@${cliVersion}`,
+  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`,
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
