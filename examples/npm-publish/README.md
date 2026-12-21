@@ -124,7 +124,7 @@ approved. `npm stage approve` doesn't run again:
 
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
-Publish to npm? ⚡ previously approved
+✓ Publish to npm? ⚡ previously approved
 ✓ build ⚡ cached
 ✓ test ⚡ cached depends on build
 ✓ pack ⚡ cached depends on test

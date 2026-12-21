@@ -36,7 +36,7 @@ import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { uncached } from "./uncached.ts"
-import { cacheLog, knownUntraceable, packageScript, presentCacheHits, untracedHits } from "./vite-plus.ts"
+import { aliasTasks, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -259,6 +259,8 @@ export type RuntimeEvent =
       readonly requestId: string
       readonly decision: ApprovalDecision
       readonly actor?: string
+      /** What answered it when no person did, such as an `EFFECT_CI_APPROVAL_*` variable. */
+      readonly via?: string
       /** An earlier matching approval answered it. */
       readonly replayed?: true
       readonly timestamp: string
@@ -521,6 +523,8 @@ export type ApprovalDecision = "approved" | "rejected"
 export interface ApprovalResult {
   readonly decision: ApprovalDecision
   readonly actor?: string
+  /** What answered it when no person did, such as the `EFFECT_CI_APPROVAL_SHIP_IT` variable. */
+  readonly via?: string
 }
 
 export interface ApprovalRuntimeRequest extends Omit<ApprovalRequest, "summary"> {
@@ -991,7 +995,14 @@ const vitePlusRun = (
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
-  if ((yield* executionMode) === "execute") {
+  const executing = (yield* executionMode) === "execute"
+  const root = Trace.cacheRoot(workspace.cwd)
+  // The run plan, as Vite+ sees it now: before the run, what it read last time; after, what it read.
+  const readPlan = Effect.tryPromise(async () => (await promisify(execFile)("sh",
+    ["-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(name)}`],
+    { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, env: inheritedEnvironment() })).stdout)
+  let prediction: Supersede.TracedPaths | undefined
+  if (executing) {
     // Always -vv: the cached run's inputs show whether its trace can be trusted.
     // In node_modules, so the plan is never an input of the task it describes.
     // One file per task, so parallel steps never read each other's plan.
@@ -1012,6 +1023,7 @@ const vitePlusRun = (
       Effect.mapError(error => new WorkflowOperationError(`${error.message}. effect-ci runs node_modules/.bin/vp, else the global vp, ` +
         "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
+    prediction = planInputs(body, root)
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
       // fspy can miss every read of some tools (TypeScript 7.0's `tsc` on macOS), so a hit that read no project
@@ -1025,17 +1037,32 @@ const vitePlusRun = (
       traced = false
     }
   }
-  const run = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
+  const shown = adHoc?.command ?? `vp run ${name}`
+  const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
-    ...(adHoc ? { [displayedCommand]: adHoc.command } : {}),
+    [displayedCommand]: shown,
+  })
+  // Superseded by its inputs like a traced command (see supersedeByInputs): Vite+'s plan says what it read.
+  const run = (flags: string, trace: boolean) => !executing ? once(flags, trace) : supersedeByInputs({
+    root, label: shown, prediction,
+    attempt: once(flags, trace).pipe(Effect.map(result => ({ result,
+      reads: flags === " --cache"
+        ? readPlan.pipe(Effect.map(body => planInputs(body, root)), Effect.orElseSucceed(() => prediction))
+        : Effect.succeed(prediction) }))),
+    // Vite+ fingerprints a task's inputs after it ran, so it cached this pass for files that changed
+    // while it ran. It can't drop one task's entry: clear its cache, so no run replays that pass.
+    stale: () => flags !== " --cache" ? Effect.void : Effect.logWarning(
+      `${shown}: its inputs changed while it ran, and Vite+ cached the run for the new files: clearing the Vite+ cache (vp cache clean)`,
+    ).pipe(Effect.andThen(Effect.tryPromise(() => promisify(execFile)("sh", ["-c", `${vp} cache clean`],
+      { cwd: workspace.cwd, env: inheritedEnvironment() })).pipe(Effect.ignore))),
   })
   if (!adHoc || noCache === " --no-cache") return yield* run(noCache, traced)
   // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
-  // (Vite+ 1.9 and earlier): known from the script, it runs once without the cache. Never retry
-  // a run that broke partway: it already did its work.
-  const known = knownUntraceable(workspace.cwd, adHoc.command)
-  if (known) {
-    yield* Effect.logInfo(`vite+ ${adHoc.command}: not cached (untraceable): ${known}`)
+  // (Vite+ 1.9 and earlier): known from the script, it runs once without the cache, and says why.
+  // Never retry a run that broke partway: it already did its work.
+  const nested = nestedTaskReason(workspace.cwd, adHoc.command)
+  if (nested) {
+    yield* Effect.logWarning(`${adHoc.command}: not cached: ${nested}`)
     return yield* run(" --no-cache", false)
   }
   return yield* run(noCache, traced).pipe(Effect.tapError(error =>
@@ -1070,57 +1097,88 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     }
     const record = (yield* forced) ? undefined : Trace.readRecord(root, key)
     Trace.ensureCacheDirectory(root)
-    // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
-    // the protected default branch.
-    const branch = Supersede.currentBranch(root)
-    let prediction = record ?? Trace.readRecord(root, key)
-    for (let started = Supersede.headCommit(root); ;) {
-      if (!branch || !started) return (yield* traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings)).result
-      const startedOn = started
-      let current = startedOn
-      const watch = Effect.gen(function* () {
-        for (;;) {
-          yield* Effect.sleep(supersedePoll)
-          const head = Supersede.headCommit(root)
-          if (!head || head === current) continue
-          if (branch.protected) {
-            yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, the protected branch: never cancelled, keeps running for ${Supersede.short(startedOn)}`)
-          } else {
-            const input = Supersede.changedInput(prediction, Supersede.commitChanges(root, current, head))
-            if (input !== undefined) return { head, input }
-            yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, inputs unchanged: keeps running for ${Supersede.short(head)}`)
-          }
-          current = head
-        }
-      })
-      const raced = yield* Effect.raceFirst(
-        traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings).pipe(Effect.map(done => ({ done }))),
-        watch.pipe(Effect.map(superseded => ({ superseded }))))
-      if ("superseded" in raced) {
-        const { head, input } = raced.superseded
-        yield* Effect.logInfo(`${command}: superseded by ${Supersede.short(head)}: '${input}' changed, cancelled and rerunning on ${Supersede.short(head)}`)
-        started = head
-        continue
-      }
-      if (current === startedOn) return raced.done.result
-      // Commits landed while it ran: check its real reads against everything they changed.
-      const input = Supersede.changedInput(raced.done.record, Supersede.commitChanges(root, startedOn, current))
-      if (input === undefined) {
-        yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}, counts for ${Supersede.short(current)}: inputs unchanged`)
-        return raced.done.result
-      }
+    // Everything this command adds to the step's replay record: a rerun replaces it.
+    const mark = replay?.commands.length ?? 0
+    return yield* supersedeByInputs({
+      root, label: command,
+      prediction: record ?? Trace.readRecord(root, key),
+      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings)
+        .pipe(Effect.map(({ result, record }) => ({ result, reads: Effect.succeed(record) }))),
       // Its record would describe files it never read.
-      Trace.removeRecord(root, key)
-      if (replay) replay.uncached = true
-      if (branch.protected) {
-        yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}; ${Supersede.short(current)} changed '${input}', so ${Supersede.short(current)} needs its own run`)
-        return raced.done.result
-      }
-      yield* Effect.logInfo(`${command}: read '${input}', which ${Supersede.short(current)} changed: rerunning on ${Supersede.short(current)}`)
-      prediction = raced.done.record
-      started = current
-    }
+      stale: (rerun) => Effect.sync(() => {
+        Trace.removeRecord(root, key)
+        if (!replay) return
+        // A rerun on the new commit is the step's result: only a result that stands for the old one can't replay.
+        if (rerun) replay.commands.length = mark
+        else replay.uncached = true
+      }),
+    })
   })
+
+/**
+ * Runs a check, and supersedes it by its inputs when a new commit lands while it runs (see
+ * supersede.ts). `prediction` is what it read last time; `attempt` runs it once and then says what
+ * it really read; `stale` is told when a finished run's reads changed under it, and whether it reruns.
+ * Outside a branch (detached, or no Git), it just runs.
+ */
+const supersedeByInputs = <A, E, R>(options: {
+  readonly root: string
+  readonly label: string
+  readonly prediction: Supersede.TracedPaths | undefined
+  readonly attempt: Effect.Effect<{ readonly result: A; readonly reads: Effect.Effect<Supersede.TracedPaths | undefined, never, R> }, E, R>
+  readonly stale: (rerun: boolean) => Effect.Effect<void, never, R>
+}): Effect.Effect<A, E, R> => Effect.gen(function* () {
+  const { root, label: command } = options
+  // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
+  // the protected default branch.
+  const branch = Supersede.currentBranch(root)
+  let prediction = options.prediction
+  for (let started = Supersede.headCommit(root); ;) {
+    if (!branch || !started) return (yield* options.attempt).result
+    const startedOn = started
+    let current = startedOn
+    const watch = Effect.gen(function* () {
+      for (;;) {
+        yield* Effect.sleep(supersedePoll)
+        const head = Supersede.headCommit(root)
+        if (!head || head === current) continue
+        if (branch.protected) {
+          yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, the protected branch: never cancelled, keeps running for ${Supersede.short(startedOn)}`)
+        } else {
+          const input = Supersede.changedInput(prediction, Supersede.commitChanges(root, current, head))
+          if (input !== undefined) return { head, input }
+          yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, inputs unchanged: keeps running for ${Supersede.short(head)}`)
+        }
+        current = head
+      }
+    })
+    const raced = yield* Effect.raceFirst(
+      options.attempt.pipe(Effect.map(done => ({ done }))),
+      watch.pipe(Effect.map(superseded => ({ superseded }))))
+    if ("superseded" in raced) {
+      const { head, input } = raced.superseded
+      yield* Effect.logInfo(`${command}: superseded by ${Supersede.short(head)}: '${input}' changed, cancelled and rerunning on ${Supersede.short(head)}`)
+      started = head
+      continue
+    }
+    if (current === startedOn) return raced.done.result
+    // Commits landed while it ran: check its real reads against everything they changed.
+    const reads = yield* raced.done.reads
+    const input = Supersede.changedInput(reads, Supersede.commitChanges(root, startedOn, current))
+    if (input === undefined) {
+      yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}, counts for ${Supersede.short(current)}: inputs unchanged`)
+      return raced.done.result
+    }
+    yield* options.stale(!branch.protected)
+    if (branch.protected) {
+      yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}; ${Supersede.short(current)} changed '${input}', so ${Supersede.short(current)} needs its own run`)
+      return raced.done.result
+    }
+    yield* Effect.logInfo(`${command}: read '${input}', which ${Supersede.short(current)} changed: rerunning on ${Supersede.short(current)}`)
+    prediction = reads
+    started = current
+  }
+})
 
 /** How often a running traced command checks for a new commit. */
 const supersedePoll = Duration.millis(500)
@@ -1190,6 +1248,12 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
 const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
+    // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
+    const tasks = script ? aliasTasks(workspace.cwd, script) : undefined
+    if (tasks) {
+      for (const task of tasks) yield* vitePlusRun(workspace, task, true)
+      return workspace
+    }
     if (script) return yield* vitePlusRun(workspace, script, true, { command })
     if (tracer) return yield* traceExec(workspace, command, tracer)
     return yield* workspace.exec(command, { [uncached]: true })
@@ -2865,7 +2929,7 @@ const makeRuntime = (
 
         if ((yield* replay.decide(input)) === "replay") {
           approval.status = "reused"
-          if (output === "inherit") process.stdout.write(`${request.title} ⚡ previously approved\n`)
+          if (output === "inherit") process.stdout.write(`✓ ${request.title} ⚡ previously approved\n`)
           yield* emitEvent({
             type: "approval.resolved",
             workflowId,
@@ -2917,6 +2981,7 @@ const makeRuntime = (
           requestId: id,
           decision: result.decision,
           ...(result.actor ? { actor: result.actor } : {}),
+          ...(result.via ? { via: result.via } : {}),
           timestamp: new Date().toISOString(),
         })
         if (result.decision !== "approved") {
@@ -3073,7 +3138,17 @@ const interpret = <A>(
         layout: options.log ?? "prefixed",
       })
       : undefined
+    // Each approval's title, to say how it was answered.
+    const asked = new Map<string, string>()
     const observe = (event: RuntimeEvent) => Effect.sync(() => {
+      if (event.type === "approval.requested") asked.set(`${event.stepId}\0${event.requestId}`, event.approval.title)
+      // A replayed approval already printed "⚡ previously approved".
+      if (event.type === "approval.resolved" && !event.replayed) {
+        const title = asked.get(`${event.stepId}\0${event.requestId}`)
+        if (title) render?.approval(event.stepId, title, event.decision,
+          event.actor ? `by ${event.actor}` : event.via ? `via ${event.via}` : undefined,
+          new RegExp(`^${event.workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} approval( \\d+)?$`).test(event.stepId))
+      }
       if (event.type !== "step.status") return
       const at = Date.parse(event.timestamp)
       timings.status(event.stepId, event.status, at)

@@ -24,6 +24,11 @@ export interface StepRenderer {
   readonly output: (stepId: string, stream: "stdout" | "stderr", text: string) => void
   /** A step's status changed: a final one prints its footer. */
   readonly status: (stepId: string, status: StepRenderStatus, at?: number) => void
+  /**
+   * An approval was answered: `✓ Ship it?  approved` or `× Ship it?  rejected`. A workflow-body
+   * approval is its own step (`gate`): its line replaces that step's footer.
+   */
+  readonly approval: (stepId: string, title: string, decision: "approved" | "rejected", how: string | undefined, gate: boolean) => void
 }
 
 export interface StepRenderOptions {
@@ -50,6 +55,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
   // Grouped: the step that streams now, and the lines the others wait to print.
   let focus: string | undefined
   const done = new Set<string>()
+  const gates = new Set<string>()
   let width = 0
   const held = new Map<string, Array<[string, "stdout" | "stderr"]>>()
 
@@ -118,6 +124,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       const step = state(stepId)
       if (status === "running") { step.started ??= at; return }
       if (!final.has(status)) return
+      if (gates.has(stepId)) { steps.delete(stepId); return }
       flush(stepId)
       const took = step.started === undefined ? "" : `  ${paint.gray(formatDuration(Math.max(0, at - step.started)))}`
       // Quiet unless it showed something, or its result is news: reused, failed, a warning.
@@ -129,6 +136,14 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       steps.delete(stepId)
       if (grouped && focus !== stepId) done.add(stepId)
       release(stepId)
+    },
+    approval: (stepId, title, decision, how, gate) => {
+      if (gate) gates.add(stepId)
+      // How it was answered: `via EFFECT_CI_APPROVAL_SHIP_IT`, or `by` the person who tapped.
+      const by = how ? ` ${how}` : ""
+      options.write(decision === "approved"
+        ? `${paint.gray("✓")} ${title}  ${paint.gray(`approved${by}`)}`
+        : `${paint.orange("×")} ${paint.bold(title)}  ${paint.orange("rejected")}${paint.gray(by)}`, "stdout")
     },
   }
 }

@@ -50,7 +50,8 @@ const run = (directory: string, during?: () => void) => new Promise<string>((res
   child.once("close", code => code === 0 ? resolve(output) : reject(new Error(`effect-ci exited ${code}:\n${output}`)))
 })
 
-const lines = (output: string, pattern: RegExp) => output.split("\n").filter(line => pattern.test(line))
+// A command's output line, without its `  <step> │ ` gutter.
+const lines = (output: string, pattern: RegExp) => output.split("\n").map(line => line.replace(/^  \S+\s*│ /, "")).filter(line => pattern.test(line))
 
 test("on a branch, a new commit cancels only the check whose traced inputs changed", async () => {
   const { directory, commit } = checkout("feature")

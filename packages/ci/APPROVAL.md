@@ -48,7 +48,7 @@ and the run isn't forced:
 
 ```console
 $ ci run
-Ship it? ⚡ previously approved
+✓ Ship it? ⚡ previously approved
 …
 ✓ Ship it? ⚡ previously approved depends on build
 ✓ deploy if approved

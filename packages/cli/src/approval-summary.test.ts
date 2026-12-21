@@ -40,3 +40,23 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
   assert.ok(approval, "an empty summary still parses")
   assert.equal(pushApprovalText(approval).split("\n")[1], "  Run: https://host.example/runs/1")
 })
+
+test("an answered approval says so in the run's output: approved, or rejected without a failure footer", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-approval-line-"))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      export default CI.workflow("ship", function* () {
+        const approval = yield* CI.Approval
+        yield* approval.request({ title: "Ship it?" })
+      })`)
+    // --force: the approval answered first would otherwise replay ("⚡ previously approved").
+    const run = (answer: Record<string, string>) => spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts"), "--format=text", "--force"],
+      { cwd: root, encoding: "utf8", timeout: 30000, env: { ...process.env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", ...answer } })
+    // Which variable answered it: the approval's own, or EFFECT_CI_APPROVAL for every request.
+    const approved = run({ EFFECT_CI_APPROVAL_SHIP_IT: "approved" }).stdout.split("\n")
+    assert.ok(approved.includes("✓ Ship it?  approved via EFFECT_CI_APPROVAL_SHIP_IT"), approved.join("\n"))
+    const rejected = run({ EFFECT_CI_APPROVAL: "rejected" }).stdout.split("\n")
+    assert.ok(rejected.includes("× Ship it?  rejected via EFFECT_CI_APPROVAL"), rejected.join("\n"))
+    assert.ok(!rejected.some(line => /^× ship approval/.test(line)), rejected.join("\n"))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

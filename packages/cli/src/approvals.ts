@@ -20,13 +20,18 @@ const decisionOf = (value: string | undefined): CI.ApprovalDecision | undefined 
  * (`EFFECT_CI_APPROVAL_<STEP>`); `EFFECT_CI_APPROVAL` answers every request. A bare
  * step id answers as the step only, for callers that know no title. */
 export const environmentDecision = (environment: NodeJS.ProcessEnv,
-  request: string | { readonly stepId: string; readonly title: string }): CI.ApprovalDecision | undefined => {
+  request: string | { readonly stepId: string; readonly title: string }): CI.ApprovalDecision | undefined =>
+  environmentAnswer(environment, request)?.decision
+
+/** The decision, and the variable that gave it. */
+const environmentAnswer = (environment: NodeJS.ProcessEnv,
+  request: string | { readonly stepId: string; readonly title: string }): { readonly decision: CI.ApprovalDecision; readonly via: string } | undefined => {
   const names = typeof request === "string" ? [approvalEnvironmentName(request)] : approvalEnvironmentNames(request)
-  for (const name of names) {
+  for (const name of [...names, "EFFECT_CI_APPROVAL"]) {
     const decision = decisionOf(environment[name])
-    if (decision) return decision
+    if (decision) return { decision, via: name }
   }
-  return decisionOf(environment.EFFECT_CI_APPROVAL)
+  return undefined
 }
 
 export const approvalRequestMarker = CIInternal.approvalRequestMarker
@@ -34,9 +39,9 @@ export const approvalRequestMarker = CIInternal.approvalRequestMarker
 /** A decision bound to another request (the host showed the approver a different one) answers
  * nothing: the request is asked again. */
 const boundDecision = (environment: NodeJS.ProcessEnv,
-  request: { readonly stepId: string; readonly title: string; readonly key: string }): CI.ApprovalDecision | undefined => {
+  request: { readonly stepId: string; readonly title: string; readonly key: string }) => {
   const bound = environment[CIInternal.approvedRequestEnvironmentName(request.stepId)]
-  return bound !== undefined && bound !== request.key ? undefined : environmentDecision(environment, request)
+  return bound !== undefined && bound !== request.key ? undefined : environmentAnswer(environment, request)
 }
 
 export interface HostedApprovalRequest {
@@ -105,14 +110,15 @@ export const environmentApprovalHandler = (
       }),
     } : {}),
     request: (request) => Effect.suspend(() => {
-      const decision = boundDecision(environment, request)
-      if (request.command && (hosted || (!decision && !prompt))) {
+      const answer = boundDecision(environment, request)
+      if (request.command && (hosted || (!answer && !prompt))) {
         // The command belongs to the approver, not to a container or an agent.
         return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
           `${[request.title, request.summary].filter(Boolean).join(" ")}\n  Approve: ${request.command.join(" ")}` +
           (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentNames(request)[0]}=true`)))
       }
-      if (decision) return runApprovalCommand(request, decision, environment)
+      // Say which variable answered: an agent or a log reader sees why the gate passed.
+      if (answer) return runApprovalCommand(request, answer.decision, environment).pipe(Effect.map(result => ({ ...result, via: answer.via })))
       const host = linked.get(request.requestId)
       if (host) {
         return Effect.tryPromise({

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { isAbsolute, join, relative, resolve } from "node:path"
 
 /** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
@@ -25,6 +25,7 @@ interface RunPlanStep {
 
 interface RunPlan {
   readonly version: number
+  readonly workspaceRoot?: string
   readonly plan: Readonly<Record<string, { readonly steps: ReadonlyArray<RunPlanStep> }>>
 }
 
@@ -190,4 +191,67 @@ export const knownUntraceable = (cwd: string, command: string): string | undefin
   const [major = 0, minor = 0] = (version ?? "0.0").split(".").map(Number)
   if (major > 1 || (major === 1 && minor >= 10)) return undefined
   return `Vite+ ${version ?? "(version unknown)"} can't start a cached task inside a traced command`
+}
+/**
+ * What the cached run of a plan read, by path from `root`: files (and missing-file probes) and listed
+ * folders. Supersede predicts a running task's reads from it (supersede.ts). Undefined without a
+ * cached run to read from, which counts as changed.
+ */
+export const planInputs = (body: string, root: string): { files: Record<string, true>; dirs: Record<string, true> } | undefined => {
+  const plan = parseRunPlan(body)
+  const files: Record<string, true> = {}, dirs: Record<string, true> = {}
+  let baseline = false
+  const visit = (tasks: RunPlan["plan"]) => {
+    for (const task of Object.values(tasks)) for (const step of task.steps) {
+      if (step.plan) { visit(step.plan); continue }
+      const inputs = step.cache?.baseline?.fingerprint?.inputs
+      if (!inputs) continue
+      baseline = true
+      for (const [path, input] of Object.entries(inputs)) {
+        const from = relative(root, resolve(plan.workspaceRoot ?? root, path))
+        if (from.startsWith("..") || isAbsolute(from)) continue
+        if (input.type === "dir") dirs[from === "" ? "" : from] = true
+        else files[from] = true
+      }
+    }
+  }
+  visit(plan.plan)
+  return baseline ? { files, dirs } : undefined
+}
+
+// `vpr <task>` or `vp run [--cache] <task>`, and nothing else.
+const aliasCommand = /^(?:vpr|vp\s+run(?:\s+--cache)?)\s+([\w:.@/-]+)$/
+
+/**
+ * The Vite+ tasks a package script only starts, in order: `vpr lint:source`, or several joined by
+ * `&&`. Effect CI runs those tasks itself, cached and traced, instead of the script that nests them
+ * (Vite+ 1.9 and earlier can't trace a cached task started inside another). Undefined for anything else.
+ */
+export const aliasTasks = (cwd: string, script: string): ReadonlyArray<string> | undefined => {
+  const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, string> }
+  const body = scripts?.[script]
+  if (typeof body !== "string") return undefined
+  // Each part must be exactly one task start: any other operator or word makes it an ordinary script.
+  const tasks: Array<string> = []
+  for (const part of body.split("&&")) {
+    const task = aliasCommand.exec(part.trim())?.[1]
+    if (!task || task === script) return undefined
+    tasks.push(task)
+  }
+  return tasks.length ? tasks : undefined
+}
+
+/**
+ * Why a command that nests a cached Vite+ task runs uncached, in one line, with what to do.
+ * Undefined when it can be traced.
+ */
+export const nestedTaskReason = (cwd: string, command: string): string | undefined => {
+  const known = knownUntraceable(cwd, command)
+  if (!known) return undefined
+  const script = packageScript(cwd, command)
+  const body = script ? (JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts[script]! : command
+  const task = /(?:vpr|vp["']?\s+run(?:\s+--cache)?)\s+([\w:.@/-]+)/.exec(body)?.[1]
+  const version = /^Vite\+ (\S+)/.exec(known)?.[1] ?? "(version unknown)"
+  return `its script starts a cached Vite+ task inside another command, which Vite+ ${version} can't trace (1.10 can)` +
+    (task ? `; call the task directly, as \`vpr ${task}\`` : "")
 }
