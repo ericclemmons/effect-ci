@@ -1,42 +1,25 @@
 # Repository validation
 
-Run `pnpm check` for Effect validation followed by the existing package, docs,
-example and workflow checks. `pnpm lint` (or `pnpm check:effect`) runs only the
-Effect validation and its compiler/language-server smoke tests.
+Run `pnpm check` for type checks, lint and the package, docs, example and workflow
+checks. `pnpm lint` runs only the lint.
 
-Effect's TypeScript 7 language server includes its type-aware lint rules. All
-default warning and suggestion rules are configured as errors in the root
-tsconfig. Rules that are off by default remain off. The smoke test checks every
-warning and suggestion rule in the
-installed schema, rejects deliberately broken code, and requests a real Effect
-diagnostic over LSP. It also checks that corrected code passes.
+- `lint.ts` checks the types of every file and lints it in one Oxlint pass, with [every
+  Effect rule as an error](../oxlint.config.ts), and compares the counts with
+  `lint-baseline/`. The docs application uses its Astro build; the independent
+  vite-react-cloudflare starter has its own type check in `check.ts`.
+- `lint.test.ts` proves that the rules reject bad code, and that every rule in the installed
+  `@effect/tsgo` is an error unless the config turns it off.
 
-`@effect/tsgo` is pinned to 0.74.2. It does not support the repository's TypeScript
-7.1.1-rc yet, so `effect-typescript` installs the supported 7.1.0-beta alongside it.
-The prepare script patches that compiler, and Effect validation runs it again
-before checking, so cached installs cannot silently bypass the rules. Effect
-validation uses the patched compiler explicitly; the original TypeScript checks still run.
-The checked-in VS Code settings select the same patched SDK for editing. Other
-LSP clients can launch `node node_modules/effect-typescript/bin/tsc --lsp --stdio`.
-Run `pnpm prepare` after installation if opening an editor before validation.
+`@effect/tsgo` is pinned to 0.79.0, which supports TypeScript 7.1.1-rc, Oxlint 1.98.0 and
+oxlint-tsgolint 7.1.2000; upgrade the four together. `pnpm prepare` patches TypeScript and
+Oxlint with the Effect rules, and `pnpm check` runs it again, so a cached install can't skip
+them. The root tsconfig turns the language server's own diagnostics off, so an editor with the
+Oxlint extension reports each problem once.
 
-The checker covers package, application, verification and top-level example
-tsconfigs. The docs application uses its Astro build; the independent
-vite-react-cloudflare starter and nested overlay fixtures are validated by their
-existing scaffold/build tests, in their destination projects.
-Temporary extending configs apply the same warning-as-error policy to copy-out
-examples without adding a dependency on the repository root to their tsconfigs.
-
-API allowances are intentional: `effect/Glob` implements the
-[adopted path-matching decision](../docs/adr/2026-11-04-effect-globs.md),
-`effect/Supervisor` lets the runtime see which fiber forked which, so sequential
-`yield*` and `Effect.all` branches get their plan order
-([demand-order.ts](../packages/ci/src/demand-order.ts)), and
-`effect/Graph` implements CLI plan rendering. The Alchemy provider adapter and its HTTP contract tests use
-`effect/http/HttpClient`, `HttpClientRequest` and `FetchHttpClient`, matching
-Alchemy/Distilled’s transport. Their experimental/unstable rules remain errors
-for other modules. The allowed modules are pinned through Effect 4.2.1; upgrades
-must revalidate their behavior.
+The rules that are off, and why, are in `oxlint.config.ts`. Any Effect module may be used, also an
+unstable one such as `effect/Graph` or `effect/Supervisor`. Effect is pinned to 4.2.1; an
+upgrade must revalidate the unstable modules in use. Tests and fixtures get only the type check
+until the packages and the host are clean.
 
 Promise and filesystem adapters now expose typed failures with the original
 cause retained. Async CI actions preserve already-tagged errors, including

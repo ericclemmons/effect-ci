@@ -1,0 +1,65 @@
+{
+ "apps/github-actions-runner/cloudflare.config.ts": {
+  "no-throw": 1,
+  "process-env": 2
+ },
+ "apps/github-actions-runner/scripts/create-grant.ts": {
+  "global-console": 1,
+  "global-fetch": 1,
+  "global-json": 1,
+  "no-throw": 4,
+  "process-env": 2,
+  "typescript(TS18046)": 3
+ },
+ "apps/github-actions-runner/scripts/deploy.ts": {
+  "global-json": 1,
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 3,
+  "process-env": 3
+ },
+ "apps/github-actions-runner/scripts/setup-oidc.ts": {
+  "global-console": 2,
+  "global-json": 2,
+  "no-throw": 13,
+  "node-builtin-import": 3,
+  "process-env": 6,
+  "typescript(TS2554)": 1
+ },
+ "apps/github-actions-runner/scripts/verify-scopes.mjs": {
+  "global-console": 1,
+  "global-fetch": 1,
+  "global-json": 1
+ },
+ "apps/github-actions-runner/src/github.ts": {
+  "async-function": 7,
+  "global-fetch": 1,
+  "global-json": 3,
+  "no-throw": 9
+ },
+ "apps/github-actions-runner/src/lifecycle.ts": {
+  "async-function": 2,
+  "no-throw": 2,
+  "no-try": 2
+ },
+ "apps/github-actions-runner/src/oidc/auth.ts": {
+  "async-function": 2,
+  "global-json": 1,
+  "no-throw": 6
+ },
+ "apps/github-actions-runner/src/oidc/worker.ts": {
+  "async-function": 6,
+  "global-date": 3,
+  "global-json": 2,
+  "no-throw": 3,
+  "no-try": 1
+ },
+ "apps/github-actions-runner/src/worker.ts": {
+  "async-function": 14,
+  "crypto-random-uuid": 1,
+  "global-date": 3,
+  "global-json": 1,
+  "no-throw": 1,
+  "no-try": 1
+ }
+}

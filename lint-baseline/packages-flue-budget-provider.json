@@ -1,0 +1,17 @@
+{
+ "packages/flue-budget-provider/src/policy.ts": {
+  "async-function": 1,
+  "global-json": 2,
+  "no-throw": 30,
+  "no-try": 4
+ },
+ "packages/flue-budget-provider/src/protocol.ts": {
+  "global-json": 1,
+  "no-throw": 5
+ },
+ "packages/flue-budget-provider/src/provider.ts": {
+  "async-function": 1,
+  "no-throw": 7,
+  "no-try": 1
+ }
+}

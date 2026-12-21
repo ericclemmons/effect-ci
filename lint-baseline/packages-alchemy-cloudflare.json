@@ -1,0 +1,18 @@
+{
+ "packages/alchemy-cloudflare/src/scoped-credentials.ts": {
+  "any-unknown-in-error-context": 1,
+  "missed-pipeable-opportunity": 1
+ },
+ "packages/alchemy-cloudflare/src/worker-event-triggers.ts": {
+  "prefer-schema-tagged-error": 1
+ },
+ "packages/alchemy-cloudflare/src/worker-provider.ts": {
+  "global-json-in-effect": 2,
+  "prefer-schema-over-json": 2
+ },
+ "packages/alchemy-cloudflare/src/workflow.ts": {
+  "global-json-in-effect": 2,
+  "prefer-schema-over-json": 2,
+  "prefer-schema-tagged-error": 1
+ }
+}

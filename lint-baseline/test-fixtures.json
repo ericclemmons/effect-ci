@@ -1,0 +1,23 @@
+{
+ "test/fixtures/demo/.agents/ci/artifact.ts": {
+  "typescript(TS2591)": 8
+ },
+ "test/fixtures/demo/.agents/ci/attest-tests.ts": {
+  "typescript(TS2591)": 1
+ },
+ "test/fixtures/demo/.agents/ci/attest.ts": {
+  "typescript(TS2591)": 1
+ },
+ "test/fixtures/demo/.agents/ci/deploy.ts": {
+  "typescript(TS2591)": 1
+ },
+ "test/fixtures/demo/.agents/ci/verify-build.ts": {
+  "typescript(TS2591)": 6
+ },
+ "test/fixtures/demo/test/flow.e2e.ts": {
+  "typescript(TS2835)": 1
+ },
+ "test/fixtures/demo/test/trusted-runner-proof.test.ts": {
+  "typescript(TS2345)": 4
+ }
+}

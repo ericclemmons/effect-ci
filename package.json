@@ -18,19 +18,19 @@
     "docs:build": "pnpm --filter @effect-ci/docs build",
     "docs:preview": "pnpm --filter @effect-ci/docs preview",
     "docs:deploy": "pnpm --filter @effect-ci/docs run deploy",
-    "prepare": "effect-tsgo patch --typescript --typescript-package effect-typescript",
-    "check:effect": "pnpm run prepare && node --test scripts/effect-validation.test.ts && node scripts/check-effect.ts",
-    "lint": "pnpm check:effect"
+    "prepare": "effect-tsgo patch --typescript --oxlint",
+    "lint": "node scripts/lint.ts"
   },
   "devDependencies": {
     "@effect-ci/ci": "workspace:*",
     "@effect-ci/cli": "workspace:*",
     "@effect-ci/cloudflare": "workspace:*",
     "@effect-ci/local-container": "workspace:*",
-    "@effect/tsgo": "0.74.2",
+    "@effect/tsgo": "0.79.0",
     "@types/node": "^26.6.3",
     "effect": "4.2.1",
-    "effect-typescript": "npm:typescript@7.1.0-beta",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
     "typescript": "catalog:"
   },
   "engines": {

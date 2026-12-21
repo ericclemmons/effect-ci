@@ -1,0 +1,969 @@
+{
+ "examples/approval-split/.agents/ci.ts": {
+  "any-unknown-in-error-context": 7
+ },
+ "examples/approve-from-phone/.agents/ci.ts": {
+  "any-unknown-in-error-context": 8
+ },
+ "examples/artifacts-source/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/artifacts-source/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3,
+  "extends-native-error": 1
+ },
+ "examples/artifacts-source/src/worker.ts": {
+  "async-function": 3,
+  "effect-try-without-catch": 1,
+  "no-throw": 2
+ },
+ "examples/cache-policy/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/cache-policy/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/cache-policy/app/build.ts": {
+  "global-console": 2,
+  "no-try": 1,
+  "node-builtin-import": 1
+ },
+ "examples/cloudflare-hitl-release/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/cloudflare-hitl-release/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/cloudflare-runner/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/cloudflare-runner/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/cloudflare-runner/app/scripts/build.mjs": {
+  "node-builtin-import": 1
+ },
+ "examples/cloudflare-toolchain/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/cloudflare-toolchain/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/conditional-deploy/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/conditional-deploy/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/conditional-deploy/.agents/ci/if-approval.ts": {
+  "any-unknown-in-error-context": 6
+ },
+ "examples/conditional-deploy/.agents/ci/if-else.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/conditional-deploy/.agents/ci/if-event.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/conditional-deploy/.agents/ci/output-changes.ts": {
+  "any-unknown-in-error-context": 7
+ },
+ "examples/conditional-deploy/outputs/build.mjs": {
+  "node-builtin-import": 1
+ },
+ "examples/containerless-site/.agents/ci.ts": {
+  "any-unknown-in-error-context": 6,
+  "deterministic-keys": 1
+ },
+ "examples/containerless-site/site/build.js": {
+  "async-function": 1,
+  "global-json": 1
+ },
+ "examples/containerless-site/src/site.ts": {
+  "async-function": 6,
+  "global-json": 3,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 13,
+  "no-try": 2
+ },
+ "examples/containerless-site/src/worker.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 10,
+  "extends-native-error": 1,
+  "global-fetch": 1,
+  "global-json": 2,
+  "no-throw": 8,
+  "no-try": 2
+ },
+ "examples/custom-runner-image/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/custom-runner-image/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/customize-container/.agents/ci.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/customize-container/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/customize-container/hello.ts": {
+  "global-console": 1,
+  "typescript(TS2868)": 1
+ },
+ "examples/d1-migration/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/d1-migration/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 6
+ },
+ "examples/d1-migration/src/index.ts": {
+  "async-function": 1
+ },
+ "examples/demo/src/app.ts": {
+  "no-throw": 1
+ },
+ "examples/demo/tutorial/ci.approval.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/demo/tutorial/ci.docs.ts": {
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 1
+ },
+ "examples/demo/tutorial/ci.event.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/demo/tutorial/ci.exec.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/demo/tutorial/ci.output.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/demo/tutorial/ci.parallel.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/demo/tutorial/ci.push.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/demo/tutorial/ci.rollback.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/demo/tutorial/ci.sdk.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/demo/tutorial/ci.walkthrough.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/demo/tutorial/cloudflare.config.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/demo/tutorial/program.ts": {
+  "any-unknown-in-error-context": 25
+ },
+ "examples/demo/tutorial/verify-local.mjs": {
+  "global-json": 5,
+  "no-throw": 10,
+  "node-builtin-import": 4
+ },
+ "examples/demo/tutorial/workflow.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/demo/vite.config.ts": {
+  "no-throw": 2,
+  "node-builtin-import": 1
+ },
+ "examples/dependency-aware-reruns/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/dependency-aware-reruns/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 6
+ },
+ "examples/deploy-changed-output/.agents/ci.ts": {
+  "any-unknown-in-error-context": 7
+ },
+ "examples/deploy-changed-output/app/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/deploy-hook/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/deploy-hook/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/docker-in-docker/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/docker-in-docker/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/durable-object-source/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/durable-object-source/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3,
+  "extends-native-error": 1
+ },
+ "examples/durable-object-source/.agents/ci/standalone.ts": {
+  "any-unknown-in-error-context": 4,
+  "extends-native-error": 1,
+  "global-json": 1
+ },
+ "examples/durable-object-source/src/fixture.ts": {
+  "async-function": 1,
+  "global-json": 1,
+  "no-throw": 4
+ },
+ "examples/durable-object-source/src/worker.ts": {
+  "async-function": 9,
+  "extends-native-error": 1,
+  "no-throw": 13,
+  "no-try": 4
+ },
+ "examples/dynamic-project-checks/.agents/ci.ts": {
+  "any-unknown-in-error-context": 5,
+  "extends-native-error": 1
+ },
+ "examples/dynamic-project-checks/app/index.js": {
+  "async-function": 1,
+  "global-fetch": 1,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "examples/dynamic-project-checks/src/boundaries.ts": {
+  "async-function": 2,
+  "global-date": 2,
+  "no-throw": 2,
+  "no-try": 2
+ },
+ "examples/dynamic-project-checks/src/mode.ts": {
+  "no-throw": 1
+ },
+ "examples/dynamic-project-checks/src/worker.ts": {
+  "any-unknown-in-error-context": 2,
+  "async-function": 3,
+  "effect-try-without-catch": 2,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "examples/dynamic-worker-checks/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/dynamic-worker-checks/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4,
+  "extends-native-error": 1
+ },
+ "examples/dynamic-worker-checks/src/mode.ts": {
+  "no-throw": 2
+ },
+ "examples/dynamic-worker-checks/src/vitest-evidence.ts": {
+  "global-json": 1
+ },
+ "examples/dynamic-worker-checks/src/vitest-fixture.ts": {
+  "no-throw": 2
+ },
+ "examples/dynamic-worker-checks/src/vitest-trace.ts": {
+  "async-function": 3,
+  "global-json": 2,
+  "no-throw": 5
+ },
+ "examples/dynamic-worker-checks/src/vitest-worker.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 4,
+  "no-throw": 9,
+  "no-try": 2
+ },
+ "examples/dynamic-worker-checks/src/worker.ts": {
+  "any-unknown-in-error-context": 2,
+  "async-function": 3,
+  "effect-try-without-catch": 2,
+  "no-throw": 3,
+  "no-try": 1
+ },
+ "examples/effect-replay/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3,
+  "no-throw": 1
+ },
+ "examples/effect-replay/alchemy.run.ts": {
+  "missing-effect-error": 2,
+  "missing-layer-context": 1,
+  "typescript(TS2375)": 1
+ },
+ "examples/effect-replay/scripts/analyze-github.ts": {
+  "global-console": 1,
+  "global-json": 2,
+  "node-builtin-import": 2,
+  "prefer-effect-number": 1
+ },
+ "examples/effect-replay/scripts/analyze-opportunities.ts": {
+  "global-console": 1,
+  "global-json": 2,
+  "no-try": 1,
+  "node-builtin-import": 2,
+  "prefer-effect-number": 3
+ },
+ "examples/effect-replay/scripts/collect-github.ts": {
+  "async-function": 2,
+  "global-date": 3,
+  "global-json": 3,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ "examples/effect-replay/scripts/effect-week.ts": {
+  "global-console": 1,
+  "global-date": 2,
+  "global-json": 3,
+  "no-throw": 1,
+  "node-builtin-import": 2,
+  "prefer-effect-number": 3,
+  "typescript(TS2554)": 1
+ },
+ "examples/effect-replay/scripts/pick-pilot.ts": {
+  "global-console": 1,
+  "global-json": 3,
+  "node-builtin-import": 1
+ },
+ "examples/effect-replay/scripts/predict-skips.ts": {
+  "global-console": 2,
+  "global-json": 10,
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 4,
+  "prefer-effect-number": 1,
+  "typescript(TS2345)": 1,
+  "typescript(TS2554)": 1,
+  "unnecessary-arrow-block": 1
+ },
+ "examples/effect-replay/scripts/replay.ts": {
+  "async-function": 9,
+  "global-console": 18,
+  "global-date": 2,
+  "global-fetch": 2,
+  "global-json": 27,
+  "global-timers": 3,
+  "new-promise": 3,
+  "no-throw": 5,
+  "no-try": 5,
+  "node-builtin-import": 3,
+  "prefer-effect-number": 5
+ },
+ "examples/effect-replay/scripts/skips-tables.ts": {
+  "global-console": 1,
+  "global-json": 3,
+  "node-builtin-import": 2,
+  "typescript(TS2554)": 1
+ },
+ "examples/effect-replay/scripts/trace-jobs.ts": {
+  "global-console": 8,
+  "global-date": 4,
+  "global-json": 9,
+  "no-throw": 1,
+  "node-builtin-import": 3
+ },
+ "examples/effect-replay/src/worker.ts": {
+  "any-unknown-in-error-context": 5,
+  "async-function": 6,
+  "global-console": 2,
+  "no-throw": 5,
+  "no-try": 2
+ },
+ "examples/effect-replay/trace/inputs.mjs": {
+  "global-console": 1,
+  "global-json": 2,
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ "examples/effect-replay/trace/spotcheck.mjs": {
+  "global-console": 3,
+  "global-date": 3,
+  "global-json": 3,
+  "node-builtin-import": 3
+ },
+ "examples/event-routing/.agents/ci.ts": {
+  "any-unknown-in-error-context": 8,
+  "global-fetch-in-effect": 1
+ },
+ "examples/execution-policy/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/execution-policy/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4,
+  "extends-native-error": 1
+ },
+ "examples/execution-policy/groups.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/exported-actions/.agents/ci.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/exported-actions/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/fanout-reuse-bench/bench.ts": {
+  "async-function": 20,
+  "global-console": 5,
+  "global-json": 5,
+  "no-throw": 2,
+  "no-try": 6,
+  "node-builtin-import": 4,
+  "typescript(TS2741)": 1
+ },
+ "examples/flue-repair/verify-public.ts": {
+  "global-console": 1,
+  "global-json": 7,
+  "node-builtin-import": 2,
+  "process-env": 1,
+  "typescript(TS7006)": 2
+ },
+ "examples/flue-repair/verify.ts": {
+  "global-console": 3,
+  "node-builtin-import": 1
+ },
+ "examples/github-cloudflare-ci/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/github-cloudflare-ci/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/github-cloudflare-ci/app/scripts/build.mjs": {
+  "node-builtin-import": 1
+ },
+ "examples/gitlab-source/.agents/ci.ts": {
+  "any-unknown-in-error-context": 4,
+  "extends-native-error": 1
+ },
+ "examples/gitlab-source/.agents/ci/standalone.ts": {
+  "any-unknown-in-error-context": 4,
+  "extends-native-error": 1
+ },
+ "examples/gitlab-source/src/worker.ts": {
+  "async-function": 1,
+  "no-throw": 1
+ },
+ "examples/hitl-deploy/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/hitl-deploy/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/hitl-deploy/scripts/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/image-fanout/alchemy.run.ts": {
+  "missing-effect-error": 2,
+  "missing-layer-context": 1,
+  "process-env": 1,
+  "typescript(TS2375)": 1
+ },
+ "examples/image-fanout/project/cloudflare.config.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/image-fanout/project/src/index.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/image-fanout/project/vite.config.ts": {
+  "typescript(TS2307)": 2
+ },
+ "examples/image-fanout/scripts/local.ts": {
+  "async-function": 1,
+  "global-console": 6,
+  "global-date": 6,
+  "new-promise": 1,
+  "no-throw": 2,
+  "no-try": 1,
+  "node-builtin-import": 3
+ },
+ "examples/image-fanout/scripts/run.ts": {
+  "async-function": 3,
+  "global-console": 10,
+  "global-date": 2,
+  "global-fetch": 2,
+  "global-json": 4,
+  "global-timers": 2,
+  "new-promise": 2,
+  "no-throw": 4,
+  "no-try": 2,
+  "node-builtin-import": 3,
+  "process-env": 1
+ },
+ "examples/image-fanout/src/worker.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 5,
+  "global-console": 1,
+  "global-date": 2,
+  "no-throw": 3,
+  "no-try": 1
+ },
+ "examples/image-fanout/src/workflow.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/immutable-attempts/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/immutable-attempts/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 6
+ },
+ "examples/local-container/.agents/ci.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/local-container/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/matrix/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/matrix/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/matrix/app/verify.mjs": {
+  "global-console": 1
+ },
+ "examples/mise-toolchain/.agents/ci.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/mise-toolchain/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/node-npm/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/node-npm/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/node-npm/scripts/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/node-pnpm/.agents/ci.ts": {
+  "any-unknown-in-error-context": 8
+ },
+ "examples/node-pnpm/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/node-pnpm/scripts/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/node-pnpm/scripts/format.mjs": {
+  "global-console": 2,
+  "node-builtin-import": 1
+ },
+ "examples/node-version/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/node-version/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/notifications/.agents/ci.ts": {
+  "any-unknown-in-error-context": 11
+ },
+ "examples/notifications/.agents/ntfy.ts": {
+  "any-unknown-in-error-context": 6,
+  "async-function": 1,
+  "global-fetch": 1,
+  "process-env": 1
+ },
+ "examples/npm-publish/.agents/ci.ts": {
+  "any-unknown-in-error-context": 9
+ },
+ "examples/npm-publish/scripts/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/oidc-cf/verify.mjs": {
+  "global-console": 1,
+  "global-fetch": 1
+ },
+ "examples/optional-checks/.agents/ci.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/optional-checks/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/optional-checks/scripts/format.mjs": {
+  "global-console": 1
+ },
+ "examples/ordered-deploy/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/ordered-deploy/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 7
+ },
+ "examples/package-manager-cache/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/package-manager-cache/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/package-manager-cache/app/verify.js": {
+  "global-console": 1,
+  "no-throw": 1
+ },
+ "examples/portable-artifacts/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/portable-artifacts/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/r2-source/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/r2-source/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3,
+  "extends-native-error": 1
+ },
+ "examples/r2-source/.agents/ci/standalone.ts": {
+  "any-unknown-in-error-context": 4,
+  "extends-native-error": 1,
+  "global-json": 1
+ },
+ "examples/r2-source/src/parameters.ts": {
+  "no-throw": 3
+ },
+ "examples/r2-source/src/worker.ts": {
+  "async-function": 3,
+  "extends-native-error": 1,
+  "no-throw": 1,
+  "no-try": 1
+ },
+ "examples/release-flywheel/.agents/ci.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/release-flywheel/scripts/prove.ts": {
+  "async-function": 3,
+  "global-console": 5,
+  "global-date": 5,
+  "global-date-in-effect": 2,
+  "global-fetch": 1,
+  "global-json": 13,
+  "global-json-in-effect": 1,
+  "no-throw": 2,
+  "node-builtin-import": 4,
+  "prefer-schema-over-json": 1,
+  "process-env": 1
+ },
+ "examples/release-flywheel/scripts/report.ts": {
+  "global-console": 1,
+  "global-date": 1,
+  "global-json": 5,
+  "node-builtin-import": 3,
+  "process-env": 2
+ },
+ "examples/retry/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/retry/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 1,
+  "extends-native-error": 1
+ },
+ "examples/rollback-compensation/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/rollback-compensation/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/secret-outbound/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/secret-outbound/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/secure-secrets/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/secure-secrets/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/secure-secrets/check.mjs": {
+  "global-console": 3,
+  "no-throw": 2
+ },
+ "examples/secure-secrets/need-22.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/small-change/.agents/ci.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/small-change/demo.ts": {
+  "any-unknown-in-error-context": 2,
+  "async-function": 3,
+  "effect-try-without-catch": 4,
+  "global-console": 2,
+  "global-json": 3,
+  "no-throw": 1
+ },
+ "examples/small-change/workflow.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/snapshot-fanout/.agents/ci.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/snapshot-fanout/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/snapshot-fanout/.agents/ci/local.ts": {
+  "async-function": 1,
+  "extends-native-error": 1,
+  "global-json": 1,
+  "new-promise": 1,
+  "no-throw": 4,
+  "node-builtin-import": 4
+ },
+ "examples/source-providers/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/source-providers/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3,
+  "extends-native-error": 1
+ },
+ "examples/source-providers/.agents/ci/providers.ts": {
+  "node-builtin-import": 1
+ },
+ "examples/supersede-by-inputs/.agents/ci.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/supersede-by-inputs/alchemy.run.ts": {
+  "missing-effect-error": 2,
+  "missing-layer-context": 1,
+  "process-env-in-effect": 1,
+  "typescript(TS2375)": 1
+ },
+ "examples/supersede-by-inputs/check.mjs": {
+  "global-console": 2,
+  "global-timers": 1,
+  "new-promise": 1,
+  "node-builtin-import": 1
+ },
+ "examples/supersede-by-inputs/scripts/cloudflare-proof.ts": {
+  "async-function": 6,
+  "global-console": 3,
+  "global-date": 1,
+  "global-fetch": 2,
+  "global-json": 4,
+  "global-timers": 3,
+  "new-promise": 3,
+  "no-throw": 2,
+  "no-try": 2,
+  "node-builtin-import": 3
+ },
+ "examples/supersede-by-inputs/scripts/host-cloudflare-proof.ts": {
+  "async-function": 1,
+  "global-console": 2,
+  "global-date": 3,
+  "global-fetch": 1,
+  "global-json": 2,
+  "global-timers": 2,
+  "new-promise": 2,
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 3
+ },
+ "examples/supersede-by-inputs/scripts/host-proof.ts": {
+  "async-function": 19,
+  "global-console": 2,
+  "global-date": 2,
+  "global-timers": 2,
+  "new-promise": 3,
+  "no-throw": 2,
+  "no-try": 2,
+  "node-builtin-import": 3,
+  "process-env": 1
+ },
+ "examples/supersede-by-inputs/src/worker.ts": {
+  "async-function": 3,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "examples/system-package/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/system-package/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 2
+ },
+ "examples/test-splitting/.agents/ci.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/test-splitting/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 6,
+  "global-json": 1
+ },
+ "examples/test-splitting/app/scripts/run-shard.mjs": {
+  "global-console": 2,
+  "global-json": 1,
+  "no-throw": 2,
+  "node-builtin-import": 2
+ },
+ "examples/test-splitting/app/scripts/split.mjs": {
+  "no-throw": 1
+ },
+ "examples/test-splitting/app/scripts/verify-reports.mjs": {
+  "global-console": 1,
+  "global-json": 2,
+  "node-builtin-import": 1
+ },
+ "examples/timing-aware-splitting/.agents/ci.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/timing-aware-splitting/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 6,
+  "global-json": 1
+ },
+ "examples/timing-aware-splitting/app/scripts/run-shard.mjs": {
+  "global-console": 2,
+  "global-json": 2,
+  "no-throw": 2,
+  "node-builtin-import": 2
+ },
+ "examples/timing-aware-splitting/app/scripts/split.mjs": {
+  "no-throw": 1,
+  "prefer-effect-number": 2
+ },
+ "examples/timing-aware-splitting/app/scripts/update-history.mjs": {
+  "global-console": 1,
+  "global-json": 7,
+  "no-throw": 5,
+  "node-builtin-import": 1
+ },
+ "examples/traced-cache/.agents/ci.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/traced-cache/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/traced-cache/src/greeting.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/turbo-ci/.agents/ci.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/turbo-ci/app/packages/admin/src/main.ts": {
+  "no-throw": 1,
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 1
+ },
+ "examples/turbo-ci/app/packages/web/src/main.ts": {
+  "no-throw": 1,
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 2
+ },
+ "examples/turbo-ci/app/scripts/ci.mjs": {
+  "global-console": 1,
+  "global-json": 1,
+  "no-throw": 3,
+  "node-builtin-import": 1
+ },
+ "examples/turbo-distributed/.agents/ci.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/turbo-distributed/app/packages/admin/src/main.ts": {
+  "no-throw": 1,
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 1
+ },
+ "examples/turbo-distributed/app/packages/web/src/main.ts": {
+  "no-throw": 1,
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 2
+ },
+ "examples/turbo-distributed/app/scripts/ci.mjs": {
+  "global-console": 1,
+  "global-json": 1,
+  "no-throw": 3,
+  "node-builtin-import": 1
+ },
+ "examples/turbo-split-bench/.agents/ci.ts": {
+  "any-unknown-in-error-context": 12,
+  "global-json-in-effect": 1,
+  "no-throw": 2,
+  "prefer-schema-over-json": 1,
+  "process-env": 6
+ },
+ "examples/turbo-split-bench/alchemy.run.ts": {
+  "missing-effect-error": 2,
+  "missing-layer-context": 1,
+  "process-env": 2,
+  "typescript(TS2375)": 1
+ },
+ "examples/turbo-split-bench/bench.ts": {
+  "async-function": 2,
+  "global-console": 4,
+  "global-fetch": 1,
+  "global-json": 15,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 2,
+  "no-try": 2,
+  "node-builtin-import": 4,
+  "prefer-effect-number": 3,
+  "process-env": 1
+ },
+ "examples/turbo-split-bench/scripts/analyze.mjs": {
+  "global-console": 3,
+  "global-json": 2,
+  "no-throw": 1,
+  "node-builtin-import": 1,
+  "prefer-effect-number": 1
+ },
+ "examples/turbo-split-bench/scripts/generate.mjs": {
+  "global-console": 1,
+  "global-json": 1,
+  "no-throw": 1,
+  "node-builtin-import": 2,
+  "prefer-effect-number": 1
+ },
+ "examples/turbo-split-bench/src/worker.ts": {
+  "async-function": 3
+ },
+ "examples/turborepo-cache/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/turborepo-cache/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/turborepo-cache/app/packages/message/scripts/build.mjs": {
+  "global-console": 1,
+  "node-builtin-import": 1
+ },
+ "examples/verification-evidence/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1,
+  "process-env": 3
+ },
+ "examples/verification-evidence/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/verification-evidence/.agents/ci/inputs.ts": {
+  "any-unknown-in-error-context": 1,
+  "process-env": 3
+ },
+ "examples/vite-plus-cache/.agents/ci.ts": {
+  "any-unknown-in-error-context": 1
+ },
+ "examples/vite-plus-cache/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "examples/vite-plus-cache/app/scripts/build.ts": {
+  "node-builtin-import": 1
+ },
+ "examples/workers-deploy/.agents/ci.ts": {
+  "any-unknown-in-error-context": 7
+ },
+ "examples/workers-deploy/.agents/ci/in-order.ts": {
+  "any-unknown-in-error-context": 4
+ },
+ "examples/workspace/.agents/ci.ts": {
+  "any-unknown-in-error-context": 6
+ },
+ "examples/workspace/.agents/ci/actions.ts": {
+  "any-unknown-in-error-context": 9,
+  "global-error-in-effect-failure": 3
+ }
+}
