@@ -57,7 +57,7 @@ test("outside the monorepo: README skips CI, shared TS changes publish once, fai
     const result = spawnSync("pnpm", args, { cwd: packageRoot, encoding: "utf8", timeout: 90_000, maxBuffer: 4 * 1024 * 1024 });
     assert.equal(result.status, 0, result.stdout + result.stderr + String(result.error ?? ""));
   };
-  pack(["exec", "node", "build.ts"]);
+  // `pnpm pack` builds the package itself (prepack).
   const packed = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-tutorial-package-")));
   pack(["pack", "--pack-destination", packed]);
   const [tarball] = readdirSync(packed).filter(name => name.endsWith(".tgz"));
