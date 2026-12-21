@@ -134,7 +134,7 @@ const AccessIssuer = Action("AccessIssuer", ({ url }: { url: string; aud: string
 }))
 
 /** `owner/repo` whose GitHub environment (named after the stage) receives the
- * secrets host.yml deploys with. Written from a workstation only: CI's
+ * secrets a GitHub Actions deploy job uses. Written from a workstation only: CI's
  * GITHUB_TOKEN cannot write secrets, and the job already has them. */
 const githubRepository = () => process.env.CI ? undefined : process.env.EFFECT_CI_GITHUB_REPOSITORY
 
@@ -142,7 +142,8 @@ const githubRepository = () => process.env.CI ? undefined : process.env.EFFECT_C
  * CI's deploy token. The issuer gives runs on main deploy credentials, and builds images and
  * deletes snapshots. A plain setup creates no API tokens and has none of those. Pass it on
  * every setup: one without it deletes both tokens. */
-const deployFromMain = () => ["1", "true"].includes(process.env.EFFECT_CI_DEPLOY_FROM_MAIN ?? "") || !!githubRepository()
+// A host that deploys itself (EFFECT_CI_SELF_DEPLOY, selfDeploySecrets) deploys from main too.
+const deployFromMain = () => ["1", "true"].includes(process.env.EFFECT_CI_DEPLOY_FROM_MAIN ?? "") || !!githubRepository() || !!process.env.EFFECT_CI_SELF_DEPLOY
 
 /** The token that creates the host's API tokens: the cf login on a workstation (prepareDeployment), the issuer in CI. */
 const issuerToken = () => {
@@ -176,6 +177,21 @@ const issuerUser = (token: string) => Effect.tryPromise(async () => {
 const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write",
   "Workers R2 Storage Write", "Account Settings Read"]
+
+/** `EFFECT_CI_SELF_DEPLOY=1`: the host deploys itself from its own project's `deploy host` step
+ * (.agents/ci.ts). It gets what a deploy needs as operator secrets, `CI.secret("HOST_…")`, which the
+ * host grants only to runs of commits it landed on its default branch (standalone-worker.ts):
+ * the deploy token and issuer this stack mints, the operators, and where to deploy. Each deploy
+ * writes them again, so the step's own deploy keeps them. Needs EFFECT_CI_STATE_STORE=cloudflare. */
+const selfDeploySecrets = (host: { name: string; accountId: string; emails: ReadonlyArray<string>; deployToken: unknown; issuer: unknown }) => {
+  if (!process.env.EFFECT_CI_SELF_DEPLOY) return {}
+  if (process.env.EFFECT_CI_STATE_STORE !== "cloudflare") throw Error("EFFECT_CI_SELF_DEPLOY needs EFFECT_CI_STATE_STORE=cloudflare: the host's own deploy reads the state there")
+  return {
+    EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN: host.deployToken, EFFECT_CI_SECRET_HOST_TOKEN_ISSUER: host.issuer,
+    EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS: Redacted.make(host.emails.join(",")),
+    EFFECT_CI_SECRET_HOST_NAME: Redacted.make(host.name), EFFECT_CI_SECRET_HOST_ACCOUNT_ID: Redacted.make(host.accountId),
+  }
+}
 
 /** `EFFECT_CI_STATE_STORE=cloudflare` keeps deployment state in the account's
  * Cloudflare State Store (a Worker plus Secrets Store), so CI can deploy the host
@@ -327,10 +343,14 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
   // The secrets runs get (host-secrets.ts), copied from the environment `ci setup` runs in,
   // e.g. `EFFECT_CI_SECRET_GITHUB_TOKEN=… ci setup`. Runs pin the version that holds them.
-  const secrets = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
-    value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : []))
+  const secrets: Record<string, unknown> = {
+    ...Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
+      value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : [])),
+    ...(tokens ? selfDeploySecrets({ name: profile.name, accountId, emails, deployToken: tokens.deployToken.value, issuer: tokens.issuer.value }) : {}),
+  }
   const versionId = Object.keys(secrets).length
-    ? (yield* Providers.WorkerSecrets("RunSecrets", { scriptName: worker.workerName, versionId: worker.versionId, secrets })).versionId
+    ? (yield* Providers.WorkerSecrets("RunSecrets", { scriptName: worker.workerName, versionId: worker.versionId,
+        secrets: secrets as Record<string, Redacted.Redacted<string>> })).versionId
     : worker.versionId
   yield* run.bind("host", { scriptName: worker.workerName, versionId })
   yield* push.bind("host", { scriptName: worker.workerName, versionId })

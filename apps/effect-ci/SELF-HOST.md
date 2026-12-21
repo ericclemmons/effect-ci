@@ -414,31 +414,43 @@ a token, set `EFFECT_CI_DEPLOY_REFS` to a ref nobody pushes and rerun setup.
 
 ## Deploy from CI
 
-[`host.yml`](../../.github/workflows/host.yml) deploys the host on every push to
-main, and a dispatch deploys any stage. Set it up once per stage with one deploy
-from a workstation logged in with `cf` and `gh`:
+The host can deploy itself: a `deploy host` step in your project's
+`.agents/ci.ts` runs `alchemy deploy` on each commit the host lands on main
+(this repository's [`.agents/ci.ts`](../../.agents/ci.ts) does). Like any step,
+it is reused when its inputs are unchanged. Set it up once with one deploy from
+a workstation logged in with `cf`:
 
 ```sh
 cd apps/effect-ci
-GITHUB_TOKEN=$(gh auth token) EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
-  EFFECT_CI_WORKER_NAME=<stage> EFFECT_CI_GITHUB_REPOSITORY=<owner/repo> \
-  pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
+EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
+  EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
 ```
 
 That deploy:
 
 - keeps the deployment state in the account's Cloudflare State Store (Worker
-  `alchemy-state-store`), so CI and workstations share it;
+  `alchemy-state-store`), so the host and workstations share it;
 - creates the token issuer and a deploy token the issuer mints, scoped to the
   account permissions a host deploy needs;
-- writes the job's secrets into the GitHub environment named after the stage:
-  `EFFECT_CI_HOST_DEPLOY_TOKEN`, `EFFECT_CI_TOKEN_ISSUER`, `EFFECT_CI_OPERATOR_EMAILS`,
-  `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`.
+- stores what the step needs as the host's own secrets (Worker secrets
+  `EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN`, `EFFECT_CI_SECRET_HOST_TOKEN_ISSUER`,
+  `EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS`, `EFFECT_CI_SECRET_HOST_NAME` and
+  `EFFECT_CI_SECRET_HOST_ACCOUNT_ID`), which the step reads as `HOST_*`.
 
-CI deploys with the deploy token and hands the issuer back to the stack, so both
-tokens stay managed instead of being revoked. CI cannot write GitHub secrets: it
-forgets those rows without deleting the secrets, and the next workstation deploy
-writes them again.
+To deploy from GitHub Actions instead, add `EFFECT_CI_GITHUB_REPOSITORY=<owner/repo>`
+and `GITHUB_TOKEN=$(gh auth token)`: the deploy writes the job's secrets into the
+GitHub environment named after the stage (`EFFECT_CI_HOST_DEPLOY_TOKEN`,
+`EFFECT_CI_TOKEN_ISSUER`, `EFFECT_CI_OPERATOR_EMAILS`, `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET`), and the job deploys with them.
+
+The host gives `HOST_*` secrets only to runs of commits it landed on its default
+branch: a branch's workflow that asks for one gets nothing. The step deploys
+with the same variables, so each of its deploys stores them again.
+
+A deploy restarts the host, and with it the run that deploys it. The run starts
+the step again, and that deploy finds nothing left to change. The step runs in
+the host's image, which has no Docker: a change to a `CI.image` Dockerfile still
+needs a workstation deploy.
 
 ## Secrets
 

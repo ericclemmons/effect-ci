@@ -80,6 +80,26 @@ export const deploy = CI.step<void>("deploy", function* () {
   for (const deployment of deployments) yield* deployment;
 });
 
+// The Effect CI host this repository runs on deploys itself: on a commit it landed on main, this step
+// runs `alchemy deploy` for the host (apps/effect-ci). Its credentials are the host's own HOST_*
+// secrets (apps/effect-ci/infrastructure.ts selfDeploySecrets), which the host grants only to
+// landed main runs. Reused like any step when its inputs are unchanged; when a host deploy
+// restarts the run, the relaunched step's deploy finds nothing to change.
+const hostSecrets = ["HOST_DEPLOY_TOKEN", "HOST_TOKEN_ISSUER", "HOST_OPERATOR_EMAILS", "HOST_NAME", "HOST_ACCOUNT_ID"];
+export const deployHost = CI.step("deploy host", function* () {
+  yield* validate;
+  for (const name of hostSecrets) yield* CI.env(name);
+  const workspace = (yield* install).directory("apps/effect-ci");
+  return yield* workspace.exec([
+    'CI=true EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare',
+    'CLOUDFLARE_API_TOKEN="$HOST_DEPLOY_TOKEN" EFFECT_CI_TOKEN_ISSUER="$HOST_TOKEN_ISSUER"',
+    'EFFECT_CI_OPERATOR_EMAILS="$HOST_OPERATOR_EMAILS" CLOUDFLARE_ACCOUNT_ID="$HOST_ACCOUNT_ID" EFFECT_CI_WORKER_NAME="$HOST_NAME"',
+    'pnpm exec alchemy deploy --stage "$HOST_NAME" --yes',
+  ].join(" "));
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } });
+
+const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
+
 // A flag going live is announced, with no checkout: its step never needs the tree.
 // The topic is the host secret NTFY_TOPIC, granted to this step only.
 const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
@@ -88,12 +108,13 @@ const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
 });
 
 // Each event runs its own handler; any other event runs nothing. Pushes, PRs and
-// merge-queue candidates run the checks, on the Effect CI host too
-// (.github/workflows/monorepo.yml pushes each PR and main there). Deploys aren't
-// part of it: host.yml deploys the host, and the GitHub App enrollment adds
-// `deploy` on main (ci/app-cd.ts).
+// merge-queue candidates run the checks; a push to main (a commit the host landed)
+// then deploys the host. The GitHub App enrollment adds `deploy` on main (ci/app-cd.ts).
 export default CI.on({
-  Push: () => validate,
+  Push: function* () {
+    yield* validate;
+    yield* CI.when(mainPush, deployHost);
+  },
   PullRequest: () => validate,
   MergeQueue: () => validate,
   FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,

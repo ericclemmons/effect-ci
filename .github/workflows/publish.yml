@@ -25,8 +25,6 @@ on:
 permissions:
   contents: write
   id-token: write
-  # Redeploys the host once this release is on npm.
-  actions: write
 concurrency:
   group: publish
   cancel-in-progress: false
@@ -83,19 +81,3 @@ jobs:
           git tag "v$VERSION"
           git push origin HEAD:main "v$VERSION"
           gh release create "v$VERSION" --verify-tag --generate-notes --title "effect-ci $VERSION"
-      # The host runs the CLI version in packages/effect-ci/package.json at its commit.
-      # main's push deployed it with the previous release; deploy the release commit so
-      # hosted runs use the CLI this push changed. A dispatch is the one event that
-      # GITHUB_TOKEN may start.
-      # npm's registry serves a new version minutes after publish; a deploy before then keeps the
-      # previous release (published-cli.ts). Wait until npm has it, up to 10 minutes.
-      - name: Redeploy the host with this release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.next }}
-        run: |
-          for attempt in $(seq 60); do
-            curl -fsS -o /dev/null "https://registry.npmjs.org/effect-ci/$VERSION" && break
-            sleep 10
-          done
-          gh workflow run host.yml --ref main
