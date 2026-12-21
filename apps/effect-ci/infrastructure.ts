@@ -33,6 +33,7 @@ import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, workflowImages } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
 import { deleteRepositoryImages, hostImageRepositories, registryCatalog, registryCredential } from "./src/host-images.ts"
+import { deleteSnapshotTree, hostSnapshots } from "./src/snapshot-sweep.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -378,12 +379,15 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
   // The registry keeps a host's images after its container applications go: list them too.
   const credential = await registryCredential({ host: "registry.cloudflare.com", accountId: login.accountId, repository: "" }, login.token, ["push", "pull"])
   const imageRepositories = hostImageRepositories(login.accountId, host, await registryCatalog(credential))
+  // Its Container snapshots outlive its application: found now, deleted once the stack is gone.
+  const snapshots = await hostSnapshots({ accountId: login.accountId, token: login.token }, host)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" })
     // Actions (lookups, the agent env file) have nothing to delete: destroy only forgets their record.
     const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
       ...plan.actions.map(action => ({ action: "forget", resource: action.fqn })),
-      ...imageRepositories.map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` }))]
+      ...imageRepositories.map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })),
+      ...snapshots.snapshots.length ? [{ action: "delete", resource: `${snapshots.snapshots.length} snapshots of ${snapshots.applications.join(", ")}` }] : []]
     if (options.confirm && resources.length) {
       // Access can still see a just-deleted application's policy using the agents
       // service token (service_token_in_use): plan what is left and delete it again.
@@ -397,6 +401,7 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
         }
       })))
       for (const repository of imageRepositories) yield* Effect.promise(() => deleteRepositoryImages(repository, credential))
+      yield* Effect.promise(() => deleteSnapshotTree({ accountId: login.accountId, token: login.token }, snapshots.snapshots))
       // The agent token the AgentCredentials action wrote: its service token is gone.
       rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
     }

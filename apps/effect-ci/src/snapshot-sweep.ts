@@ -26,3 +26,60 @@ export const deleteSnapshots = async (target: SnapshotApi, ids: ReadonlyArray<st
   }
   return gone;
 };
+
+interface Application { readonly id: string; readonly name: string; readonly durable_objects?: { readonly namespace_id?: string } }
+interface Namespace { readonly id: string; readonly name: string }
+
+/** The host's Container applications: those attached to its `<host>_WorkspaceContainer`
+ * Durable Object namespace (exact name), whatever the application is called. */
+export const hostApplications = (host: string, namespaces: ReadonlyArray<Namespace>, applications: ReadonlyArray<Application>) => {
+  const namespace = namespaces.find(candidate => candidate.name === `${host}_WorkspaceContainer`);
+  return namespace ? applications.filter(application => application.durable_objects?.namespace_id === namespace.id) : [];
+};
+
+/** Every Durable Object namespace on the account. */
+const durableObjectNamespaces = async ({ accountId, token, fetch: fetcher = fetch }: SnapshotApi): Promise<ReadonlyArray<Namespace>> => {
+  const namespaces: Array<Namespace> = [];
+  for (let page = 1; ; page++) {
+    const response = await fetcher(`${api}/accounts/${accountId}/workers/durable_objects/namespaces?per_page=1000&page=${page}`, { headers: { authorization: `Bearer ${token}` } });
+    const body = await response.json().catch(() => ({})) as { result?: ReadonlyArray<Namespace>; result_info?: { total_pages?: number } };
+    if (!response.ok || !Array.isArray(body.result)) throw Error(`Durable Object namespaces list failed (${response.status})`);
+    namespaces.push(...body.result);
+    if (page >= (body.result_info?.total_pages ?? 1)) return namespaces;
+  }
+};
+
+interface Snapshot { readonly id: string; readonly application_id: string; readonly parent_snapshot_id?: string | null }
+
+/** The host's Container snapshots, found before teardown deletes its applications (and with them the link).
+ * Only teardown lists snapshots: the host itself deletes its own by id (the ledger). */
+export const hostSnapshots = async (target: SnapshotApi, host: string) => {
+  const applications = await call(target, "/applications");
+  if (!applications.ok || !Array.isArray(applications.body.result)) throw Error(`Container applications list failed (${applications.status})`);
+  const own = hostApplications(host, await durableObjectNamespaces(target), applications.body.result as ReadonlyArray<Application>);
+  const ids = new Set(own.map(application => application.id));
+  const snapshots: Array<Snapshot> = [];
+  for (let token = ""; ids.size;) {
+    const page = await call(target, `/snapshots?per_page=1000${token ? `&page_token=${encodeURIComponent(token)}` : ""}`);
+    if (!page.ok || !Array.isArray(page.body.result)) throw Error(`Container snapshots list failed (${page.status})`);
+    snapshots.push(...(page.body.result as ReadonlyArray<Snapshot>).filter(snapshot => ids.has(snapshot.application_id)));
+    token = page.body.result_info?.next_page_token ?? "";
+    if (!token) break;
+  }
+  return { applications: own.map(application => application.name), snapshots };
+};
+
+/** Deletes snapshots children first: a parent goes once it has no children left. Returns how many went. */
+export const deleteSnapshotTree = async (target: SnapshotApi, snapshots: ReadonlyArray<Snapshot>): Promise<number> => {
+  let remaining = snapshots.map(snapshot => ({ id: snapshot.id, parent: snapshot.parent_snapshot_id ?? undefined }));
+  let deleted = 0;
+  while (remaining.length) {
+    const parents = new Set(remaining.flatMap(snapshot => snapshot.parent ? [snapshot.parent] : []));
+    const leaves = remaining.filter(snapshot => !parents.has(snapshot.id));
+    const gone = new Set(leaves.length ? await deleteSnapshots(target, leaves.map(snapshot => snapshot.id)) : []);
+    if (!gone.size) break;
+    deleted += gone.size;
+    remaining = remaining.filter(snapshot => !gone.has(snapshot.id));
+  }
+  return deleted;
+};
