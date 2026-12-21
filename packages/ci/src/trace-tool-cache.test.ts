@@ -10,6 +10,8 @@ test("making a tool's cache folder isn't an install, even when the tracer report
   // `mkdir -p dist node_modules/.vite`: on Linux, fspy reports the mkdir of the existing node_modules too.
   assert.equal(Trace.uncacheable(root, run(["dist", "node_modules", "node_modules/.vite", "node_modules/.vite/stamp"])), undefined)
   assert.equal(Trace.uncacheable(root, run(["packages/a/node_modules", "packages/a/node_modules/.cache/x"])), undefined)
+  // `vitest run` (Vitest 5) keeps its module cache in node_modules/.vitest-cache.
+  assert.equal(Trace.uncacheable(root, run(["node_modules/.vitest-cache", "node_modules/.vitest-cache/_manifest.json"])), undefined)
   const inputs = Trace.tracedInputs(root, root, run(["dist", "node_modules", "node_modules/.vite/stamp"]))
   assert.deepEqual([...inputs.writes].sort(), ["dist"])
 })

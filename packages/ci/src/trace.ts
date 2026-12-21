@@ -112,7 +112,7 @@ export const accountKnown = (env: NodeJS.ProcessEnv): boolean =>
   !!env.CLOUDFLARE_ACCOUNT_ID || !Object.keys(env).some(name => credential.test(name))
 
 /** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
-const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp)(\/|$)/.test(path)
+const toolCache = (path: string) => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)
 
 /**
  * A written folder on the way to a tool's cache, and nothing else: `mkdir -p node_modules/.vite`.

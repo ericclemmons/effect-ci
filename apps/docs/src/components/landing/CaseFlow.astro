@@ -1,0 +1,102 @@
+---
+// Effect's week as a flow of commits: one row per PR (and main), one dot per push at its
+// (warped) time, joined by the commit chain; main's merge commits are the larger dots.
+// A dot shows what Effect CI would have done with that push's Check jobs, simulated from
+// traced reads (effect-week.ts): ▸ ran, ↺ reused (most jobs' inputs were already checked),
+// or cancelled by a newer push whose changes it read. Hover a dot for both sides' counts.
+import week from "../../effect-week.json"
+type Job = [number, number, number, number, string]
+type Run = { lane: number; sha: string; kind: string; push: number; result: string; jobs: Job[] }
+const lanes = week.lanes as { id: string; label: string; title: string; url: string }[]
+const effect = week.effect.runs as Run[], github = week.github.runs as Run[]
+const warp = week.warp as [number, number][]
+const warped = (t: number) => {
+  for (let i = 1; i < warp.length; i++) {
+    const [a, wa] = warp[i - 1]!, [b, wb] = warp[i]!
+    if (t <= b) return wa + ((t - a) / Math.max(1, b - a)) * (wb - wa)
+  }
+  return warp[warp.length - 1]![1]
+}
+const end = Math.max(...effect.map(run => warped(run.push)))
+const W = 760, L = 86, R = 14, ROW = 17, TOP = 12
+// main on top, then PRs in order of their first push
+const order = [0, ...lanes.map((_, i) => i).filter(i => i > 0)
+  .sort((a, b) => Math.min(...effect.filter(r => r.lane === a).map(r => r.push)) - Math.min(...effect.filter(r => r.lane === b).map(r => r.push)))]
+const rowOf = new Map(order.map((lane, i) => [lane, i]))
+const x = (t: number) => L + (warped(t) / end) * (W - L - R)
+const y = (lane: number) => TOP + rowOf.get(lane)! * ROW
+const H = TOP * 2 + (order.length - 1) * ROW
+const count = (run: Run, ...states: string[]) => run.jobs.filter(job => states.includes(job[4])).length
+// Each dot is a pie of that push's Check jobs under Effect CI: ▸ ran (orange), ↺ reused
+// (hollow), ✗ cancelled (gray).
+const pie = (run: Run, cx: number, cy: number, r: number) => {
+  const total = run.jobs.length || 1
+  const parts = [["ran", count(run, "s", "f")], ["reused", count(run, "r", "k")], ["cancelled", count(run, "c")]] as const
+  let angle = -Math.PI / 2
+  return parts.filter(([, n]) => n > 0).map(([kind, n]) => {
+    const sweep = (n / total) * Math.PI * 2
+    if (n === total) return { kind, d: `M${cx - r},${cy} a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0` }
+    const x1 = cx + r * Math.cos(angle), y1 = cy + r * Math.sin(angle)
+    angle += sweep
+    const x2 = cx + r * Math.cos(angle), y2 = cy + r * Math.sin(angle)
+    return { kind, d: `M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 ${sweep > Math.PI ? 1 : 0},1 ${x2.toFixed(2)},${y2.toFixed(2)} Z` }
+  })
+}
+const dots = effect.map((run, i) => ({ run, gh: github[i]!, cx: x(run.push), cy: y(run.lane) }))
+const chains = order.map(lane => dots.filter(dot => dot.run.lane === lane && dot.run.kind === "push"))
+const sum = (runs: Run[], ...states: string[]) => runs.reduce((n, run) => n + count(run, ...states), 0)
+const totals = { ran: sum(effect, "s", "f"), reused: sum(effect, "r", "k"), cancelled: sum(effect, "c"), ghRan: sum(github, "s", "f"), ghCancelled: sum(github, "c") }
+const n = (v: number) => v.toLocaleString("en-US")
+---
+<figure class="flow" data-play>
+  <ul class="legend">
+    <li class="who">Effect CI</li>
+    <li class="ran"><i>▸</i> ran <b>{n(totals.ran)}</b></li>
+    <li class="reused"><i>↺</i> reused <b>{n(totals.reused)}</b></li>
+    <li class="cancelled"><i>✗</i> cancelled <b>{n(totals.cancelled)}</b></li>
+    <li class="who gh">GitHub</li>
+    <li class="cancelled"><i>▸</i> ran <b>{n(totals.ghRan)}</b></li>
+    <li class="cancelled"><i>✗</i> cancelled <b>{n(totals.ghCancelled)}</b></li>
+    <li class="note">Check jobs per push; one dot per push</li>
+  </ul>
+  <div class="scroll">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Effect's week as commits: Effect CI ran ${totals.ran} Check jobs, reused ${totals.reused}, cancelled ${totals.cancelled}`}>
+      {order.map(lane => <g class:list={["row", { main: lane === 0 }]}>
+        <a href={lanes[lane]!.url}><text x={L - 10} y={y(lane) + 3.5} text-anchor="end"><title>{lanes[lane]!.title}</title>{lanes[lane]!.label}</text></a>
+        <line class="rail" x1={L} x2={W - R} y1={y(lane)} y2={y(lane)} />
+      </g>)}
+      {chains.map(chain => chain.length > 1 && <polyline class="chain" points={chain.map(d => `${d.cx},${d.cy}`).join(" ")} />)}
+      {dots.map((dot, i) => <g class:list={["dot", dot.run.kind]} data-at={Math.round(200 + (i / dots.length) * 2400)}>
+        <title>{`${dot.run.sha.slice(0, 7)} (${dot.run.kind}). Effect CI: ${count(dot.run, "s", "f")} ran, ${count(dot.run, "r", "k")} reused, ${count(dot.run, "c")} cancelled. GitHub: ${count(dot.gh, "s", "f")} ran, ${count(dot.gh, "c")} cancelled.`}</title>
+        {pie(dot.run, dot.cx, dot.cy, dot.run.kind === "merge" ? 5.5 : 4.5).map(part => <path class={part.kind} d={part.d} />)}
+      </g>)}
+    </svg>
+  </div>
+</figure>
+
+<style>
+  .flow { margin: 0; padding: .6rem .8rem .8rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: .35rem 1.1rem; margin: 0 0 .5rem; padding: 0; list-style: none; font: .76rem/1.3 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .legend i { font-style: normal; font-weight: 700; }
+  .legend b { color: var(--nb-foreground); }
+  .legend .ran i, .legend .reused i { color: #f38020; }
+  .legend .note { margin-left: auto; }
+  .scroll { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 34rem; height: auto; font: 9px var(--nb-font-mono, ui-monospace, monospace); }
+  text { fill: var(--nb-muted-foreground); }
+  .main text { fill: var(--nb-foreground); font-weight: 700; }
+  a:hover text { fill: #e0700f; }
+  .rail { stroke: var(--nb-border); stroke-width: 1; }
+  .chain { fill: none; stroke: color-mix(in oklab, var(--nb-foreground) 30%, transparent); stroke-width: 1.2; }
+  .dot { transition: opacity .25s; }
+  .dot path { stroke-width: .9; stroke: #f38020; }
+  .dot .ran { fill: #f38020; }
+  .dot .reused { fill: var(--nb-background); }
+  .dot .cancelled { fill: color-mix(in oklab, var(--nb-foreground) 35%, var(--nb-background)); stroke: color-mix(in oklab, var(--nb-foreground) 35%, var(--nb-background)); }
+  .dot[data-pending] { opacity: 0; }
+  .dot:hover path { stroke-width: 2; }
+  .legend .who { color: var(--nb-foreground); font-weight: 700; }
+  .legend .gh { margin-left: .6rem; }
+  .legend .cancelled i { color: var(--nb-muted-foreground); }
+  @media (prefers-reduced-motion: reduce) { .dot { transition: none; } }
+</style>
