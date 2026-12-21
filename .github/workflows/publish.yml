@@ -73,22 +73,42 @@ jobs:
           pnpm add --config.strict-dep-builds=true --config.minimum-release-age=0 "$RUNNER_TEMP"/effect-ci-*.tgz
           for chunk in node_modules/effect-ci/dist/chunks/infrastructure*.js; do node "$chunk"; done
       - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public
-      # Pushes made with GITHUB_TOKEN don't start workflows, so this commit doesn't publish again.
-      - name: Commit, tag and release
+      # The tag is the commit this package was built from plus its version, even when main has moved on:
+      # deploying the tag runs the same code on the host as in the CLI.
+      - name: Tag and release what was published
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.next }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Re-apply the version on the latest main, so a release that lands mid-run can't conflict.
-          git fetch origin main
-          git checkout --force -B release origin/main
-          (cd packages/effect-ci && npm pkg set version="$VERSION")
-          git diff --quiet || git commit -am "chore(release): effect-ci $VERSION"
+          # Only the version: nothing else the build may have touched. Empty when it was set by hand.
+          git commit --allow-empty -m "chore(release): effect-ci $VERSION" -- packages/effect-ci/package.json
           git tag "v$VERSION"
-          git push origin HEAD:main "v$VERSION"
+          git push origin "v$VERSION"
           gh release create "v$VERSION" --verify-tag --generate-notes --title "effect-ci $VERSION"
+      # Pushes made with GITHUB_TOKEN don't start workflows, so this commit doesn't publish again.
+      - name: Set the version on main
+        env:
+          VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main
+            if [ "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA" ]; then
+              git checkout --quiet --force --detach "v$VERSION"
+            else
+              git checkout --quiet --force --detach FETCH_HEAD
+              current=$(node -p 'require("./packages/effect-ci/package.json").version')
+              # Keep a newer version set by hand for the next release.
+              if [ "$(printf '%s\n%s\n' "$VERSION" "$current" | sort -V | tail -1)" = "$current" ]; then exit 0; fi
+              (cd packages/effect-ci && npm pkg set version="$VERSION")
+              git commit --quiet -m "chore(release): effect-ci $VERSION" -- packages/effect-ci/package.json
+            fi
+            # Refused when main moved since the fetch: set it on the new main.
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$attempt"
+          done
+          exit 1
       # A release made with GITHUB_TOKEN starts no `release` workflows; a dispatch does. These run
       # at release, not on every main push, so the runner queue stays free for this one.
       - name: Run the release-time workflows
