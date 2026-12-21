@@ -180,6 +180,29 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   assert.equal(await readsChanged({ files: { "b/input.txt": true }, dirs: {} }, from, from), undefined)
 })
 
+// COST-GUARD: each check builds its own diff, so trees (content-addressed) are read once per isolate, not once per check.
+test("a second check's diff of the same commits reads no tree again", async () => {
+  const objects = new Map<string, unknown>([
+    ["c1", { treeHash: "t1" }], ["c2", { treeHash: "t2" }],
+    ["t1", [{ name: "a", mode: "40000", hash: "ta1", type: "tree" }]], ["t2", [{ name: "a", mode: "40000", hash: "ta2", type: "tree" }]],
+    ["ta1", [{ name: "x", mode: "100644", hash: "b1", type: "blob" }]], ["ta2", [{ name: "x", mode: "100644", hash: "b2", type: "blob" }]],
+  ])
+  let reads = 0
+  const artifacts = {
+    get: async () => ({
+      readCommit: async (hash: string) => (reads++, objects.get(hash)),
+      readTree: async (hash: string) => (reads++, objects.get(hash)),
+      [Symbol.dispose]: () => {},
+    }),
+  } as unknown as Artifacts
+  const repo = `shared-${crypto.randomUUID()}`
+  assert.deepEqual([...(await artifactsChanges(artifacts, repo)("c1", "c2")).files], ["a/x"])
+  const first = reads
+  assert.deepEqual([...(await artifactsChanges(artifacts, repo)("c1", "c2")).files], ["a/x"])
+  assert.equal(await artifactsReadsChanged(artifacts, repo)({ files: { "a/x": true }, dirs: {} }, "c1", "c2"), "a/x")
+  assert.equal(reads, first)
+})
+
 /** A feature branch whose checks main traced on c0: check-b reads only b/. */
 const traced = async () => {
   const main = newState()

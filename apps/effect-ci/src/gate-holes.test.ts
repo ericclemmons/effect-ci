@@ -279,3 +279,19 @@ test("a push onto a main the host took back lands its own commit, with its histo
   assert.deepEqual((await queue.poll(id, 0)).done, { landed: B });
   assert.equal(h.refs.get(main), B);
 });
+
+// COST-GUARD: a run that no longer exists (retention, a deleted instance) never finishes: the
+// queue kept asking about it, and kept its alarm, forever. A missing run failed.
+test("a queue entry whose run is gone fails, and the queue empties", async () => {
+  const h = host();
+  let saved: any;
+  const queue = new BranchQueue({ environment: h.environment as never, workflow: h.workflow, index: h.index, repo: "demo", branch: "main" },
+    { load: async () => saved, save: async (state: any) => { saved = state; } });
+  const { id } = await queue.enqueue({ before: A, after: B });
+  await queue.tick(true);
+  const checked = h.runsOf(B).find(([, run]) => run.params.queue)!;
+  h.runs.delete(checked[0]);
+  await queue.tick(true);
+  assert.equal((await queue.poll(id, 0)).done && "error" in (await queue.poll(id, 0)).done!, true);
+  assert.equal(await queue.pending(), false);
+});

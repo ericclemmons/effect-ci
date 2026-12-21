@@ -179,6 +179,37 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
 export const branchCoordinator = (namespace: DurableObjectNamespace, repository: string, branch: string): BranchCoordinatorApi =>
   namespace.getByName(`${repository}\n${branch}`) as unknown as BranchCoordinatorApi
 
+/** Git objects are content-addressed: one read per isolate serves every check and run after it
+ * (each check builds its own diff). Bounded: the oldest go first past `sharedLimit`. */
+const sharedLimit = 20_000
+const shared = new Map<string, Promise<unknown>>()
+const sharedRead = <A>(key: string, read: () => Promise<A>): Promise<A> => {
+  let found = shared.get(key) as Promise<A> | undefined
+  if (found) {
+    shared.delete(key)
+    shared.set(key, found)
+    return found
+  }
+  found = read()
+  found.catch(() => shared.delete(key))
+  shared.set(key, found)
+  for (const oldest of shared.keys()) {
+    if (shared.size <= sharedLimit) break
+    shared.delete(oldest)
+  }
+  return found
+}
+type ArtifactHandle = Awaited<ReturnType<Artifacts["get"]>>
+type TreeEntry = { readonly name: string; readonly hash: string; readonly mode: string; readonly type: string }
+const sharedTree = (repo: string, hash: string, handle: () => Promise<ArtifactHandle>) =>
+  sharedRead(`${repo}\ntree\n${hash}`, async () => ((await (await handle()).readTree(hash)) ?? []) as ReadonlyArray<TreeEntry>)
+const sharedRoot = (repo: string, commit: string, handle: () => Promise<ArtifactHandle>) =>
+  sharedRead(`${repo}\ncommit\n${commit}`, async () => {
+    const read = await (await handle()).readCommit(commit)
+    if (!read) throw Error(`Commit ${commit} is not in ${repo}`)
+    return read.treeHash
+  })
+
 /**
  * What changed between two commits of an Artifacts repository: a walk of both trees that skips
  * every subtree with the same hash. Added and deleted paths change their folders' listings, as
@@ -192,34 +223,33 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
     if (!changes) {
       changes = (async () => {
         if (from === to) return Supersede.changesOf(from, to, [])
-        using repository = await artifacts.get(repo)
-        const tree = async (commit: string) => {
-          const read = await repository.readCommit(commit)
-          if (!read) throw Error(`Commit ${commit} is not in ${repo}`)
-          return read.treeHash
-        }
-        const paths: Array<Supersede.ChangedPath> = []
-        const walk = async (left: string | undefined, right: string | undefined, prefix: string): Promise<void> => {
-          const read = async (hash: string | undefined) => hash
-            ? new Map((await repository.readTree(hash) ?? []).map(entry => [entry.name, entry] as const)) : new Map()
-          const [before, after] = await Promise.all([read(left), read(right)])
-          for (const name of new Set([...before.keys(), ...after.keys()])) {
-            const [old, current] = [before.get(name), after.get(name)]
-            if (old && current && old.hash === current.hash && old.mode === current.mode) continue
-            const path = `${prefix}${name}`
-            const [oldTree, newTree] = [old?.type === "tree", current?.type === "tree"]
-            if (oldTree && newTree) await walk(old!.hash, current!.hash, `${path}/`)
-            else if (!oldTree && !newTree) paths.push([old && current ? "M" : old ? "D" : "A", path])
-            else {
-              if (oldTree) await walk(old!.hash, undefined, `${path}/`)
-              else if (old) paths.push(["D", path])
-              if (newTree) await walk(undefined, current!.hash, `${path}/`)
-              else if (current) paths.push(["A", path])
+        let opened: Promise<ArtifactHandle> | undefined
+        const handle = () => opened ??= artifacts.get(repo)
+        try {
+          const tree = (commit: string) => sharedRoot(repo, commit, handle)
+          const paths: Array<Supersede.ChangedPath> = []
+          const walk = async (left: string | undefined, right: string | undefined, prefix: string): Promise<void> => {
+            const read = async (hash: string | undefined) => hash
+              ? new Map((await sharedTree(repo, hash, handle)).map(entry => [entry.name, entry] as const)) : new Map<string, TreeEntry>()
+            const [before, after] = await Promise.all([read(left), read(right)])
+            for (const name of new Set([...before.keys(), ...after.keys()])) {
+              const [old, current] = [before.get(name), after.get(name)]
+              if (old && current && old.hash === current.hash && old.mode === current.mode) continue
+              const path = `${prefix}${name}`
+              const [oldTree, newTree] = [old?.type === "tree", current?.type === "tree"]
+              if (oldTree && newTree) await walk(old!.hash, current!.hash, `${path}/`)
+              else if (!oldTree && !newTree) paths.push([old && current ? "M" : old ? "D" : "A", path])
+              else {
+                if (oldTree) await walk(old!.hash, undefined, `${path}/`)
+                else if (old) paths.push(["D", path])
+                if (newTree) await walk(undefined, current!.hash, `${path}/`)
+                else if (current) paths.push(["A", path])
+              }
             }
           }
-        }
-        await walk(await tree(from), await tree(to), "")
-        return Supersede.changesOf(from, to, paths)
+          await walk(await tree(from), await tree(to), "")
+          return Supersede.changesOf(from, to, paths)
+        } finally { if (opened) (await opened.catch(() => undefined))?.[Symbol.dispose]?.() }
       })()
       changes.catch(() => known.delete(key))
       known.set(key, changes)
@@ -246,7 +276,7 @@ export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
   const tree = (hash: string) => {
     let found = trees.get(hash)
     if (!found) {
-      found = repository().then(async handle => new Map(((await handle.readTree(hash)) ?? []).map(entry => [entry.name, entry as Entry] as const)))
+      found = sharedTree(repo, hash, repository).then(entries => new Map(entries.map(entry => [entry.name, entry as Entry] as const)))
       found.catch(() => trees.delete(hash))
       trees.set(hash, found)
     }
@@ -255,11 +285,7 @@ export const artifactsReadsChanged = (artifacts: Artifacts, repo: string) => {
   const root = (commit: string) => {
     let found = roots.get(commit)
     if (!found) {
-      found = repository().then(async handle => {
-        const read = await handle.readCommit(commit)
-        if (!read) throw Error(`Commit ${commit} is not in ${repo}`)
-        return read.treeHash
-      })
+      found = sharedRoot(repo, commit, repository)
       found.catch(() => roots.delete(commit))
       roots.set(commit, found)
     }

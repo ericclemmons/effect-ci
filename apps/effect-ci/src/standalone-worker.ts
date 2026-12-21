@@ -43,7 +43,7 @@ export { MergeQueueObject } from "./merge-queue-object.ts";
 export { RepositorySchedule } from "./repository-schedule-object.ts";
 import { scheduleAlarm, type RepositorySchedule } from "./repository-schedule-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
-import { mergeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
+import { mergeQueue, nudgeQueue, type MergeQueueObject } from "./merge-queue-object.ts";
 import type { CheckReceipts } from "./check-receipts-store.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
@@ -646,6 +646,12 @@ export class EffectCIWorkflow extends RunWorkflow {
     }
     finally {
       const environment = this.env as unknown as Environment;
+      // A merge-queue run ended, passed or not: its queue moves on now rather than on its next alarm.
+      const queue = event.payload.trigger === "remote" ? (event.payload.queue as { readonly base?: unknown } | undefined)?.base : undefined;
+      const repo = artifactsRepoName(environment, event.payload.repository);
+      if (repo && typeof queue === "string")
+        await nudgeQueue((this.ctx.exports as unknown as { MergeQueueObject: DurableObjectNamespace<MergeQueueObject> }).MergeQueueObject, repo, queue)
+          .catch(error => console.warn("[merge-queue] nudge failed", { repo, queue, error: String(error) }));
       if (deployCredentialsEnabled(environment))
         await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
           () => revokeRunCredentials(environment, event.instanceId));
