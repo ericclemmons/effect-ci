@@ -73,24 +73,30 @@ test("authenticated source URL cannot contain credentials, query, fragments or a
   for (const value of ["https://token@github.com/owner/private.git", repository + "?token=secret", repository + "#x", "http://github.com/owner/private.git", "https://evil.invalid/owner/private.git", "https://github.com/../private.git"]) assert.throws(() => githubCheckoutRepository(value))
 })
 
-// Lever (c): a run's checks each fetch the same commit at depth 1, at once (7.2-7.7 s each
-// through Artifacts, 4.3 s for the plan's lone fetch). That pack is fixed by what the request
-// names, so the plan's fetch serves the rest.
-test("a depth-1 fetch of an exact commit is fetched from upstream once per repository; any negotiation goes upstream", async () => {
+// Lever (c): a run's checks each fetch the same commit at depth 1, at once (6-9 s each from
+// Artifacts; 3.4-4.5 s for the plan's lone fetch). That pack is fixed by the commits wanted, so
+// the plan's fetch serves the rest, whichever Git version each Container runs.
+test("a depth-1 fetch of exact commits reaches upstream once per repository, in one canonical form; any negotiation goes upstream as sent", async () => {
   const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`
   const sha = "c".repeat(40)
-  const fetchBody = (...lines: string[]) => `${pkt("command=fetch\n")}0001${lines.map(pkt).join("")}0000`
-  const exact = fetchBody(`want ${sha}\n`, "deepen 1\n", "done\n")
-  const negotiated = fetchBody(`want ${sha}\n`, `have ${"d".repeat(40)}\n`, "done\n")
+  const fetchBody = (agent: string | undefined, ...lines: string[]) => `${pkt("command=fetch\n")}${agent ? pkt(`agent=${agent}\n`) : ""}${pkt("object-format=sha1\n")}0001${lines.map(line => pkt(`${line}\n`)).join("")}0000`
+  // What git 2.39 (Debian) and 2.54 send for `git fetch --no-tags --depth=1 <remote> <sha>` (GIT_TRACE_PACKET).
+  const git239 = fetchBody("git/2.39.5", "thin-pack", "no-progress", "ofs-delta", "deepen 1", `want ${sha}`, "done")
+  const git239b = fetchBody("git/2.39.2", "thin-pack", "no-progress", "ofs-delta", "deepen 1", `want ${sha}`, "done")
+  const git254 = fetchBody("git/2.54.0-Darwin", "thin-pack", "no-progress", "ofs-delta", "sideband-all", "deepen 1", `want ${sha}`, "done")
+  const negotiated = fetchBody("git/2.39.5", "thin-pack", "ofs-delta", `want ${sha}`, `have ${"d".repeat(40)}`, "done")
+  const shallow = fetchBody("git/2.39.5", "thin-pack", "ofs-delta", "deepen 1", `shallow ${"d".repeat(40)}`, `want ${sha}`, "done")
+  const filtered = fetchBody("git/2.39.5", "thin-pack", "ofs-delta", "deepen 1", "filter blob:none", `want ${sha}`, "done")
   const artifacts = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
   const other = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/other.git"
   const fills = new Map<string, PackFill>()
   const fill = (key: string) => fills.get(key) ?? fills.set(key, new PackFill((() => { let pack: Uint8Array | undefined; return { read: () => pack, write: (bytes: Uint8Array) => { pack = bytes } } })())).get(key)!
   const cache = { take: async (key: string) => fill(key).take(), put: async (key: string, pack: Uint8Array) => fill(key).put(pack), release: async (key: string) => fill(key).release() }
-  const upstreamCalls: string[] = []
+  const upstreamBodies: string[] = []
   const upstream = async (incoming: Request) => {
-    upstreamCalls.push(incoming.url)
-    return new Response(`pack for ${new URL(incoming.url).pathname}`, { headers: { "content-type": "application/x-git-upload-pack-result" } })
+    const body = await incoming.text()
+    upstreamBodies.push(body)
+    return new Response(`pack for ${new URL(incoming.url).pathname} ${body.includes("sideband-all") ? "sidebanded" : "plain"}`, { headers: { "content-type": "application/x-git-upload-pack-result" } })
   }
   const fetchFrom = async (repository: string, body: string) => {
     const path = new URL(repository).pathname
@@ -99,17 +105,35 @@ test("a depth-1 fetch of an exact commit is fetched from upstream once per repos
     }), repository, token, upstream, cache)
     return { status: response.status, text: await response.text() }
   }
-  // A run's checks start together: one of them asks Artifacts, the rest wait for its pack.
-  const [first, ...rest] = await Promise.all([1, 2, 3].map(() => fetchFrom(artifacts, exact)))
-  for (const other of rest) assert.deepEqual(other, first, "the same pack")
-  assert.equal(upstreamCalls.length, 1, "concurrent fetches of the commit reach Artifacts once")
-  assert.deepEqual(await fetchFrom(artifacts, exact), first)
-  assert.equal(upstreamCalls.length, 1, "a later fetch of the commit never reaches Artifacts")
-  await fetchFrom(other, exact)
-  assert.equal(upstreamCalls.length, 2, "another repository's fetch of the same commit is its own")
-  await fetchFrom(artifacts, negotiated)
-  await fetchFrom(artifacts, negotiated)
-  assert.equal(upstreamCalls.length, 4, "a fetch that negotiates (have lines) always goes upstream")
+  // The plan's Git fetches first; the run's checks, with another Git version, start together.
+  const first = await fetchFrom(artifacts, git239)
+  assert.equal(upstreamBodies[0], fetchBody(undefined, "thin-pack", "no-progress", "ofs-delta", "deepen 1", `want ${sha}`, "done"), "upstream sees the canonical request, not the asking Git's agent")
+  for (const check of await Promise.all([1, 2, 3].map(() => fetchFrom(artifacts, git239b)))) assert.deepEqual(check, first, "the same pack, for another Git version")
+  assert.equal(upstreamBodies.length, 1, "later fetches of the commit never reach Artifacts")
+  const sidebanded = await Promise.all([1, 2].map(() => fetchFrom(artifacts, git254)))
+  assert.equal(sidebanded.every(({ text }) => text.endsWith("sidebanded")), true, "a Git that asks for sideband-all gets that framing")
+  assert.equal(upstreamBodies.length, 2, "sideband-all is its own pack, fetched once, concurrent fetches included")
+  await fetchFrom(other, git239)
+  assert.equal(upstreamBodies.length, 3, "another repository's fetch of the same commit is its own")
+  for (const body of [negotiated, shallow, filtered]) {
+    await fetchFrom(artifacts, body)
+    await fetchFrom(artifacts, body)
+    assert.equal(upstreamBodies.at(-1), body, "a fetch that negotiates, deepens a shallow repository or filters goes upstream as sent")
+  }
+  assert.equal(upstreamBodies.length, 9, "and every time")
+  // The v2 advertisement is Artifacts' capabilities (0.4-0.6 s a round-trip): asked once.
+  const advertise = (protocol?: string) => gitCheckoutRequest(new Request(`http://github-checkout.ci${new URL(artifacts).pathname}/info/refs?service=git-upload-pack`, {
+    headers: protocol ? { "git-protocol": protocol } : {},
+  }), artifacts, token, async () => {
+    upstreamBodies.push("advertisement")
+    return new Response(protocol ? "version 2" : "refs", { headers: { "content-type": "application/x-git-upload-pack-advertisement" } })
+  }, cache).then(async response => [response.headers.get("content-type"), await response.text()])
+  assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", "version 2"])
+  assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", "version 2"])
+  assert.equal(upstreamBodies.length, 10, "the v2 capabilities are fetched once")
+  await advertise()
+  await advertise()
+  assert.equal(upstreamBodies.length, 12, "a v0 advertisement lists refs: always upstream")
 })
 
 test("a pack's fetch that fails hands the key back: the waiting checks fetch for themselves, the next one fills it", async () => {

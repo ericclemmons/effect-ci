@@ -83,17 +83,60 @@ export interface GitPackCache {
   readonly release: (key: string) => Promise<void>
 }
 
-/** A fetch whose pack is fixed by what it names: exact commits wanted, nothing it has
- * (no negotiation), done. A run's checks each fetch their commit at depth 1 this way. */
-const exactFetch = (body: ArrayBuffer): boolean => {
-  const text = new TextDecoder().decode(body)
-  return /want [0-9a-f]{40}/.test(text) && /done/.test(text) && !/have |want-ref |command=ls-refs/.test(text)
+const pktLines = (bytes: Uint8Array): ReadonlyArray<string> | undefined => {
+  const lines: string[] = []
+  const text = new TextDecoder()
+  for (let at = 0; at < bytes.length;) {
+    const head = text.decode(bytes.subarray(at, at + 4))
+    if (!/^[0-9a-f]{4}$/.test(head)) return undefined
+    const length = Number.parseInt(head, 16)
+    if (length < 4) { lines.push(length.toString(16).padStart(4, "0")); at += 4; continue }
+    if (at + length > bytes.length) return undefined
+    lines.push(text.decode(bytes.subarray(at + 4, at + length)).replace(/\n$/, ""))
+    at += length
+  }
+  return lines
 }
 
-const packKey = async (repository: string, protocol: string | null, body: ArrayBuffer) => {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode(`${repository}\n${protocol ?? ""}\n`), ...new Uint8Array(body)])))
+/** Request arguments that leave a depth-1 pack of the wanted commits unchanged.
+ * `sideband-all` changes the response's framing: it is part of the pack's key. */
+const neutral = /^(thin-pack|no-progress|ofs-delta|include-tag|sideband-all|deepen 1|done)$/
+
+/** An exact fetch: the commits wanted, and whether every response line is sidebanded. */
+export interface ExactFetch {
+  readonly wants: ReadonlyArray<string>
+  readonly sidebandAll: boolean
+}
+
+/** A protocol-v2 fetch whose pack is fixed by the commits it wants alone: depth 1,
+ * nothing it has or already has shallow, no filter, done. A run's checks fetch this way. */
+export const exactFetch = (body: ArrayBuffer): ExactFetch | undefined => {
+  const lines = pktLines(new Uint8Array(body))
+  const delimiter = lines?.indexOf("0001") ?? -1
+  if (!lines || lines[0] !== "command=fetch" || delimiter < 0 || lines.at(-1) !== "0000") return undefined
+  if (lines.slice(1, delimiter).some(line => !/^(agent|object-format=sha1|session-id)/.test(line))) return undefined
+  const args = lines.slice(delimiter + 1, -1)
+  const wants = args.flatMap(line => /^want ([0-9a-f]{40})$/.exec(line)?.[1] ?? [])
+  const rest = args.filter(line => !line.startsWith("want "))
+  if (!wants.length || wants.length + rest.length !== args.length || !rest.includes("deepen 1") || !rest.includes("done") || rest.some(line => !neutral.test(line))) return undefined
+  return { wants: [...new Set(wants)].sort(), sidebandAll: rest.includes("sideband-all") }
+}
+
+const pkt = (line: string) => `${(new TextEncoder().encode(line).length + 4).toString(16).padStart(4, "0")}${line}`
+
+/** The one upstream request for those commits, whatever the asking Git sent: every Git that
+ * asked for them reads the same pack (the one in the store). */
+export const canonicalFetch = ({ wants, sidebandAll }: ExactFetch): string =>
+  `${pkt("command=fetch\n")}${pkt("object-format=sha1\n")}0001${["thin-pack", "no-progress", "ofs-delta", ...(sidebandAll ? ["sideband-all"] : []), "deepen 1", ...wants.map(want => `want ${want}`), "done"].map(line => pkt(`${line}\n`)).join("")}0000`
+
+/** One key per repository and pack, whichever Git asked for it. */
+export const gitPackKey = async (repository: string, { wants, sidebandAll }: ExactFetch): Promise<string> => {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${wants.join(" ")}\ndeepen 1${sidebandAll ? "\nsideband-all" : ""}`)))
   return `${repository}:${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
+
+/** Protocol v2's advertisement is the server's capabilities, not refs: one per repository. */
+export const gitCapabilitiesKey = (repository: string): string => `${repository}:capabilities-v2`
 
 export async function gitCheckoutRequest(
   request: Request,
@@ -122,12 +165,14 @@ export async function gitCheckoutRequest(
     if (encoding) headers.set("content-encoding", encoding)
     const protocol = request.headers.get("git-protocol")
     if (protocol === "version=2") headers.set("git-protocol", protocol)
-    // The same commit's pack, fetched before for this repository: Artifacts isn't asked again.
-    const key = cache && body && !encoding && exactFetch(body) ? await packKey(repository, protocol === "version=2" ? protocol : null, body) : undefined
+    // The same commits' pack, fetched before for this repository (the plan's checkout, or a
+    // concurrent check's): Artifacts isn't asked again. Neither is it for its v2 capabilities.
+    const wants = cache && body && !encoding && protocol === "version=2" ? exactFetch(body) : undefined
+    const key = wants ? await gitPackKey(repository, wants) : cache && advertisement && protocol === "version=2" ? gitCapabilitiesKey(repository) : undefined
     const cached = key ? await cache!.take(key).catch(() => undefined) : undefined
-    if (cached) return new Response(cached as Uint8Array<ArrayBuffer>, { headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-store" } })
+    if (cached) return new Response(cached as Uint8Array<ArrayBuffer>, { headers: { "content-type": advertisement ? "application/x-git-upload-pack-advertisement" : "application/x-git-upload-pack-result", "cache-control": "no-store" } })
     const release = () => key ? cache!.release(key).catch(() => undefined) : undefined
-    const response = await upstream(new Request(`${artifacts?.origin ?? "https://github.com"}${url.pathname}${url.search}`, { method: request.method, headers, ...(body ? { body } : {}), redirect: "manual" }))
+    const response = await upstream(new Request(`${artifacts?.origin ?? "https://github.com"}${url.pathname}${url.search}`, { method: request.method, headers, ...(wants ? { body: canonicalFetch(wants) } : body ? { body } : {}), redirect: "manual" }))
       .catch(async error => { await release(); throw error })
     const type = advertisement ? "application/x-git-upload-pack-advertisement" : "application/x-git-upload-pack-result"
     // Error/redirect bodies and headers may reflect credentials. Do not relay them.
