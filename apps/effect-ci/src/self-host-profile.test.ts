@@ -699,3 +699,19 @@ test("a host run reports its passing checks for receipts from a monorepo subfold
     }
   } finally { rmSync(repository, { recursive: true, force: true }); }
 });
+
+// Two ways to plan with no Container are raced: a plan cache lookup still out never holds up the
+// commit's own sandbox plan (plan-manifest.ts), and neither starts the plan Container.
+test("a sandbox plan that is ready doesn't wait on a plan cache lookup still out", async () => {
+  const project = twoChecks();
+  try {
+    const { planProgram } = await import("./plan-runtime.ts");
+    const planned = await planProgram(await import("../../../examples/supersede-by-inputs/.agents/ci.ts"), [], project);
+    const plans = { lookup: () => new Promise<undefined>(() => {}), save: async () => {}, saveReads: async () => {} };
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined,
+      { containers: 20, plans, planInIsolate: async () => ({ planned, reads: [".agents/ci.ts"] }) }));
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual(planCommands(commands), []);
+    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["check-a", "check-b"]);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});

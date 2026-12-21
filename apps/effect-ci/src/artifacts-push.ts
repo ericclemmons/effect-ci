@@ -1,4 +1,5 @@
 import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
+import { runEventName } from "./deploy-credentials.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -151,7 +152,7 @@ const startRun = async (
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });
     prefetchRunCheckout(repository, repo, revision);
-    makeManifest(repo, revision);
+    makeManifest(repo, revision, runEventName({ ref, ...extra }));
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -199,7 +200,7 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
 
 /** The pushed commit's workflow manifest (plan-manifest.ts), made now with no Container, while
  * its Workflow starts: the run's plan reads it instead of making it. Best effort. */
-const makeManifest = (repo: string, revision: string) => {
+const makeManifest = (repo: string, revision: string, event: { readonly name: string; readonly ref?: string } | undefined) => {
   const work = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
     const environment = workers?.env as (ArtifactsEnvironment & { readonly LOADER?: WorkerLoader; readonly EFFECT_CI_PROJECT_ROOT?: string }) | undefined;
@@ -209,7 +210,7 @@ const makeManifest = (repo: string, revision: string) => {
     const { workflowManifest } = await import("./plan-manifest.ts");
     const { checkoutDirectory } = await import("./standalone-program.ts");
     await workflowManifest({ loader: environment.LOADER, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [],
-      cwd: checkoutDirectory, store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
+      cwd: checkoutDirectory, ...(event ? { event } : {}), store: { manifest: (repo, key) => store.manifest(repo, key), setManifest: (repo, key, manifest) => store.setManifest(repo, key, manifest) } });
   })().catch(error => console.warn("[phase] manifest failed", String(error)));
   (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(work), () => undefined);
 };

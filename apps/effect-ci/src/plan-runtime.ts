@@ -29,20 +29,26 @@ const selected = (workflow: CI.Workflow<unknown>, targets: Readonly<Record<strin
     chosen.length === 1 ? goal(first!) : Effect.forEach(chosen, goal, { concurrency: "unbounded", discard: true }));
 };
 
-/** The host plans as its Container did: the host workspace, an unnamed push event, the checkout directory. */
-const planOf = (workflow: CI.Workflow<unknown>, cwd: string) => Effect.runPromise(CI.run(workflow, {
+/** The run's event, by name (deploy-credentials.ts runEventName), with an event run's payload. */
+export interface EventSpec { readonly name: string; readonly ref?: string; readonly payload?: unknown }
+
+/** The host plans as its Container did: the host workspace, the run's own event (CI.on plans its
+ * handler for it; none is an unnamed push, as a plain run), the checkout directory. */
+const planOf = (workflow: CI.Workflow<unknown>, cwd: string, event: EventSpec | undefined) => Effect.runPromise(CI.run(workflow, {
   mode: "plan", output: "silent", ci: true, env: "development",
-  event: CIInternal.eventFromName("push", { unnamed: true, provider: "cloudflare" }),
+  event: event
+    ? CIInternal.eventFromName(event.name, { provider: "cloudflare", ...(event.ref ? { ref: event.ref } : {}), ...(event.payload !== undefined ? { payload: event.payload } : {}) })
+    : CIInternal.eventFromName("push", { unnamed: true, provider: "cloudflare" }),
   source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) },
 })).then(({ plan }) => plan);
 
-export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string) => {
+export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string, event?: EventSpec) => {
   const workflow = module.default;
   if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
   const targets = runTargets(module);
-  const plan = await planOf(selected(workflow as CI.Workflow<unknown>, targets, goals), cwd);
+  const plan = await planOf(selected(workflow as CI.Workflow<unknown>, targets, goals), cwd, event);
   const roots = await Promise.all(Object.keys(targets).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name)).map(async name => {
-    const nodes = (await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd)).nodes;
+    const nodes = (await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd, event)).nodes;
     const consumed = new Set(nodes.flatMap(node => node.dependencies));
     const rootNodes = nodes.filter(node => !consumed.has(node.id));
     return [name, rootNodes.length === 1 ? rootNodes[0]!.id : undefined] as const;

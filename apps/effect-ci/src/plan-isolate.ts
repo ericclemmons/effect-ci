@@ -11,6 +11,7 @@
 // sucrase, bundled into one ESM module by scripts/plan-sdk.mjs.
 import { transform } from "./ts-strip.generated.js";
 import { planSdkModules, planSdkVersion } from "./plan-sdk.generated.ts";
+import type { EventSpec } from "./plan-runtime.ts";
 
 export interface IsolatePlan {
   /** planScript's output: { plan: { plan }, targets }. */
@@ -70,7 +71,7 @@ const mainModule = (entry: string) => `import { WorkerEntrypoint } from "cloudfl
 import { planProgram } from "./sdk/runtime.js";
 import * as project from "./${entry}";
 export class Planner extends WorkerEntrypoint {
-  async plan(goals, cwd) { return JSON.stringify(await planProgram(project, goals, cwd)); }
+  async plan(goals, cwd, event) { return JSON.stringify(await planProgram(project, goals, cwd, event)); }
 }
 `;
 
@@ -81,6 +82,8 @@ export const planInIsolate = async (options: {
   readonly workflowPath?: string;
   readonly goals: ReadonlyArray<string>;
   readonly cwd: string;
+  /** The run's event: a CI.on workflow plans the handler for its tag. */
+  readonly event?: EventSpec;
 }): Promise<IsolatePlan | undefined> => {
   const entry = options.workflowPath ?? ".agents/ci.ts";
   const started = Date.now();
@@ -130,9 +133,9 @@ export const planInIsolate = async (options: {
     env: {}, globalOutbound: null,
     limits: { cpuMs: 2_000, subRequests: 0 },
   }));
-  const planner = worker.getEntrypoint("Planner") as unknown as { plan(goals: ReadonlyArray<string>, cwd: string): Promise<string> };
+  const planner = worker.getEntrypoint("Planner") as unknown as { plan(goals: ReadonlyArray<string>, cwd: string, event?: EventSpec): Promise<string> };
   try {
-    const planned = JSON.parse(await planner.plan([...options.goals], options.cwd));
+    const planned = JSON.parse(await planner.plan([...options.goals], options.cwd, options.event));
     return { planned, reads, timings: { readMs: read - started, evaluateMs: Date.now() - read } };
   } catch { return undefined; }
 };
