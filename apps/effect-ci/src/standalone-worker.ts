@@ -16,7 +16,7 @@ type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots, deleteTree, listSnapshots } from "./snapshot-sweep.ts";
 import { deployCredentialsEnabled, mintRunToken, revokeRunCredentials, runEnvironment, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueHostReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { issueHostReceipts, promoteHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute } from "./commit-checks.ts";
@@ -74,24 +74,37 @@ const runContainers = (environment: Environment) => {
 
 const defaultBranches = new Map<string, Promise<string>>();
 /** Whether a run is on its repository's default branch: only those save installed workspaces and write the task cache. */
-const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+/** The repository's default branch ref (`refs/heads/main`), or undefined off Artifacts. */
+const defaultRef = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<string | undefined> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const binding = environment.ARTIFACTS;
-  if (!repo || !binding || !parameters.ref) return false;
+  if (!repo || !binding) return undefined;
   let branch = defaultBranches.get(repo);
   if (!branch) {
     branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
     branch.catch(() => defaultBranches.delete(repo));
     defaultBranches.set(repo, branch);
   }
-  return parameters.ref === `refs/heads/${await branch.catch(() => "")}`;
+  const name = await branch.catch(() => "");
+  return name ? `refs/heads/${name}` : undefined;
 };
 
-/** Vite+'s remote cache at cache.ci: every run reads; only a default-branch run writes,
- * so a pull request's tasks never seed what main replays (TaskCacheOutbound). */
+const defaultBranchRun = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> =>
+  !!parameters.ref && parameters.ref === await defaultRef(environment, parameters);
+
+/** reuseNamespacesOf for this run: the default branch from its Artifacts repository. */
+export const reuseNamespaces = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) =>
+  reuseNamespacesOf(parameters, await defaultRef(environment, parameters));
+
+/** Vite+'s remote cache at cache.ci: every run reads its own namespace and the default
+ * branch's, and writes its own, so a branch's tasks never seed what another replays
+ * (TaskCacheOutbound). A queue candidate only reads: its run's tasks are not reused anywhere. */
 const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
   if (!environment.TASK_CACHE) return {};
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: await defaultBranchRun(environment, parameters) ? "read-write" : "read" };
+  const { own, reads } = await reuseNamespaces(environment, parameters);
+  const write = own && !own.startsWith("queue:") ? own : undefined;
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: write ? "read-write" : "read",
+    ...(write ? { EFFECT_CI_CACHE_WRITE: write } : {}), EFFECT_CI_CACHE_READS: reads.join(" ") };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -284,8 +297,9 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
 };
 
 /** Plans this host made for a repository, keyed by everything outside the checkout that shapes
- * one (project, goals, CLI, image). An entry counts for a commit that changed none of what the
- * plan read: any branch's plan, since changes come from the commits themselves. */
+ * one (project, goals, CLI, image) and by namespace (reuseNamespaces): a plan's trace comes from
+ * the run's own container, so a run reuses only its own branch's plans and the default branch's.
+ * An entry counts for a commit that changed none of what the plan read. */
 const planCache = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters,
   root: string, targets: ReadonlyArray<string>, workflow: string | undefined) => {
   const repo = artifactsRepoName(environment, parameters.repository);
@@ -295,15 +309,19 @@ const planCache = (environment: Environment, exports: unknown, parameters: GitHu
   const key = JSON.stringify([root, workflow ?? null, targets, environment.EFFECT_CI_CLI_VERSION ?? null,
     environment.EFFECT_CI_CLI_PACKAGE ?? null, GitHubCloudflare.runImage(parameters) ?? null]);
   const changes = Cloudflare.artifactsChanges(artifacts, repo);
+  const namespaces = reuseNamespaces(environment, parameters);
+  const keyed = (namespace: string) => JSON.stringify([namespace, key]);
   return {
     lookup: async () => {
-      for (const entry of await store.plans(repo, key))
-        if (Supersede.changedInput(entry.reads, await changes(entry.commit, parameters.revision)) === undefined) return entry.checks;
+      for (const namespace of (await namespaces).reads)
+        for (const entry of await store.plans(repo, keyed(namespace)))
+          if (Supersede.changedInput(entry.reads, await changes(entry.commit, parameters.revision)) === undefined) return entry.checks;
       return undefined;
     },
     save: async (checks: ReadonlyArray<PlannedCheck>, trace: string, cwd: string) => {
+      const { own } = await namespaces;
       const reads = Cloudflare.checkReadsOf(checkoutDirectory, cwd, JSON.parse(trace));
-      if (reads) await store.addPlan(repo, key, { commit: parameters.revision, reads, checks });
+      if (reads && own) await store.addPlan(repo, keyed(own), { commit: parameters.revision, reads, checks });
     },
   };
 };
@@ -319,10 +337,21 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
-      () => trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters),
-      // The run's own passing checks become receipts: the next run of the same files replays them.
-      lines => issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines)
-        .then(signed => console.info("[host-receipts]", { instanceId, signed })),
+      async () => {
+        const namespaces = await reuseNamespaces(environment as unknown as Environment, parameters);
+        // The default branch's run of a commit the queue landed: what that queue run proved is now the default branch's.
+        if (namespaces.promote && namespaces.own) {
+          const promoted = await promoteHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, namespaces.promote, namespaces.own);
+          if (promoted) console.info("[host-receipts] promoted", { instanceId, from: namespaces.promote, promoted });
+        }
+        return trustedEvidence(environment as unknown as ReceiptEnvironment, exports, parameters, namespaces);
+      },
+      // The run's own passing checks become receipts in its own namespace: its branch's next run of the same files replays them.
+      async lines => {
+        const { own } = await reuseNamespaces(environment as unknown as Environment, parameters);
+        const signed = await issueHostReceipts(environment as unknown as ReceiptEnvironment, exports, parameters, instanceId, lines, own);
+        console.info("[host-receipts]", { instanceId, namespace: own, signed });
+      },
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged plan or check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),

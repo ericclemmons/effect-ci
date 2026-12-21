@@ -1,6 +1,6 @@
 // A Vite+ remote task cache the host serves (`vp run` with VP_REMOTE_CACHE_URL), over any
-// object store: R2 in a deployed host. Only the host's own runs write; anyone with access to
-// the host reads. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
+// object store: R2 in a deployed host. Only the host's own runs write, each into its own
+// branch's namespace (namespacedStore); a run reads its own and the default branch's. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
 // "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
 // checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
 
@@ -9,6 +9,19 @@ export interface TaskCacheStore {
   readonly get: (name: string) => Promise<Uint8Array | undefined>
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
+
+/** A task cache store seen through namespaces: reads from the first of `reads` that has the
+ * name, writes into `write` only. */
+export const namespacedStore = (store: TaskCacheStore, write: string | undefined, reads: ReadonlyArray<string>): TaskCacheStore => {
+  const prefix = (namespace: string) => `ns/${encodeURIComponent(namespace)}/`;
+  return {
+    get: async name => {
+      for (const namespace of reads) { const bytes = await store.get(prefix(namespace) + name); if (bytes) return bytes; }
+      return undefined;
+    },
+    put: async (name, bytes) => { if (write !== undefined) await store.put(prefix(write) + name, bytes); },
+  };
+};
 
 /** Entries a key keeps, newest first: the client uses the first whose inputs match. */
 const entriesPerKey = 8

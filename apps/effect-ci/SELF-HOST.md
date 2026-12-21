@@ -264,8 +264,7 @@ files, with no configuration: zero-config scripts (`ci run lint`, `ci run build`
 and every step that runs a package.json script with `workspace.exec("pnpm lint")`.
 That runs through Vite+, which traces what it reads and writes. A step that wrote
 nothing is skipped on its receipt; a step that wrote files is restored from the
-Vite+ task cache. Only default-branch runs write that cache, so a step that wrote
-files on a branch runs once more on main; later main runs restore it. Only
+Vite+ task cache. Only
 `CI.always` steps run every time
 ([CI.always](../../packages/ci/ALWAYS.md)):
 
@@ -281,10 +280,28 @@ export const lint = CI.step("lint", function* () {
 2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY` (`host-run:<run>`). Setup
    generates that key once, as a Worker secret. The receipt binds the repository,
    the check, the evidence digest, and the run.
-3. When a later run has the same files, on any ref (main after a fast-forward or a
-   squash), it prints `◆ lint … verified by the receipt for host-run:…` instead of
-   running lint. Any changed input makes the step run, and the run prints the
-   first difference.
+3. When a later run in the same namespace has the same files, it prints
+   `◆ lint … verified by the receipt for host-run:…` instead of running lint. Any
+   changed input makes the step run, and the run prints the first difference.
+
+Receipts, saved plans and the Vite+ task cache are kept per branch. The evidence
+comes from the run's own container, where the project's code runs beside the CLI
+that reports it, so a run could forge it. Each run writes only its own branch's
+namespace and reads its own and the default branch's: a branch can fool only
+itself.
+
+| Run | Writes | Reads |
+| --- | --- | --- |
+| A branch | its branch | its branch, then the default branch |
+| A merge-queue candidate | its own commit (`queue:<sha>`), not the task cache | its own, then the default branch |
+| The default branch | the default branch, after taking over what its commit's queue run proved | the default branch |
+
+Every push to the protected default branch goes through the merge queue, which
+lands exactly the commit its run checked. The default branch's run of that commit
+reuses the queue run's passes. A check the branch changed runs once more in the
+queue, on top of the latest default branch; checks it didn't change reuse the
+default branch's passes. Two branches never reuse each other's traced passes, but
+the same commit is answered by one run wherever it is pushed.
 
 Only the host's own runs produce receipts. `effect-ci run` on a developer's or
 agent's machine runs every check there, with its Vite+ cache, and never submits
@@ -546,7 +563,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Every run reads; only default-branch runs write. Objects expire 30 days after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
+| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Each run writes its own branch's namespace and reads its own and the default branch's; merge-queue runs only read. Objects expire 30 days after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 
