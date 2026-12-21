@@ -239,7 +239,7 @@ const approvalLayers = {
 // turbo): `ci list` and `ci run build check`, run locally. build and check share
 // checkout and install, then run at once; Turbo reported 768 ms and 819 ms.
 // Monorepos with no .agents/ci.ts, run locally and recorded with timestamps (`ci run -v`):
-// a Vite+ workspace (vite-plus 1.8.0: core, then web and admin, which import core) and a
+// a Vite+ workspace (vite-plus 1.11.1: core, then web and admin, which import core) and a
 // Turborepo (turbo 2.11.10, cold: --force, no turbo cache). Times are seconds from the
 // prompt; the terminal and the timeline share them.
 const vpRoot = `{
@@ -270,22 +270,22 @@ const vpLines = [
   ...list("my-monorepo", ["build", "lint", "test"]),
   { text: "$ ci run lint test build", at: 100 },
   ...([
-    [514, "▸ install  $ pnpm install --frozen-lockfile"], [562, "✓ install  0.0s"],
-    [695, "▸ test  $ pnpm run test"], [696, "▸ build  $ pnpm run build"], [696, "▸ lint  $ pnpm run lint"],
-    [777, "  lint    │ ~/packages/core$ vp lint src"], [777, "  test    │ ~/packages/core$ vp test run"], [778, "  build   │ ~/packages/core$ vp build"],
-    [926, "  build   │ ✓ built in 12ms"], [931, "  build   │ ~/packages/web$ vp build"], [938, "  build   │ ~/packages/admin$ vp build"],
-    [943, "  lint    │ Found 0 warnings and 0 errors."], [948, "  lint    │ ~/packages/web$ vp lint src"], [953, "  lint    │ ~/packages/admin$ vp lint src"],
-    [1060, "  test    │  ✓ src/index.test.ts (1 test) 2ms"], [1068, "✓ build  0.4s"],
-    [1070, "  test    │ ~/packages/web$ vp test run"], [1075, "  test    │ ~/packages/admin$ vp test run"], [1086, "✓ lint  0.4s"],
-    [1310, "  test    │       Tests  1 passed (1)"], [1321, "✓ test  0.6s"],
+    [550, "▸ install  $ pnpm install --frozen-lockfile"], [599, "✓ install  0.1s"],
+    [793, "▸ lint  $ pnpm run lint"], [848, "▸ test  $ pnpm run test"], [903, "▸ build  $ pnpm run build"],
+    [904, "  lint    │ ~/packages/core$ vp lint src"], [928, "  test    │ ~/packages/core$ vp test run"], [990, "  build   │ ~/packages/core$ vp build"],
+    [1146, "  build   │ ✓ built in 11ms"], [1169, "  build   │ ~/packages/web$ vp build"], [1174, "  build   │ ~/packages/admin$ vp build"],
+    [1223, "  test    │  ✓ src/index.test.ts (1 test) 2ms"], [1233, "  test    │ ~/packages/web$ vp test run"], [1240, "  test    │ ~/packages/admin$ vp test run"],
+    [1257, "  lint    │ Found 0 warnings and 0 errors."], [1261, "  lint    │ ~/packages/web$ vp lint src"], [1268, "  lint    │ ~/packages/admin$ vp lint src"],
+    [1319, "✓ build  0.4s"], [1335, "✓ lint  0.5s"],
+    [1512, "  test    │       Tests  1 passed (1)"], [1521, "✓ test  0.7s"],
   ] as const).map(([at, text]) => ({ text, at: at + off })),
 ]
 const seg = (label: string, start: number, end: number, track: 0 | 1 = 0) => ({ label, start: (start + off) / 1000, end: (end + off) / 1000, track })
 const vpLanes: Lane[] = [
-  { name: "install", tone: "effect", total: { at: (562 + off) / 1000, text: "0.0s" }, steps: [seg("pnpm install", 514, 562)] },
-  { name: "build", tone: "effect", total: { at: (1068 + off) / 1000, text: "0.4s" }, steps: [seg("▸ core", 778, 926), seg("▸ web, admin", 931, 1056, 1)] },
-  { name: "lint", tone: "effect", total: { at: (1086 + off) / 1000, text: "0.4s" }, steps: [seg("▸ core", 777, 943), seg("▸ web, admin", 948, 1078, 1)] },
-  { name: "test", tone: "effect", total: { at: (1321 + off) / 1000, text: "0.6s" }, steps: [seg("▸ core", 777, 1063), seg("▸ web, admin", 1070, 1310, 1)] },
+  { name: "install", tone: "effect", total: { at: (599 + off) / 1000, text: "0.1s" }, steps: [seg("pnpm install", 550, 599)] },
+  { name: "build", tone: "effect", total: { at: (1319 + off) / 1000, text: "0.4s" }, steps: [seg("▸ core", 990, 1146), seg("▸ web, admin", 1169, 1316, 1)] },
+  { name: "lint", tone: "effect", total: { at: (1335 + off) / 1000, text: "0.5s" }, steps: [seg("▸ core", 904, 1257), seg("▸ web, admin", 1261, 1333, 1)] },
+  { name: "test", tone: "effect", total: { at: (1521 + off) / 1000, text: "0.7s" }, steps: [seg("▸ core", 928, 1226), seg("▸ web, admin", 1233, 1519, 1)] },
 ]
 const turboLines = [
   ...list("my-monorepo", ["build", "check"]),
@@ -675,7 +675,7 @@ const stats = [
           edges={[["core", "web"], ["core", "admin"]]} />
         <Code code={vpRoot} lang="json" meta='title="package.json"' />
       </div>
-      <Terminal title="a Vite+ workspace, no ci.ts" source={{ kind: "recorded", note: "Local ci run --force, vite-plus 1.8.0; lines trimmed" }} lines={vpLines}>
+      <Terminal title="a Vite+ workspace, no ci.ts" source={{ kind: "recorded", note: "Local ci run --force, vite-plus 1.11.1; lines trimmed" }} lines={vpLines}>
         <Timeline lanes={vpLanes} max={1.7} tick={{ every: 0.5, unit: "s" }} label="11rem" />
       </Terminal>
     </div>
