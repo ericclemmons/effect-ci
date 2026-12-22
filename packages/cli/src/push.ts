@@ -5,6 +5,7 @@ import { basename, join } from "node:path"
 import { parseEnv } from "node:util"
 import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
+import { cloneHost, hostRepoName, projectHost } from "./project-host.ts"
 
 /** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
  * repository in its own Cloudflare Artifacts namespace, mints the storage tokens
@@ -37,10 +38,6 @@ export const hostRemote = (root: string, name: string, hostOrigin: string): Host
     return repo ? { remote: `${url.origin}${url.pathname}`, repo } : undefined
   } catch { return undefined }
 }
-
-/** The host repository a project pushes to on first use: its directory's name. */
-export const hostRepoName = (root: string) =>
-  basename(root).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try { return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined }
@@ -87,6 +84,21 @@ export const useHostRemote = (root: string, name: string, hostOrigin: string, re
   const remote = `${hostOrigin}/git/${repo}.git`
   execFileSync("git", ["remote", "add", name, remote], { cwd: root })
   return { remote, repo }
+}
+
+/** Point the project at `cwd` at the host set up for it: its `cloudflare` remote. Returns the remote it added,
+ * nothing outside a repository, or when the project has a host or another `cloudflare` remote already. */
+export const linkProject = (cwd: string, hostOrigin: string): string | undefined => {
+  const root = git(cwd, "rev-parse", "--show-toplevel")
+  if (!root || projectHost(root) || hasGitRemote(root, "cloudflare")) return undefined
+  return useHostRemote(root, "cloudflare", hostOrigin, hostRepoName(root)).remote
+}
+
+/** Removes the project's `cloudflare` remote when it points at a host that is gone. */
+export const unlinkProject = (cwd: string, hostOrigin: string): boolean => {
+  if (cloneHost(git(cwd, "config", "--get", "remote.cloudflare.url")) !== hostOrigin) return false
+  execFileSync("git", ["remote", "remove", "cloudflare"], { cwd, stdio: "ignore" })
+  return true
 }
 
 /** Git signs in to the host through `ci git-credential` (installed for the

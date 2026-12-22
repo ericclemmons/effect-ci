@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRepoName, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
+import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
@@ -23,8 +23,9 @@ import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/clou
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
 import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
-import { readUserConfig, runLogin } from "./login.ts"
-import { cloneHost, readProjectRemote, resolveRemote } from "./remote-config.ts"
+import { runLogin } from "./login.ts"
+import { hostRepoName, projectHost } from "./project-host.ts"
+import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
@@ -140,14 +141,14 @@ const cloneUrl = (value: string): string => {
 const remoteConnection = (root: string) => {
   const configuredRepository = gitOptional(root, "config", "--get", "remote.origin.url")
   const profile = configuredRepository ? readRemoteProfile(cloneUrl(configuredRepository)) : undefined
-  const configured = resolveRemote(process.env, profile, readProjectRemote(root), readUserConfig(), cloneHost(configuredRepository))
+  const configured = resolveRemote(process.env, profile, readProjectRemote(root), projectHost(root))
   const remoteUrl = configured.url
 
   if (!remoteUrl) {
     throw new CliFailure(
       "CI_REMOTE_UNAVAILABLE",
       ExitCode.providerUnavailable,
-      "No remote endpoint configured. Run ci login https://your-effect-ci-host, set EFFECT_CI_REMOTE_URL in .env.local (or your shell), or configure a private remote profile.",
+      "This project has no Effect CI host. Run ci setup, or ci login <host> for one that exists.",
     )
   }
 
@@ -558,9 +559,9 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
-  ci setup [--name <worker>]    Deploy or update your Effect CI host on Cloudflare (after cf auth login)
+  ci setup [--name <host>]      Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   ci setup --plan               Preview infrastructure changes
-  ci teardown [--name <worker>] List what setup created; --yes deletes it
+  ci teardown [--name <host>]   List what setup created; --yes deletes it
   ci login [url]                Sign in to your Effect CI host (Cloudflare Access) and remember it
   ci git-credential get         Git's credential helper for the host (ci login installs it)
   ci push [--to <git remote>]   Push HEAD to Cloudflare Artifacts and follow its CI run
@@ -1303,7 +1304,7 @@ export const runCli = async (
       return
     }
     if (args[0] === "login") {
-      await runLogin(args.slice(1))
+      await runLogin(args.slice(1), { link: origin => linkProject(cwd, origin) })
       return
     }
     if (args[0] === "setup") {
@@ -1321,7 +1322,7 @@ export const runCli = async (
       return
     }
     if (args[0] === "oidc") {
-      const host = process.env.EFFECT_CI_REMOTE_URL || readUserConfig().remoteUrl
+      const host = process.env.EFFECT_CI_REMOTE_URL || projectHost(cwd)
       await runOidc(args.slice(1), cwd, host ? remoteHeaders(host) : new Headers({ "content-type": "application/json" }), host)
       return
     }

@@ -11,7 +11,7 @@ interface Named { readonly id: string; readonly name?: string; readonly domain?:
 /** One thing in the account. `still`: what it can do or cost if it stays. */
 export interface Found { readonly what: string; readonly still: string; readonly ours: boolean }
 
-const flags = (host: string) => host === "effect-ci" ? "" : ` --name ${host}`
+const flags = (host: string) => ` --name ${host}`
 const nothingChanged = (op: Op) => `Nothing was ${op === "setup" ? "changed" : "deleted"}.`
 
 type None = (status: number, code: number | undefined) => boolean
@@ -73,7 +73,9 @@ export const hostThings = async (login: Login, host: string, record: HostRecord,
     ...workflows.flatMap((workflow, index) => workflow ? [{ what: `Workflow ${host}${index ? "-push" : ""}`, still: "costs nothing without its Worker", ours: workerIsOurs && workflow.script_name === host || known(workflow.id) }] : []),
     ...pushed.length ? [{ what: `Container images ${host}-ci-images`, still: "storing them costs money above the plan's limit", ours: runImagesAreOurs }] : [],
   ]
-  return { things, runImagesAreOurs, workerIsOurs, bucketMade: bucket?.creation_date }
+  // A host someone else set up, or this one without its state.
+  const anothersHost = !workerIsOurs && !!worker?.bindings?.some(binding => binding.name === "EFFECT_CI_HOST_NAME" && binding.text === host)
+  return { things, runImagesAreOurs, workerIsOurs, anothersHost, bucketMade: bucket?.creation_date }
 }
 
 /** The Container applications of a Worker shown to be the host's. The state misses one that a setup stopped on. */
@@ -129,14 +131,15 @@ export const otherThings = async (login: Login, host: string, record: HostRecord
   ]
 }
 
-/** Throws unless everything `found` by the host's names is the host's own. */
-export const refuseTaken = (login: Login, host: string, record: HostRecord, found: ReadonlyArray<Found>, op: Op): void => {
-  const others = found.filter(({ ours }) => !ours)
+/** Throws unless everything found by the host's names is the host's own. `origin`: where the account serves it. */
+export const refuseTaken = (login: Login, host: string, record: HostRecord, found: { readonly things: ReadonlyArray<Found>; readonly anothersHost: boolean }, op: Op, origin?: string): void => {
+  const others = found.things.filter(({ ours }) => !ours)
   if (!others.length) return
   const list = others.map(({ what }) => `  ${what}`).join("\n"), here = `Cloudflare account ${login.accountId}`
   const lost = `If its state is lost, or a setup stopped while it was making one of them, delete by hand what you know is the host's.`
   if (op === "setup") throw Error(`${here} already has these, and the state of host ${host} (${stateIn()}) doesn't show that they are the host's: setup would take them over. ${nothingChanged(op)}\n` +
-    `${list}\nGive the host another name:\n  ci setup --name <worker>\nOr, if this host was set up on another computer, run setup there. ${lost}`)
+    `${list}\n${found.anothersHost && origin ? `${host} is an Effect CI host already. If it is this project's, sign in to it, then push:\n  ci login ${origin}\n  ci push\nTo update it, run setup on the computer that set it up. For another host, give it a name:\n  ci setup --name <host>\n`
+      : `Give the host another name:\n  ci setup --name <host>\nOr, if this host was set up on another computer, run setup there. `}${lost}`)
   throw Error((record.names.length || record.tearingDown
     ? `The state of host ${host} (${stateIn()}) doesn't show that these are the host's, in ${here}: someone may have made them since. ${nothingChanged(op)}\n`
     : `There is no state for host ${host} (${stateIn()}), so nothing shows whose these are in ${here}. ${nothingChanged(op)}\n`) +

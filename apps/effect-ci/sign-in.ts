@@ -58,7 +58,7 @@ export const chosenPeople = (env: Env) => {
   const chosen = (env.EFFECT_CI_OPERATORS_CHOSEN ?? "").split(",")
   return { emails: chosen.includes("emails"), members: chosen.includes("members") }
 }
-const setupCommand = (name: string, flags: string) => `ci setup${name === "effect-ci" ? "" : ` --name ${name}`} ${flags}`
+const setupCommand = (name: string, flags: string) => `ci setup --name ${name} ${flags}`
 
 /** Who may sign in, for this deploy: whoever may now, unless `ci setup` names others; on a new host, the
  * account's members and `you`. Any other list (the host's own, for its next deploy of itself) is from
