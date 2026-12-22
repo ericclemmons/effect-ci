@@ -20,6 +20,11 @@ export interface KeptPlan {
 /** The reuse question (branch-supersede.ts `reusedResult`), with what the command wrote on stderr. */
 export type Ask = (check: AskedCommand) => Promise<{ readonly stderr: string } | undefined>;
 
+/** One commit's reuse questions. */
+export interface Question { readonly ask: Ask; readonly changes: (from: string) => Promise<CommitChanges> }
+/** A commit that landed on the default branch, and that branch's coordinator. */
+export interface Landing { readonly commit: string; readonly coordinator: { push(commit: string): Promise<unknown> } }
+
 const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
   .map(byte => byte.toString(16).padStart(2, "0")).join("");
 
@@ -34,6 +39,10 @@ export const samePlan = async (kept: KeptPlan, ask: Ask, changes: (from: string)
   return Supersede.changedInput({ files: named(plan.reads), dirs: named(plan.dirs) }, await changes(kept.commit)) === undefined;
 };
 
-/** Whether the kept run answers for this commit; otherwise a run decides. */
-export const answers = async (kept: KeptPlan, ask: Ask, changes: (from: string) => Promise<CommitChanges>): Promise<boolean> =>
-  (await Promise.all([samePlan(kept, ask, changes), ...kept.checks.map(async check => !!await ask(check))])).every(Boolean);
+/** Whether the kept run answers for this commit; otherwise a run decides.
+ * A landing joins the list of what the branch ran before anything is asked, as a run's commit does: a pass taken for
+ * it then has a place there, and only what lands later counts as since. A list that can't take it means a run. */
+export const answers = async (kept: KeptPlan, asking: Promise<Question | undefined>, landing?: Landing): Promise<boolean> => {
+  const [question] = await Promise.all([asking, landing?.coordinator.push(landing.commit)]);
+  return !!question && (await Promise.all([samePlan(kept, question.ask, question.changes), ...kept.checks.map(async check => !!await question.ask(check))])).every(Boolean);
+};
