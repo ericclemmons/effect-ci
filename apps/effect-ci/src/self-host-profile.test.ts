@@ -961,19 +961,21 @@ test("a check waits for what's ahead of a step the event skips, and for what tha
 
 // The plan orders a step where it is first used: here in a step the event skips, or one that may go on without it.
 test("a check started late still waits for what's ahead of the step that used it first", async () => {
-  const plan = async (top: ReadonlyArray<string>, steps: Readonly<Record<string, ReadonlyArray<string>>>) => {
+  const checks = async (top: ReadonlyArray<string>, steps: Readonly<Record<string, ReadonlyArray<string>>>) => {
     const { planProgram } = await import("./plan-runtime.ts"), made: Record<string, any> = {};
     const use = (text: string) => { const [id, how] = text.split("|"); return how === "optional" ? CI.optional(made[id!]) : how ? made[id!].pipe(CI.when(CI.Condition.event("Schedule"))) : made[id!]; };
     for (const id of Object.keys(steps).reverse()) made[id] = CI.step(id, function* (): any { for (const each of steps[id]!) yield* use(each); });
     const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", function* (): any { for (const each of top) yield* use(each); }), ...made }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
-    return Object.fromEntries(plannedChecks(planned, hostEvent("push", "refs/heads/main"))!.map(check => [check.stepId, check.after]));
+    return plannedChecks(planned, hostEvent("push", "refs/heads/main"))!;
   };
+  const plan = async (...shape: Parameters<typeof checks>) => Object.fromEntries((await checks(...shape)).map(check => [check.stepId, check.after]));
+  const needs = async (...shape: Parameters<typeof checks>) => Object.fromEntries((await checks(...shape)).map(check => [check.stepId, [check.after, check.needs ?? []]]));
   // `ship` runs the deploy, and fails with it: the workflow asks for it too, so it ships once.
   assert.deepEqual(await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] }), { ship: [], after: ["ship"] });
-  // Only an optional check would run `tests`, through `pack`: they are a check of their own, or their failure would pass.
-  assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["report"], report: ["tests"], tests: [] });
+  // Only an optional check runs `tests`, through `pack`: it needs them, so their failure still fails the run.
+  assert.deepEqual(await needs(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { report: [[], ["tests"]], deploy: [["report"], []] });
   // The workflow never asks for the deploy itself, so it is no check.
-  assert.deepEqual(await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] }), { approve: [], canary: ["approve"], release: ["canary"] });
+  assert.deepEqual(await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] }), { approve: [], canary: ["approve"] });
   assert.deepEqual(await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] }), { approve: [], tells: ["approve"], again: ["tells"] });
 });
 
