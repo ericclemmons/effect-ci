@@ -135,6 +135,13 @@ const cases: Readonly<Record<string, { readonly files: Files; readonly check: st
   "a file the check hard-links outside, and removes": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.linkSync("config/limits.json", made); const text = fs.readFileSync(made, "utf8"); fs.unlinkSync(made); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a file the check removes with Git": { files: {}, check: `import { execFileSync } from "node:child_process"; execFileSync("git", ["rm", "-q", "config/limits.json"], { stdio: "ignore" })`, breaks: { "config/limits.json": null } },
   "a file the check moves with Git": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; execFileSync("git", ["mv", "config/limits.json", "moved"]); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a folder the check empties and removes": { files: { "q/w.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); fs.rmdirSync("q")`, breaks: { "q/new.txt": "" } },
+  "nested folders the check empties and removes": { files: { "q/a/w.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/a/w.txt"); fs.rmdirSync("q/a"); fs.rmdirSync("q")`, breaks: { "q/new.txt": "" } },
+  "a folder the check removes after moving its file out": { files: { "q/w.txt": "" }, check: `import fs from "node:fs"; fs.renameSync("q/w.txt", "w.txt"); fs.rmdirSync("q")`, breaks: { "q/new.txt": "" } },
+  "a folder the check removes and makes again": { files: { "q/w.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); fs.rmdirSync("q"); fs.mkdirSync("q"); fs.writeFileSync("q/w.txt", "")`, breaks: { "q/new.txt": "" } },
+  "a folder the check empties, then moves another over": { files: { "q/w.txt": "", "p/v.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); fs.renameSync("p", "q")`, breaks: { "q/new.txt": "" } },
+  "a file the check moves with Git, and commits": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" }); git("mv", "config/limits.json", "moved"); git("commit", "-qm", "x"); if (fs.readFileSync("moved", "utf8").includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file the check removes with Git, and commits": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" }); git("rm", "-q", "config/limits.json"); git("commit", "-qm", "x")`, breaks: { "config/limits.json": null } },
   "a file the check moves away and back": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); const text = fs.readFileSync("moved", "utf8"); fs.renameSync("moved", "config/limits.json"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
 }
 for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${name}: a commit that breaks what it leads to never lands on an earlier pass`, skip, async t => {
@@ -279,3 +286,10 @@ for (const [name, script] of Object.entries({
     assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
   })
 }
+
+test("a folder an install script empties and removes is an input of every check", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "q/w.txt": "", "build.mjs": `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); let text = "ok"; try { fs.rmdirSync("q") } catch { text = "bad" }; fs.writeFileSync("used.json", text)`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "q/new.txt": "" })), "failed")
+})

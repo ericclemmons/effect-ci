@@ -14,18 +14,22 @@ const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => 
 const program = String.raw`
 import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"
 ${"${follower}"}
-const [file, root, installFile] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
+const [file, root, installFile, commit] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
 const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean)
 const lstat = at => { try { return fs.lstatSync(at, { throwIfNoEntry: false }) } catch (error) { if (error.code !== "ENOTDIR") throw error } }
 let follow, removed
+// The commit's folders.
+const folders = new Set()
 const why = () => {
   // The commit's files that are gone: this check, or its install, found them there. The trace names a removed one only if something read it.
-  removed = git("diff-index", "--name-only", "--diff-filter=D", "-z", "HEAD")
+  removed = git("diff-index", "--name-only", "--diff-filter=D", "-z", commit)
   // An older tracer doesn't say what was moved, so it may have been read elsewhere.
   if (removed.length && !trace.links) return "it removed '" + removed[0] + "', which Git tracks"
   const known = []
-  for (const entry of git("ls-tree", "-r", "-z", "--full-tree", "HEAD")) if (entry.startsWith("120000 ")) {
+  for (const entry of git("ls-tree", "-r", "-z", "--full-tree", commit)) {
     const tab = entry.indexOf("\t"), hash = entry.slice(0, tab).split(" ")[2], name = entry.slice(tab + 1)
+    for (let at = path.dirname(name); at !== "." && !folders.has(at); at = path.dirname(at)) folders.add(at)
+    if (!entry.startsWith("120000 ")) continue
     const target = lstat(path.join(root, name))?.isSymbolicLink() ? fs.readlinkSync(path.join(root, name), "buffer") : undefined
     if (!target || createHash(hash.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== hash) return "the link '" + name + "' isn't as the commit has it"
     known.push([path.join(root, name), target.toString()])
@@ -46,8 +50,8 @@ const why = () => {
   }
   // An older tracer: nothing says what a path that is gone was.
   // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
-  const folders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
-  for (const name of trace.writes) if (!folders.has(name)) made.delete(follow(path.resolve(name)).path)
+  const madeFolders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
+  for (const name of trace.writes) if (!madeFolders.has(name)) made.delete(follow(path.resolve(name)).path)
   for (const read of [...trace.reads, ...trace.readDirs]) {
     const name = path.resolve(read)
     if (written.has(name)) continue
@@ -70,12 +74,18 @@ if (!trace.incomplete) try {
       return paths ? led.paths.map(named) : [named(led.path)]
     }))]
     const reads = all(trace.reads, true), readDirs = [...all(trace.readDirs, true), ...movedFolders(trace, follow).map(named)], writes = all(trace.writes)
-    Object.assign(trace, { reads: [...new Set([...reads, ...links, ...removed.map(name => path.join(root, name))])], readDirs, writes, followed: true })
+    // Removing a folder, making it again or moving another over it only works on an empty one: what else is in it counts.
+    const emptied = new Set(writes.map(name => path.relative(root, name)).filter(name => folders.has(name)))
+    for (const name of removed) for (let at = path.dirname(name); at !== "."; at = path.dirname(at)) {
+      emptied.add(at)
+      if (lstat(path.join(root, at))?.isDirectory()) break
+    }
+    Object.assign(trace, { reads: [...new Set([...reads, ...links, ...removed.map(name => path.join(root, name))])], readDirs: [...new Set([...readDirs, ...[...emptied].map(name => path.join(root, name))])], writes, followed: true })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
 fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => linkFollowerSource)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
-/** Follows the links in `trace`, whatever the check's own result was. */
-export const followTrace = (trace: string, root: string, install: string): string =>
-  `[ ! -f ${quote(trace)} ] || node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} >&2 <<'FOLLOW_LINKS_END'\n${program}\nFOLLOW_LINKS_END\n`
+/** Follows the links in `trace`, whatever the check's own result was. `commit` is a shell word: what was checked out when it started. */
+export const followTrace = (trace: string, root: string, install: string, commit: string): string =>
+  `[ ! -f ${quote(trace)} ] || node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} ${commit} >&2 <<'FOLLOW_LINKS_END'\n${program}\nFOLLOW_LINKS_END\n`
