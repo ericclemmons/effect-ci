@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { parseEvents, profileOf, renderProfile, runIdOf } from "./profile.ts"
+import { parseEvents, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } from "./profile.ts"
 
 // A host run's shape: checkout, the plan's two commands, then a check whose first
 // command prepares its Container and whose last is its own.
@@ -41,4 +41,29 @@ test("two runs compare before → after", () => {
 test("a run is its id or its URL", () => {
   assert.equal(runIdOf("https://host.example/runs/artifacts-x-1?tab=1"), "artifacts-x-1")
   assert.equal(runIdOf("artifacts-x-1"), "artifacts-x-1")
+})
+
+test("a timeline shows the Container's own operations in place of the step that waited for them, and what nothing covers", () => {
+  const timeline = timelineOf("run-1", [
+    { type: "workflow_queued", timestamp: at(0) },
+    { type: "workflow_running", timestamp: at(1) },
+    { type: "step_started", timestamp: at(1), stepName: 'file:["test",1,"read"]-1' },
+    { type: "step_completed", timestamp: at(11), stepName: 'file:["test",1,"read"]-1' },
+    { type: "step_started", timestamp: at(11), stepName: 'command:["test",1]:launch-1' },
+    { type: "step_completed", timestamp: at(11.2), stepName: 'command:["test",1]:launch-1',
+      output: { spans: [{ name: "git fetch", start: at(1), end: at(4) }, { name: "setup: pnpm", start: at(6), end: at(11.21) }] } },
+    // The Container's clock is 10 ms ahead: its last part ends after the command began.
+    { type: "wait_started", timestamp: at(11.2), stepName: 'command:["test",1]:result-1' },
+    { type: "wait_completed", timestamp: at(20), stepName: 'command:["test",1]:result-1' },
+  ])
+  assert.deepEqual(timeline.rows.map(row => [row.lane, row.name, row.startMs, row.endMs]), [
+    ["run", "Workflow queued", 0, 1000],
+    ["test", "git fetch", 1000, 4000],
+    ["test", "not covered", 4000, 6000],
+    ["test", "setup: pnpm", 6000, 11210],
+    ["test", "command 1 runs", 11200, 20000],
+  ])
+  assert.equal(timeline.uncoveredMs, 2000)
+  assert.match(renderTimeline(timeline), /░/)
+  assert.match(renderTimeline(timeline), /^total 20\.00 s, not covered: 2\.00 s$/m)
 })

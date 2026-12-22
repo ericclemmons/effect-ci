@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
-  ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
+  ? { url: "data:text/javascript,export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as any;
 const { deleteImages, registry, staleImages } = await import("./host-images.ts");
 

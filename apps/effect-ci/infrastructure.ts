@@ -352,7 +352,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     main: source.kind === "prebuilt" ? join(source.template, "index.js") : join(source.app, "src/standalone-worker.ts"),
     ...(source.kind === "prebuilt" ? { bundle: false } : {}),
     compatibility: { date: "2026-10-07", flags: ["nodejs_compat"] },
-    observability: { enabled: true, headSamplingRate: 1, redactQueryString: true },
+    observability: { enabled: true, headSamplingRate: 1, redactQueryString: true, traces: { enabled: true, headSamplingRate: 1 } },
     // A run's checks share one Workflow invocation: five busy checks used up the default
     // 30 s of CPU in ~2 minutes ("Worker exceeded CPU time limit"). 5 minutes is the maximum.
     limits: { cpuMs: 300_000 },

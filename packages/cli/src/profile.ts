@@ -7,6 +7,8 @@ export interface RunEvent {
   readonly type: string
   readonly timestamp: number
   readonly stepName?: string
+  /** A completed step's result. Only its `spans` are read, and of those only names and times. */
+  readonly output?: unknown
 }
 
 export interface Phase {
@@ -73,6 +75,101 @@ export const profileOf = (runId: string, events: ReadonlyArray<RunEvent>): Profi
   }
   planned.sort((a, b) => (a.name === "plan" ? -1 : b.name === "plan" ? 1 : a.startS - b.startS || a.endS - b.endS))
   return { runId, totalS: seconds(t1 - t0), phases: [...phases, ...planned] }
+}
+
+export interface TimelineRow {
+  /** A check, or `run` for what the host does for the whole run. */
+  readonly lane: string
+  readonly name: string
+  readonly startMs: number
+  readonly endMs: number
+  /** No span says what happened in this time. */
+  readonly uncovered?: true
+}
+export interface Timeline { readonly runId: string; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
+
+/** What a Workflow step does, in words, and whose it is. An unknown step keeps its own name. */
+const stepOf = (stepName: string): { readonly lane: string; readonly name: string } => {
+  const plain = stepName.replace(/-\d+$/, "")
+  const command = /^command:\["((?:[^"\\]|\\.)*)",(\d+)\]((?:#\d+)?):(.+)$/.exec(plain)
+  const laneOf = (job: string) => { const lane = JSON.parse(`"${job}"`) as string; return lane === "project workflow" ? "plan" : lane }
+  if (command) {
+    const [, job, index, again, part] = command
+    const name = part === "result" ? `command ${index} runs` : part === "launch" ? `launch command ${index}` : part === "id" ? `name command ${index}` : `command ${index}: ${part}`
+    return { lane: laneOf(job!), name: again ? `${name} (try ${again.slice(1)})` : name }
+  }
+  const file = /^file:\["((?:[^"\\]|\\.)*)",\d+,"(\w+)"\]$/.exec(plain)
+  if (file) return { lane: laneOf(file[1]!), name: `file ${file[2]}` }
+  const own = /^(slot|start|check|pause):"((?:[^"\\]|\\.)*)"(?:#\d+)?(:granted)?$/.exec(plain)
+  if (own) return { lane: laneOf(own[2]!), name: own[3] ? "wait for a free machine" : { slot: "ask for a free machine", start: "machine start", check: "record the result", pause: "stop the machine" }[own[1]!]! }
+  return { lane: "run", name: plain }
+}
+
+interface Interval { readonly startMs: number; readonly endMs: number }
+/** The parts of `from`–`to` that none of `covered` is in. */
+const gapsIn = (covered: ReadonlyArray<Interval>, from: number, to: number): ReadonlyArray<Interval> => {
+  const gaps: Interval[] = []
+  let at = from
+  for (const { startMs, endMs } of [...covered].sort((a, b) => a.startMs - b.startMs)) {
+    if (startMs > at) gaps.push({ startMs: at, endMs: Math.min(startMs, to) })
+    at = Math.max(at, endMs)
+    if (at >= to) break
+  }
+  if (at < to) gaps.push({ startMs: at, endMs: to })
+  return gaps
+}
+
+/** Every operation of a run with its time: its Workflow's steps, and what their Containers say they did.
+ * A step the Container accounts for is replaced by those parts, and what they leave over is uncovered:
+ * a check's first file read waits for its whole setup and checkout, and is no slow read. */
+export const timelineOf = (runId: string, events: ReadonlyArray<RunEvent>): Timeline => {
+  if (!events.length) return { runId, totalMs: 0, uncoveredMs: 0, rows: [] }
+  const t0 = Math.min(...events.map(event => event.timestamp)), totalMs = Math.max(...events.map(event => event.timestamp)) - t0
+  const started = new Map<string, number>()
+  const steps: TimelineRow[] = [], parts: TimelineRow[] = []
+  const at = (type: string) => events.find(event => event.type === type)?.timestamp
+  const queued = at("workflow_queued"), begun = at("workflow_running") ?? at("workflow_started")
+  if (queued !== undefined && begun !== undefined) steps.push({ lane: "run", name: "Workflow queued", startMs: queued - t0, endMs: begun - t0 })
+  for (const { type, stepName, timestamp, output } of events) {
+    if (!stepName) continue
+    if (/^(step|wait|sleep)_started$/.test(type)) { if (!started.has(stepName)) started.set(stepName, timestamp) }
+    else if (/^(step|wait|sleep)_(completed|failed|errored|timed_out)$/.test(type)) {
+      const { lane, name } = stepOf(stepName)
+      steps.push({ lane, name, startMs: (started.get(stepName) ?? timestamp) - t0, endMs: timestamp - t0 })
+      const spans = typeof output === "object" && output !== null && "spans" in output && Array.isArray(output.spans) ? output.spans as ReadonlyArray<unknown> : []
+      for (const span of spans) if (typeof span === "object" && span !== null && "name" in span && "start" in span && "end" in span
+        && typeof span.name === "string" && typeof span.start === "number" && typeof span.end === "number")
+        parts.push({ lane, name: span.name, startMs: Math.max(0, span.start - t0), endMs: Math.min(totalMs, span.end - t0) })
+    }
+  }
+  // A command's own run is never the Container's preparation, however far apart the two clocks are.
+  const known = steps.filter(step => /^command \d+ runs/.test(step.name) || !parts.some(part => part.lane === step.lane && part.startMs < step.endMs && part.endMs > step.startMs)).concat(parts)
+  // A check's own gaps, from its first operation to its last; then the run's, where no check was there.
+  const rows = [...known]
+  for (const lane of new Set(known.map(row => row.lane).filter(lane => lane !== "run"))) {
+    const own = known.filter(row => row.lane === lane)
+    for (const gap of gapsIn(own, Math.min(...own.map(row => row.startMs)), Math.max(...own.map(row => row.endMs)))) rows.push({ lane, name: "not covered", ...gap, uncovered: true })
+  }
+  rows.push(...gapsIn([...rows], 0, totalMs).map(gap => ({ lane: "run", name: "not covered", ...gap, uncovered: true as const })))
+  rows.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
+  return { runId, totalMs, uncoveredMs: gapsIn(known, 0, totalMs).reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0), rows }
+}
+
+/** The run as a waterfall, a bar for each operation. Those under `leastMs` are counted, not drawn. */
+export const renderTimeline = ({ runId, totalMs, uncoveredMs, rows }: Timeline, leastMs = 100, width = 40): string => {
+  const shown = rows.filter(row => row.endMs - row.startMs >= leastMs), small = rows.filter(row => row.endMs - row.startMs < leastMs)
+  const s = (ms: number) => `${(ms / 1000).toFixed(2)}s`.padStart(8)
+  const lanes = Math.max(3, ...shown.map(row => row.lane.length)), names = Math.max(4, ...shown.map(row => row.name.length))
+  const scale = (ms: number) => Math.round(ms / Math.max(1, totalMs) * width)
+  const sum = (some: ReadonlyArray<TimelineRow>) => (some.reduce((total, row) => total + row.endMs - row.startMs, 0) / 1000).toFixed(2)
+  const covered = small.filter(row => !row.uncovered), gaps = small.length - covered.length
+  return [`run ${runId}`,
+    ...shown.map(row => {
+      const start = Math.min(scale(row.startMs), width - 1)
+      return `${s(row.startMs)} ${s(row.endMs - row.startMs)}  ${row.lane.padEnd(lanes)}  ${row.name.padEnd(names)}  ${" ".repeat(start)}${(row.uncovered ? "░" : "█").repeat(Math.max(1, scale(row.endMs) - start))}`
+    }),
+    ...(covered.length ? [`${covered.length} operations under ${leastMs / 1000} s: ${sum(covered)} s together`] : []),
+    `total ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s${gaps ? ` (${gaps} gaps under ${leastMs / 1000} s not drawn)` : ""}`].join("\n")
 }
 
 const pad = (value: string, width: number) => value.padEnd(width)

@@ -257,6 +257,8 @@ const pushThroughHost = async (options: {
   readonly refspecs: ReadonlyArray<string>
   readonly revision: string
   readonly branch: string
+  /** Show where the time went, when the runs end. */
+  readonly profile?: boolean
   /** A branch pushed alongside: its own run streams too, but never decides this command's result. */
   readonly alongside?: string
 }) => {
@@ -267,18 +269,25 @@ const pushThroughHost = async (options: {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
   })))
+  // Also of a push that failed, and never a reason to fail one.
+  const timelines = options.profile ? await timelinesAfterPush(connection, result.lines) : undefined
+  if (format === "text" && timelines) {
+    const { renderTimeline } = await import("./profile.ts")
+    for (const timeline of timelines) console.log(`\n${renderTimeline(timeline)}`)
+    if (!timelines.length) console.error("effect-ci: --profile: the host named no run it could read")
+  }
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   if (result.status !== 0 || failed) {
     const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
-      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, ...approvals, timings })
+      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, ...approvals, timings, ...(timelines ? { timelines } : {}) })
   }
   const overBudget = await budgetsAfterPush(root, connection, result.lines)
   if (format === "text") for (const failure of overBudget ?? []) console.error(`effect-ci: ✗ budget: ${failure}`)
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision,
-    timings, lines: result.lines, ...approvals, ...(overBudget ? { overBudget } : {}) }))
+    timings, ...(timelines ? { timelines } : {}), lines: result.lines, ...approvals, ...(overBudget ? { overBudget } : {}) }))
 }
 
 /** `ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
@@ -287,18 +296,18 @@ const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: Outp
   if (requested !== undefined && requested !== "text" && requested !== "json")
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push supports --format=text or --format=json")
   const format: OutputFormat = requested ?? detected
-  const force = input.includes("--force") || input.includes("-f")
-  const args = input.filter(arg => !arg.startsWith("--format=") && arg !== "--force" && arg !== "-f")
-  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: ci [--env-file <path>] push [--to <git remote>] [--force] [--format=text|json]
+  const force = input.includes("--force") || input.includes("-f"), profile = input.includes("--profile")
+  const args = input.filter(arg => !arg.startsWith("--format=") && arg !== "--force" && arg !== "-f" && arg !== "--profile")
+  if (args.includes("--help") || args.includes("-h")) return console.log(`Usage: ci [--env-file <path>] push [--to <git remote>] [--force] [--profile] [--format=text|json]
 
 Push HEAD to your host and follow its CI run, which runs the commit in the host's
 container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
 origin when it points at the host, else cloudflare, added on first use). --force
 replaces the host's branch even when it isn't an ancestor of HEAD (a rebased or
-amended branch, or a mirror of one). --env-file loads host settings from a file.`)
+amended branch, or a mirror of one). --profile shows where the run's time went. --env-file loads host settings from a file.`)
   const to = args[0] === "--to" ? args[1] : undefined
-  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>] [--force]")
+  if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>] [--force] [--profile]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push runs inside a Git repository")
   const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -306,7 +315,7 @@ amended branch, or a mirror of one). --env-file loads host settings from a file.
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`${force ? "+" : ""}HEAD:refs/heads/${branch}`],
+  await pushThroughHost({ root, target, env, format, connection, profile, command: "push", refspecs: [`${force ? "+" : ""}HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
@@ -325,15 +334,30 @@ const projectBudgets = async (path: string) => {
   catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${path}: ${error instanceof Error ? error.message : String(error)}`) }
 }
 
+/** The runs a push followed, as the host named them in its output. */
+const runsIn = async (lines: ReadonlyArray<string>) => {
+  const { runIdOf } = await import("./profile.ts")
+  return [...new Set(lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []).map(runIdOf))]
+}
+
+/** After a push: where the time of each run it followed went. A run still going, or that can't be read, is left out. */
+const timelinesAfterPush = async (connection: ReturnType<typeof hostConnection>, lines: ReadonlyArray<string>) => {
+  const { timelineOf } = await import("./profile.ts")
+  const read = await Promise.all((await runsIn(lines)).map(async id => {
+    const events = await runEvents(connection, id, AbortSignal.timeout(10_000)).catch(() => undefined)
+    return events ? [timelineOf(id, events)] : []
+  }))
+  return read.flat()
+}
+
 /** After a push: the runs it followed against the project's budgets. Said, never fatal: the commit
  * already landed, and one run's times are noisy. `ci profile <runs> --budgets` is the check that fails. */
 const budgetsAfterPush = async (root: string, connection: ReturnType<typeof hostConnection>, lines: ReadonlyArray<string>) => {
   try {
     const budgets = await projectBudgets(join(root, budgetsFile))
     if (!budgets) return undefined
-    const { runIdOf } = await import("./profile.ts")
     const { checkBudgets, phasesOf } = await import("./budgets.ts")
-    const ids = [...new Set(lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []).map(runIdOf))]
+    const ids = await runsIn(lines)
     const failures: string[] = []
     for (const id of ids) {
       // A run still going (its event stream stays open), or one the host can't read: not judged.
@@ -355,15 +379,16 @@ const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: O
   if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile <run> [<after run>] [--format=text|json]
        ci [--env-file <path>] profile <run>... --budgets[=<file>] [--format=text|json]
 
-Show where a host run's time went: checkout, plan, and each check's preparation
-(its Container's start, clone and install) and its own command. A run is its id
-or its URL (ci push prints it). With two runs, compare them before → after.
+Show where a host run's time went: every operation with its start and its time,
+and the time none of them covers. A run is its id or its URL (ci push prints it;
+ci push --profile shows this when the run ends). With two runs, compare their
+phases before → after.
 --budgets fails when the runs' median time in a phase is over its budget in
 .agents/budgets.json. Give three runs, so one slow Container fails nothing.
 A Container start over 2 s is cold: listed apart, not counted.`)
   const budgetsFlag = input.find(arg => arg === "--budgets" || arg.startsWith("--budgets="))
   if (runs.length < 1 || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile <run> [<after run>], or ci profile <run>... --budgets")
-  const { profileOf, renderProfile, runIdOf } = await import("./profile.ts")
+  const { profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } = await import("./profile.ts")
   if (budgetsFlag) {
     const path = budgetsFlag.includes("=") ? resolve(cwd, budgetsFlag.slice("--budgets=".length)) : join(gitOptional(cwd, "rev-parse", "--show-toplevel") ?? cwd, budgetsFile)
     const budgets = await projectBudgets(path)
@@ -377,9 +402,10 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     return
   }
   const connection = hostConnection(cwd)
-  const profiles = await Promise.all(runs.map(async run => profileOf(runIdOf(run), await runEvents(connection, runIdOf(run)))))
-  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
-  else console.log(renderProfile(profiles[0]!, profiles[1]))
+  const read = await Promise.all(runs.map(async run => ({ id: runIdOf(run), events: await runEvents(connection, runIdOf(run)) })))
+  const profiles = read.map(({ id, events }) => profileOf(id, events)), timelines = read.map(({ id, events }) => timelineOf(id, events))
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles, timelines }))
+  else console.log(profiles[1] ? renderProfile(profiles[0]!, profiles[1]) : renderTimeline(timelines[0]!))
 }
 
 /** `ci merge [-m <message>] [--into <branch>] [--to <remote>]`: land the current branch on

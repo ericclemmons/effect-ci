@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
@@ -125,42 +126,42 @@ export const imageNeeds = [
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
  * published CLI at this host's version: the same `effect-ci run`. */
-export const standaloneSetup = (cliVersion: string) => [
-  "set -eu",
-  imageNeeds,
+const setupItems = (cliVersion: string): ReadonlyArray<readonly [item: string, ...script: ReadonlyArray<string>]> => [
+  ["check the image", "set -eu", imageNeeds],
   // The second list is what ubuntu-latest has, the slim image lacks, and many projects use (14 MB): pnpm 11
   // can't start without libatomic. An image without apt keeps what it has.
-  "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
+  ["system packages (git, curl, python3)", "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
   "if command -v apt-get >/dev/null; then for t in jq ps ssh unzip xz zip zstd; do command -v $t >/dev/null || m=1; done; ldconfig -p | grep -q 'libatomic\\.so\\.1' || m=1; fi",
   "if [ -n \"$m\" ]; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 jq libatomic1 openssh-client procps unzip xz-utils zip zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 jq libatomic1 openssh-client procps unzip xz-utils zip zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi"],
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
-  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`,
+  ["Effect CI", `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`],
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
-  `[ -d "$(npm root --global)/miniflare" ] || npm install --global --no-fund --no-audit --loglevel=error ${localIsolatePeers.join(" ")}`,
-  "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1",
+  ["Miniflare", `[ -d "$(npm root --global)/miniflare" ] || npm install --global --no-fund --no-audit --loglevel=error ${localIsolatePeers.join(" ")}`],
+  ["pnpm", "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1"],
   // The CLI's Linux tracer: the host traces each check's reads to supersede it by inputs.
-  "t=\"$(npm root --global)/effect-ci/trace/linux-x64/effect-ci-trace\"; [ -x /usr/local/bin/effect-ci-trace ] || [ ! -x \"$t\" ] || ln -sf \"$t\" /usr/local/bin/effect-ci-trace",
+  ["link the tracer", "t=\"$(npm root --global)/effect-ci/trace/linux-x64/effect-ci-trace\"; [ -x /usr/local/bin/effect-ci-trace ] || [ ! -x \"$t\" ] || ln -sf \"$t\" /usr/local/bin/effect-ci-trace"],
   // CI.Toolchain.node and CI.Toolchain.mise run Mise: the release Dockerfile.standalone
   // and local recipes pin, checked against its published SHA-256. Containers are linux/amd64.
-  "command -v mise >/dev/null || { curl -fsSL -o /tmp/mise https://github.com/jdx/mise/releases/download/v2026.9.11/mise-v2026.9.11-linux-x64 && " +
+  ["mise", "command -v mise >/dev/null || { curl -fsSL -o /tmp/mise https://github.com/jdx/mise/releases/download/v2026.9.11/mise-v2026.9.11-linux-x64 && " +
     "echo '6e39ee1ffa926a1f64814efbf1d26c3f617255e2a6ba6152e3c8a5135fa5a35f  /tmp/mise' | sha256sum -c --quiet - && " +
-    "install -m 755 /tmp/mise /usr/local/bin/mise && rm /tmp/mise; }",
-  "mkdir -p /workspace && chown node:node /workspace",
+    "install -m 755 /tmp/mise /usr/local/bin/mise && rm /tmp/mise; }"],
+  ["workspace folder", "mkdir -p /workspace && chown node:node /workspace"],
   // As actions/checkout does on ubuntu-latest: git in a check trusts the checkout,
   // whoever owns it (a test's `git show` failed with "dubious ownership").
-  "git config --system --get-all safe.directory | grep -qx '\\*' || git config --system --add safe.directory '*'",
+  ["git settings", "git config --system --get-all safe.directory | grep -qx '\\*' || git config --system --add safe.directory '*'"],
   // The installed vp hands `vp run` to each project's own vite-plus.
-  "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +
+  ["Vite+", "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +
     "su node -s /bin/sh -c 'HOME=/home/node CI=1 VP_VERSION=1.6.0 VP_HOME=/home/node/.vite-plus VP_NODE_MANAGER=no VP_PM_MANAGER=no bash /tmp/install-vp.sh >/dev/null' && " +
     "rm /tmp/install-vp.sh; fi",
-  "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp",
-].join("\n");
+  "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp"],
+];
+export const standaloneSetup = (cliVersion: string) => setupItems(cliVersion).flatMap(([, ...script]) => script).join("\n");
 
 export const standaloneContainerOptions = {
   image: "workspace",
@@ -189,7 +190,8 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   ...standaloneContainerOptions,
   image,
   user: "node",
-  setupCommand: standaloneSetup(cliVersion),
+  // The same, saying when each item starts (`--profile`). An image built with it needs no times.
+  setupCommand: timedSetup(setupItems(cliVersion).map(([item, ...script]) => [item, script.join("\n")])),
   startCommand: `${startOvercommit}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would

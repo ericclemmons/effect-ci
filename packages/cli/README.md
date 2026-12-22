@@ -525,7 +525,7 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci profile <run> [<after run>]` | Show where a host run's time went: checkout, plan, and each check's preparation and its own command. Give two runs to compare them before → after. A run is its id or the URL `ci push` prints. |
+| `ci profile <run> [<after run>]` | Show where a host run's time went: every operation, and the time none of them covers. `ci push --profile` shows it when the run ends. Give two runs to compare them before → after. A run is its id or the URL `ci push` prints. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |

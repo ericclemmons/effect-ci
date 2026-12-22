@@ -26,6 +26,7 @@ const compiled = await build({
       export class DurableObject { constructor(ctx,env){this.ctx=ctx;this.env=env;} }
       export class WorkerEntrypoint extends DurableObject {}
       export class WorkflowEntrypoint extends DurableObject {}
+      export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};
     ` }));
   } }],
 });
@@ -62,7 +63,7 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   class Forking extends WorkspaceContainer {
     constructor() { super({ container, exports: {}, waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
       storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: any, value: unknown) => { stored.set(key, value); }, delete: async () => true } }, {}); }
-    async checkout() { events.push("checkout"); }
+    async checkOut() { events.push("checkout"); }
   }
   const fork = new Forking();
   const options = { setupCommand: "the setup" };
@@ -74,6 +75,10 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   finishSetup();
   await checkedOut;
   assert.deepEqual(events, ["start", "setup done", "checkout"]);
+  // What it did, for `--profile`; taken once.
+  const names = () => (fork as any).spans.take().map((span: { name: string }) => span.name);
+  assert.deepEqual(names(), ["machine start (includes image pull)"]);
+  assert.deepEqual(names(), []);
   await Promise.all(background);
 });
 
@@ -144,7 +149,7 @@ test("the first checks after a deploy each run the host's setup; one other Conta
         return { exitCode: argv[0] === "test" ? 1 : 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
       } }) };
     class Checking extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); }
-      async checkout() { events.push(label + " checks out"); } }
+      async checkOut() { events.push(label + " checks out"); } }
     const made = new Checking({ container, exports: { WorkspaceContainer: { idFromName: (id: string) => id, get: object } },
       waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
       storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
