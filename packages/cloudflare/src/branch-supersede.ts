@@ -587,6 +587,9 @@ export interface CheckoutBefore {
 /** Where a host's install leaves its `InstallTrace`, one line of JSON. */
 export const installTracePath = "/workspace/.effect-ci-install.json"
 
+/** The most bytes a check's trace, and what its install read, may have: above it the check counts for no other commit. */
+export const traceLimit = 2 * 1024 * 1024
+
 /** Writes the state of the checkout for `checkoutBefore`; without its last line it isn't whole. */
 const describeCheckout = (root: string, path: string) =>
   `mkdir -p .effect-ci/cache; { [ -s ${installTracePath} ] && cat ${installTracePath} || echo null; ` +
@@ -997,7 +1000,9 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
       `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath)}(exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
-    `else /bin/sh -c ${quote(check.command)}; fi`)
+    `else /bin/sh -c ${quote(check.command)}; fi` +
+    // The Object that reads these has 128 MB, for all the checks it shares it with.
+    `; status=$?; [ "$(cat .effect-ci/cache/supersede-* 2>/dev/null | wc -c)" -le ${traceLimit} ] || ${leave("it and its install read too many files to compare")}exit $status`)
   let current = check.commit
   let finished = false
   /** A new branch head: the check keeps running for it, or it is superseded. */
