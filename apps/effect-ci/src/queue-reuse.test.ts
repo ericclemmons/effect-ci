@@ -1,5 +1,5 @@
-// Each queued commit reruns every check, and main's run takes the passes that landed it: the host's real
-// run (EffectCIWorkflow) of each candidate, with each check's real supersession in its Container.
+// A changed push reruns only what changed, in the merge queue too: the host's real run
+// (EffectCIWorkflow) of each candidate, with each check's real supersession in its Container.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
@@ -41,7 +41,7 @@ const storage = (records: string[] = []) => {
   } as unknown as ConstructorParameters<typeof BranchState>[0];
 };
 
-test("a queued commit reruns every check, whatever landed before it: no earlier record decides a landing", async () => {
+test("a queued commit that changes only b/ reruns only check-b; after a failed commit too", async () => {
   const { commit, artifacts } = repository();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
@@ -71,9 +71,9 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
   assert.deepEqual(await push(first, { queue: false }), [], "main's run takes the passes that landed it");
   await push(commit({ ...files, "b/input.txt": "broken" }), { fails: "check-b" });
   const second = commit({ ...files, "b/input.txt": "2" });
-  assert.deepEqual(await push(second), ["check-a", "check-b"]);
+  assert.deepEqual(await push(second), ["check-b"], "check-a read nothing the push changed");
   assert.deepEqual(await push(second, { queue: false }), []);
-  assert.deepEqual(await push(commit({ ...files, "b/input.txt": "2" })), ["check-a", "check-b"], "an empty commit too");
+  assert.deepEqual(await push(commit({ ...files, "b/input.txt": "2" })), [], "an empty commit runs nothing");
 });
 
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));

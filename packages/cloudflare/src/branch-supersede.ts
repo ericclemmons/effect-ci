@@ -69,6 +69,8 @@ export interface CheckAttempt {
   readonly inTurn?: true
   /** Another run of its step was still going while it ran: which of them shipped last is unknown. */
   readonly overlapped?: true
+  /** A queue candidate's: an earlier landing's pass, so it says nothing of what the default branch did since. */
+  readonly reused?: true
   /** The Object whose Container runs it (`WorkspaceContainer.stopCheck`). */
   readonly container?: string
   /** Why a waiting run stopped waiting for it: its run ended without its result. */
@@ -92,6 +94,8 @@ export interface BranchCoordinatorApi {
   ahead(id: string): Promise<CheckAttempt | undefined>
   /** The first of `commits` that passed `step`, or that a pass of it counts for. */
   passedFor(step: string, commits: ReadonlyArray<string>): Promise<string | undefined>
+  /** Whether `step` ever ran here, with any command and image. */
+  ran(step: string): Promise<boolean>
   /** The commits the branch ran since attempt `id`, and the newest run's number. Undefined when its pass
    * can't count: another run of its step went alongside it or after it, or too many commits ran since. */
   since(id: string): Promise<{ readonly commits: ReadonlyArray<string>; readonly through: number } | undefined>
@@ -125,6 +129,8 @@ const outputLimit = 32 * 1024
 const readsLimit = 1024 * 1024
 const keptAttempts = 20
 const keptRuns = 50
+/** How many landings back a queued commit looks for a check's last pass: one read each. */
+const landingsLimit = 20
 
 const capped = (result: CheckResult): CheckResult => ({
   exitCode: result.exitCode,
@@ -204,6 +210,10 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   async passedFor(step: string, commits: ReadonlyArray<string>): Promise<string | undefined> {
     const { passed } = await this.#step(step)
     return commits.find(commit => passed.includes(commit))
+  }
+
+  async ran(step: string): Promise<boolean> {
+    return (await this.#step(step)).last !== undefined
   }
 
   async head(): Promise<string | undefined> {
@@ -413,7 +423,7 @@ export interface SupersedeOptions {
   readonly landedFrom?: BranchCoordinatorApi
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
-  readonly landings?: () => Promise<ReadonlyArray<BranchCoordinatorApi>>
+  readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
   /** Whether a run still goes; it throws when it can't tell. One stopped from outside (a dashboard, `cf`)
    * never says that it ended. */
   readonly alive?: (run: string) => Promise<boolean>
@@ -504,7 +514,7 @@ export const branchSupersede = (options: {
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
-      .map(commit => queueCoordinator(options.namespace, options.repository, queue.base, commit)) } : {}),
+      .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, queue.base, commit) })) } : {}),
     ...(options.variables ? { variables: options.variables } : {}),
     ...(options.forced ? { forced: true } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {}),
@@ -803,33 +813,41 @@ const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, ch
 }
 
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */
-const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt, result: CheckResult, why: string): Promise<CheckResult> => {
+const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt, result: CheckResult, why: string, reused = false): Promise<CheckResult> => {
   const id = `${check.run}\n${proven.key}`
-  await options.coordinator.start({ ...proven, id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
+  await options.coordinator.start({ ...proven, ...(reused ? { reused } : {}), id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
   await options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) })
   await checkLog(options, check)(why)
   return result
 }
 
 /** The merge queue passed this exact commit and landed it: that pass is this run's, recorded on
- * this branch as its own. Undefined unless `landedFrom` (main's run of a landed commit) holds one. */
+ * this branch as its own. Undefined unless `landedFrom` (main's run of a landed commit) holds one that ran
+ * there: for one the queue reused, main's own records say whether anything else ran since. */
 const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
   if (!options.landedFrom) return undefined
   const proven = await options.landedFrom.latest(checkKey(options, check), check.run)
-  if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit || await changedVariable(options, proven, check) !== undefined) return undefined
+  if (proven?.state !== "passed" || proven.reused || !proven.result || proven.commit !== check.commit || await changedVariable(options, proven, check) !== undefined) return undefined
   return adopt(options, check, proven, proven.result, `passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
 }
 
 /** A merge queue run's first look at a check: the last candidate that landed with an attempt at it.
- * Its pass counts when this commit changed nothing it read. Main's own runs don't count: a step may
- * do less on a push than in the queue. */
+ * Its pass counts when neither this commit nor any that landed since changed what it read, as on a branch
+ * (`changedSince`). Main's own runs don't count: a step may do less on a push than in the queue. */
 const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
-  for (const landed of await options.landings?.() ?? []) {
-    const proven = await landed.latest(checkKey(options, check), check.run)
-    if (!proven) continue
+  const since = [check.commit]
+  for (const { commit, coordinator } of await options.landings?.() ?? []) {
+    const proven = await coordinator.latest(checkKey(options, check), check.run)
+    if (!proven) {
+      // The step ran there in another image or with another command.
+      if (await coordinator.ran(checkStep(check))) return undefined
+      since.push(commit)
+      continue
+    }
     if (proven.state !== "passed" || !proven.result) return undefined
-    if (Supersede.changedInput(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined || await changedVariable(options, proven, check) !== undefined) return undefined
-    return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`)
+    if (await changedVariable(options, proven, check) !== undefined) return undefined
+    for (const by of since) if (Supersede.changedInput(proven.reads, await options.changes(proven.commit, by)) !== undefined) return undefined
+    return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`, true)
   }
   return undefined
 }
