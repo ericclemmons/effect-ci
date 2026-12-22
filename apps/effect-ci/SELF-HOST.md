@@ -326,7 +326,7 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - a `CI.image` without Node.js, `apt-get` or a `node` user, or built from the repository's root
+  - a `CI.image` built from the repository's root, or whose directory changes with every commit
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
@@ -725,6 +725,7 @@ locally too. A run starts only in an image built from its own commit's
 Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
 never rebuilt, and a branch can't choose the image `main` runs in. Give the
 Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
+The image needs Node.js, a `node` user, and either `apt-get` or Git, curl and Python 3: without them its checks fail.
 A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. When only a later step asks for it, the checks before that step run first, in the
