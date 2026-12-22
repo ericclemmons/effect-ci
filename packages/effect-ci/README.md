@@ -4,9 +4,10 @@ Typed CI workflows you run locally, from coding agents, or on your own
 Cloudflare-hosted Effect CI.
 
 ```sh
-pnpx effect-ci list             # package.json scripts / Vite+ tasks become actions
-pnpx effect-ci run build
-pnpm add -D effect-ci           # for the SDK, when you write a workflow
+npm install --global cf effect-ci
+ci list                         # package.json scripts / Vite+ tasks become actions
+ci run build
+npm install -D effect-ci        # for the SDK, when you write a workflow
 ```
 
 Authored workflows import the SDK from this package. `CI.workspace` is the
@@ -30,8 +31,8 @@ export default CI.on({
 ## Remote host
 
 ```sh
-pnpm exec effect-ci login https://effect-ci.<you>.workers.dev   # cf access login; remembers the host
-pnpm exec effect-ci push                                        # push HEAD to Cloudflare Artifacts and follow the run
+ci login https://effect-ci.<you>.workers.dev   # cf access login; remembers the host
+ci push                                        # push HEAD to Cloudflare Artifacts and follow the run
 ```
 
 The host comes from `EFFECT_CI_REMOTE_URL` (shell, `.env`, `.env.local`), then
@@ -42,7 +43,7 @@ the host saved by `effect-ci login` (`~/.config/effect-ci/config.json`).
 Agents skip the browser with an Access service token:
 
 ```sh
-CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… pnpm exec effect-ci push --format=json
+CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… ci push --format=json
 ```
 
 Requires Node.js 24 or newer.
