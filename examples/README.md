@@ -38,7 +38,6 @@ add Effect CI to [an existing app](./zero-config).
 [API](../packages/ci/APPROVAL.md)
 
 - [Approve a deploy in GitHub before it ships](./hitl-deploy)
-- [Approve or reject a release in Slack](./cloudflare-hitl-release)
 - [Ask for approval in the middle of a step](./approval-split)
 - [Publish to npm with your npm 2FA as the approval](./npm-publish)
 

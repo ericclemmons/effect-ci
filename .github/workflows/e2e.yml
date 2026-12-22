@@ -907,14 +907,9 @@ jobs:
           EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci/app build
           EFFECT_CI_PROFILE=demo pnpm --filter @effect-ci/app exec cf deploy --prebuilt --dry-run
           pnpm --filter @effect-ci/example-runner exec cf deploy --dry-run
-          pnpm --filter effect-ci-cloudflare-hitl-release-fixture exec cf deploy --dry-run
           pnpm --filter effect-ci-artifacts-source-fixture exec cf deploy --dry-run
           pnpm --filter @effect-ci/repair-ai exec cf deploy --dry-run
           pnpm --filter @effect-ci/containerless-site exec cf deploy --dry-run
-      - name: Verify Cloudflare HITL locally
-        env:
-          EFFECT_CI_APPROVAL: approved
-        run: pnpm effect-ci --workflow examples/cloudflare-hitl-release/.agents/ci.ts
       - name: Verify signed dispatch and duplicate delivery
         run: node --test examples/github-cloudflare-ci/.agents/ci/tests/webhook.test.ts
       # The tests under packages/, apps/ and test/apps/ run in the main check (scripts/test.ts), not again here.
