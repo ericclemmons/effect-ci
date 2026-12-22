@@ -1,4 +1,4 @@
-// The branch a repository protects is its default one: the first branch pushed to it, and no push changes it.
+// The branch a repository protects is its project's default one, whichever is pushed first, and no push changes it.
 // A real `git` client, and real Git storage that answers like Artifacts (git-host.test-support.ts).
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -53,26 +53,74 @@ test("a first push whose checks fail still sets the protected branch: the next p
   assert.equal(storageGit("symbolic-ref", "HEAD"), "refs/heads/master");
 });
 
-test("two first pushes at once: one branch is protected, the other is an ordinary one", async t => {
-  const { commit, push, storageHead, storageGit, close } = await setup();
-  t.after(close);
-  const red = commit("broken");
-  const results = await Promise.all(["one", "two"].map(name => push(`HEAD:refs/heads/${name}`)));
+/** Nothing red lands on `name`, and nobody deletes it; good commits land. */
+const isProtected = async ({ commit, push, storageHead }: Awaited<ReturnType<typeof setup>>, name: string) => {
+  const good = commit(`good on ${name}`);
+  let result = await push(`HEAD:refs/heads/${name}`);
+  assert.equal(result.status, 0, result.output);
+  commit("broken change");
+  result = await push(`HEAD:refs/heads/${name}`);
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /checks failed/, result.output);
+  result = await push(`:refs/heads/${name}`);
+  assert.match(result.output, new RegExp(`${name} is protected: it cannot be deleted`), result.output);
+  assert.equal(storageHead(`refs/heads/${name}`), good);
+};
+
+/** `ci push` of the branch checked out in `work`. */
+const ciPush = ({ dir, work, port, run }: Awaited<ReturnType<typeof setup>>) =>
+  run(work, [join(import.meta.dirname, "../../../packages/cli/src/effect-ci.ts"), "push", "--format=text"], { command: process.execPath, env: {
+    PATH: process.env.PATH!, HOME: dir, GIT_CONFIG_GLOBAL: join(dir, "gitconfig"), EFFECT_CI_NO_LOCAL: "1",
+    EFFECT_CI_REMOTE_URL: `http://127.0.0.1:${port}`, EFFECT_CI_REMOTE_TOKEN: "push-token" } });
+
+for (const feature of ["good feature", "broken feature"]) {
+  test(`git push of a ${feature} first: main is protected all the same`, async t => {
+    const context = await setup();
+    t.after(context.close);
+    context.commit(feature);
+    const result = await context.push("HEAD:refs/heads/feature");
+    assert.deepEqual(result.output.match(protects)?.slice(1), ["app", "main"], result.output);
+    await isProtected(context, "main");
+  });
+
+  for (const [name, known] of [["main", "its own branch"], ["master", "its own branch"], ["master", "origin"], ["trunk", "origin"]] as const)
+    test(`ci push of a ${feature} first, in a project on ${name}, known from ${known}: ${name} is protected`, async t => {
+      const context = await setup(), { work, commit } = context;
+      t.after(context.close);
+      git(work, "remote", "add", "cloudflare", context.remote);
+      const first = commit("first");
+      if (known === "origin") {
+        // As a clone has it; a local branch of another name says nothing.
+        git(work, "remote", "add", "origin", "https://github.invalid/acme/app.git");
+        git(work, "update-ref", `refs/remotes/origin/${name}`, first); git(work, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${name}`);
+      } else git(work, "branch", "-M", name);
+      git(work, "checkout", "-q", "-b", "feature");
+      commit(feature);
+      const result = await ciPush(context);
+      assert.deepEqual(result.output.match(protects)?.slice(1), ["app", name], result.output);
+      assert.equal(context.storageGit("symbolic-ref", "--short", "HEAD"), name);
+      await isProtected(context, name);
+    });
+}
+
+test("two first pushes at once: main is protected, and so it stays", async t => {
+  const context = await setup();
+  t.after(context.close);
+  context.commit("broken");
+  const results = await Promise.all(["one", "main"].map(name => context.push(`HEAD:refs/heads/${name}`)));
   assert.equal(results.filter(({ output }) => protects.test(output)).length, 1, results.map(({ output }) => output).join("\n"));
-  const head = storageGit("symbolic-ref", "--short", "HEAD"), other = head === "one" ? "two" : "one";
-  assert.equal(storageHead(`refs/heads/${head}`), undefined, "the protected one never held the red commit");
-  assert.equal(storageHead(`refs/heads/${other}`), red);
+  assert.equal(context.storageHead("refs/heads/main"), undefined);
+  await isProtected(context, "main");
 });
 
-test("several branches in a first push: main is protected, else master, else the first", async t => {
-  for (const [names, expected] of [[["a", "main", "master"], "main"], [["a", "master"], "master"], [["b", "a"], undefined]] as const) {
+test("several branches in a first push: main is protected, else master, else main", async t => {
+  for (const [names, expected] of [[["a", "main", "master"], "main"], [["a", "master"], "master"], [["b", "a"], "main"]] as const) {
     const { commit, push, storageGit, close } = await setup();
     t.after(close);
     commit("first");
     const result = await push(...names.map(name => `HEAD:refs/heads/${name}`));
     assert.equal(result.status, 0, result.output);
-    const head = storageGit("symbolic-ref", "--short", "HEAD");
-    if (expected) assert.equal(head, expected); else assert.ok((names as ReadonlyArray<string>).includes(head));
+    assert.equal(storageGit("symbolic-ref", "--short", "HEAD"), expected);
   }
 });
 
@@ -84,7 +132,7 @@ test("a repository that exists keeps main: a push to master says why nothing lan
   let result = await push("HEAD:refs/heads/master");
   assert.equal(result.status, 0, result.output);
   assert.doesNotMatch(result.output, protects);
-  assert.match(result.output, /nothing lands from master: this repository's protected branch is main, which has no commit yet\. To land there: git push <remote> master:main/);
+  assert.match(result.output, /nothing lands from master: this repository's protected branch is main, which has no commit yet\. If master is what you deploy: git push <remote> master:main/);
   assert.equal(storageGit("symbolic-ref", "HEAD"), "refs/heads/main");
   assert.equal((await push("HEAD:refs/heads/main")).status, 0);
   assert.ok(storageHead("refs/heads/main"));
@@ -93,16 +141,15 @@ test("a repository that exists keeps main: a push to master says why nothing lan
   assert.doesNotMatch(result.output, /nothing lands/);
 });
 
-test("a first push without a branch that can be protected creates nothing and says so", async t => {
-  const { work, commit, push, close } = await setup();
-  t.after(close);
-  commit("first");
-  git(work, "tag", "v1");
-  const tag = await push("v1");
-  assert.match(tag.output, /! \[remote rejected\] v1 -> v1 \(push main \(or master\) first: a new repository's first branch becomes its protected one\)/, tag.output);
-  // Artifacts takes no such name for a default branch.
-  assert.match((await push("HEAD:refs/heads/fix#12")).output, /push main \(or master\) first/);
-  const result = await push("HEAD:refs/heads/trunk", "v1");
-  assert.equal(result.status, 0, result.output);
-  assert.equal(result.output.match(protects)?.[2], "trunk");
+test("a first push of a tag, or of a branch no repository can have as its default, protects main", async t => {
+  for (const refspec of ["v1", "HEAD:refs/heads/fix#12"]) {
+    const context = await setup();
+    t.after(context.close);
+    context.commit("first");
+    git(context.work, "tag", "v1");
+    const result = await context.push(refspec);
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.output.match(protects)?.[2], "main");
+    await isProtected(context, "main");
+  }
 });

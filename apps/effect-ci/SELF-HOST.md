@@ -364,9 +364,10 @@ reaches `approval.request(…)` prints the request and its approval URL on the
 push; `effect-ci push` asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
 
-The first branch you push to a new repository becomes its default branch, the
-protected one: `main`, `master` or any other. Pushed together, `main` or `master`
-goes first. It can't be changed later: push to a new repository name instead.
+A new repository protects your project's default branch, whichever branch you push
+first. `effect-ci push` reads it from `origin`, else takes your `main` or `master`.
+Plain `git push` protects `main`, or `master` when that is what you push. The push
+says which. It can't be changed later: push to a new repository name instead.
 
 Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.

@@ -107,6 +107,14 @@ export interface PushResult {
   readonly approvals: ReadonlyArray<PushApproval>
 }
 
+/** The project's default branch, which a host's new repository protects: its origin's, else the `main` or `master` it pushes or has. */
+export const projectDefaultBranch = (root: string, refspecs: ReadonlyArray<string>): string | undefined => {
+  const origin = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")?.match(/^refs\/remotes\/origin\/(.+)$/)?.[1]
+  const names = ["main", "master"]
+  return origin ?? names.find(name => refspecs.some(refspec => refspec.endsWith(`:refs/heads/${name}`))) ??
+    names.find(name => ["heads", "remotes/origin"].some(where => git(root, "rev-parse", "--verify", "--quiet", `refs/${where}/${name}`)))
+}
+
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
 export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
   /** Other output came after the lines that introduced it: another request's prompt, or another run's lines. */
@@ -116,7 +124,8 @@ export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
  * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking. */
 export const gitPush = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
   show: boolean, onApproval?: OnPushApproval): Promise<PushResult> => new Promise((resolve, reject) => {
-  const child = spawn("git", ["push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
+  const branch = projectDefaultBranch(root, refspecs)
+  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch}`] : []), "push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()

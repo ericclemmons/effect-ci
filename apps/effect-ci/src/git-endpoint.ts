@@ -6,8 +6,8 @@
 // branch is protected: its push is parked on a candidate ref and joins the
 // branch's merge queue (merge-queue.ts), which stacks it on the commits ahead of
 // it and lands it once it passed; otherwise Git reports
-// `! [remote rejected] main -> main (<reason>)`. The first branch pushed to a new repository is its
-// default branch, and no push changes it.
+// `! [remote rejected] main -> main (<reason>)`. A new repository's default branch is its
+// project's (`protectedBranch`), and no push changes it.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
@@ -182,25 +182,22 @@ const existing = (binding: Artifacts, repo: string): Promise<ArtifactsRepo | und
 const emptyRepository = concat(pkt("# service=git-receive-pack\n"), flush,
   pkt(`${zero} capabilities^{}\0report-status side-band-64k delete-refs ofs-delta atomic quiet object-format=sha1 agent=effect-ci\n`), flush);
 
-/** The branch a first push makes the default, protected one, as on GitHub: the first pushed. Of several at
- * once (`git push --all` sends them by name), `main` or `master`. */
-const firstBranch = (updates: ReadonlyArray<RefUpdate>): string | undefined => {
-  const branches = updates.filter(({ ref, after }) => ref.startsWith("refs/heads/") && after !== zero).map(({ ref }) => ref.slice(11))
-    // What Artifacts takes as a default branch; Git allows more (`fix#12`).
-    .filter(name => /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(name) && !name.includes("..") && !/[/.]$/.test(name));
-  return ["main", "master"].find(name => branches.includes(name)) ?? branches[0];
+/** The default branch of a repository its first push creates, protected from then on: the project's own, which `ci push`
+ * names (packages/cli/src/push.ts); else `main` or `master` when the push brings it; else `main`. Never another branch
+ * because it came first: the project's real one would be left without checks, for good. */
+const protectedBranch = (updates: ReadonlyArray<RefUpdate>, project: string | null): string => {
+  // What Artifacts takes as a default branch; Git allows more (`fix#12`).
+  if (project && /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(project) && !project.includes("..") && !/[/.]$/.test(project)) return project;
+  return ["main", "master"].find(name => updates.some(({ ref, after }) => ref === `refs/heads/${name}` && after !== zero)) ?? "main";
 };
 
-/** Answers a push without a branch that can be the default one to a repository that doesn't exist: nothing is created. */
+/** Answers a push that asks nothing of a repository that doesn't exist, and creates none. */
 const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>) => {
   const headers = { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" };
-  // Git probes a large push with an empty request first.
   if (!updates.length) return new Response(new Uint8Array(), { headers });
-  // `ci setup` before the first push.
-  const setup = updates.every(({ ref }) => ref.startsWith(setupRefs));
-  const answer = report("ok", updates.map(({ ref }) => setup ? { ref } : { ref, error: "push main (or master) first: a new repository's first branch becomes its protected one" }));
+  const answer = report("ok", updates.map(({ ref }) => ({ ref })));
   if (!capabilities.includes("side-band-64k")) return new Response(answer, { headers });
-  return new Response(concat(...(setup ? [band(2, encoder.encode("effect-ci: nothing has landed yet: the first push installs, and the commit it lands builds the project's image\n"), 65520)] : []),
+  return new Response(concat(band(2, encoder.encode("effect-ci: nothing has landed yet: the first push installs, and the commit it lands builds the project's image\n"), 65520),
     band(1, answer, 65520), flush), { headers });
 };
 
@@ -218,12 +215,13 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
   let made: string | undefined;
   if (!repository) {
     if (service !== "git-receive-pack") return new Response(`Repository ${repo} not found\n`, { status: 404 });
-    // Its default branch is set only when it is created, and it is the branch the first push brings: not known yet.
+    // Its default branch is set only when it is created, and what the push brings isn't known yet.
     if (request.method === "GET") return new Response(emptyRepository, { headers: { "content-type": "application/x-git-receive-pack-advertisement", "cache-control": "no-cache" } });
     const body = new Uint8Array(await request.arrayBuffer());
     const { updates, capabilities } = parseReceivePack(body);
-    const branch = firstBranch(updates);
-    if (!branch) return noRepository(updates, capabilities);
+    // Git probes a large push with an empty request first; `ci setup` may come before the first push.
+    if (updates.every(({ ref }) => ref.startsWith(setupRefs))) return noRepository(updates, capabilities);
+    const branch = protectedBranch(updates, request.headers.get("effect-ci-default-branch"));
     // One creation wins. A push that comes second is one to an existing repository, whose branch is set.
     const failed = await binding.create(repo, { setDefaultBranch: branch }).then(() => undefined, (error: unknown) => ({ error }));
     repository = await existing(binding, repo);
@@ -357,7 +355,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     if (branches.length && !gated.length) tasks.push((async () => {
       if (await branchHead(context.environment, repo, defaultBranch) !== zero) return;
       const pushed = branches[0]!.ref.slice(11);
-      progress(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. To land there: git push <remote> ${pushed}:${defaultBranch}`);
+      progress(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
     })().catch(error => console.warn("[git] default branch not read", String(error))));
     // `ci setup`: build the project's image, and say so until it is ready.
     for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
