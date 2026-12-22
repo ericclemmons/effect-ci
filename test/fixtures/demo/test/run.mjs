@@ -47,7 +47,7 @@ const result = JSON.parse(
   }),
 );
 const buildFinishedAt = new Date().toISOString();
-if (!result.ok || result.plan.nodes.some((node) => node.status !== "complete"))
+if (!result.ok || result.reused || result.steps.some((step) => step.status !== "ran"))
   throw new Error("Build incomplete");
 const planMermaid = execFileSync(process.execPath, [cli, "plan", "build", "--format=mermaid"], {
   cwd: root,

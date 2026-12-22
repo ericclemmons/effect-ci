@@ -7,7 +7,7 @@ const cut = (text: string, width: number) => text.length > width ? `${text.slice
 export const whyText = (why: StepWhy | undefined): string | undefined => {
   if (!why) return undefined
   switch (why.reason) {
-    case "inputs-changed": return `${why.files[0]?.replace(`${homedir()}/`, "~/")} changed${why.files.length > 1 ? ` +${why.files.length - 1}` : ""}`
+    case "inputs-changed": return `${why.files[0]?.replace(`${homedir()}/`, "~/")} changed${(why.fileCount ?? 1) > 1 ? ` +${why.fileCount! - 1}` : ""}`
     case "dependency-ran": return `${why.step} gave it something else`
     case "setting-changed": return `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
@@ -15,7 +15,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "failed-before": return "failed before"
     case "forced": return "--force"
     case "always": return "always runs"
-    case "not-reusable": return undefined
+    case "not-reusable": return cut(why.name, 40)
   }
 }
 
@@ -30,14 +30,14 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
   const paint = (code: string, text: string) => colour && text ? `\x1b[${code}m${text}\x1b[39m` : text
   const orange = (text: string) => paint("38;5;208", text), grey = (text: string) => paint("90", text)
   const of = (status: StepTime["status"]) => run.steps.filter(step => step.status === status)
-  const ran = of("ran"), reused = of("reused"), failed = of("failed"), idle = [...of("skipped"), ...of("waiting")]
-  const all = [...ran, ...failed, ...of("cancelled")].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
+  const ran = of("ran"), reused = of("reused"), failed = of("failed"), waiting = of("waiting"), idle = of("skipped")
+  const all = [...ran, ...failed, ...of("cancelled"), ...waiting].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
   const timed = loud.length || reused.length ? loud : all
   if (run.ok && !timed.length) return `✓ ${reused.length ? "nothing they read changed" : "nothing to run"} · ${seconds(run.totalMs)}`
 
   const longest = timed.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, timed[0]!)
   const counts = [["ran", timed.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
-  const head = run.ok ? `✓ passed in ${seconds(run.totalMs)}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"} in ${seconds(run.totalMs)}`
+  const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${seconds(run.totalMs)}` : run.ok ? `✓ passed in ${seconds(run.totalMs)}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"} in ${seconds(run.totalMs)}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
   // Room for the reused row, the idle one and the folded one.
@@ -48,7 +48,7 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
   const left = 2 + names + 2 + times + 2, mark = "← longest"
   const allFirst = rows.every(step => step.why?.reason === "first-run")
   const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst ? "" : whyText(step.why) ?? ""
-  const noteOf = (step: StepTime) => step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
+  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(30, behind(why(rows[0]!))) : 0, 0)

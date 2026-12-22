@@ -25,6 +25,8 @@ export interface StepTime {
   /** It ran no command and was done at once: a checkout, or a step that only names others. */
   readonly quiet?: true
   readonly why?: StepWhy
+  /** It passed, and why its pass can't be reused. */
+  readonly notKept?: string
   /** The Vite+ tasks it ran, when Vite+ reused some of them. */
   readonly tasks?: { readonly reused: number; readonly total: number }
   readonly needs?: ReadonlyArray<string>
@@ -73,13 +75,14 @@ const reusedStatuses: ReadonlySet<string> = new Set(["reused", "verified"])
 export const followRun = (command: string, forced: boolean) => {
   const began = performance.timeOrigin, since = (at: number) => Math.max(0, Math.round(at - began))
   const statuses = new Map<string, { status: CI.PlanNode["status"]; queued?: number; started?: number; ended?: number }>()
-  const calls: Array<RunRecord["calls"][number]> = [], whys = new Map<string, CIInternal.Why>()
+  const calls: Array<RunRecord["calls"][number]> = [], whys = new Map<string, CIInternal.Why>(), notKept = new Map<string, string>()
   CIInternal.recordCalls(line => {
     const [name, start, end, step] = JSON.parse(line) as [string, number, number, string?]
     calls.push({ ...(step === undefined ? {} : { step }), name, startMs: since(start), endMs: since(end) })
   })
-  // What decided first: a later part of the same step may differ in something else.
-  CIInternal.recordWhys((step, why) => { if (!whys.has(step)) whys.set(step, why) })
+  // What decided first: a later part of the same step may differ in something else. Its count comes when it has passed.
+  CIInternal.recordWhys((step, why) => { const known = whys.get(step); if (!known || known.reason === "inputs-changed" && why.reason === known.reason && why.files[0] === known.files[0]) whys.set(step, why) })
+  CIInternal.recordNotKepts((step, reason) => { if (!notKept.has(step)) notKept.set(step, reason) })
   CIInternal.recordCall("node: load ci", began)
   return {
     event: (event: CI.RuntimeEvent) => {
@@ -92,7 +95,7 @@ export const followRun = (command: string, forced: boolean) => {
       statuses.set(event.stepId, step)
     },
     /** The run as it ended. Kept for the next one, and for `ci profile`. */
-    end: (root: string, plan: CI.WorkflowPlan, ok: boolean): RunRecord => {
+    end: (root: string, plan: CI.WorkflowPlan, ok: boolean, waiting?: string, keep = true): RunRecord => {
       const earlier = localRuns(root), id = `r-${randomUUID().slice(0, 8)}`
       const status = (node: CI.PlanNode) => statuses.get(node.id)?.status ?? node.status
       const asks = (node: CI.PlanNode) => { const own = node.kind === "approval" ? node.approvals?.at(-1) : undefined; return own ? { title: own.title, ...(own.status === "rejected" ? { rejected: true as const } : {}) } : {} }
@@ -109,13 +112,13 @@ export const followRun = (command: string, forced: boolean) => {
           const from = last?.step.status === "ran" ? { from: last.run, thenMs: last.step.durationMs } : last?.step.status === "reused" ? { from: last.step.from, thenMs: last.step.thenMs } : {}
           return [{ id: node.id, ...asks(node), status: "reused", ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]
         }
-        if (now === "failed" || now === "warning") return [{ id: node.id, ...asks(node), status: "failed", ...time, ...needs, ...whyOf(node.id) }]
+        if (now === "failed" || now === "warning") return [{ id: node.id, ...asks(node), status: node.id === waiting ? "waiting" : "failed", ...time, ...needs, ...whyOf(node.id) }]
         if (now === "skipped" || now === "planned" || now === "queued" || now === "running") {
           const blocked = [...failed].find(other => reaches(plan, node.id, other))
           if (ok && !blocked) return []
           return [{ id: node.id, status: known?.started === undefined ? "skipped" : "cancelled", ...time, ...needs, ...(blocked ? { why: { reason: "waits-for", step: blocked } } : {}) }]
         }
-        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...needs, ...whyOf(node.id) }]
+        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...(notKept.has(node.id) ? { notKept: shown(notKept.get(node.id)!) } : {}), ...needs, ...whyOf(node.id) }]
       })
       function whyOf(step: string): { readonly why?: StepWhy } {
         const why = whys.get(step)
@@ -124,11 +127,14 @@ export const followRun = (command: string, forced: boolean) => {
         if (why?.reason !== "no-earlier-pass") return why ? { why } : {}
         const last = earlier.flatMap(run => run.steps.filter(({ id }) => id === step))[0]
         if (last?.status === "failed") return { why: { reason: "failed-before" } }
-        // A run that is no longer kept may have had it, and one that passed had other code or settings.
+        if (last?.status === "ran" && last.notKept) return { why: { reason: "not-reusable", name: last.notKept } }
+        // Its pass was kept beside this run, so it was kept for other code or settings.
+        if (last?.status === "ran" || last?.status === "reused") return { why: { reason: "setting-changed", name: "its code or settings" } }
+        // A run that is no longer kept may have had it.
         return last || earlier.length >= kept ? {} : { why: { reason: "first-run" } }
       }
       const run: RunRecord = { version: 1, id, at: Math.round(began), command, ok, totalMs: since(Date.now()), steps, calls: calls.map(call => ({ ...call, name: shown(call.name) })) }
-      try { keepRun(root, run) } catch { /* Only for people. */ }
+      if (keep) try { keepRun(root, run) } catch { /* Only for people. */ }
       return run
     },
   }
@@ -154,3 +160,25 @@ export const localTimeline = (run: RunRecord): Timeline => {
   return { local: true, runs: [run.id], totalMs: run.totalMs, uncoveredMs: gaps.reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0), rows: [...rows, ...gaps].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs) }
 }
 const uncovered = (runId: string, startMs: number, endMs: number): TimelineRow => ({ runId, lane: "ci", where: "mac", name: "not covered", uncovered: true, startMs, endMs })
+
+/** A run for a program to read: `ci run --format=json`, and with every call `ci profile --format=json` (packages/cli/README.md). */
+export const runJson = (run: RunRecord, detail = false) => {
+  const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet)
+  const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
+  const reused = run.steps.filter(step => step.status === "reused")
+  const steps = run.steps.filter(step => detail || step.status !== "reused").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, thenMs }) => ({
+    id, ...(title === undefined ? {} : { title }), status, ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
+    ...(status === "reused" ? {} : { why: why ?? { reason: "unknown" as const } }), ...(tasks ? { tasks } : {}),
+    ...(id === longest?.id ? { timeMs: timeOf(run, longest) } : {}),
+    ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
+  }))
+  return { run: { id: run.id, where: "local" as const }, ciMs: run.totalMs, ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), steps,
+    ...(detail ? { calls: run.calls.filter(call => call.step === undefined) } : {}) }
+}
+
+/** What a step's time went into: its own commands, and what no call covers. */
+const timeOf = (run: RunRecord, step: StepTime) => {
+  const own = localTimeline({ ...run, totalMs: step.startMs! + step.durationMs!, calls: [{ name: "", startMs: 0, endMs: step.startMs! }, ...run.calls.filter(call => call.step === step.id && call.name.startsWith("$ "))] })
+  const exec = step.durationMs! - Math.min(step.durationMs!, own.uncoveredMs)
+  return { ...(exec ? { [step.id === "install" ? "install" : "exec"]: exec } : {}), ...(own.uncoveredMs ? { notCovered: own.uncoveredMs } : {}) }
+}

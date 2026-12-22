@@ -65,8 +65,42 @@ is room: `src/port.ts changed`. A run that had nothing to do says so in one line
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
 until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
-failed one `× <step>  <time>  failed`. `--format=json` keeps each step's
-`durationMs` in its plan node.
+failed one `× <step>  <time>  failed`.
+
+<details>
+<summary>What an agent gets: <code>ci run --format=json</code></summary>
+
+```json
+{
+  "schemaVersion": 2,
+  "ok": true,
+  "command": "run",
+  "workflow": "my-app",
+  "run": { "id": "r-89147173", "where": "local" },
+  "ciMs": 3873,
+  "longest": "build",
+  "reused": ["install", "lint"],
+  "steps": [
+    { "id": "test", "status": "ran", "durationMs": 963,
+      "why": { "reason": "inputs-changed", "files": ["src/b.ts"], "fileCount": 1 } },
+    { "id": "build", "status": "ran", "durationMs": 1448,
+      "why": { "reason": "dependency-ran", "step": "test" },
+      "timeMs": { "exec": 1426, "notCovered": 22 } }
+  ],
+  "more": "ci profile r-89147173 --format=json"
+}
+```
+
+- `status`: `ran`, `failed`, `cancelled`, `skipped`, or `waiting` for an approval. Reused steps are only named.
+- `why.reason` is what the reuse decision found first:
+  `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
+  `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
+  `not-reusable` (`name`: why its last pass doesn't count), `always`, `forced`, `waits-for` (it didn't run), or `unknown`.
+- `timeMs` is where the longest step's time went.
+- A failed run has `error`, with the command, its exit code and the end of its output.
+- `more` prints the same with every call and its time.
+
+</details>
 
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+
 traces the files a script reads, so the next run can replay unchanged scripts
@@ -441,8 +475,9 @@ Agents get the same in JSON, with the steps that passed before it stopped:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ok": false,
+  "command": "run",
   "error": {
     "code": "CI_APPROVAL_UNAVAILABLE",
     "message": "deploy waits for approval: Ship it?\n  Lint and build passed.\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step",
@@ -453,13 +488,11 @@ Agents get the same in JSON, with the steps that passed before it stopped:
     }
   },
   "workflow": "notifications",
-  "steps": { "passed": ["lint", "build"], "failed": ["deploy"], "skipped": [], "notRun": [] },
-  "plan": { "workflowId": "notifications", "nodes": [ … ] }
+  "reused": ["lint", "build"],
+  "steps": [{ "id": "deploy", "status": "waiting", … }],
+  …
 }
 ```
-
-Every failed run's JSON has `steps` and `plan`, so a failed command reports what
-passed before it too.
 
 A workflow with notifiers also gets signed one-tap links while it waits: the
 terminal or the first link to answer wins. Set `EFFECT_CI_APPROVAL_URL` to a

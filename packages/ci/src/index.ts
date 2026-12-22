@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, recordCall, recordWhy, type Why,
+  memoryMib, PrintsPlan, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -139,6 +139,8 @@ interface StepAttemptReplay {
   uncached: boolean
   /** Why, when the step's own code did something no record can hold. */
   why: string | undefined
+  /** The record it had, when a changed input is why it runs, and that input. */
+  before?: { readonly record: StepReplay.StepRecord; readonly changed: string }
   /** Whether the step reached an own operation: a command, CI.env or CI.secret. */
   touched: boolean
   /** At an approval: the work after it is a new segment with its own record. */
@@ -823,6 +825,7 @@ const readByCode = (workspace: Workspace, path: string, answer: unknown) => Effe
   const secret = Trace.mayHoldSecret(yield* SecretWrites, root, file)
   if (secret !== undefined) {
     replay.uncached = true
+    recordNotKept(stepId, `it read '${file}', which may hold a secret`)
     yield* Effect.logWarning(`${stepId}: not cached: it read '${file}', which may hold a secret: ${secret}`)
   }
   replay.commands.push(ran({ root, silent: true, stdout: "", stderr: "",
@@ -1371,6 +1374,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const known = knownUntraceable(cwd, command)
     if (known || Trace.foundUntraceable(root, untraceable)) {
       if (bindings) Trace.unseenWrites(yield* SecretWrites, root)
+      recordNotKept(stepId, known ?? "a command it runs can't be traced")
       yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
@@ -1541,6 +1545,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       Trace.writeRecord(root, key, next)
     } else {
       const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before, bindings ? undefined : command) ?? "it read nothing in the checkout"
+      recordNotKept(stepId, reason)
       // It runs again every time: said without --verbose.
       yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${command}: not cached: ${reason}`)
     }
@@ -3025,6 +3030,7 @@ const makeRuntime = (
                 : value !== undefined ? [`what ${value} gave it changed`, { reason: "dependency-ran", step: value }]
                 : changed !== undefined ? [`'${changed}' changed`, { reason: "inputs-changed", files: [changed] }] : []
               if (why) recordWhy(id, why)
+              if (stored && changed !== undefined && why?.reason === "inputs-changed") replay.before = { record: stored, changed }
               if (stored) recordCall("compare what it read", began, Date.now(), id)
               if (miss !== undefined || !stored) return Effect.logInfo(`cache miss, ${miss}`)
               // What it used then, the steps after it and the host still depend on.
@@ -3061,6 +3067,12 @@ const makeRuntime = (
           }
           const secret = Trace.valueHoldsSecret(secretWrites, root, [value, givenValues(id)])
           if (secret !== undefined) return secret
+          if (replay.before) {
+            // The two records say which inputs differ, without looking at the files again.
+            const { record: { files }, changed } = replay.before
+            const others = Object.keys(files).filter(file => file !== changed && file in combined.files && files[file] !== combined.files[file])
+            recordWhy(id, { reason: "inputs-changed", files: [changed, ...others.slice(0, 2)], fileCount: others.length + 1 })
+          }
           try {
             StepReplay.writeStep(root, key(), { version: 12, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
           } catch {
@@ -3103,6 +3115,7 @@ const makeRuntime = (
               if (checkout === undefined) {
                 const began = Date.now(), reason = recordStep(attempt, value)
                 recordCall("keep what it read", began, Date.now(), id)
+                if (reason !== undefined) recordNotKept(id, reason)
                 if (reason !== undefined) yield* (reason.includes("may hold a secret") || reason.endsWith("isn't known") || reason.endsWith("replay wouldn't") ? Effect.logWarning : Effect.logInfo)(`${id}: not cached: ${reason}`)
               } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
               else StepReplay.rememberCheckout(attempt.root, checkout)

@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { followRun, localRuns, localTimeline, type RunRecord } from "./run-record.ts"
+import { followRun, localRuns, localTimeline, runJson, type RunRecord } from "./run-record.ts"
 import { renderWaterfall } from "./waterfall.ts"
 import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote, type PushResult } from "./push.ts"
 import type { PushTimes } from "./push-times.ts"
@@ -452,7 +452,7 @@ A Container start over 2 s is cold: listed apart, not counted.`)
   const local = runs.length > 1 ? undefined : localRun(root ?? cwd, runs[0])
   if (local) {
     const timeline = localTimeline(local)
-    if (format === "json") return console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", run: local, timeline }))
+    if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: local.ok, command: "profile", ...runJson(local, true) }))
     return console.log(`${local.command} · ${new Date(local.at).toLocaleString()} · ${local.id}\n${renderTimeline(timeline, { colour: inColour() })}`)
   }
   const connection = hostConnection(cwd)
@@ -993,13 +993,6 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
   }
 }
 
-/** One line per step of a failed run: what passed before it stopped, and what didn't. */
-const stepOutcomes = (plan: CI.WorkflowPlan) => {
-  const ids = (statuses: ReadonlyArray<CI.PlanNode["status"]>) => plan.nodes.filter(node => statuses.includes(node.status)).map(node => node.id)
-  return { passed: ids(["complete", "reused", "verified", "warning"]), failed: ids(["failed"]),
-    skipped: ids(["skipped"]), notRun: ids(["planned", "queued", "running"]) }
-}
-
 /** The question a run stopped on, and the variable that answers it. */
 const approvalDetails = (error: CI.ApprovalError, request: CI.ApprovalRequest) => {
   const [environment] = approvalEnvironmentNames({ stepId: error.stepId, title: request.title })
@@ -1160,11 +1153,12 @@ export const main = async (
   // On a host: the one step asked for, and whether it failed itself.
   let only: string | undefined, ownFailure = false, neededFailure = false, crashed = true
   const asked = new Map<string, CI.ApprovalRequest>()
-  let runEnded: ((ok: boolean) => RunRecord | undefined) | undefined
-  const waterfall = (ok: boolean) => {
-    const run = runEnded?.(ok)
+  let runEnded: ((ok: boolean, waiting?: string) => RunRecord | undefined) | undefined
+  const waterfall = (ok: boolean, waiting?: string) => {
+    const run = runEnded?.(ok, waiting)
     runEnded = undefined
-    if (run && format === "text") console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+    if (run && format === "text" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+    return run
   }
 
   try {
@@ -1230,8 +1224,8 @@ export const main = async (
     const rerun = invocation.command === "run" ? passedSteps(root, process.env) : undefined
     let ended: CI.WorkflowAttempt | undefined
     // On a host each check is a run of its own, and the push says how all of them went.
-    const followed = invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
-    if (followed) runEnded = ok => failedPlan && followed.end(cacheRoot(root), failedPlan, ok)
+    const onHost = process.env.EFFECT_CI_HOST_WORKSPACE === "1", followed = invocation.command === "run" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
+    if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost)
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
@@ -1267,7 +1261,7 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.PrintsPlan, !followed), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } catch (error) {
         if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
           keepPassedSteps(root, ended)
@@ -1284,20 +1278,20 @@ export const main = async (
     const event = configured.event
     const unhandled = event && CIInternal.workflowRoutes.has(workflow) && !CIInternal.routesOf(workflow).includes(event._tag)
       ? event.raw.name ?? "push" : undefined
-    if (!unhandled) waterfall(true)
+    const run = unhandled ? undefined : waterfall(true)
 
     if (format === "json") {
       printJson({
-        schemaVersion: 1,
+        schemaVersion: invocation.command === "run" ? 2 : 1,
         ok: true,
         command: invocation.command,
         ...(unhandled ? { nothingRan: { event: unhandled, handled: CIInternal.routesOf(workflow) } } : {}),
         ...(invocation.target ? { target: invocation.target } : {}),
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
-        plan: result.plan,
-        ...(invocation.command === "plan" ? { graph: planGraph(result.plan) } : {}),
+        ...(invocation.command === "plan" ? { plan: result.plan, graph: planGraph(result.plan) } : run ? runJson(run) : { steps: [] }),
         ...(logs.length ? { logs } : {}),
+        ...(run && !onHost ? { more: `ci profile ${run.id} --format=json` } : {}),
       })
     } else if (format === "mermaid") {
       console.log(formatPlanMermaid(result.plan))
@@ -1309,7 +1303,7 @@ export const main = async (
 
     return ExitCode.success
   } catch (error) {
-    waterfall(false)
+    const run = waterfall(false, error instanceof CI.ApprovalError && error.decision === "unavailable" ? error.stepId : undefined)
     const failure = classifyFailure(error)
     const question = error instanceof CI.ApprovalError ? asked.get(error.stepId) : undefined
     const details = question && failure.details && typeof failure.details === "object"
@@ -1318,15 +1312,17 @@ export const main = async (
 
     if (format === "json") {
       printJson({
-        schemaVersion: 1,
+        schemaVersion: args.includes("run") ? 2 : 1,
         ok: false,
+        ...(run ? { command: "run" } : {}),
         error: {
           code: failure.code,
           message: failure.message,
           ...(details === undefined ? {} : { details }),
         },
-        ...(failedPlan ? { workflow: failedPlan.workflowId, steps: stepOutcomes(failedPlan), plan: failedPlan } : {}),
+        ...(failedPlan ? { workflow: failedPlan.workflowId, ...(run ? runJson(run) : { plan: failedPlan }) } : {}),
         ...(logs.length ? { logs } : {}),
+        ...(run && process.env.EFFECT_CI_HOST_WORKSPACE !== "1" ? { more: `ci profile ${run.id} --format=json` } : {}),
       })
     } else if (!(error instanceof CI.ApprovalError && hostedApprovals.has(error))) {
       console.error(`Error [${failure.code}]: ${failure.message}`)

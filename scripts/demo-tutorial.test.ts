@@ -79,7 +79,7 @@ const published = async () => {
   const invoke = (ok = true) => run("pnpm", ["exec", "effect-ci", "run", "--format=json"], ok);
   const parsed = () => JSON.parse(invoke().stdout);
   const pointer = join(root, ".effect-ci/deployed-site/current.json");
-  const hasPublish = (result: any) => result.plan.nodes.some((node: any) => node.id === "publish local site");
+  const hasPublish = (result: any) => [...result.reused ?? [], ...result.steps.map((step: any) => step.id)].includes("publish local site");
   assert.ok(hasPublish(parsed()));
   const assets = readdirSync(join(root, "dist"), { recursive: true })
     .filter(path => statSync(join(root, "dist", String(path))).isFile()).sort();
@@ -99,7 +99,7 @@ test("outside the monorepo: an unchanged site publishes once, README skips CI, f
   run("git", ["commit", "-m", "README only"]);
   const readme = parsed();
   assert.ok(!hasPublish(readme));
-  assert.deepEqual(readme.plan.nodes, [], "Markdown-only changes skip checkout, checks, build, and publication");
+  assert.deepEqual([readme.steps, readme.reused], [[], undefined], "Markdown-only changes skip checkout, checks, build, and publication");
   assert.equal(readFileSync(pointer, "utf8"), first);
   writeFileSync(join(root, "packages/greeting/message.ts"), "export const greeting = ;\n");
   assert.notEqual(invoke(false).status, 0);
