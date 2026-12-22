@@ -1,0 +1,191 @@
+// A check that reads a file through a link depends on the file, not only on the name it used: queue candidates
+// of a real repository with links in Git and in node_modules, each checked as the host does (a fresh
+// checkout, the host's own traced install, then the traced check).
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import test, { type TestContext } from "node:test"
+import * as CIInternal from "@effect-ci/ci/internal"
+import * as Supersede from "@effect-ci/ci/supersede"
+import { traceBinary } from "@effect-ci/ci/trace"
+import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts"
+import { projectInstall } from "./standalone-program.ts"
+
+const storage = () => {
+  const values = new Map<string, unknown>()
+  return {
+    get: async (key: string) => structuredClone(values.get(key)),
+    put: async (key: string | object, value?: unknown) => { for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry)) },
+    delete: async (keys: string | ReadonlyArray<string>) => { for (const name of [keys].flat()) values.delete(name) },
+    list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))),
+  } as unknown as ConstructorParameters<typeof BranchState>[0]
+}
+
+const temporary = (t: TestContext) => {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-generated-")))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+
+type Files = Readonly<Record<string, string | { readonly link: string } | null>>
+const project = (t: TestContext, files: Files, install = "true") => {
+  const origin = temporary(t), tracer = traceBinary()!
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim()
+  const commit = (files: Files) => {
+    for (const [path, content] of Object.entries(files)) {
+      rmSync(join(origin, path), { recursive: true, force: true })
+      mkdirSync(dirname(join(origin, path)), { recursive: true })
+      if (typeof content === "string") writeFileSync(join(origin, path), content)
+      else if (content) symlinkSync(content.link, join(origin, path))
+    }
+    git("add", "-A"); git("commit", "-qm", "c", "--allow-empty")
+    return git("rev-parse", "HEAD")
+  }
+  git("init", "-q", "-b", "main")
+  const first = commit({ ".gitignore": "node_modules\n.effect-ci\n", "package.json": '{"type":"module"}', "readme.md": "1", ...files })
+  const objects = new Map<string, BranchState>(), landed: Array<string> = []
+  const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(name)! } as unknown as DurableObjectNamespace
+  const changes = async (from: string, to: string) => Supersede.commitChanges(origin, from, to), root = "/workspace/repository"
+  /** A Container with `revision` checked out and installed: what its check runs in. */
+  const container = (revision: string) => {
+    const workspace = temporary(t), directory = join(workspace, "repository"), { EFFECT_CI_TRACED: _, ...env } = process.env
+    // The Container's paths and Linux's tools, in this folder.
+    const execute = async (command: string) => {
+      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")], { cwd: directory, encoding: "utf8", env: { ...env, CI: "true" } })
+      return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
+    }
+    execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory })
+    return { root, cwd: root, commit: revision, interrupt: async () => {}, execute, install: async () => {
+      const installed = await execute(projectInstall(install))
+      assert.equal(installed.exitCode, 0, installed.stdout + installed.stderr)
+    }, readFile: async (path: string) => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined }
+  }
+  /** The check on `revision`: in the queue, or pushed to a branch. A queued pass lands it. */
+  const run = async (revision: string, branch?: string) => {
+    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", revision, defaultBranch: "main", environment: "image", changes,
+      ...(branch ? { ref: `refs/heads/${branch}`, mainRun: async (run: string) => run.startsWith("main ") } : { ref: undefined, queue: { base: "main" }, landings: async () => landed }) })!, subscribe: async () => async () => {} }
+    const check = { ...container(revision), stepId: "test", command: "node a.test.mjs", run: `${branch} ${revision}` }
+    if (await reusedResult(options, check)) { if (!branch) landed.unshift(revision); return "reused" }
+    await check.install()
+    const { exitCode } = await runSuperseded(options, check)
+    if (exitCode === 0 && !branch) landed.unshift(revision)
+    return exitCode === 0 ? "passed" : "failed"
+  }
+  /** A step that asks for an approval once `revision` landed: whether it was asked, and what it did then. */
+  const deploys = Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
+  const deploy = async (revision: string) => {
+    landed.unshift(revision)
+    await deploys.push(revision)
+    const options: SupersedeRun = { coordinator: deploys, branch: "main", protected: true, environment: "image", landed: async () => landed, changes, subscribe: async () => async () => {} }
+    const check = { ...container(revision), stepId: "ship", run: `ship ${revision}` }
+    await check.install()
+    const asked = "node a.test.mjs", command = `${CIInternal.approvedRequestPrefix}k; APPROVED=1 ${asked}`
+    assert.equal((await runSuperseded(options, { ...check, command: asked })).exitCode, 4)
+    if (await approvedResult(options, { ...check, command, asked })) return "approved before"
+    return `asked, ${(await runSuperseded(options, { ...check, command })).stdout.trim()}`
+  }
+  return { first, commit, queue: (revision: string) => run(revision), push: (branch: string, revision: string) => run(revision, branch), deploy }
+}
+
+const skip = { skip: !traceBinary() && "no tracer here" }
+/** A check that passes while the text it reads at `path` has no "bad" in it. */
+const reads = (path: string) => `import fs from "node:fs"; if (fs.readFileSync(${JSON.stringify(path)}, "utf8").includes("bad")) process.exit(1)`
+const missing = (path: string) => `import fs from "node:fs"; if (fs.existsSync(${JSON.stringify(path)})) process.exit(1)`
+const base: Files = { "config/limits.json": "ok", "other/limits.json": "bad", "app/a.txt": "" }
+
+const cases: Readonly<Record<string, { readonly files: Files; readonly check: string; readonly breaks: Files }>> = {
+  "a linked file": { files: { "limits.json": { link: "config/limits.json" } }, check: reads("limits.json"), breaks: { "config/limits.json": "bad" } },
+  "a linked folder": { files: { "app/config": { link: "../config" } }, check: reads("app/config/limits.json"), breaks: { "config/limits.json": "bad" } },
+  "a link to a link": { files: { "app/config": { link: "../config" }, "one": { link: "app/config" }, "two": { link: "one/limits.json" } }, check: reads("two"), breaks: { "config/limits.json": "bad" } },
+  "a retargeted link": { files: { "app/config": { link: "../config" } }, check: reads("app/config/limits.json"), breaks: { "app/config": { link: "../other" } } },
+  "a retargeted link in the middle": { files: { "app/config": { link: "../config" }, "one": { link: "app/config" } }, check: reads("one/limits.json"), breaks: { "app/config": { link: "../other" } } },
+  "a deleted target": { files: { "limits.json": { link: "config/limits.json" } }, check: reads("limits.json"), breaks: { "config/limits.json": null } },
+  "a missing file in a linked folder": { files: { "app/config": { link: "../config" } }, check: missing("app/config/new.json"), breaks: { "config/new.json": "" } },
+  "a listed linked folder": { files: { "app/config": { link: "../config" } }, check: `import fs from "node:fs"; if (fs.readdirSync("app/config").length > 1) process.exit(1)`, breaks: { "config/new.json": "" } },
+  "a link that isn't there yet": { files: {}, check: missing("app/config/limits.json"), breaks: { "app/config": { link: "../config" } } },
+  "a folder that becomes a link": { files: { "app/config/limits.json": "ok" }, check: missing("app/config/new.json"), breaks: { "app/config": { link: "../config" }, "config/new.json": "" } },
+  "a folder above a linked one": { files: { "deep/er/a.txt": "", "app/deep": { link: "../deep/er" }, "deep/limits.json": "ok" }, check: reads("app/deep/../limits.json"), breaks: { "deep/limits.json": "bad" } },
+  "a link the check makes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); ${reads("made/limits.json").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a link the check makes and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link outside the checkout, back into it": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.symlinkSync(process.cwd() + "/config", made); if (fs.readFileSync(made + "/limits.json", "utf8").includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link the check makes, writes below and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); fs.writeFileSync("made/tmp", ""); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made/tmp"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file the check moves": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+}
+for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${name}: a commit that breaks what it leads to never lands on an earlier pass`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, ...files, "a.test.mjs": check })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit(breaks)), "failed")
+})
+
+/** The tracer here says which paths were made as folders (`RawTrace.folders`). */
+const listsFolders = () => {
+  const at = mkdtempSync(join(tmpdir(), "effect-ci-folders-")), { EFFECT_CI_TRACED: _, ...env } = process.env
+  try {
+    spawnSync(traceBinary()!, [join(at, "trace.json"), "mkdir", join(at, "made")], { env })
+    return !!JSON.parse(readFileSync(join(at, "trace.json"), "utf8")).folders
+  } finally { rmSync(at, { recursive: true, force: true }) }
+}
+for (const [name, script, only] of [
+  ["looks for a file below another file", `fs.existsSync("readme.txt/tsconfig.json")`, false],
+  ["looks below a folder it made and removed", `const made = fs.mkdtempSync("app/made-"); fs.mkdirSync(made + "/cache"); fs.readdirSync(made); fs.existsSync(made + "/cache/bin/node"); fs.rmSync(made, { recursive: true })`, true],
+] as const) test(`a check that ${name} is reused`, { skip: skip.skip || (only && !listsFolders() && "this tracer doesn't tell a folder from a link") }, async t => {
+  const { first, commit, queue } = project(t, { ...base, "readme.txt": "", "a.test.mjs": `import fs from "node:fs"; ${script}` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "other/more.txt": "2" })), "reused")
+})
+
+test("a check that reads through links is reused while what they lead to is unchanged", skip, async t => {
+  const outside = temporary(t)
+  writeFileSync(join(outside, "tool.json"), "ok")
+  const { first, commit, queue } = project(t, { ...base, "app/config": { link: "../config" }, "limits.json": { link: "app/config/limits.json" }, "tool.json": { link: join(outside, "tool.json") },
+    "loop": { link: "loop" }, "a.test.mjs": `${reads("limits.json")}\n${reads("tool.json").slice(24)}\n${missing("app/config/new.json").slice(24)}` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  // One that leads out of the checkout: its own target is all a commit can change.
+  assert.equal(await queue(commit({ "tool.json": { link: join(outside, "missing.json") } })), "failed")
+})
+
+for (const [install, lock, dependency, folder] of [
+  ["npm ci", "npm install --package-lock-only --ignore-scripts", "*", "node_modules"],
+  ["pnpm install --frozen-lockfile --offline", "pnpm install --lockfile-only --offline", "workspace:*", "packages/app/node_modules"],
+] as const) for (const [how, check, breaks] of [
+  ["reads", reads(`${folder}/@acme/db/src/index.js`), { "packages/db/src/index.js": "bad" }],
+  ["looks for a file", missing(`${folder}/@acme/db/src/new.js`), { "packages/db/src/new.js": "" }],
+] as ReadonlyArray<readonly [string, string, Files]>) test(`${install}: a check that ${how} through a workspace package's link in node_modules runs again when the package changed`, skip, async t => {
+  const manifest = (name: string, more = {}) => JSON.stringify({ name, version: "1.0.0", type: "module", ...more })
+  const files: Files = { "package.json": manifest("root", { private: true, workspaces: ["packages/*"] }), "pnpm-workspace.yaml": "packages: ['packages/*']\n",
+    "packages/db/package.json": manifest("@acme/db"), "packages/db/src/index.js": "ok", "packages/app/package.json": manifest("@acme/app", { dependencies: { "@acme/db": dependency } }), "a.test.mjs": check }
+  const made = temporary(t)
+  for (const [path, text] of Object.entries(files)) { mkdirSync(dirname(join(made, path)), { recursive: true }); writeFileSync(join(made, path), text as string) }
+  execFileSync("sh", ["-c", lock], { cwd: made, stdio: "ignore" })
+  const lockfile = install.startsWith("npm") ? "package-lock.json" : "pnpm-lock.yaml"
+  const { first, commit, queue } = project(t, { ...files, [lockfile]: readFileSync(join(made, lockfile), "utf8") }, install)
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit(breaks)), "failed")
+})
+
+test("an install script that reads through a link makes every check depend on what it leads to", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "app/config": { link: "../config" }, "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "mkdir -p node_modules && cp app/config/limits.json node_modules/built" } }),
+    "package-lock.json": JSON.stringify({ name: "x", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.0" } } }), "a.test.mjs": reads("node_modules/built") }, "npm ci")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a new branch that breaks what a link leads to never counts as passed on main", skip, async t => {
+  const { first, commit, push } = project(t, { ...base, "app/config": { link: "../config" }, "a.test.mjs": reads("app/config/limits.json") })
+  assert.equal(await push("main", first), "passed")
+  assert.equal(await push("docs", commit({ "readme.md": "2" })), "reused")
+  assert.equal(await push("feature", commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a deploy that reads through a link asks again, and deploys, when what it leads to changed", skip, async t => {
+  const { first, commit, deploy } = project(t, { ...base, "app/config": { link: "../config" },
+    "a.test.mjs": `import fs from "node:fs"; const text = fs.readFileSync("app/config/limits.json", "utf8"); if (!process.env.APPROVED) process.exit(4); console.log("shipped", text)` })
+  assert.equal(await deploy(first), "asked, shipped ok")
+  assert.equal(await deploy(commit({ "readme.md": "2" })), "approved before")
+  assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
+})

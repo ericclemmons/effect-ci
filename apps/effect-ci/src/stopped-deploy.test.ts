@@ -63,7 +63,7 @@ const host = (status: (run: string) => string, stop: (run: string) => boolean = 
         timer = setTimeout(() => { timer = undefined; live = commit; events.push(`${run} ends`); resolve({ exitCode: 0, stdout: "", stderr: "" }); }, takes);
         if (result === "lost") setTimeout(() => reject(Error("Network connection lost.")), takes / 4);
       }),
-      readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+      readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
     return exitCode;
   };
   return { main, deploy, events, live: () => live, stop: (run: string) => stopped.add(run) };

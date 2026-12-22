@@ -2,7 +2,7 @@
 // pushed while both checks run. No host, no network.
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -77,6 +77,25 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
     const again = await run(directory)
     assert.match(again, /check-a\] node check.mjs a ⚡ cached/)
     assert.match(again, /check-b\] node check.mjs b ⚡ cached/)
+  } finally {
+    rmSync(directory, { force: true, recursive: true })
+  }
+})
+
+test("a check that reads through a link is cancelled when a commit changes what it leads to", async () => {
+  const { directory, commit } = checkout("feature")
+  try {
+    renameSync(join(directory, "a"), join(directory, "shared"))
+    symlinkSync("shared", join(directory, "a"))
+    execFileSync("git", ["add", "-A"], { cwd: directory })
+    commit("link", {})
+    await run(directory)
+    commit("commit 1", { "shared/input.txt": "two", "b/input.txt": "two" })
+    let second = ""
+    const output = await run(directory, () => { second = commit("commit 2", { "shared/input.txt": "three" }) })
+    assert.match(output, new RegExp(`\\[check-a\\] node check.mjs a: superseded by ${second}: 'shared/input.txt' changed, cancelled and rerunning on ${second}`))
+    assert.deepEqual(lines(output, /^checked a\//), ["checked a/input.txt: three"])
+    assert.match(output, new RegExp(`\\[check-b\\] node check.mjs b: passed on [0-9a-f]{7}, counts for ${second}: inputs unchanged`))
   } finally {
     rmSync(directory, { force: true, recursive: true })
   }

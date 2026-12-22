@@ -70,7 +70,7 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
       executed++
       const path = `${folder}/input.txt`
       const timer = setTimeout(() => {
-        trace = JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${path}`], readDirs: [`${root}/${folder}`], writes: [] })
+        trace = JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/${path}`], readDirs: [`${root}/${folder}`], writes: [] })
         resolve({ exitCode: 0, stdout: `checked ${path}: ${commits[commit]![path]}\n`, stderr: "" })
       }, seconds * 1000)
       stop = () => { clearTimeout(timer); reject(Error("Container stopped")) }
@@ -159,7 +159,7 @@ for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last"
           live = commits[commit]!["a/input.txt"]!
           return { exitCode: 0, stdout: "", stderr: "" }
         },
-        readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })).exitCode
+        readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })).exitCode
     }
     await main.push("c1"); await main.push("c2")
     const [older, newer] = await Promise.all([deploy("A", "c1", aStart, aTakes), deploy("B", "c2", bStart, bTakes)])
@@ -184,7 +184,7 @@ for (const deploys of [true, false]) test(`a run stopped from outside never hold
     ...(deploys ? { landed: async () => ["c2"] } : {}), alive: async name => { if (name === "stopped") asked.push(name); return name !== "stopped" || alive } }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
-    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
+    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
   const passes = async () => ({ exitCode: 0, stdout: "", stderr: "" })
   await main.push("c2")
   await start("first", "c2", true, passes)
@@ -203,7 +203,7 @@ for (const deploys of [true, false]) test(`its run is stopped while a later one 
     ...(deploys ? { landed: async () => ["c2"] } : {}), alive: async name => name !== "stopped" || alive }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
-    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
+    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
   const passes = async () => ({ exitCode: 0, stdout: "", stderr: "" })
   await main.push("c2")
   void start("stopped", "c2", () => new Promise(() => {}))
@@ -317,7 +317,7 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
 })
 
 test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
-  const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
+  const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, followed: true, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
   const after = (trace: object, path: string, status = "M") => Supersede.changedInput(of(trace)!, Supersede.changesOf("c0", "c1", [[status, path]]))
   // Git may track a fixture there; an install is in no commit.
   const fixture = "test/fixtures/node_modules/dep/index.js"
@@ -388,7 +388,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
-  const attempt = (await feature.latest(JSON.stringify(["reads-7", "image", "check-b", "node check.mjs b", root]), "run2"))!
+  const attempt = (await feature.latest(JSON.stringify(["reads-8", "image", "check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -457,7 +457,7 @@ test("main's own run of a commit the merge queue landed reuses the queue run's p
   const run = (options: SupersedeRun, name: string, commit: string) => runSuperseded(options, {
     stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit,
     execute: async () => { executed.push(`${name}@${commit}`); return { exitCode: 0, stdout: `checked ${commit}\n`, stderr: "" } },
-    readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+    readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
     interrupt: async () => {},
   })
   await queue.push("c2")
@@ -518,7 +518,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
-  assert.equal((await main.latest(JSON.stringify(["reads-7", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  assert.equal((await main.latest(JSON.stringify(["reads-8", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")
@@ -533,7 +533,7 @@ test("a pass doesn't count again after a commit that changed what it read, thoug
     if (await reusedResult(branch(main, "main"), check)) return "reused"
     await runSuperseded(branch(main, "main"), { ...check, root, interrupt: async () => {},
       execute: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "" } },
-      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
     return ran ? "ran" : "reused"
   }
   await main.push("c1")
@@ -591,7 +591,7 @@ const mergeQueue = () => {
     if (!queue) await options(commit, queue, environment, forced).coordinator.push(commit)
     await runSuperseded(options(commit, queue, environment, forced), { ...check, root,
       execute: async () => { executed.push(name); return { exitCode, stdout: "", stderr: "" } },
-      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
       interrupt: async () => {} })
     return executed.length > before ? "ran" : "reused"
   }

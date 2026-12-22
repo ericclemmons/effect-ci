@@ -72,6 +72,8 @@ const wrong: Record<string, readonly [string, Links, (at: string) => void]> = {
   "through a link in the middle that now leads elsewhere": [limit("a/limits.json"), { a: "b", b: "config" }, relink("b", "other")],
   "through a link with a space and a backslash in its name": [limit("app/my \\config/limits.json"), { "app/my \\config": "../config" }, breaks],
   "through a link in a node_modules folder Git tracks": [limit("fixtures/node_modules/config/limits.json"), { "fixtures/node_modules/config": "../../config" }, breaks],
+  "through a link the check made and removed": [`fs.symlinkSync("config", "made"); const read = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made"); if (Number(read) > 10) process.exit(1)`, {}, breaks],
+  "through a link outside the checkout that leads back into it": [`import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; const out = mkdtempSync(tmpdir() + "/effect-ci-links-"); fs.symlinkSync(process.cwd() + "/config", out + "/made"); if (Number(fs.readFileSync(out + "/made/limits.json", "utf8")) > 10) process.exit(1)`, {}, breaks],
   "through a link the check made itself": [`fs.symlinkSync("config", "made"); ${limit("made/limits.json")}`, {}, breaks],
   "a file that isn't there yet, through a link": [`if (fs.existsSync("app/config/extra.json")) process.exit(1)`, folder, at => writeFileSync(join(at, "config/extra.json"), "")],
   "a folder's listing, through a link": [`if (fs.readdirSync("app/config").length > 1) process.exit(1)`, folder, at => writeFileSync(join(at, "config/extra.json"), "")],
@@ -85,5 +87,11 @@ test("a queued commit that changes nothing a check read, through a link or not, 
   assert.equal(await second(t, reads, folder, at => { writeFileSync(join(at, "README.md"), "two"); writeFileSync(join(at, "other/limits.json"), "600") }), "reused")
 })
 
-test("a check whose links can't be read counts for no other commit", async t =>
-  assert.notEqual(await second(t, limit("config/limits.json"), { "odd\nname": "config" }, at => writeFileSync(join(at, "README.md"), "two")), "reused"))
+test("a check that reads through a link whose end can't be found counts for no other commit", async t =>
+  assert.notEqual(await second(t, `fs.existsSync("loop"); ${limit("config/limits.json")}`, { loop: "loop" }, at => writeFileSync(join(at, "README.md"), "two")), "reused"))
+
+test("a link's name may hold a line break", async t => {
+  const links = { "odd\nname": "config" }, check = limit("odd\nname/limits.json")
+  assert.equal(await second(t, check, links, at => writeFileSync(join(at, "README.md"), "two")), "reused")
+  assert.equal(await second(t, check, links, breaks), 1)
+})

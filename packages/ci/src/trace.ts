@@ -10,12 +10,16 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
-  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
+import { linkFollower } from "./links.ts"
+import type { TracedPaths } from "./supersede.ts"
+
+export { linkFollower }
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -26,6 +30,10 @@ export interface RawTrace {
   readonly readDirs: ReadonlyArray<string>
   /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
+  /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
+  readonly folders?: ReadonlyArray<string>
+  /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
+  readonly followed?: boolean
 }
 
 /** A stored run. Paths are relative to the cache root. */
@@ -1051,4 +1059,17 @@ export const writeRecord = (root: string, key: string, record: TraceRecord): voi
   const path = join(ensureCacheDirectory(root), `${key}.json`)
   writeFileSync(`${path}.tmp`, JSON.stringify(record))
   renameSync(`${path}.tmp`, path)
+}
+
+/** `record` with each path as the real one it leads to, and every link on the way: a commit changes those. */
+export const throughLinks = (root: string, record: TracedPaths): TracedPaths => {
+  const follow = linkFollower({ lstatSync, readlinkSync }), real = realpathSync(root), links: Record<string, unknown> = {}
+  const name = (path: string) => path === real ? "" : path.startsWith(`${real}/`) ? path.slice(real.length + 1) : path
+  const all = (paths: Readonly<Record<string, unknown>>) => Object.fromEntries(Object.entries(paths).map(([path, value]) => {
+    const below = path.endsWith("/**") ? "/**" : "", led = follow(resolve(real, below ? path.slice(0, -3) : path))
+    for (const link of led.through) links[name(link)] = null
+    return [name(led.path) + below, value]
+  }))
+  const files = all(record.files), dirs = all(record.dirs), outputs = all(record.outputs ?? {})
+  return { files: { ...links, ...files }, dirs, outputs }
 }
