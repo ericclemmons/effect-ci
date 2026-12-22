@@ -293,10 +293,11 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     // `ci setup`: build the project's image, and say so until it is ready.
     for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
       tasks.push((async () => {
-        const { message, instanceId } = await context.setupImage!(repo);
-        progress(message);
-        if (instanceId && await follow(context, instanceId, progress, "project image", undefined, "build") === "passed") progress("the project's image is ready: checks install nothing");
-        await dropRef(context.environment, repo, update.ref, update.after);
+        try {
+          const { message, instanceId } = await context.setupImage!(repo);
+          progress(message);
+          if (instanceId && await follow(context, instanceId, progress, "project image", undefined, "build") === "passed") progress("the project's image is ready: checks install nothing");
+        } finally { await dropRef(context.environment, repo, update.ref, update.after); }
       })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {

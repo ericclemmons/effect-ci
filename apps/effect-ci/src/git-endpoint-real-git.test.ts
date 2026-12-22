@@ -93,6 +93,17 @@ test("real git: ci setup asks the host for the project's image, follows its buil
   assert.doesNotMatch(storageGit("for-each-ref"), /setup/);
 });
 
+test("real git: a ref that asked for an image is gone, even when the image could not be started", async t => {
+  const { work, remote, commit, push, run, storageGit, close } = await setup();
+  t.after(close);
+  const main = commit("first");
+  assert.equal((await push("main")).status, 0);
+  // Three ask at once: the build's run exists already for two of them, so those fail.
+  const asked = await run(work, ["push", remote, ...["a", "b/c", "d"].map(name => `${main}:refs/effect-ci/setup/${name}`)]);
+  assert.match(asked.output, /the project's image was not built, so checks install/);
+  assert.doesNotMatch(storageGit("for-each-ref"), /setup/);
+});
+
 test("real git: agents push to main at once; each waits its turn and lands, rebased by the host; a broken one and a conflict are refused", async t => {
   const { work, remote, commit, push, run, storageHead, storageGit, started, close } = await setup();
   t.after(close);
