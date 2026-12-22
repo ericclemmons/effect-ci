@@ -3,13 +3,15 @@
  * runs at most `EFFECT_CI_MAX_CONTAINERS` check Containers at once across all its runs: GitHub Free's
  * 20 concurrent jobs by default. A check past the cap waits on its run's event (`containerSlotEventType`)
  * until one frees; it never polls and never fails for it. A check frees its slot when it ends
- * (`releaseCheck`); a slot its run never freed (the run died) is reclaimed after `slotLease`.
+ * (`releaseCheck`), or while it waits for an approval, after which it queues again; a slot its run never freed (the run died) is reclaimed after `slotLease`.
  */
 
 export interface SlotWaiter {
   readonly key: string;
   /** The waiting run's Workflow instance: told by event when its slot is granted. */
   readonly instance: string;
+  /** Which of the check's requests this is, when not its first (`containerSlotEventType`). */
+  readonly turn?: number;
 }
 
 export interface BudgetState {
@@ -26,14 +28,14 @@ export const defaultMaxContainers = 20;
 export const slotLease = 3 * 60 * 60_000;
 
 /** A slot for `key` now (true), or a place in the queue (false). Asking again changes nothing. */
-export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number): boolean => {
+export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number, turn = 1): boolean => {
   if (state.leases[key]) return true;
   if (state.waiting.some(waiter => waiter.key === key)) return false;
   if (Object.keys(state.leases).length < cap && !state.waiting.length) {
     state.leases[key] = { instance, at: now };
     return true;
   }
-  state.waiting.push({ key, instance });
+  state.waiting.push({ key, instance, ...(turn > 1 ? { turn } : {}) });
   return false;
 };
 
@@ -62,9 +64,10 @@ export const expireSlots = (state: BudgetState, cap: number, lease: number, now:
   return grant(state, cap, now);
 };
 
-/** The event a waiting run's step waits on: types allow `[a-zA-Z0-9_-]` only, so the step id is hashed. */
-export const containerSlotEventType = (stepId: string): string => {
+/** The event a waiting run's step waits on: types allow `[a-zA-Z0-9_-]` only, so the step id is hashed.
+ * Each turn has its own: a grant nobody waited for never answers a later request. */
+export const containerSlotEventType = (stepId: string, turn = 1): string => {
   let hash = 0x811c9dc5;
   for (const char of stepId) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
-  return `slot-${hash.toString(16)}`;
+  return `slot-${hash.toString(16)}${turn > 1 ? `-${turn}` : ""}`;
 };

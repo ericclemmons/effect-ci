@@ -194,7 +194,7 @@ export class Host extends DurableObject<HostEnvironment> {
     const stepId = waiter.key.slice(waiter.instance.length + 1);
     try {
       const workflow = (this.ctx.exports as unknown as { EffectCIWorkflow: Workflow }).EffectCIWorkflow;
-      await (await workflow.get(waiter.instance)).sendEvent({ type: containerSlotEventType(stepId), payload: {} });
+      await (await workflow.get(waiter.instance)).sendEvent({ type: containerSlotEventType(stepId, waiter.turn), payload: {} });
       console.info("[container-budget] granted", waiter);
     } catch (error) {
       console.warn("[container-budget] run gone, freeing its slot", { ...waiter, error: String(error) });
@@ -202,16 +202,16 @@ export class Host extends DurableObject<HostEnvironment> {
     }
   }
 
-  /** A slot for this run's check now, or false: the run then waits for `containerSlotEventType(stepId)`. */
-  async acquire(instance: string, stepId: string): Promise<boolean> {
+  /** A slot for this run's check now, or false: the run then waits for `containerSlotEventType(stepId, turn)`. */
+  async acquire(instance: string, stepId: string, turn = 1): Promise<boolean> {
     const state = await this.state();
-    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now());
+    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), turn);
     await this.save(state, []);
     if (!granted) console.info("[container-budget] waiting", { instance, stepId, held: Object.keys(state.leases).length, cap: this.cap() });
     return granted;
   }
 
-  /** The check ended, or its run did while it waited. */
+  /** The check ended or waits for an approval, or its run ended while it waited. */
   async release(instance: string, stepId: string): Promise<void> {
     const state = await this.state();
     const granted = releaseSlot(state, this.cap(), `${instance}:${stepId}`, Date.now());
