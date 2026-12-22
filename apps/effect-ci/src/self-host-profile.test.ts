@@ -946,29 +946,47 @@ test("a check waits for what's ahead of a step the event skips, and for what tha
 });
 
 // The plan orders a step where it is first used: here in a step the event skips, or one that may go on without it.
+test("a check started late still waits for what's ahead of the step that used it first", async () => {
+  const plan = async (top: ReadonlyArray<string>, steps: Readonly<Record<string, ReadonlyArray<string>>>) => {
+    const { planProgram } = await import("./plan-runtime.ts"), made: Record<string, any> = {};
+    const use = (text: string) => { const [id, how] = text.split("|"); return how === "optional" ? CI.optional(made[id!]) : how ? made[id!].pipe(CI.when(CI.Condition.event("Schedule"))) : made[id!]; };
+    for (const id of Object.keys(steps).reverse()) made[id] = CI.step(id, function* (): any { for (const each of steps[id]!) yield* use(each); });
+    const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", function* (): any { for (const each of top) yield* use(each); }), ...made }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
+    return Object.fromEntries(plannedChecks(planned, hostEvent("push", "refs/heads/main"))!.map(check => [check.stepId, check.after]));
+  };
+  // Uses the event skips count in the order they came: `ship`'s own `build` comes after the one in `approve`.
+  assert.deepEqual((await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] })).deploy, ["ship"]);
+  // The workflow never asks for the deploy itself.
+  assert.deepEqual((await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] })).deploy, ["approve"]);
+  assert.deepEqual((await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] })).deploy, ["approve"]);
+});
+
 test("a deploy never starts before its approval, wherever else the workflow uses it", async () => {
-  const workflows = ["yield* nightly.pipe(night); yield* approve; yield* deploy", "yield* approve; yield* release; yield* deploy", "yield* approve; yield* canary; yield* deploy"];
-  for (const workflow of workflows) for (const title of ["Later?", "No?"]) {
+  const workflows = ["yield* nightly.pipe(night); yield* approve; yield* deploy", "yield* approve; yield* release; yield* deploy", "yield* approve; yield* canary; yield* deploy", "yield* approve; yield* tells; yield* again"];
+  for (const workflow of workflows) for (const title of ["Later?", "No?", "a failing test"]) {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
     try {
       mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
       writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
 const night = CI.when(CI.Condition.event("Schedule"))
 const run = command => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
-export const approve = CI.step("approve", function* () { yield* CI.approval({ title: "${title}" }) })
+export const approve = CI.step("approve", ${title === "a failing test" ? 'run("exit 1")' : `function* () { yield* CI.approval({ title: "${title}" }) }`})
 export const deploy = CI.step("deploy", run("date +%s >> ${shipped}"))
 export const nightly = CI.step("nightly", function* () { yield* deploy })
 export const release = CI.step("release", function* () { yield* deploy.pipe(night) })
 export const canary = CI.step("canary", function* () { yield* CI.optional(deploy) })
+export const notify = CI.step("notify", run("true"))
+export const tells = CI.step("tells", function* () { yield* CI.optional(deploy); yield* notify })
+export const again = CI.step("again", function* () { yield* deploy; yield* run("true")() })
 export default CI.workflow("ci", function* () { ${workflow} })
 `);
       const { failure, asked, answered } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }),
         undefined, undefined, undefined, { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main" });
-      assert.deepEqual(asked, [title], workflow);
-      assert.equal(failure === undefined, title !== "No?", `${workflow}: ${failure}`);
+      assert.deepEqual(asked, title === "a failing test" ? [] : [title], workflow);
+      assert.equal(failure === undefined, title === "Later?", `${workflow}, ${title}: ${failure}`);
       const times = existsSync(shipped) ? readFileSync(shipped, "utf8").trim().split("\n").map(Number) : [];
-      // `canary` runs in its own Container, and runs the deploy again there.
-      assert.equal(times.length, title === "No?" ? 0 : workflow.includes("canary") ? 2 : 1, `${workflow}, ${title}`);
+      // Each check that uses the deploy runs it again in its own Container.
+      assert.equal(times.length, title !== "Later?" ? 0 : workflow.includes("tells") ? 3 : workflow.includes("canary") ? 2 : 1, `${workflow}, ${title}`);
       assert.ok(times.every(time => time >= Math.floor(answered[0]! / 1000)), `${workflow}: shipped before the yes`);
     } finally { rmSync(project, { recursive: true, force: true }); rmSync(shipped, { force: true }); }
   }

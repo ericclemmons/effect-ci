@@ -235,7 +235,7 @@ export interface PlanNode {
   readonly loose?: ReadonlyArray<string>
   /** Dependencies this event never runs here: every use this step makes of them is behind a gate that doesn't hold. */
   readonly skips?: ReadonlyArray<string>
-  /** The workflow asks for it, but this step did first, itself asked for by the next one: it started no earlier than they did. */
+  /** This step asked for it first, itself asked for by the next one: it started no earlier than they did. */
   readonly within?: ReadonlyArray<string>
   /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
   readonly target?: string
@@ -3108,7 +3108,11 @@ const makeRuntime = (
       }),
       demand: (parent, child, live = true) => order.demand(child, live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
         Effect.tap(({ before, holds }) => Effect.sync(() => {
-          if (!holds) return void skippedOrder.set(parent, new Map([[child, before], ...skippedOrder.get(parent) ?? []]))
+          if (!holds) {
+            // The first use counts, and in the order they came: a step's own demands before its next sibling's.
+            const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
+            return void skippedOrder.set(parent, all.has(child) ? all : all.set(child, before))
+          }
           for (const id of before) afterEdges.add(`${child}->${id}`)
           // Its body ran when a skipped use asked for it: what it demanded counts from here.
           const reach = (from: string) => { for (const [id, all] of skippedOrder.get(from) ?? [])
@@ -3610,7 +3614,6 @@ const toPlan = (
   /** Who asks for it first in this run, of the steps and workflow that run. */
   const firstBy = (id: string) => [...runtime.asks.get(id) ?? []].find(([by, asks]) => asks.some((ask) => holds({ by, ask })))?.[0]
   const within = (id: string): ReadonlyArray<string> => {
-    if (!runtime.asks.get(id)?.get("$workflow")?.some((ask) => ask.live)) return []
     const found: Array<string> = []
     for (let by = firstBy(id); by && !by.startsWith("$") && !found.includes(by); by = firstBy(by)) found.push(by)
     return found
