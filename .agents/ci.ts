@@ -21,32 +21,43 @@ export const check = CI.step("check", function* () {
   yield* workspace.exec("pnpm check");
 });
 
-// Tests and oracles start effect-ci and its tracer, which can't run inside another trace, so
-// they run untraced and rerun on every change. They mostly wait (workerd, git, child processes),
-// so each runs as shards in Containers of their own, at once: scripts/test.ts splits the test
-// files by measured time (scripts/test-weights.json); scripts/oracles.ts splits the oracle tests
-// by name. Every test runs in exactly one shard. Each shard is an export of its own: the host
-// runs each exported step as a check (`effect-ci run test1`).
-const testShards = 6
-const testNames = Array.from({ length: testShards }, (_, index) => `test ${index + 1} of ${testShards}`)
-const tests = testNames.map((name, index) => CI.step(name, function* () {
+// Tests mostly wait (workerd, git, child processes), so they run in Containers of their own, at once.
+// The groups in scripts/test-groups.json hold tests that read much the same: each is traced, and reruns
+// only when something its tests read changed. The rest runs untraced, on every commit: tests that start
+// effect-ci's tracer, which can't run inside another trace, or that read the whole repository. It is
+// split by measured time (scripts/test-weights.json). Every test runs in exactly one step, and each step
+// is an export of its own: the host runs each exported step as a check (`effect-ci run test1`).
+const group = (name: string) => CI.step(`test ${name}`, function* () {
   const workspace = yield* install;
-  yield* workspace.exec(`node scripts/test.ts ${index + 1}/${testShards}`, { trace: false });
+  yield* workspace.exec(`node scripts/test.ts ${name}`);
+}, { timeout: "30 minutes", checkpoint: "command" });
+export const testSmall = group("small");
+export const testSdk = group("sdk");
+export const testHost = group("host");
+export const testApps = group("apps");
+export const testSetup = group("setup");
+
+const shards = [1, 2] as const
+const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, function* () {
+  const workspace = yield* install;
+  yield* workspace.exec(`node scripts/test.ts rest ${shard}/${shards.length}`, { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" }));
+export const [test1, test2] = tests;
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
-const oracleShards = 6
-const oracleNames = Array.from({ length: oracleShards }, (_, index) => `oracles ${index + 1} of ${oracleShards}`)
-const oracles = oracleNames.map((name, index) => CI.step(name, function* () {
+export const oraclesTraced = CI.step("oracles traced", function* () {
   const workspace = yield* install;
-  yield* workspace.exec(`node scripts/oracles.ts ${index + 1}/${oracleShards}`, { trace: false });
+  yield* workspace.exec("node scripts/oracles.ts traced");
+}, { timeout: "20 minutes", checkpoint: "command" });
+const oracles = shards.map(shard => CI.step(`oracles ${shard} of ${shards.length}`, function* () {
+  const workspace = yield* install;
+  yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${shards.length}`, { trace: false });
 }, { timeout: "20 minutes", checkpoint: "command" }));
-
-export const [test1, test2, test3, test4, test5, test6] = tests;
-export const [oracles1, oracles2, oracles3, oracles4, oracles5, oracles6] = oracles;
+export const [oracles1, oracles2] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
-export const checkNames = ["check", ...testNames, ...oracleNames, "build", "test and build tutorial"];
+export const checkNames = ["check", "test small", "test sdk", "test host", "test apps", "test setup", ...shards.map(shard => `test ${shard} of ${shards.length}`),
+  "oracles traced", ...shards.map(shard => `oracles ${shard} of ${shards.length}`), "build", "test and build tutorial"];
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
@@ -61,7 +72,7 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-export const validate = CI.all([check, ...tests, ...oracles, build, tutorial]);
+export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, ...tests, oraclesTraced, ...oracles, build, tutorial]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
   yield* validate;
@@ -95,6 +106,8 @@ export const deployHost = CI.step("deploy host", function* () {
   yield* CI.image(new URL("./ci/deploy-host.Dockerfile", import.meta.url));
   for (const name of hostSecrets) yield* CI.env(name);
   const workspace = (yield* install).directory("apps/effect-ci");
+  // The host's own install leaves the plan sandbox's SDK out (apps/effect-ci/package.json postinstall).
+  yield* workspace.exec("node scripts/plan-sdk.mjs");
   return yield* workspace.exec([
     'CI=true EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare',
     'CLOUDFLARE_API_TOKEN="$HOST_DEPLOY_TOKEN" EFFECT_CI_TOKEN_ISSUER="$HOST_TOKEN_ISSUER"',

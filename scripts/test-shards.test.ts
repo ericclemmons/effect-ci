@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { globSync, readFileSync } from "node:fs"
 import test from "node:test"
-import { files, shard, units } from "./test.ts"
+import { files, groups, shard, units } from "./test.ts"
 
 test("every test file runs in exactly one shard, a split file's parts all of them", () => {
   const all = files()
@@ -19,4 +20,13 @@ test("every test file runs in exactly one shard, a split file's parts all of the
   assert.equal(units([all[0]!], weights, () => 3).length, 3)
   assert.deepEqual(units([all[1]!], weights, () => 3).map(unit => unit.seconds), [7, 2], "parts keep their measured times")
   assert.equal(units([all[2]!], weights, () => 3).length, 1)
+})
+
+test("every file a CI group lists exists and is in one group; the rest runs what no group lists", () => {
+  const listed = Object.values(groups).flat(), known = new Set([...files(), ...globSync("packages/*/src/**/*.oracle.ts")])
+  assert.deepEqual(listed.filter(file => !known.has(file)), [], "remove these from scripts/test-groups.json")
+  assert.equal(new Set(listed).size, listed.length, "a file is in two groups")
+  // CI runs each group, and the rest.
+  const ci = readFileSync(".agents/ci.ts", "utf8")
+  for (const name of Object.keys(groups)) assert.ok(name === "oracles" ? ci.includes("oracles.ts traced") : ci.includes(`group("${name}")`), `CI runs no group ${name}`)
 })

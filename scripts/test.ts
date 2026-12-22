@@ -2,6 +2,13 @@
 //
 //   node scripts/test.ts            every test file
 //   node scripts/test.ts 2/6        the second of six shards
+//   node scripts/test.ts small      the group `small` (scripts/test-groups.json)
+//   node scripts/test.ts rest 1/2   the first of two shards of every file in no group
+//
+// A group's check in CI is traced, so it reruns only when something its tests read changed: it holds tests
+// that read much the same. The rest runs untraced, on every commit: tests that start Effect CI's own tracer,
+// which can't run inside another, or that read the whole repository or its commit. A new file is in the rest
+// until someone adds it to a group. A test in the wrong group only costs reruns, or fails there.
 //
 // A file runs in a `node --test` process of its own, as `node --test` runs it. A slow file runs
 // as up to `maxParts` processes, each with a share of its top-level tests (TEST_PART,
@@ -15,12 +22,13 @@ import { spawn } from "node:child_process"
 // Tests never see the event this run is for (a merge queue's merge_group, GitHub's pull_request):
 // a spawned `ci plan`/`ci run` would plan that event's handler instead of a plain push (#842).
 import { localRunEnv } from "../packages/ci/src/local-run-env.test-support.ts"
-import { globSync, readFileSync } from "node:fs"
+import { existsSync, globSync, readFileSync } from "node:fs"
 
 export const patterns = [
   "packages/*/src/*.test.ts", "apps/*/src/*.test.ts", "test/apps/*/src/*.test.ts", "scripts/*.test.ts",
   "examples/traced-cache/verification/*.test.ts",
 ]
+const generated = "apps/effect-ci/src/plan-sdk.generated.ts"
 const weightsFile = "scripts/test-weights.json"
 const unknownSeconds = 2
 // 4 at once, one per vCPU of a check's Container: at 8 a shard peaked at 1.9–3.4 GiB in the
@@ -30,6 +38,9 @@ const concurrency = Number(process.env.TEST_CONCURRENCY ?? 4)
 const partSeconds = 8
 const maxParts = 6
 const unitTimeoutSeconds = 300
+
+/** The groups CI runs traced, by name (`oracles`: scripts/oracles.ts). */
+export const groups = JSON.parse(readFileSync("scripts/test-groups.json", "utf8")) as Readonly<Record<string, ReadonlyArray<string>>>
 
 export const files = (): string[] => patterns.flatMap(pattern => globSync(pattern)).sort()
 
@@ -113,16 +124,22 @@ const pool = async <T>(items: ReadonlyArray<T>, size: number, work: (item: T) =>
 }
 
 if (import.meta.main) {
-  const argument = process.argv[2]
+  const args = process.argv.slice(2), name = args[0] && !/^\d/.test(args[0]) ? args.shift() : undefined, argument = args[0]
   const match = argument?.match(/^(\d+)\/(\d+)$/)
-  if (argument && !match) throw new Error(`usage: node scripts/test.ts [<i>/<n>], not ${argument}`)
+  if ((argument && !match) || (name && name !== "rest" && !groups[name])) throw new Error(`usage: node scripts/test.ts [<group> | rest] [<i>/<n>], not ${process.argv.slice(2).join(" ")}`)
+  // A group lists no folders and opens no other group's files: a new test elsewhere isn't its input.
+  const grouped = new Set(Object.values(groups).flat())
+  const chosen = name === "rest" ? files().filter(file => !grouped.has(file)) : name ? [...groups[name]!] : files()
+  // The host's own install leaves the plan sandbox's SDK out: it is made from most of packages/, which every
+  // check would then depend on. Of the groups, only `apps` has tests that import it.
+  if ((name === undefined || name === "rest" || name === "apps") && !existsSync(generated)) await import(new URL("../apps/effect-ci/scripts/plan-sdk.mjs", import.meta.url).href)
   const [index, count] = match ? [Number(match[1]), Number(match[2])] : [1, 1]
   if (index < 1 || index > count) throw new Error(`no shard ${index} of ${count}`)
-  const selected = shard(units(files(), readWeights()), count)[index - 1]!
+  const selected = shard(units(chosen, readWeights()), count)[index - 1]!
   const started = Date.now()
-  console.log(`test shard ${index}/${count}: ${selected.length} units, ${concurrency} at once (${machineSlots} on this machine across shards)`)
+  console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${selected.length} units, ${concurrency} at once (${machineSlots} on this machine across shards)`)
   const ok = await pool(selected, concurrency, run)
   for (const failure of failures) console.log(failure)
-  console.log(`test shard ${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
+  console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
   if (!ok) process.exitCode = 1
 }
