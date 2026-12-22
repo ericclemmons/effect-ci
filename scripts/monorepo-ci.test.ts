@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
@@ -156,4 +157,33 @@ test("the recipe checks leave 4 of GitHub's 20 runners free for an npm publish",
   const beside = all.filter(([name, job]) => !job.needs && !first.has(name));
   const most = sum(beside) + Math.max(sum(second), sum(all.filter(([name]) => first.has(name))));
   assert.ok(most <= 16, `${most} jobs can run at once; lower a max-parallel in .github/workflows/e2e.yml`);
+});
+
+test("every check in .agents/ci.ts runs on GitHub: on pull requests or after a release, each in exactly one job", async () => {
+  const { parse } = createRequire(new URL("../packages/ci/package.json", import.meta.url))("yaml") as { parse: (text: string) => unknown };
+  type Call = { if: string; with: { workflow: string; event: string; matrix?: string } };
+  const { jobs } = parse(readFileSync(".github/workflows/transition-baseline.yml", "utf8")) as { jobs: Record<string, Call> };
+  // The whole plan for an event, as the GitHub job sees it: the CLI names each step's export (its target).
+  const planned = (event: string) => {
+    const { output } = spawnSync(process.execPath, ["packages/cli/src/effect-ci.ts", "--workflow", ".agents/ci.ts", "plan"], {
+      env: { ...process.env, EFFECT_CI_EVENT: event, EFFECT_CI_EVENT_FD: "3" }, stdio: ["ignore", "ignore", "inherit", "pipe"],
+    });
+    return String(output[3]).split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as CI.RuntimeEvent)
+      .flatMap(event => event.type === "workflow.plan" ? event.plan.nodes.flatMap(node => node.target ?? []) : []).sort();
+  };
+  const groups = (call: Call) => (JSON.parse(call.with.matrix ?? '{"include":[{"mode":"execute"}]}') as { include: Array<{ mode: string; actions?: string }> })
+    .include.filter(job => job.mode === "execute").map(job => JSON.parse(job.actions ?? "[]") as string[]);
+
+  const pr = planned(jobs.ci!.with.event);
+  assert.deepEqual(groups(jobs.ci!).flat().sort(), pr, "each pull request check is in exactly one job");
+  // After a release one job runs the whole dispatch plan.
+  assert.deepEqual(groups(jobs["after-release"]!), [[]]);
+  const release = planned(jobs["after-release"]!.with.event);
+  assert.deepEqual(release, ["oracles1", "oracles2", "oraclesTraced"]);
+
+  const ci = await import("../.agents/ci.ts") as Record<string, unknown>;
+  const steps = Object.entries(ci).filter(([, value]) => Effect.isEffect(value)).map(([name]) => name);
+  const nowhere = steps.filter(name => !pr.includes(name) && !release.includes(name)
+    && !["validate", "afterRelease", "deploy", "deployHost"].includes(name));
+  assert.deepEqual(nowhere, [], "these checks run on no pull request and after no release");
 });
