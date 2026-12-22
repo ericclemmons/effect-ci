@@ -862,9 +862,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       // Then the run fails with the first check that failed.
+      const planning = (yield* CI.executionMode) === "plan";
       yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)).pipe(Effect.tap(exit => Effect.sync(() => {
-        // Said by the run's first try.
-        if (options.alreadyReplaced?.[check.stepId]) return;
+        // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
+        if (planning || options.alreadyReplaced?.[check.stepId]) return;
         // An optional check that failed ends with no value.
         const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } | undefined : undefined;
         const { result, ...what } = seen.get(check.stepId) ?? {};
