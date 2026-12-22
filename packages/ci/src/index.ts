@@ -24,6 +24,7 @@ import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Fiber from "effect/Fiber"
 import { onCodeUse } from "./workflow-code.ts"
+import { setsOutside } from "./sets-outside.ts"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
 import { makeNotifiers, type NotifierLayer } from "./notify.ts"
@@ -239,6 +240,8 @@ export interface PlanNode {
   readonly inline?: true
   /** The workflow asks for it after a step gave it a value only a run knows, so a run may do without it, or do more. Or it gives that value. */
   readonly unsure?: true
+  /** What its code sets though it didn't make it (`changed = …`, `Ref.set(shared, …)`): only the process that runs it sees that. */
+  readonly sets?: string
   /** `CI.always`: it runs every time. */
   readonly always?: true
   readonly options: InternalStepOptions
@@ -2122,6 +2125,10 @@ const readTexts = (body: unknown): void => {
 }
 /** A generator without `return` gives nothing, whatever its steps read. */
 const mayReturn = ({ source }: StepDefinition) => !source || !/^\s*function\s*\*/.test(source) || /\breturn\b/.test(source)
+const setBy = ({ source }: { readonly source?: string } = {}): { readonly sets?: string } => {
+  const sets = source === undefined ? undefined : setsOutside(source)
+  return sets === undefined ? {} : { sets }
+}
 /** A step and every step it uses. */
 const usedBy = (runtime: RuntimeShape, id: string, all = new Set([id])): ReadonlySet<string> => {
   for (const edge of runtime.edges) if (edge.startsWith(`${id}->`) && !all.has(edge.slice(id.length + 2))) usedBy(runtime, edge.slice(id.length + 2), all.add(edge.slice(id.length + 2)))
@@ -3774,6 +3781,7 @@ const toPlan = (
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
+      ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),

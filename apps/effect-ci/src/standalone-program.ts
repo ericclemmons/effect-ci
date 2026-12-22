@@ -285,6 +285,7 @@ interface PlanNodeShape {
   readonly unused?: boolean;
   readonly kind?: string;
   readonly unsure?: boolean;
+  readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
@@ -484,7 +485,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
 /** The checks, whether the workflow passes once they do, and every step it asks for. */
 export interface NextChecks { readonly checks: ReadonlyArray<PlannedCheck>; readonly passes: boolean; readonly asked: ReadonlyArray<string> }
 /** A workflow that can't be split: the steps it makes as it runs, and whether one step runs all the others. */
-interface Whole { readonly made: ReadonlyArray<string>; readonly unsure: ReadonlyArray<string>; readonly varies: boolean; readonly alone: boolean }
+interface Whole { readonly made: ReadonlyArray<string>; readonly sets: ReadonlyArray<string>; readonly unsure: ReadonlyArray<string>; readonly varies: boolean; readonly alone: boolean }
 export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whole | undefined => {
   const plan = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown; readonly next?: CIInternal.PlanChecks } } } | undefined)?.plan?.plan;
   if (planFailure(planned) !== undefined || !Array.isArray(plan?.nodes) || !Array.isArray(plan.next?.checks)) return undefined;
@@ -494,10 +495,12 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   // A value only a run knows may decide what comes after it (`if (changed) yield* approve`), so only a run asks for that.
   const unsure = [...byId.values()].filter(node => node.unsure && !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
   const varies = plan.next!.varies === true;
-  if (varies || made.length || unsure.length || (!next.length && !asked.length)) {
+  // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
+  const sets = [...byId.values()].filter(node => node.sets && !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
+  if (varies || made.length || unsure.length || sets.length || (!next.length && !asked.length)) {
     const steps = [...byId.values()].filter(node => !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
     // One step that runs all the others holds what it would as a check of its own.
-    return { made, unsure, varies, alone: !varies && !unsure.length && next.some(({ runs }) => steps.every(id => runs.includes(id))) };
+    return { made, sets, unsure, varies, alone: !varies && !unsure.length && next.some(({ runs }) => steps.every(id => runs.includes(id))) };
   }
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
@@ -571,9 +574,11 @@ export const sharedSecrets = (planned: unknown, event?: CI.Event): PlanFailed | 
   if (!secrets.length || "checks" in split || split.alone) return undefined;
   const nodes = (planned as { readonly plan: { readonly plan: { readonly nodes: ReadonlyArray<PlanNodeShape> } } }).plan.plan.nodes;
   const holders = nodes.filter(node => !isSkipped(node, event) && node.secrets?.length).map(({ id }) => id);
-  const { made, unsure, varies } = split, asks = unsure.some(id => nodes.some(node => node.id === id && node.kind === "approval"));
+  const { made, sets, unsure, varies } = split, asks = unsure.some(id => nodes.some(node => node.id === id && node.kind === "approval"));
   const why = asks ? "The approval in the workflow itself may show what an earlier step returned, and for now a host can't know that before it runs. Until it can, ask in a step of its own that yields that step: " +
       "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"
+    : sets.length ? `The step ${quoted(sets.slice(0, 1))} sets ${nodes.find(({ id }) => id === sets[0])!.sets}, which it didn't make, and only the Container it runs in sees that. Set it and use it inside one step: ` +
+      'export const release = CI.step("release", function* () { let changed = false; …; if (changed) yield* approve; yield* deploy })'
     : unsure.length ? `An earlier step returns a value to the workflow, and for now a host can't know before it runs whether that changes what comes next (${quoted(unsure)}). Until it can, use the value inside a step: ` +
       'export const release = CI.step("release", function* () { const v = yield* version; if (v) yield* approve; yield* deploy })'
     : varies ? "Run a second time, the workflow asks for other steps, or it takes too long, so a host can't tell what comes first. Keep nothing between runs at the top of ci.ts, and race no steps: do that inside a step"

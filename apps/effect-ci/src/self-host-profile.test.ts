@@ -1263,6 +1263,37 @@ export default CI.workflow("ci", function* () { yield* tests; yield* release })\
   }
 });
 
+// `changed = …` in a step: only that step's Container sees it, so a plan can't know that the workflow then asks a person.
+test("a workflow that decides by what a step set, not by what it returned, never ships without what it decides", async () => {
+  const sets = {
+    "a variable of the file": ["let changed = false", "changed = true", "changed"],
+    "a Ref": ["const changed = Ref.makeUnsafe(false)", "yield* Ref.set(changed, true)", "yield* Ref.get(changed)"],
+    "a list": ["const changed = []", 'changed.push("src")', "changed.length"],
+    "two that only matter together": ["let changed = false, big = false", "changed = big = true", "changed && big"],
+  };
+  const cases = Object.entries(sets).flatMap(([name, [made, set, read]]) => ["approve", "test"].flatMap(next => [false, true].flatMap(secret => ["", ...(name === "a variable of the file" ? ["a `let` of the workflow"] : [])].map(inside => ({ name: inside || name, made: made!, set: set!, read: read!, next, secret, inside: inside !== "" })))));
+  await Promise.all(cases.map(async ({ name, made, set, read, next, secret, inside }) => {
+    const project = twoChecks(), where = `${name}, then ${next}, ${secret ? "with" : "without"} a secret`;
+    const detect = `CI.step("detect", function* () { yield* run("echo detect")(); if ((yield* CI.executionMode) === "execute") { ${set} } })`;
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+import * as Ref from "effect/Ref"
+const run = command => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+export const approve = CI.step("approve", function* () { yield* CI.approval({ title: "Ship?" }) })
+export const test = CI.step("test", run("echo tested; exit 1"))
+export const deploy = CI.step("deploy", function* () { ${secret ? 'yield* CI.env("LP_TOKEN"); ' : ""}yield* run("echo deployed")() })
+${inside ? "" : `${made}\nexport const detect = ${detect}`}
+export default CI.workflow("ci", function* () { ${inside ? `${made}; yield* ${detect}` : "yield* detect"}; if (${read}) yield* ${next}; yield* deploy })\n`);
+    try {
+      const { commands, failure, asked } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+      const ran = commands.filter(({ command }) => command.includes("$r run")), shipped = ran.some(({ command, stepId }) => /--step=.?deploy| run deploy/.test(command) || stepId === "deploy");
+      assert.ok(!shipped, `${where}: deployed by itself`);
+      if (secret) { assert.match(String(failure), /no check ran: .*The step "detect" sets (changed|big), which it didn't make/, where); assert.deepEqual([ran, asked, commands.flatMap(({ secrets }) => secrets)], [[], [], []], where); }
+      else if (next === "approve") { assert.equal(failure, undefined, `${where}: ${failure}`); assert.deepEqual(asked, ["Ship?"], where); }
+      else assert.match(String(failure), /Command failed/, where);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }));
+});
+
 // The shape most projects have. Before, looking for the other managers' lockfiles counted as a value the plan can't know.
 test("tests, an approval and a deploy each run by themselves, whatever the project's package manager", async () => {
   const sh = (id: string, value?: string, secret = false) => CI.step(id, function* (): any { if (secret) yield* CI.env("TOKEN"); yield* (yield* CI.workspace).exec(id); return value; });
