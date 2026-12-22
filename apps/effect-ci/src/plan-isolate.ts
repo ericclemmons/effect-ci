@@ -196,6 +196,7 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
   const beside = new Set<string>();
   if ((entry === ".agents/ci.ts" && "absent" in await read(entry)) || !(await text(entry)).trim()) {
     // No workflow, or an empty marker: the project's package.json scripts (the CLI's inferJavaScriptProgram).
+    for (const other of ["mts", "js", "mjs"]) if (!("absent" in await read(`.agents/ci.${other}`))) throw new Refused(`its workflow is .agents/ci.${other}`);
     const manifest = JSON.parse(await text("package.json")) as { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object };
     sdkRoots.add("sdk/ci/index.js");
     project = `const { fromPackageJson } = await import("./sdk/ci/index.js");

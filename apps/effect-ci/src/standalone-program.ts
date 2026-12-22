@@ -791,8 +791,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // An empty .agents/ci.ts authors nothing, so it means the usual scripts too.
   const goalsOf = (workspace: CI.Workspace) => Effect.gen(function* () {
     if (targets.length || workflow) return targets;
-    const text = yield* workspace.readFile(".agents/ci.ts");
-    if (typeof text === "string" && text.trim() !== "") return targets;
+    for (const extension of ["ts", "mts", "js", "mjs"]) {
+      const text = yield* workspace.readFile(`.agents/ci.${extension}`);
+      if (typeof text === "string" && text.trim() !== "") return targets;
+    }
     const manifest = yield* workspace.readFile("package.json");
     const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
     return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");

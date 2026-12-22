@@ -177,6 +177,18 @@ export default ({ mode }: { mode: string }) => ({ plugins: [{ name: "adds", conf
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a workflow in ci.mts, ci.js or ci.mjs is never taken for a project without one", async () => {
+  for (const extension of ["mts", "js", "mjs"]) {
+    const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-other-workflow-")));
+    try {
+      mkdirSync(join(root, ".agents"));
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "other", scripts: { check: "true", dev: "true" } }));
+      writeFileSync(join(root, `.agents/ci.${extension}`), `import * as CI from "@effect-ci/ci"\nexport const unit = CI.step("unit", function* () {})\nexport default CI.workflow("ci", function* () { yield* unit })\n`);
+      assert.equal((await plan(root, { event: push, cwd: root })).refused, `its workflow is .agents/ci.${extension}`);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
 test("a Vite+ task is planned in a Container, and a config that fails says so in the check", async () => {
   const tasksOnly = await plan(join(repository, "examples/vite-plus-cache/app"), { event: push, cwd: join(repository, "examples/vite-plus-cache/app") });
   assert.match(tasksOnly.refused!, /asks for a Vite\+ task/);
