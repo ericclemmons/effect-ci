@@ -5,6 +5,7 @@
 // of that commit reuses it: lint is skipped on its receipt, build's dist comes back from the
 // Vite+ cache without running build, and a CI.always step runs every time. A branch that forges
 // evidence fools no one: its failing test still runs.
+import { checkExit } from "@effect-ci/ci/internal";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -180,14 +181,13 @@ console.log("lint ok")`);
 
   git("checkout", "-q", "main");
   const onMain = await hostRun("main", on.main(git("rev-parse", "HEAD").trim()), "test");
-  // It failed itself: ExitCode.ownFailure, on a host.
-  assert.equal(onMain.status, 5, onMain.output);
+  assert.equal(onMain.status, checkExit.own, onMain.output);
   assert.match(onMain.output, /TEST RAN AND FAILED/);
   // Nor does another branch, or the merge queue, trust it.
   const other = await hostRun("other", on.branch("refs/heads/other"), "test");
-  assert.equal(other.status, 5, other.output);
+  assert.equal(other.status, checkExit.own, other.output);
   const queue = await hostRun("queue", on.queue(git("rev-parse", "HEAD").trim()), "test");
-  assert.equal(queue.status, 5, queue.output);
+  assert.equal(queue.status, checkExit.own, queue.output);
   git("checkout", "-q", "feature");
-  assert.equal((await hostRun("feature-again", on.branch(feature), "test")).status, 5);
+  assert.equal((await hostRun("feature-again", on.branch(feature), "test")).status, checkExit.own);
 });

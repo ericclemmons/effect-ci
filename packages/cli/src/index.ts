@@ -23,6 +23,7 @@ import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-serv
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
 import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
+import { keepPassedSteps, passedSteps } from "./passed-steps.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { cloneHost, readProjectRemote, resolveRemote } from "./remote-config.ts"
@@ -61,12 +62,12 @@ export const ExitCode = {
   providerUnavailable: 3,
   approval: 4,
   /** On a host: the step asked for failed itself. What it needs passed, so an optional one may fail like this. */
-  ownFailure: 5,
+  ownFailure: CIInternal.checkExit.own,
   /** On a host: a step the workflow asks for before this one failed (`--needs`). */
-  neededFailure: 6,
+  neededFailure: CIInternal.checkExit.needed,
   /** On a host: what the step needs failed, not the step. The codes above and this one say that it failed as code can
    * go on from: a crash (a plain `throw`) stays 1, as whatever else ends the process. */
-  prerequisiteFailure: 7,
+  prerequisiteFailure: CIInternal.checkExit.prerequisite,
 } as const
 
 type ExitCode = typeof ExitCode[keyof typeof ExitCode]
@@ -1161,6 +1162,8 @@ export const main = async (
         console.error(`effect-ci: this is Node.js ${process.versions.node}; ${request.source} asks for ${request.version}, which a host uses`)
       }
     }
+    const rerun = invocation.command === "run" ? passedSteps(root, process.env) : undefined
+    let ended: CI.WorkflowAttempt | undefined
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
@@ -1184,6 +1187,8 @@ export const main = async (
             if (event.type === "approval.requested") asked.set(event.stepId, event.approval)
             return configured.onEvent?.(event)
           },
+          onAttempt: (attempt) => { ended = attempt; return configured.onAttempt?.(attempt) },
+          ...(rerun ? { rerun } : {}),
           mode: invocation.command === "plan" ? "plan" : "execute",
           ...(invocation.force ? { force: true } : {}),
           log: invocation.log,
@@ -1193,6 +1198,9 @@ export const main = async (
             ? { output: configured.output }
             : {}),
         }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+      } catch (error) {
+        if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) keepPassedSteps(root, ended)
+        throw error
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }

@@ -31,7 +31,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -3316,7 +3316,7 @@ const makeRuntime = (
         if (planned) planned.rollbackFor = primaryId
       }),
       unwind: (original) => Effect.gen(function* () {
-        if (mode !== "execute") return
+        if (mode !== "execute" || (original instanceof ApprovalError && hostedApprovals.has(original))) return
 
         const failedId = failureOrigins.get(original)
         const failedRollback = failedId

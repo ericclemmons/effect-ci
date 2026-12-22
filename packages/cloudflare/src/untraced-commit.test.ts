@@ -2,7 +2,7 @@
 // second commit has the first one's files and a WIP message, so nothing but the commit itself tells them apart.
 import assert from "node:assert/strict"
 import test from "node:test"; import { execFileSync, spawnSync } from "node:child_process"; import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os"; import { fileURLToPath } from "node:url"
-import * as Supersede from "@effect-ci/ci/supersede"; import { traceBinary } from "@effect-ci/ci/trace"
+import { checkExit } from "@effect-ci/ci/internal"; import * as Supersede from "@effect-ci/ci/supersede"; import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, branchSupersede, reusedResult, runSuperseded, untracedCheckMarker } from "./branch-supersede.ts"
 const bin = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url)), ci = new URL("../../ci/src/index.ts", import.meta.url).href
 const storage = () => { const m = new Map<string, any>(); return { get: async (k: any) => structuredClone(m.get(k)), put: async (k: any, v?: any) => { typeof k === "string" ? m.set(k, structuredClone(v)) : Object.entries(k).forEach(([a, b]) => m.set(a, structuredClone(b))) }, delete: async (k: any) => { [k].flat().forEach(x => m.delete(x)) }, list: async ({ prefix = "" }: any = {}) => new Map([...m].filter(([k]) => k.startsWith(prefix))) } as any }
@@ -32,6 +32,6 @@ export default CI.workflow("w", function* () { yield* message })\n`)
         execute: async (c: string) => { ran = true; const r = spawnSync("/bin/sh", ["-c", c.replaceAll("/workspace", w).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("the-cli", bin)], { cwd: dir, encoding: "utf8", env: { ...env, ...plain, HOME: home, AI_AGENT: "" } }); return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr } } })
       return ran ? `ran, exit ${r.exitCode}` : "REUSED"
     }
-    assert.deepEqual([await go(first), await go(first), await go(amended)], ["ran, exit 0", "REUSED", "ran, exit 5"], ref)
+    assert.deepEqual([await go(first), await go(first), await go(amended)], ["ran, exit 0", "REUSED", `ran, exit ${checkExit.own}`], ref)
   }
 })

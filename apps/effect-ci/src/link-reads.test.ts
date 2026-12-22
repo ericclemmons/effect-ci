@@ -227,6 +227,15 @@ test("a deploy that reads through a link asks again, and deploys, when what it l
   assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
 })
 
+// Steps that passed before the question don't run again after the yes: only the attempt that asked read their files.
+test("what a deploy read before its approval counts for its pass too", skip, async t => {
+  const { first, commit, deploy } = project(t, { ...base,
+    "a.test.mjs": `import fs from "node:fs"; if (!process.env.APPROVED) { fs.readFileSync("config/limits.json"); process.exit(4) } console.log("shipped")` })
+  assert.equal(await deploy(first), "asked, shipped")
+  assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped")
+  assert.equal(await deploy(commit({ "readme.md": "2" })), "approved before")
+})
+
 test("an approval counts for another commit only when nothing can follow from it, a failure beside it too", skip, async (t) => {
   const step = (id: string): any => CI.step(id, function* (): any { yield* (yield* CI.workspace).exec(id) }), tests = step("tests"), deploy = step("deploy")
   const approve: any = CI.step("approve", function* (): any { yield* CI.approval({ title: "Ship?" }) })

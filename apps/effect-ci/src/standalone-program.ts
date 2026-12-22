@@ -19,7 +19,7 @@ const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
 /** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval). */
 const approvalExitCode = 4;
 /** The CLI's exit code when the step it was asked for failed itself, and not what it needs. */
-const ownFailureExitCode = 5, prerequisiteFailureExitCode = 7;
+const { own: ownFailureExitCode, prerequisite: prerequisiteFailureExitCode } = CIInternal.checkExit;
 const maxApprovals = 16;
 const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() !== "" ? value.slice(0, limit) : undefined;
 
@@ -484,8 +484,8 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
 };
 /** The checks, whether the workflow passes once they do, and every step it asks for. */
 export interface NextChecks { readonly checks: ReadonlyArray<PlannedCheck>; readonly passes: boolean; readonly asked: ReadonlyArray<string> }
-/** A workflow that can't be split: the steps it makes as it runs, and whether one step runs all the others. */
-interface Whole { readonly made: ReadonlyArray<string>; readonly sets: ReadonlyArray<string>; readonly unsure: ReadonlyArray<string>; readonly varies: boolean; readonly alone: boolean }
+/** A workflow whose next step a host can't know ahead: it runs whole, in one Container. `made`: the steps it makes as it runs. */
+interface Whole { readonly made: ReadonlyArray<string>; readonly varies: boolean }
 export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whole | undefined => {
   const plan = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown; readonly next?: CIInternal.PlanChecks } } } | undefined)?.plan?.plan;
   if (planFailure(planned) !== undefined || !Array.isArray(plan?.nodes) || !Array.isArray(plan.next?.checks)) return undefined;
@@ -493,15 +493,11 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && targetName.test(target) ? target : undefined; };
   const made = next.filter(({ id }) => !targetOf(id) && byId.get(id)?.inline === true).map(({ id }) => id);
   // A value only a run knows may decide what comes after it (`if (changed) yield* approve`), so only a run asks for that.
-  const unsure = [...byId.values()].filter(node => node.unsure && !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
+  const unsure = [...byId.values()].some(node => node.unsure && !node.rollbackFor && !isSkipped(node, event));
   const varies = plan.next!.varies === true;
   // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
-  const sets = [...byId.values()].filter(node => node.sets && !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
-  if (varies || made.length || unsure.length || sets.length || (!next.length && !asked.length)) {
-    const steps = [...byId.values()].filter(node => !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
-    // One step that runs all the others holds what it would as a check of its own.
-    return { made, sets, unsure, varies, alone: !varies && !unsure.length && next.some(({ runs }) => steps.every(id => runs.includes(id))) };
-  }
+  const sets = [...byId.values()].some(node => node.sets && !node.rollbackFor && !isSkipped(node, event));
+  if (varies || made.length || unsure || sets || (!next.length && !asked.length)) return { made, varies };
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
     target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
@@ -565,29 +561,9 @@ export const nothingChecked = (planned: unknown, event?: CI.Event): PlanFailed |
 const looksAt = (ids: ReadonlyArray<string>) => `ci.ts looks at why ${quoted(ids)} failed, and a host only knows that ${ids.length > 1 ? "they" : "it"} did: nothing that comes next ran. ` +
   "Look at it inside a step, or go on without looking: Effect.catch(() => …)";
 const quoted = (names: ReadonlyArray<string>) => names.map(name => `"${name}"`).join(", ").replace(/, ([^,]*)$/, " and $1");
-/** A workflow that can't be split runs in one Container, where every step could read every secret another declares, the
- * deploy token too. So it doesn't run: the message names the steps, and what to change. */
-export const sharedSecrets = (planned: unknown, event?: CI.Event): PlanFailed | undefined => {
-  const split = splitPlan(planned, event), secrets = planSecrets(planned, event);
-  // Another version made it. Running it whole would be a guess.
-  if (!split) return new PlanFailed({ message: "no check ran: this host can't read the workflow's plan. Update the host: ci setup" });
-  if (!secrets.length || "checks" in split || split.alone) return undefined;
-  const nodes = (planned as { readonly plan: { readonly plan: { readonly nodes: ReadonlyArray<PlanNodeShape> } } }).plan.plan.nodes;
-  const holders = nodes.filter(node => !isSkipped(node, event) && node.secrets?.length).map(({ id }) => id);
-  const { made, sets, unsure, varies } = split, asks = unsure.some(id => nodes.some(node => node.id === id && node.kind === "approval"));
-  const why = asks ? "The approval in the workflow itself may show what an earlier step returned, and for now a host can't know that before it runs. Until it can, ask in a step of its own that yields that step: " +
-      "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"
-    : sets.length ? `The step ${quoted(sets.slice(0, 1))} sets ${nodes.find(({ id }) => id === sets[0])!.sets}, which it didn't make, and only the Container it runs in sees that. Set it and use it inside one step: ` +
-      'export const release = CI.step("release", function* () { let changed = false; …; if (changed) yield* approve; yield* deploy })'
-    : unsure.length ? `An earlier step returns a value to the workflow, and for now a host can't know before it runs whether that changes what comes next (${quoted(unsure)}). Until it can, use the value inside a step: ` +
-      'export const release = CI.step("release", function* () { const v = yield* version; if (v) yield* approve; yield* deploy })'
-    : varies ? "Run a second time, the workflow asks for other steps, or it takes too long, so a host can't tell what comes first. Keep nothing between runs at the top of ci.ts, and race no steps: do that inside a step"
-    : !made.length ? "This host can't tell which of the workflow's steps run for this event"
-    : `The workflow makes ${quoted(made)} while it runs, so ${made.length > 1 ? "they" : "it"} can't run in a Container of ${made.length > 1 ? "their" : "its"} own. ` +
-      `Make ${made.length > 1 ? "each" : "it"} at the top of ci.ts and export it: export const ${identifier(made[0]!)} = CI.step(${JSON.stringify(made[0]!)}, …)`;
-  return new PlanFailed({ message: `no check ran: they would share one Container, where each could read what ${quoted(holders)} declare${holders.length > 1 ? "" : "s"} (${secrets.join(", ")}). ${why}` });
-};
-const identifier = (id: string) => id.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? "").replace(/^(?![a-zA-Z])/, "step");
+/** Another version made the plan: running it whole would be a guess. */
+export const unreadablePlan = (planned: unknown, event?: CI.Event): PlanFailed | undefined => splitPlan(planned, event) ? undefined
+  : new PlanFailed({ message: "no check ran: this host can't read the workflow's plan. Update the host: ci setup" });
 /** The project can't be planned: nothing of it ran, so nothing of it passed. */
 export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
 const planFailed = (why: string, versions?: CliVersions) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}${versions ? `\n${versionsText(versions)}` : ""}` });
@@ -802,7 +778,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
       // An approval of a scheduled run never counts for a push: the step may do something else there.
       ...(approved.length && options.event && options.event._tag !== "Push" ? [`: ${options.event._tag};`] : []),
-      ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
+      // Steps that passed before a question keep their receipts: they don't run again after the yes.
+      ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
       ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
@@ -934,9 +911,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (unchecked) return yield* unchecked;
       const next = splitPlan(isolated.planned, options.event);
       if (!next || !("checks" in next)) {
-        const shared = sharedSecrets(isolated.planned, options.event);
-        if (shared) return yield* shared;
-        // It makes a check while it runs, or has none: it runs whole, with nothing left to plan.
+        const unreadable = unreadablePlan(isolated.planned, options.event);
+        if (unreadable) return yield* unreadable;
+        // What comes next isn't known ahead, or there are no checks: it runs whole, with nothing left to plan. Each command
+        // gets only the secrets its own step declares (packages/ci/SECRET.md).
         yield* Effect.logInfo("planned with no Container: no check runs by itself, so the whole workflow runs here");
         const repository = yield* checkout;
         yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned, options.event));
@@ -979,8 +957,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan, options.event);
       if (next && "checks" in next) return { ...next, checkedOut: true, ...skipped };
-      const shared = sharedSecrets(plan, options.event);
-      if (shared) return yield* shared;
+      const unreadable = unreadablePlan(plan, options.event);
+      if (unreadable) return yield* unreadable;
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
     return skipped;

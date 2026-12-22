@@ -37,7 +37,7 @@ const environmentAnswer = (environment: NodeJS.ProcessEnv,
 export const approvalRequestMarker = CIInternal.approvalRequestMarker
 
 /** Requests a hosted run reported for the host to ask: the host asks them, so they are no error. */
-export const hostedApprovals = new WeakSet<CI.ApprovalError>()
+export const hostedApprovals = CIInternal.hostedApprovals
 
 /** A decision bound to another request (the host showed the approver a different one) answers
  * nothing: the request is asked again. */
