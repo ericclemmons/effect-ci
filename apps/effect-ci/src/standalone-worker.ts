@@ -619,7 +619,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         // A scheduled run always asks: its step may do something else than on a push.
         ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
-          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameCommit: check.sameCommit, cwd: check.cwd,
+          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameFiles: check.sameFiles, cwd: check.cwd,
             variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
         } }),
         landedLater: () => landedLater(environment as unknown as Environment, exports, parameters),

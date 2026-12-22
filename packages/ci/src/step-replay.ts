@@ -15,6 +15,8 @@ import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import * as EventInputs from "./event-inputs.ts"
+import type { Event } from "./event.ts"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 
@@ -175,7 +177,11 @@ export const checkoutKey = (root: string, key: string): string | undefined => {
   // The host decides for a check it traces, and reading Git here would tie the check to its commit.
   if (Trace.tracedEnvironment()) return undefined
   const commit = Supersede.headCommit(root)
-  if (!commit) return undefined
+  return commit && sha256(JSON.stringify({ key, commit, tree: workingTree(root) }))
+}
+
+/** The working tree Git would commit, as a hash. */
+const workingTree = (root: string): string => {
   // Git is there and the checkout has a commit, so these only fail on a broken checkout: say why.
   const git = (args: ReadonlyArray<string>, index?: string) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8", ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}) }).trim()
@@ -191,7 +197,7 @@ export const checkoutKey = (root: string, key: string): string | undefined => {
     const { atime, mtime } = statSync(index)
     utimesSync(copy, atime, mtime)
     git(["add", "-A"], copy)
-    return sha256(JSON.stringify({ key, commit, tree: git(["write-tree"], copy) }))
+    return git(["write-tree"], copy)
   } finally {
     rmSync(scratch, { recursive: true })
   }
@@ -211,10 +217,31 @@ export interface ApprovalIdentity {
   readonly source: string | undefined
 }
 
+/** What a step read and wrote, to tell whether it would do the same now. */
+export type StepReads = Pick<Trace.TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders">
+
+/** What an approval let the run do. */
+export interface ApprovedWork {
+  /** What the workflow and the steps after the approval used of the event (event-inputs.ts). */
+  readonly event: Readonly<Record<string, string>>
+  /** What each of those steps read, as far as it's known. */
+  readonly reads: ReadonlyArray<StepReads>
+  /** `reads` tells all of it. */
+  readonly known: boolean
+}
+interface ApprovalRecord extends ApprovedWork {
+  readonly version: 1
+  /** The files the person approved, when Git knows them. */
+  readonly tree?: string
+}
+
 /**
  * Remembers approvals under the cache root, keyed like a step: the request's id and digest, the
  * asking step's source, the workflow's module graph and the keyed variables. Only an approval is
  * ever written. With a credential set and no account, nothing is read or written.
+ *
+ * An approval counts again only when nothing new would ship: no step after it read something that
+ * changed or, when that isn't known (one failed, or can't be traced), no file changed at all.
  */
 export const approvalStore = (root: string, workflowFile: string) => {
   const directory = join(Trace.recordsDirectory(root), "approvals")
@@ -224,17 +251,36 @@ export const approvalStore = (root: string, workflowFile: string) => {
       modules: moduleGraph(workflowFile, root), env: Trace.keyedVariables(process.env), platform: `${process.platform}-${process.arch}`,
     }))
     : undefined
+  const tree = () => Trace.tracedEnvironment() || !Supersede.headCommit(root) ? undefined : sha256(workingTree(root))
+  const read = (name: string | undefined): ApprovalRecord | undefined => {
+    try {
+      const record = JSON.parse(readFileSync(join(directory, `${name}.json`), "utf8")) as ApprovalRecord
+      return record.version === 1 ? record : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const write = (name: string, record: ApprovalRecord) => {
+    const path = join(Trace.ensureCacheDirectory(root, "approvals"), `${name}.json`)
+    writeFileSync(`${path}.tmp`, JSON.stringify(record))
+    renameSync(`${path}.tmp`, path)
+  }
   return {
-    approved: (request: ApprovalIdentity): boolean => {
-      const name = key(request)
-      return name !== undefined && existsSync(join(directory, `${name}.json`))
+    approved: (request: ApprovalIdentity, event: Event): boolean => {
+      const record = read(key(request))
+      return record !== undefined && EventInputs.changedField(event, record.event) === undefined
+        && record.reads.every(reads => Trace.changedInput(root, reads) === undefined)
+        && (record.known || (record.tree !== undefined && record.tree === tree()))
     },
-    /** Call only after an approval: a refusal is never written. */
-    remember: (request: ApprovalIdentity): void => {
-      const name = key(request)
-      if (!name) return
-      // The file is the approval: its name holds everything that identifies it.
-      writeFileSync(join(Trace.ensureCacheDirectory(root, "approvals"), `${name}.json`), "")
+    /** Call only after an approval, before what it lets the run do: a refusal is never written. */
+    remember: (request: ApprovalIdentity, event: Event): void => {
+      const name = key(request), files = tree()
+      if (name) write(name, { version: 1, event: EventInputs.recordEvent(event, ["*"]), reads: [], known: false, ...(files ? { tree: files } : {}) })
+    },
+    /** What the run did after it, once it ended. */
+    did: (request: ApprovalIdentity, work: ApprovedWork): void => {
+      const name = key(request), record = read(name)
+      if (name && record && !record.known) write(name, { ...record, ...work })
     },
   }
 }

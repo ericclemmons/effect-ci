@@ -84,7 +84,7 @@ const project = (t: TestContext, files: Files, install: string | { readonly foun
   }
   /** A step that asks for an approval once `revision` landed: whether it was asked, and what it did then. */
   const deploys = Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
-  const deploy = async (revision: string, sameCommit = false) => {
+  const deploy = async (revision: string, sameFiles = false) => {
     landed.unshift(revision)
     await deploys.push(revision)
     const options: SupersedeRun = { coordinator: deploys, branch: "main", protected: true, environment: "image", landed: async () => landed, changes, subscribe: async () => async () => {} }
@@ -92,7 +92,7 @@ const project = (t: TestContext, files: Files, install: string | { readonly foun
     await check.install()
     const asked = "node a.test.mjs", command = `${CIInternal.approvedRequestPrefix}k; APPROVED=1 ${asked}`
     assert.equal((await runSuperseded(options, { ...check, command: asked })).exitCode, 4)
-    if (await approvedResult(options, { ...check, command, asked, sameCommit })) return "approved before"
+    if (await approvedResult(options, { ...check, command, asked, sameFiles })) return "approved before"
     return `asked, ${(await runSuperseded(options, { ...check, command })).stdout.trim()}`
   }
   return { first, commit, queue: (revision: string) => run(revision), push: (branch: string, revision: string) => run(revision, branch), deploy }
