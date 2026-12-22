@@ -343,7 +343,7 @@ async function route(request: Request, environment: Environment, context: Execut
     if (isRepoBrowserRoute(path)) {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
-      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
+      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE, repos => imageStore(context.exports).lastLandings(repos));
     }
     return new Response("Not found", { status: 404 });
   }
@@ -673,8 +673,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     checkEvents: true,
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
-    containerSlots: (_environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
-      acquire: async (stepId, turn) => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId, turn),
+    containerSlots: (environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
+      acquire: async (stepId, turn) => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId, turn,
+        // What waits to land on main, and main's run of what landed, before every branch's checks.
+        parameters.trigger === "remote" && !!parameters.queue || await hostLandedRun(environment as unknown as Environment, exports, parameters)),
       release: stepId => containerBudget(exports).release(instanceId, stepId),
       eventType: containerSlotEventType,
     },

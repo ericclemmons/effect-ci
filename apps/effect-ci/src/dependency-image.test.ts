@@ -257,7 +257,7 @@ test("what an install made outside the checkout goes with it, one that changes w
     const changes = build("require('fs').appendFileSync(process.env.HOME + '/.profile', '2')");
     assert.notEqual(changes.status, 0); assert.match(changes.output, /the project's install changes .*\.profile, outside its checkout/);
     // It asks which run it is for, and gets no answer: neither here nor in a check.
-    const made = build(`const f = require('fs'), b = process.env.HOME + '/.cache/browser'; f.mkdirSync(b, { recursive: true }); f.writeFileSync(b + '/a', '1'); f.writeFileSync('ran.txt', String(process.env.EFFECT_CI_REVISION) + process.env.MODE)`);
+    const made = build(`const f = require('fs'), b = process.env.HOME + '/.cache/browser'; f.mkdirSync(b, { recursive: true }); f.writeFileSync(b + '/a', '1'); f.mkdirSync(process.env.HOME + '/.cache/node/pnpm', { recursive: true }); f.writeFileSync('ran.txt', String(process.env.EFFECT_CI_REVISION) + process.env.MODE)`);
     assert.equal(made.status, 0, made.output); assert.match(made.output, /change nothing this install read use it/);
     for (const folder of ["workspace", "home"]) { rmSync(join(image, folder), { recursive: true, force: true }); cpSync(join(root, folder), join(image, folder), { recursive: true, verbatimSymlinks: true }); }
     const check = (files: Record<string, string>, env: object = {}, command = "npm ci") => {
@@ -268,13 +268,13 @@ test("what an install made outside the checkout goes with it, one that changes w
       assert.equal(used.status, 0, used.output);
       const { status, output } = shell(projectInstall(command), { EFFECT_CI_REVISION: "abc", GITHUB_REF: "refs/heads/x", CLOUDFLARE_LOCATION: "here", EFFECT_CI_DEPENDENCY_KEY: "a", ...env });
       assert.equal(status, 0, output);
-      return { output, browser: existsSync(join(home, ".cache/browser/a")), ran: readFileSync(join(checkout, "ran.txt"), "utf8") };
+      return { output, browser: existsSync(join(home, ".cache/browser")), pnpm: existsSync(join(home, ".cache/node/pnpm")), ran: readFileSync(join(checkout, "ran.txt"), "utf8") };
     };
     const same = check({ "a.txt": "2" });
     assert.match(same.output, /from the project's image, no install/); assert.deepEqual([same.browser, same.ran], [true, "undefinedundefined"]);
     // Its own install, and nothing of the image's: not even in the home folder.
     const other = check({ "p.js": "require('fs').writeFileSync('ran.txt', 'other')" });
-    assert.match(other.output, /installing here: p\.js changed/); assert.deepEqual([other.browser, other.ran], [false, "other"]);
+    assert.match(other.output, /installing here: p\.js changed/); assert.deepEqual([other.browser, other.pnpm, other.ran], [false, true, "other"], "a package manager's version stays");
     const mode = check({}, { MODE: "test" });
     assert.match(mode.output, /installing here: other variables than for its image: MODE/); assert.equal(mode.ran, "undefinedtest");
     assert.match(check({}, {}, "npm ci --no-audit").output, /installing here: its image has another install/);

@@ -61,7 +61,7 @@ const tools = [".effect-ci-node", ".vite-plus", ".cache/node", ".cache/node-gyp"
 /** Everything outside the checkout, and for a file what any write to it changes. */
 const outsideOf = (root: string, workspace: string): Record<string, string> => {
   const found: Record<string, string> = {}
-  const skipped = new Set([root, "/proc", "/sys", "/dev", "/mnt/source", ...tools.map(path => join(homedir(), path))])
+  const kept = tools.map(path => join(homedir(), path)), skipped = new Set([root, "/proc", "/sys", "/dev", "/mnt/source", ...kept])
   const walk = (folder: string) => {
     let entries
     // The install runs as the same user: it can't see in there either.
@@ -69,7 +69,11 @@ const outsideOf = (root: string, workspace: string): Record<string, string> => {
     for (const entry of entries) {
       const path = join(folder, entry.name)
       if (skipped.has(path) || (folder === workspace && /^\.(effect-ci|install\.sh$)/.test(entry.name))) continue
-      if (entry.isDirectory()) { found[path] = "folder"; walk(path); continue }
+      if (entry.isDirectory()) {
+        // One that holds a tool's folder stays with it.
+        if (!kept.some(tool => tool.startsWith(`${path}/`))) found[path] = "folder"
+        walk(path); continue
+      }
       const { ctimeMs, size, ino } = lstatSync(path)
       found[path] = `${ctimeMs} ${size} ${ino}`
     }

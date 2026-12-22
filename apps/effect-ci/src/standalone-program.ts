@@ -440,9 +440,9 @@ const noInstall = ":";
 /** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
 const keptInstall = `/workspace/${keptInstallName}`;
 
-/** An install doesn't know which run it is for, in an image's build or in a check: a script that asks these gets no answer
- * (steps have `CI.env`). All other variables are compared, but for a shell's own, where the task cache is, the build's one setting and the host's
- * own certificate. */
+/** An install doesn't know which run it is for, in an image's build or in a check: a script that asks gets no answer
+ * (steps have `CI.env`). All other variables are compared, but for a shell's own, where the task cache is, the build's one
+ * setting and the host's own certificate. */
 const installVariables = [
   // The user's own, as for its steps: a host's commands may start with another.
   "[ ! -w /home/node ] || export HOME=/home/node",
