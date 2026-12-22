@@ -43,14 +43,18 @@ const randomShape = (random: () => number, commands = 0): Shape => {
 /** What the code says: an optional step may fail, what it needs may not, unless the code catches that. */
 const expected = ({ steps, top }: Shape, event: CI.Event) => {
   const ended = new Map<number, "ok" | "fails" | "needs">(), ran: number[] = [];
-  const use = ({ to, how }: Use): boolean => {
+  /** Steps that went on without one they need. */
+  const unmet = new Set<number>();
+  const use = ({ to, how }: Use, by = -1): boolean => {
     if (how.some(gate => gate in gates && !CIInternal.matchesCondition(gates[gate]!, event))) return true;
     const end = run(to);
+    if (end === "needs" || (end === "fails" && !how.includes("optional"))) unmet.add(by);
     return end === "ok" || (end === "fails" && how.includes("optional")) || how.includes("caught");
   };
-  const all = (uses: Uses) => uses.every(each => each === "command" ? true : "to" in each ? use(each) : each.map(use).every(Boolean));
+  const all = (uses: Uses, by?: number) => uses.every(each => each === "command" ? true : "to" in each ? use(each, by) : each.map(one => use(one, by)).every(Boolean));
   const run = (id: number) => {
-    if (!ended.has(id)) { const ready = all(steps[id]!.uses); if (ready) ran.push(id); ended.set(id, !ready ? "needs" : steps[id]!.fails ? "fails" : "ok"); }
+    // Its own error, that no command gave, counts as theirs when one it needs failed.
+    if (!ended.has(id)) { const ready = all(steps[id]!.uses, id); if (ready) ran.push(id); ended.set(id, !ready ? "needs" : steps[id]!.fails ? unmet.has(id) ? "needs" : "fails" : "ok"); }
     return ended.get(id)!;
   };
   return { ok: all(top), ran };
