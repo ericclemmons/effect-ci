@@ -64,7 +64,7 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
-  /** "1": build and use dependency images (dependency-image.ts). */
+  /** "0": neither build nor use dependency images (dependency-image.ts). */
   readonly EFFECT_CI_DEPENDENCY_IMAGES?: string;
   /** Images the host's deploy built from the project's CI.image Dockerfiles, by content (image-source.ts boundImage). */
   readonly EFFECT_CI_IMAGES?: string;
@@ -796,7 +796,7 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
 
 const day = 86_400_000;
 
-/** `ci setup`'s image (dependency-image.ts setupDependencies): its build's run, which the setup push follows. */
+/** `ci setup`'s image (dependency-image.ts setupDependencies): its build's run, which nothing waits for. */
 const setupImage = async (environment: Environment, exports: unknown, repo: string) => {
   const unable = noDependencyImages(environment, containersApiEnabled(environment));
   if (unable) return { message: `no project image, each check installs: ${unable}` };

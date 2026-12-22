@@ -453,9 +453,9 @@ DEPENDENCIES_INSTALL
 
 
 /** Why a host neither builds nor uses dependency images, if it doesn't, from the environment its deploy gives it: that
- * always names a workspace image, the managed one unless the owner chose another. Off until a check from one is faster. */
+ * always names a workspace image, the managed one unless the owner chose another. On unless setup ran with `0`. */
 export const noDependencyImages = (host: { readonly EFFECT_CI_DEPENDENCY_IMAGES?: string | undefined; readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
-  host.EFFECT_CI_DEPENDENCY_IMAGES !== "1" ? "dependency images are off on this host"
+  host.EFFECT_CI_DEPENDENCY_IMAGES === "0" ? "dependency images are off on this host"
     : (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
     : containersApi ? undefined : "this host has no Containers token to build images with";
 
@@ -529,5 +529,5 @@ export const setupDependencies = async (options: {
   if ("reason" in dependencies) return { message: `no project image, each check installs: ${dependencies.reason}` };
   const [name, current] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current()]);
   if (current?.image?.name === name) return { message: "the project's image is ready: checks install nothing" };
-  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed`, build: { name, dependencies, revision: head.revision } };
+  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed. It goes on in the background: until it is ready, checks install`, build: { name, dependencies, revision: head.revision } };
 };

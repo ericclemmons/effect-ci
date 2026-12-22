@@ -387,7 +387,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
-      ...(process.env.EFFECT_CI_DEPENDENCY_IMAGES === "1" ? { EFFECT_CI_DEPENDENCY_IMAGES: "1" } : {}),
+      ...(process.env.EFFECT_CI_DEPENDENCY_IMAGES === "0" ? { EFFECT_CI_DEPENDENCY_IMAGES: "0" } : {}),
       // The next setup reads these two back (live-settings.ts).
       ...(profile.image ? { EFFECT_CI_CUSTOM_IMAGE: profile.image } : {}),
       ...(process.env.EFFECT_CI_STATE_STORE ? { EFFECT_CI_STATE_STORE: process.env.EFFECT_CI_STATE_STORE } : {}),
