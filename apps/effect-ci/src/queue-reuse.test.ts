@@ -55,7 +55,7 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         const folder = stepId.at(-1);
-        await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, secrets: supersede.secrets,
+        await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables,
           execute: async () => ({ exitCode: fails === stepId ? 1 : 0, stdout: "", stderr: "" }), interrupt: async () => {},
           readFile: async () => JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
       },
@@ -86,12 +86,12 @@ const approvals = (records: string[] = []) => {
   let runs = 0;
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, asks = true,
-    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", account = "0".repeat(32), signing = receiptKey } = {}) => {
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey } = {}) => {
     const revision = commit(files);
     let asked = 0, shipped = 0;
     if (lands) landed.unshift(revision);
     const { failure } = await run({ repository: url, revision, ref }, {
-      plan: () => plan,
+      plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
       store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), forRepository: async () => [] },
@@ -103,7 +103,7 @@ const approvals = (records: string[] = []) => {
         const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
         const exitCode = !approved ? 4 : ends === "fails" ? 1 : 0;
-        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, secrets: supersede.secrets, interrupt: async () => {},
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => {
             if (approved) shipped++;
             if (approved && ends === "stops") throw Error("Container stopped");
@@ -171,7 +171,7 @@ test("a run started by hand ships again, though its commit's own pass still matc
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         const exitCode = fails ? 1 : 0;
-        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, secrets: supersede.secrets, interrupt: async () => {},
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { ran.push(stepId); return { exitCode, stdout: "", stderr: "" }; },
           readFile: async () => JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
       },
@@ -202,4 +202,12 @@ test("a changed secret or deploy account ships again, and no record holds the va
   assert.equal(await push({ ...files, "readme.txt": "5" }, { ...plain, token: "other-value", account: "f".repeat(32) }), shipped, "a new account");
   assert.ok(records.length > 0);
   for (const value of ["other-value", createHash("sha256").update("other-value").digest("hex"), "f".repeat(32)]) assert.ok(!records.some(record => record.includes(value)), value);
+});
+
+test("a secret changed while a run is going: what it shipped with is recorded, so the next run ships the new one", async () => {
+  const push = approvals(), plain = { asks: false };
+  // The Workflow gave the command "one"; the check's Object, started since, has "two".
+  assert.equal(await push(files, { ...plain, token: "one", rotated: "two" }), "passed: asked 0, shipped 1");
+  assert.equal(await push({ ...files, "readme.txt": "2" }, { ...plain, token: "two" }), "passed: asked 0, shipped 1");
+  assert.equal(await push({ ...files, "readme.txt": "3" }, { ...plain, token: "two" }), "passed: asked 0, shipped 0");
 });

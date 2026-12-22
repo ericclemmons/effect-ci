@@ -63,7 +63,7 @@ export class Host extends DurableObject<HostEnvironment> {
   async setLanded(repo: string, branch: string, revision: string): Promise<void> {
     const landings = `#landings/${repo}/${branch}`;
     await this.ctx.storage.put({ [`#landed/${repo}/${branch}/${revision}`]: Date.now(),
-      [landings]: [revision, ...(await this.landings(repo, branch)).filter(other => other !== revision)].slice(0, 10) });
+      [landings]: [revision, ...(await this.landings(repo, branch)).filter(other => other !== revision)].slice(0, 100) });
   }
   /** The last of them, newest first: a queued commit's checks reuse what these passed. */
   async landings(repo: string, branch: string): Promise<ReadonlyArray<string>> {
