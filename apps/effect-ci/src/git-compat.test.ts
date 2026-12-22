@@ -13,10 +13,11 @@ const report = (results: ReadonlyArray<Result>) =>
 
 // Four tests, each with a quarter of the cases and a host of its own, so a test run can split them.
 const parts = 4;
-// Every case takes under a few seconds. A git command that takes this long hung: it fails with its name, output and processes.
-const timeoutMs = 20_000;
+// Every case takes under a few seconds, more than 20 on an overloaded machine (a 16 MB push). A git command
+// that takes this long hung: it fails with its name, output and processes.
+const timeoutMs = 60_000;
 for (let part = 0; part < parts; part++)
-test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host answer every git command alike`, { timeout: 120_000 }, async t => {
+test(`git compatibility (${part + 1}/${parts}): a plain Git server and the host answer every git command alike`, { timeout: 240_000 }, async t => {
   const context = await setup();
   t.after(context.close);
   const plain = context.plainRemote("plain");

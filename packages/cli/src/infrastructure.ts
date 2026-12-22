@@ -217,6 +217,8 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   }
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run teardown from apps/effect-ci or install effect-ci from npm")
+  // An empty one, such as an unset variable, must not become the default host.
+  if (values.name !== undefined && !values.name.trim()) throw Error("--name needs a host name")
   if (values.name !== undefined) process.env.EFFECT_CI_WORKER_NAME = values.name
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
   const result = await destroy(options.source, { confirm: values.yes ?? false })

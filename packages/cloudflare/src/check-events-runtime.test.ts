@@ -19,6 +19,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     export class WorkspaceContainer extends DurableObject {
       launching=new Set();launchHeartbeat=60000;
       alarm(){return Real.prototype.alarm.call(this);}
+      async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
@@ -103,6 +104,7 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     export class WorkspaceContainer extends DurableObject {
       constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
+      async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
@@ -174,6 +176,7 @@ test("event-driven checks: a deploy that restarts the Object while its Container
     export class WorkspaceContainer extends DurableObject {
       constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
+      async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       reattachLaunch(...args){return Real.prototype.reattachLaunch.apply(this,args);}
@@ -227,5 +230,60 @@ test("event-driven checks: a deploy that restarts the Object while its Container
     const state = await call("inspect")
     assert.match(String(state.reattached), /^\/tmp\/effect-ci-check-/, "read from the launch's own capture directory")
     assert.equal(state.sent, 1, "reported once")
+  } finally { await runtime.dispose() }
+})
+
+// Someone stops the run (the dashboard, `cf`): a terminated Workflow runs no code, so the command's own
+// Object notices, and stops it before it ships.
+test("event-driven checks: a run stopped from outside takes its running command with it", { timeout: 90_000 }, async () => {
+  const require = createRequire(import.meta.url)
+  const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
+  const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
+  const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
+  const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+    import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
+    import * as Effect from 'effect/Effect';
+    import * as CI from '@effect-ci/ci';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    export class WorkspaceContainer extends DurableObject {
+      launching=new Set();launchHeartbeat=300;stopTimeout=5000;running=true;beats=0;log=[];
+      async alarm(){this.beats++;return Real.prototype.alarm.call(this);}
+      async runOver(instance){return(await(await this.ctx.exports.Native.get(instance)).status()).status==='terminated';}
+      launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
+      stopCheck(...args){return Real.prototype.stopCheck.apply(this,args);}
+      async reportLaunch(){}
+      async sweepDueSnapshots(){} async stopDue(){}
+      async checkSupersede(){return undefined;}
+      container(){return {running:this.running};}
+      async execute(){this.log.push('ships');await new Promise((_,reject)=>{this.kill=()=>reject(Error('Container stopped'));});}
+      async interrupt(reason){this.log.push(reason);this.running=false;this.kill?.();}
+      inspect(){return{log:this.log,beats:this.beats};}
+    }
+    export class Native extends WorkflowEntrypoint {
+      async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
+        binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
+        await Effect.runPromise(runner.executor.execute({command:'deploy',commandIndex:0,stepId:'deploy',options:{timeout:'45 seconds'},
+          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));}
+    }
+    export default{async fetch(request,env,ctx){const{op}=await request.json();
+      if(op==='start')await ctx.exports.Native.create({id:'stopped',params:{}});
+      if(op==='stop')await(await ctx.exports.Native.get('stopped')).terminate();
+      return Response.json(await ctx.exports.WorkspaceContainer.getByName('stopped').inspect());}}
+  ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "check-events-stopped", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
+    exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Native: { type: "workflow", name: "check-events-stopped" } },
+  } }] })
+  const call = async (op: string): Promise<{ log: string[]; beats: number }> => (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op }) })).json()
+  const until = async (done: (state: { log: string[]; beats: number }) => boolean) => {
+    for (let poll = 0; poll < 1000; poll++) { const state = await call("inspect"); if (done(state)) return state; await new Promise(resolve => setTimeout(resolve, 20)) }
+    return call("inspect")
+  }
+  try {
+    await call("start")
+    assert.deepEqual((await until(({ beats }) => beats >= 2)).log, ["ships"], "a run that goes on keeps its command")
+    await call("stop")
+    assert.deepEqual((await until(({ log }) => log.length > 1)).log, ["ships", "Its run was stopped"])
   } finally { await runtime.dispose() }
 })

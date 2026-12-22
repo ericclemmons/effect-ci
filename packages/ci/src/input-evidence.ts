@@ -3,12 +3,11 @@ import { createHash, sign, verify } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { CheckCache, CheckCacheRequest } from "./index.ts"
-import * as Trace from "./trace.ts"
 import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
 import {
-  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledFile, writesNothing,
+  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledInput, setVariables, writesNothing,
   type EvidenceFileSystem, type InputEvidence, type LockfileEvidence, type PathEvidence, type SignedInputEvidence,
 } from "./input-evidence-match.ts"
 
@@ -90,20 +89,29 @@ const packageManager = (root: string): string | undefined => {
   }
 }
 
-/** The files under `node_modules` folders that Git tracks, and the folders that hold them. */
-const trackedPackages = (root: string): ReadonlySet<string> => {
+/** The files that runs which left evidence wrote here, by path, as they wrote them. */
+const made = new Map<string, string>()
+
+/** Whether a file Git doesn't track is known to hold nothing but what was made from the commit: such a run
+ * wrote it, or the host's install did (it gets no secrets) and nothing changed it since. Any other may hold
+ * a secret, a developer's `.env` or what a step given one wrote, so its hash is never published. */
+const madeHere = (path: string): boolean => {
+  if (made.has(path)) return made.get(path) === digestFile(path)
+  const install = process.env.EFFECT_CI_INSTALL_TRACE
+  if (!install) return false
+  try {
+    const { scripts } = JSON.parse(readFileSync(install, "utf8")) as { readonly scripts: ReadonlyArray<{ readonly writes: ReadonlyArray<string> }> }
+    return scripts.some(({ writes }) => writes.includes(path)) && statSync(path).mtimeMs <= statSync(install).mtimeMs
+  } catch { return false }
+}
+
+/** The files Git tracks, and the folders that hold them. */
+const trackedFiles = (root: string): ReadonlySet<string> => {
   const tracked = new Set<string>()
   let files: string
   try { files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024 }) } catch { return tracked }
-  for (const file of files.split("\0")) if (isInstalledDependency(file))
-    for (let path = file; path.includes("/"); path = path.slice(0, path.lastIndexOf("/"))) tracked.add(path)
+  for (const file of files.split("\0")) for (let path = file; path && !tracked.has(path); path = path.slice(0, Math.max(0, path.lastIndexOf("/")))) tracked.add(path)
   return tracked
-}
-
-/** A file that holds variables and Git doesn't track: like a set variable, its hash is never published. */
-const holdsVariables = (root: string, path: string): boolean => {
-  if (!Trace.variablesFile(path)) return false
-  try { return execFileSync("git", ["ls-files", "--", path], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) === "" } catch { return true }
 }
 
 /** The lockfile the `node_modules` files came with. */
@@ -118,12 +126,13 @@ const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
 
 /**
  * Ask Vite+ what the run it just cached read. Undefined when any step is not cached, or read a
- * variable that is set (its cache key includes it) or an untracked `.env` file.
+ * variable that is set (its cache key includes it) or a file Git doesn't track that no install and no step of it made.
  * Installed files count by content, like any other, with the lockfile and the package manager: an install
  * script may generate them from the project's own files.
  */
 export const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
-  const body = execFileSync("sh", ["-c", 'PATH="$PATH:$PWD/node_modules/.bin" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
+  // The project's own vp first, as the run itself did: a global one may not start here (a new HOME makes it fetch its own Node).
+  const body = execFileSync("sh", ["-c", 'PATH="$PWD/node_modules/.bin:$PATH" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
     cwd,
     // The CLI's own environment holds secrets its commands never get, and Vite+ sends the remote cache a
     // plain hash of each variable a task declares. The run it just cached is in the local cache.
@@ -167,15 +176,15 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   const inputs: Record<string, PathEvidence> = {}
   const env: Record<string, null> = {}
   let dependencies = false
-  // What Git tracks under node_modules folders, such as a fixture: no install brings it back.
+  // What Git tracks, under node_modules folders too, such as a fixture: no install brings that back.
   let known: ReadonlySet<string> | undefined
-  const tracked = () => known ??= trackedPackages(plan.workspaceRoot)
+  const tracked = () => known ??= trackedFiles(plan.workspaceRoot)
   for (const step of steps) {
     const fingerprint = step.cache?.baseline?.fingerprint
     for (const [path, input] of Object.entries(fingerprint?.inputs ?? {})) {
       if (isInstalledDependency(path) && !tracked().has(path)) {
         dependencies = true
-        if (notInstalledFile(path)) continue
+        if (notInstalledInput(path, file => writes?.includes(file) === true)) continue
       }
       const absolute = resolve(plan.workspaceRoot, path)
       if (input.type === "file") {
@@ -183,7 +192,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
         if (!existsSync(absolute)) {
           if (!input.mayBeMissing) return undefined
           inputs[path] = { type: "missing" }
-        } else if (holdsVariables(plan.workspaceRoot, path)) return undefined
+        } else if (!isInstalledDependency(path) && !tracked().has(path) && !writes?.includes(path) && !madeHere(realpathSync(absolute))) return undefined
         else inputs[path] = { type: "file", sha256: digestFile(absolute), ...(input.mayBeMissing ? { mayBeMissing: true } : {}) }
       } else inputs[path] = input
     }
@@ -197,8 +206,9 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   if (dependencies && !lockfile) return undefined
   // Vite+ reports a resolved root, as macOS /private/var for /var.
   const directory = relative(realpathSync(plan.workspaceRoot), realpathSync(cwd))
+  for (const path of writes ?? []) try { made.set(realpathSync(resolve(plan.workspaceRoot, path)), digestFile(resolve(plan.workspaceRoot, path))) } catch { /* a folder, or gone */ }
   return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", ...(directory ? { directory } : {}),
-    inputs, env, ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
+    inputs, env, set: setVariables(process.env), ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
 }
 
 /** A local checkout as the matcher sees it. */
@@ -213,7 +223,7 @@ export const localEvidenceFileSystem = (root: string): EvidenceFileSystem => ({
   },
   sha256: path => digestFile(resolve(root, path)),
   entries: path => readdirSync(resolve(root, path)),
-  env: name => process.env[name] !== undefined,
+  set: setVariables(process.env),
   packageManager: () => packageManager(root),
 })
 
@@ -259,8 +269,8 @@ export const writeInputEvidenceRecords = (
 }
 
 /**
- * Reuses a passing Vite+ check when every file it read is unchanged and no env var it
- * declares is set, on any commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
+ * Reuses a passing Vite+ check when every file it read is unchanged and no env var is set that
+ * wasn't when it passed, on any commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
  * Commands without a Vite+ trace always run.
  */
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({

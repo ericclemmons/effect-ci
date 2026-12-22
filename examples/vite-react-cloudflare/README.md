@@ -24,7 +24,7 @@ Deploy an Effect CI host to your Cloudflare account (no clone, no Docker), then
 push the app to it:
 
 ```sh
-npm install --global cf effect-ci
+npm i -g cf effect-ci
 cf auth login
 ci setup
 ci login https://effect-ci.<subdomain>.workers.dev

@@ -58,7 +58,7 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
         const folder = stepId.at(-1);
         await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables,
           execute: async () => ({ exitCode: fails === stepId ? 1 : 0, stdout: "", stderr: "" }), interrupt: async () => {},
-          readFile: async (path: string) => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
       },
     }, `run-${++runs}`);
     assert.equal(failure, undefined, String(failure));
@@ -111,7 +111,7 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
             return { exitCode, stdout: "", stderr: approved ? "" : `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId: "ship", title, summary: "", key })}\n` };
           },
           // Only what follows the approval reads ship.txt.
-          readFile: async (path: string) => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
           .catch(() => ({ error: "Container stopped" }));
       },
     }, `approval-${++runs}`);
@@ -175,7 +175,7 @@ test("a run started by hand ships again, though its commit's own pass still matc
         const exitCode = fails ? 1 : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { ran.push(stepId); return { exitCode, stdout: "", stderr: "" }; },
-          readFile: async (path: string) => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
       },
     }, `hand-${++runs}`);
     if (how === "queue") landed.unshift(revision);

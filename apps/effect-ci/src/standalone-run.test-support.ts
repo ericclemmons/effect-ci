@@ -80,9 +80,16 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     return undefined;
   } });
   const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => method === "acquire" ? true : undefined) });
-  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => name === "WorkspaceContainer" ? container(id) : named?.(name, id) ?? object, idFromName: (id: string) => id, create: (store as any).create }) });
+  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => name === "WorkspaceContainer" ? container(id) : named?.(name, id) ?? object, idFromName: (id: string) => id, create: (store as any).create,
+    get: (store as any).get }) });
   const ctx = { exports, waitUntil: (p: Promise<unknown>) => { background.push(p); } };
-  const step = { do: async (_: string, a: any, b?: any) => (b ?? a)({ attempt: 1 }),
+  /** How each check ended, by its step's name. */
+  const ends: Record<string, unknown> = {};
+  const step = { do: async (name: string, a: any, b?: any) => {
+      const value = await (b ?? a)({ attempt: 1 });
+      if (/(?:^|:)check:"/.test(name)) ends[name] = value;
+      return value;
+    },
     waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
       : results.has(type) ? { payload: results.get(type) } : ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
   const env = { WorkspaceContainer: { getByName: container, idFromName: (id: string) => id, get: container }, EFFECT_CI_CLI_VERSION: "1.2.3", ...environment };
@@ -93,5 +100,5 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
         trigger: "remote", repository: "https://example.invalid/app.git", revision: "a".repeat(40), ...payload } }, step);
   } catch (error) { failure = error; }
   await Promise.all(background);
-  return { output, started: [...started].sort(), released: [...released].sort(), failure, calls, images };
+  return { output, started: [...started].sort(), released: [...released].sort(), failure, calls, images, ends };
 };

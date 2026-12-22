@@ -1,0 +1,45 @@
+name: GitHub Actions / Tracer images
+
+# The shipped linux-x64 tracer in images with older and newer glibc, and none. x64 Linux only: Docker on an
+# Apple silicon Mac can't trace amd64 programs.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/tracer.yml
+      - packages/trace/**
+      - packages/effect-ci/trace/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pack the CLI
+        working-directory: packages/effect-ci
+        run: pnpm pack --pack-destination "$RUNNER_TEMP" && mv "$RUNNER_TEMP"/effect-ci-*.tgz "$RUNNER_TEMP/cli.tgz"
+      # Debian 11, 12 and 13, then Alpine.
+      - name: Run one step twice in each image
+        run: |
+          failed=
+          for image in node:24-bullseye:reused node:24-bookworm:reused node:24-trixie:reused node:24-alpine:none; do
+            echo "::group::${image%:*}: ${image##*:}"
+            docker run --rm -v "$RUNNER_TEMP/cli.tgz:/cli.tgz:ro" -v "$PWD/packages/trace/images.sh:/images.sh:ro" "${image%:*}" sh /images.sh "${image##*:}" ||
+              { failed=1; echo "::error::${image%:*} failed"; }
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ]

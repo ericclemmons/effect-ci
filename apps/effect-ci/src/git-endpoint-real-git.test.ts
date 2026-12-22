@@ -93,6 +93,17 @@ test("real git: ci setup asks the host for the project's image, follows its buil
   assert.doesNotMatch(storageGit("for-each-ref"), /setup/);
 });
 
+test("real git: a ref that asked for an image is gone, even when the image could not be started", async t => {
+  const { work, remote, commit, push, run, storageGit, close } = await setup();
+  t.after(close);
+  const main = commit("first");
+  assert.equal((await push("main")).status, 0);
+  // Three ask at once: the build's run exists already for two of them, so those fail.
+  const asked = await run(work, ["push", remote, ...["a", "b/c", "d"].map(name => `${main}:refs/effect-ci/setup/${name}`)]);
+  assert.match(asked.output, /the project's image was not built, so checks install/);
+  assert.doesNotMatch(storageGit("for-each-ref"), /setup/);
+});
+
 test("real git: agents push to main at once; each waits its turn and lands, rebased by the host; a broken one and a conflict are refused", async t => {
   const { work, remote, commit, push, run, storageHead, storageGit, started, close } = await setup();
   t.after(close);
@@ -128,6 +139,25 @@ test("real git: agents push to main at once; each waits its turn and lands, reba
   assert.equal((await run(rebased.dir, ["fetch", "--quiet", "origin"])).status, 0);
   assert.equal(git(rebased.dir, "merge-base", "--is-ancestor", landed, "origin/main"), "");
   assert.ok(started.includes(queueRunId("app", landed)), "the landed commit had its own MergeQueue run");
+});
+
+test("real git: two commits pushed seconds apart land once each, as the commits that were pushed", async t => {
+  const { work, remote, commit, push, run, storageHead, storageGit, close } = await setup();
+  t.after(close);
+  commit("first");
+  assert.equal((await push("main")).status, 0);
+  const second = join(work, "..", "second"), x = commit("x");
+  assert.equal((await run(work, ["clone", "--quiet", work, second])).status, 0);
+  for (const [key, value] of [["user.name", "agent"], ["user.email", "agent@example.invalid"], ["commit.gpgsign", "false"]]) git(second, "config", key!, value!);
+  git(second, "remote", "set-url", "origin", remote);
+  writeFileSync(join(second, "y.txt"), "y\n");
+  git(second, "add", "."); git(second, "commit", "--quiet", "-m", "y");
+  const y = git(second, "rev-parse", "HEAD");
+  // Both read main before either lands.
+  const results = await Promise.all([run(work, ["push", remote, "main"]), run(second, ["push", "origin", "main"])]);
+  for (const result of results) assert.equal(result.status, 0, result.output);
+  assert.equal(storageHead("refs/heads/main"), y);
+  assert.deepEqual(storageGit("log", "--format=%H", "-2", y).split("\n"), [y, x]);
 });
 
 test("real git: a run that waits for approval says where to answer it, and the push follows it to the end", async t => {

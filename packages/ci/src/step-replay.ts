@@ -27,10 +27,10 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
-   * and nothing else changed a file while it ran. Older records may
+  /** 9: Git data, files outside the checkout, installed files, every listed folder and what it used of the
+   * event are recorded, and nothing else changed a file while it ran. Older records may
    * hide an input, so they never replay. */
-  readonly version: 7
+  readonly version: 9
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -39,6 +39,8 @@ export interface StepRecord {
   readonly folders: ReadonlyArray<string>
   /** Each command, as written, and what it printed, in order. */
   readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
+  /** What the step used of the run's event, by field (event-inputs.ts). */
+  readonly event: Readonly<Record<string, string>>
   readonly value: StoredValue
 }
 
@@ -142,7 +144,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 7 ? record : undefined
+    return record.version === 9 ? record : undefined
   } catch {
     return undefined
   }
@@ -168,7 +170,8 @@ export const checkoutKey = (root: string, key: string): string | undefined => {
   // Git is there and the checkout has a commit, so these only fail on a broken checkout: say why.
   const git = (args: ReadonlyArray<string>, index?: string) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8", ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}) }).trim()
-  const index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+  // Relative to the root it ran in: only Git 2.31 and later can say it as an absolute path, and Debian 11 has 2.30.
+  const index = resolve(root, git(["rev-parse", "--git-path", "index"]))
   const scratch = mkdtempSync(join(tmpdir(), "effect-ci-tree-"))
   try {
     const copy = join(scratch, "index")

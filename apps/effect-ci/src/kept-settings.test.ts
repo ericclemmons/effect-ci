@@ -33,6 +33,19 @@ test("setup again with no flags changes no setting; a flag changes only its own"
   assert.deepEqual(setup({ EFFECT_CI_INSTANCE_TYPE: "default" }, first.live).settings, others);
 });
 
+test("setup with only a secret changes no setting: size, limits, people, image and tokens stay", () => {
+  const first = setup({ ...chosen, EFFECT_CI_SECRET_OTHER: "x" });
+  const rotated = setup({ EFFECT_CI_SECRET_TOKEN: "new" }, first.live);
+  assert.equal(rotated.status, 0, rotated.stderr);
+  // It writes only this secret; Cloudflare keeps the others (packages/alchemy-cloudflare/src/providers.test.ts).
+  assert.deepEqual(rotated.settings, { ...first.settings, secrets: ["EFFECT_CI_SECRET_TOKEN"] });
+  // A login that can't manage account tokens: the deploy would leave the host's out, which deletes it.
+  const weak = { EFFECT_CI_SECRET_TOKEN: "new", SETUP_WEAK_LOGIN: "1" }, plain = setup({}), stopped = setup(weak, plain.live);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /would delete the host's Containers token, which builds CI\.images\. Nothing was changed\./);
+  assert.deepEqual(setup(weak).settings.tokens, [], "a new host does without");
+});
+
 test("a host that deploys itself keeps its settings, from its own deploy and from a setup on any computer", () => {
   const first = setup({ ...chosen, EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" });
   assert.equal(first.status, 0, first.stderr);
@@ -65,7 +78,7 @@ test("an older version never replaces a newer host, from setup or from a landing
   assert.equal(host.settings.EFFECT_CI_HOST_VERSION, "0.1.200", host.stderr);
   const older = setup({ SETUP_VERSION: "0.1.95" }, host.live);
   assert.notEqual(older.status, 0);
-  assert.match(older.stderr, /Host effect-ci runs version 0\.1\.200, and this CLI is the older 0\.1\.95\. Nothing was changed\.\nRun this instead, with the same flags:\n {2}npm install --global effect-ci && ci setup\nTo roll back on purpose, add --allow-older\./);
+  assert.match(older.stderr, /Host effect-ci runs version 0\.1\.200, and this CLI is the older 0\.1\.95\. Nothing was changed\.\nRun this instead, with the same flags:\n {2}npm i -g effect-ci && ci setup\nTo roll back on purpose, add --allow-older\./);
   assert.equal(setup({ SETUP_VERSION: "0.1.95", EFFECT_CI_ALLOW_OLDER: "1" }, host.live).settings.EFFECT_CI_HOST_VERSION, "0.1.95");
 
   // `deploy host` deploys this checkout, whose version is lower than 99.0.0.
@@ -73,7 +86,7 @@ test("an older version never replaces a newer host, from setup or from a landing
   const newer = setup({ SETUP_VERSION: "99.0.0" });
   const behind = setup(landing, newer.live);
   assert.notEqual(behind.status, 0);
-  assert.match(behind.stderr, /runs version 99\.0\.0, and this commit is the older [\d.]+\. Nothing was changed\.\nDeploy a commit that has 99\.0\.0 or later, or run:\n {2}npm install --global effect-ci && ci setup\n/);
+  assert.match(behind.stderr, /runs version 99\.0\.0, and this commit is the older [\d.]+\. Nothing was changed\.\nDeploy a commit that has 99\.0\.0 or later, or run:\n {2}npm i -g effect-ci && ci setup\n/);
   assert.equal(setup({ ...landing, EFFECT_CI_ALLOW_OLDER: "1" }, newer.live).status, 0);
 });
 
@@ -86,17 +99,17 @@ test("versions compare as releases do, prereleases included", () => {
   const ascending = ["0.1.199", "0.1.200-beta.1", "0.1.200-beta.2", "0.1.200-beta.10", "0.1.200-rc.1", "0.1.200", "0.1.201-beta.1", "0.1.201", "0.2.0", "0.9.9", "0.10.0", "1.0.0"];
   for (const [index, live] of ascending.entries()) for (const [other, own] of ascending.entries())
     assert.equal(refusal(live, own) !== undefined, other < index, `${own} over ${live}`);
-  assert.match(refusal("0.1.200-beta.2", "0.1.200-beta.1")!, /npm install --global effect-ci@0\.1\.200-beta\.2 && ci setup/);
+  assert.match(refusal("0.1.200-beta.2", "0.1.200-beta.1")!, /npm i -g effect-ci@0\.1\.200-beta\.2 && ci setup/);
 });
 
 test("a host deployed from source is replaced only by a later release, and is never told to run its own number", () => {
   const said = refusal("0.1.199+470d4fc7", "0.1.199")!;
-  assert.match(said, /runs version 0\.1\.199 with later commits, up to 470d4fc7, and this CLI is the older 0\.1\.199\. Nothing was changed\.\n.*\n {2}npm install --global effect-ci && ci setup    # needs a release after 0\.1\.199\n/);
+  assert.match(said, /runs version 0\.1\.199 with later commits, up to 470d4fc7, and this CLI is the older 0\.1\.199\. Nothing was changed\.\n.*\n {2}npm i -g effect-ci && ci setup    # needs a release after 0\.1\.199\n/);
   assert.equal(refusal("0.1.199+470d4fc7", "0.1.200"), undefined);
   // The next commits on main have the same number.
   assert.equal(refusal("0.1.199+470d4fc7", "0.1.199+6db4f126", "source"), undefined);
   assert.equal(refusal("0.1.199", "0.1.199+470d4fc7", "source"), undefined);
-  assert.match(refusal("0.1.200+470d4fc7", "0.1.199+6db4f126", "source")!, /this commit is the older 0\.1\.199\. .*\n.*\n {2}npm install --global effect-ci && ci setup    # needs a release after 0\.1\.200/);
+  assert.match(refusal("0.1.200+470d4fc7", "0.1.199+6db4f126", "source")!, /this commit is the older 0\.1\.199\. .*\n.*\n {2}npm i -g effect-ci && ci setup    # needs a release after 0\.1\.200/);
   // A real deploy from this checkout records its commit.
   const host = setup({ CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare", EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "a@example.invalid" });
   const [number, commit] = host.settings.EFFECT_CI_HOST_VERSION.split("+");

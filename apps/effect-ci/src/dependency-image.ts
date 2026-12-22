@@ -42,6 +42,54 @@ export interface DependencySource {
   readonly readBlob: (hash: string) => Promise<{ readonly arrayBuffer: () => Promise<ArrayBuffer> } | null>;
 }
 
+/** The Git objects a repository's last key was made from, by hash: what a hash names never changes. */
+export interface DependencyObjects {
+  readonly trees: Readonly<Record<string, ReadonlyArray<{ readonly name: string; readonly type: string; readonly hash: string }>>>;
+  readonly blobs: Readonly<Record<string, string>>;
+}
+/** A stored value's limit is 2 MB. */
+const maximumObjects = 1_800_000;
+
+/** `source`, read only for what `known` lacks: most commits change few of the files a key is made from (a workspace of
+ * 84 packages took 180 reads, 5 s, on every run). `objects`: what this key used, to know the next time, or undefined
+ * when there is nothing new or it is too large to keep. */
+export const rememberedSource = (source: DependencySource, known: DependencyObjects = { trees: {}, blobs: {} }) => {
+  const trees = new Map<string, DependencyObjects["trees"][string]>(), blobs = new Map<string, string>();
+  let root: string | undefined, reads = 0, fresh = false;
+  const remembered: DependencySource = {
+    readCommit: async revision => { reads++; const commit = await source.readCommit(revision); root = commit?.treeHash; return commit; },
+    readTree: async hash => {
+      let entries = Object.hasOwn(known.trees, hash) ? known.trees[hash] : undefined;
+      if (!entries) {
+        reads++;
+        entries = (await source.readTree(hash))?.map(({ name, type, hash }) => ({ name, type, hash }));
+        if (!entries) return null;
+        // Every commit has a root tree of its own.
+        if (hash !== root) fresh = true;
+      }
+      if (hash !== root) trees.set(hash, entries);
+      return entries;
+    },
+    readBlob: async hash => {
+      let text = Object.hasOwn(known.blobs, hash) ? known.blobs[hash] : undefined;
+      if (text === undefined) {
+        reads++;
+        const blob = await source.readBlob(hash);
+        if (!blob) return null;
+        text = new TextDecoder().decode(await blob.arrayBuffer());
+        fresh = true;
+      }
+      blobs.set(hash, text);
+      return { arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer };
+    },
+  };
+  return { source: remembered, reads: () => reads, objects: (): string | undefined => {
+    if (!fresh) return undefined;
+    const objects = JSON.stringify({ trees: Object.fromEntries(trees), blobs: Object.fromEntries(blobs) } satisfies DependencyObjects);
+    return new TextEncoder().encode(objects).length > maximumObjects ? undefined : objects;
+  } };
+};
+
 const hex = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
   byte => byte.toString(16).padStart(2, "0")).join("");
 
@@ -71,7 +119,7 @@ export const lockedProjects = (manager: DependencyManager, lockfile: string): Re
 };
 
 /** Below this many packages an install is quicker than an image is worth. Live (2026-12-22): 100 packages install in
- * ~5 s and 932 in ~18 s, and a machine's first start took 19 s and 69 s from an image, 11-17 s without one. */
+ * ~5 s and 932 in ~18 s, and a machine's first start took 10-19 s from an image, once 69 s, and mostly 11-18 s without one. */
 export const smallInstall = 200;
 
 /** How many packages a lockfile installs, without those for some platforms only: each is listed once per platform. */
@@ -308,9 +356,9 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
 
 /** The image's name and registry tag, one per repository, key and set of CLI dependencies: repositories never share an image.
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
- * Never `image-…`: those are CI.image names. */
+ * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
 export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 40)}`;
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
@@ -341,6 +389,7 @@ RUN <<'DEPENDENCIES_SETUP'
 [ -e /root/.npm ] || npm=/root/.npm
 ${standaloneSetup(options.cliVersion)}
 rm -rf ${"${npm:-}"}
+${options.cliVersion === "latest" ? "effect-ci --version >/dev/null" : `[ "$(effect-ci --version)" = '${options.cliVersion}' ]`} || { echo "effect-ci ${options.cliVersion} doesn't start in this image" >&2; exit 1; }
 DEPENDENCIES_SETUP
 RUN --mount=type=bind,source=.,target=/mnt/source <<'DEPENDENCIES_INSTALL'
 set -eu

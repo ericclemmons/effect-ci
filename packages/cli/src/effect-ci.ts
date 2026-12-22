@@ -52,9 +52,22 @@ if (process.env.EFFECT_CI_TRUSTED_EVIDENCE) {
 }
 // Where the host collects the evidence of this run's own passing checks.
 if (process.env.EFFECT_CI_HOST_EVIDENCE) {
-  const { recordHostEvidence } = await import("./check-evidence.ts")
-  recordHostEvidence(process.env.EFFECT_CI_HOST_EVIDENCE)
+  const [{ recordHostEvidence }, { cannotStart, traceBinary }] = await Promise.all([import("./check-evidence.ts"), import("@effect-ci/ci/trace")])
+  // Where the tracer can't start, nothing that passes may be reused, so the host gets nothing to sign.
+  if (!cannotStart(traceBinary())) recordHostEvidence(process.env.EFFECT_CI_HOST_EVIDENCE)
   delete process.env.EFFECT_CI_HOST_EVIDENCE
+}
+// Where the host reads which plain variables this run's steps read, so it reuses the pass only for a run it
+// gives the same. Names only.
+if (process.env.EFFECT_CI_HOST_VARIABLES) {
+  const path = process.env.EFFECT_CI_HOST_VARIABLES
+  delete process.env.EFFECT_CI_HOST_VARIABLES
+  const { readVariables } = await import("@effect-ci/ci/internal")
+  const { writeFileSync } = await import("node:fs")
+  process.on("exit", () => {
+    // Without it the host reuses nothing.
+    try { writeFileSync(path, JSON.stringify([...readVariables])) } catch { /* */ }
+  })
 }
 
 const { runCli } = await import("./index.ts")

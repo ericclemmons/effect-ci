@@ -3,6 +3,7 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
@@ -283,50 +284,63 @@ export const dependencyMarker = "/workspace/.effect-ci-dependencies";
 export const needsInstall = 75;
 export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
 
-/** Runs each install script, the project's own or a dependency's, traced: what a script generates is in no
- * commit, so a check that reads it depends on what the script read (@effect-ci/cloudflare's `InstallTrace`).
- * npm and pnpm start every script with the shell this names. */
-const traceInstallScripts = (install: string) => [
+/** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
+ * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
+ * manager reads: the trace does. */
+const traceInstall = [
   // An install that finds the tree up to date runs no script: what an earlier one here read still counts.
-  "t=/workspace/.effect-ci-install; rm -f $t.json; mkdir -p $t",
-  "cat > $t/sh <<'SCRIPT_SHELL_END'",
-  "#!/bin/sh",
-  // A script that starts another: the outer trace sees both.
-  "[ -z \"${EFFECT_CI_TRACED:-}\" ] || exec /bin/sh \"$@\"",
-  "o=$(mktemp -d /workspace/.effect-ci-install/run-XXXXXX) || exit 1",
-  "pwd > $o/cwd",
-  "if [ -x /usr/local/bin/effect-ci-trace ]; then",
-  "  EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh \"$@\" && exit 0",
+  "t=/workspace/.effect-ci-install; h=; rm -f $t.json; mkdir -p $t",
+  // Git reads HEAD whenever it looks for the repository (`git config`, as husky runs it), and a detached HEAD
+  // is the commit. On a branch, only a script that asks for the commit reads the branch.
+  "b=refs/heads/effect-ci-install",
+  "if git rev-parse -q --verify HEAD >/dev/null 2>&1 && ! git symbolic-ref -q HEAD >/dev/null; then",
+  "  git update-ref $b HEAD && git symbolic-ref HEAD $b; h=1",
+  "  trap 'git update-ref --no-deref HEAD \"$(git rev-parse HEAD)\" && git update-ref -d '$b EXIT",
   "fi",
-  // It failed, or can't run under a tracer (it starts its own): as the package manager runs it.
-  "rm -f $o/trace.json",
-  "exec /bin/sh \"$@\"",
-  "SCRIPT_SHELL_END",
-  "chmod +x $t/sh",
-  ...(/^(npm|pnpm) /.test(install) ? [
-    // The project's own choice of shell stays.
-    "if grep -Eiqs 'script-?shell|shell-?emulator' .npmrc pnpm-workspace.yaml package.json; then echo 'the project sets the shell its install scripts run in' > $t/untraced",
-    "else export npm_config_script_shell=$t/sh pnpm_config_script_shell=$t/sh; fi",
-  ] : [`echo 'only npm and pnpm install scripts are traced' > $t/untraced`]),
+  "traced() {",
+  "  o=$(mktemp -d $t/run-XXXXXX) || return 1",
+  "  pwd > $o/cwd; [ -z \"${h:-}\" ] || : > $o/branch",
+  "  if [ -x /usr/local/bin/effect-ci-trace ]; then",
+  "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh -c \"$1\"; c=$?",
+  // `dependencyScripts` ran to its end and asks for an install after it.
+  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ]; then`,
+  // What it left running may still write, and its trace is over.
+  "      if [ -d /proc/self ]; then ! grep -qs \"EFFECT_CI_INSTALL=$o\" /proc/[0-9]*/environ",
+  "      else ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F'; fi || touch $o/running",
+  "      return $c",
+  "    fi",
+  // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
+  "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
+  "  fi",
+  "  /bin/sh -c \"$1\"",
+  "}",
 ].join("\n");
 
 const describeInstall = ["cat > $t/describe.mjs <<'DESCRIBE_END'",
   `import fs from "node:fs"; import path from "node:path"; import { execFileSync } from "node:child_process"
 const [folder, out] = process.argv.slice(2), read = file => { try { return fs.readFileSync(file, "utf8") } catch { return undefined } }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
-const inside = list => list.filter(file => file.startsWith(root + "/") || file === root)
+// A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
+// A script may look for what isn't there: the nearest folder that is there says where it looked.
+const folders = new Map(), real = folder => {
+  if (!folders.has(folder)) { let at = folder; try { at = fs.realpathSync(folder) } catch { if (path.dirname(folder) !== folder) at = path.join(real(path.dirname(folder)), path.basename(folder)) } folders.set(folder, at) }
+  return folders.get(folder)
+}
+const inside = list => [...new Set(list.filter(file => file.startsWith(root + "/") || file === root).map(file => {
+  if (!file.includes("/node_modules/")) return file
+  const at = path.join(real(path.dirname(file)), path.basename(file))
+  return (at.startsWith(root + "/") ? at : file).replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")
+}))]
 let untraced = read(folder + "/untraced")?.trim()
-const scripts = [], local = new Set(), links = {}
+const scripts = [], links = {}
 for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   const text = read(folder + "/" + name + "/trace.json"), trace = text && JSON.parse(text)
-  if (!trace || trace.incomplete) { untraced ??= "an install script couldn't be traced"; continue }
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside(trace.reads), readDirs: inside(trace.readDirs), writes: inside(trace.writes) })
+  if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
+  if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside(trace.reads), readDirs: inside(trace.readDirs), writes: inside(trace.writes),
+    ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
-const clean = file => path.relative(root, path.resolve(file.trim().replace(/^(['"])(.*)\\1$/, "$2").replace(/^file:/, "")))
-for (const file of ["package-lock.json", "npm-shrinkwrap.json"]) for (const { resolved, link } of Object.values(JSON.parse(read(file) ?? "{}").packages ?? {}))
-  if (typeof resolved === "string" && resolved.startsWith("file:") && !link) local.add(clean(resolved))
-for (const [, resolution] of (read("pnpm-lock.yaml") ?? "").matchAll(/^\\s+resolution: \\{(.*)\\}\\s*$/gm))
-  for (const pattern of [/(?:^|, )directory: ([^,]+)/, /(?:^|, )tarball: (['"]?file:[^,]+)/]) { const found = pattern.exec(resolution); if (found) local.add(clean(found[1])) }
+if (!scripts.length) untraced ??= "the install couldn't be traced"
 const link = file => { try {
   if (!fs.lstatSync(file).isSymbolicLink()) return
   const real = path.relative(root, fs.realpathSync(file))
@@ -335,13 +349,13 @@ const link = file => { try {
 for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--directory"], { encoding: "utf8", maxBuffer: 2 ** 28 }).split("\\n")) if (/(^|\\/)node_modules\\/$/.test(entry))
   for (const name of fs.readdirSync(path.join(root, entry))) {
     const file = path.join(root, entry, name)
-    if (name.startsWith("@")) for (const inner of fs.readdirSync(file)) link(path.join(file, inner))
+    if (name.startsWith("@") && fs.statSync(file).isDirectory()) for (const inner of fs.readdirSync(file)) link(path.join(file, inner))
     else link(file)
   }
-fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), scripts, local: [...local].filter(file => file && !file.startsWith("..")), links }) + "\\n")`,
+fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), scripts, links }) + "\\n")`,
   "DESCRIBE_END",
-  // Without it, no check that reads an installed or generated file counts for another commit.
-  "node $t/describe.mjs $t $t.json >&2 || rm -f $t.json"].join("\n");
+  // Without a description, no check counts for another commit.
+  `node $t/describe.mjs $t $t.json >&2 || echo '{"untraced":"what the install did isn'\\''t known","scripts":[],"links":{}}' > $t.json`].join("\n");
 
 /** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
  * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
@@ -349,13 +363,15 @@ fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), script
 export const projectInstall = (install: string) => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
-  traceInstallScripts(install),
+  traceInstall,
+  // Bun's own reads escape the tracer.
+  ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
   // The host computed this commit's key and started its image: nothing to install. The project's own
   // scripts read its source, so they run on this checkout, never from the image.
   `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
   `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
-  `    s=$(date +%s%3N); sh ${dependencyScripts} >&2; r=$?`,
+  `    s=$(date +%s%3N); traced "sh ${dependencyScripts}" >&2; r=$?`,
   "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; describe; exit 0; }",
   `    [ $r -eq ${needsInstall} ] || exit $r`,
   "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
@@ -363,7 +379,7 @@ export const projectInstall = (install: string) => ["# effect-ci install", "(",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   "s=$(date +%s%3N)",
-  `${install} || exit $?`,
+  `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
   ")"].join("\n");
@@ -445,8 +461,11 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
 
 /** The run ended because its plan asks for a CI.image. The message only says so: the host acts on `askImage`. */
 export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ readonly message: string }> {}
-/** A plan's request for another image, and the checks that passed before it: they needn't run again there. */
-export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string> }
+/** A plan's request for another image, and the checks that passed before it: they needn't run again there.
+ * `replaced` are those left to a commit that landed later, and that commit: nothing after them runs. */
+export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string>; readonly replaced: Replaced }
+/** Checks a run left to a commit that landed later and passed them first, each with that commit. */
+export type Replaced = Readonly<Record<string, string>>
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
 /** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
@@ -481,6 +500,25 @@ export interface CheckCommand {
   readonly secrets: ReadonlyArray<string>;
 }
 
+/** How one check ended, as the host saw it. For people only: nothing is decided from it. */
+export interface CheckEnd {
+  readonly check: string;
+  /** `cancelled`: a newer commit has it, or a check it follows failed. */
+  readonly result: "passed" | "failed" | "reused" | "cancelled";
+  /** A failure that doesn't fail the run (`CI.optional`). */
+  readonly optional?: true;
+  /** Its Container had the project's dependencies, or installed them. */
+  readonly dependencies?: "ready" | "installed";
+  /** Why it was cancelled, or why it installed. */
+  readonly why?: string;
+}
+
+/** Whether a check installed, and why, from what `projectInstall` printed. */
+export const installedBy = (printed: string): Pick<CheckEnd, "dependencies" | "why"> => {
+  const [, ready, why] = /^dependencies: (?:(from the project's image)|installing here: ([^;\n]*))/m.exec(printed) ?? [];
+  return ready ? { dependencies: "ready" } : { dependencies: "installed", ...(why ? { why: why.trim().slice(0, 200) } : {}) };
+};
+
 /** A check its host cancelled for a newer commit: `supersededExitCode` in packages/cloudflare. */
 const replacedExitCode = 130;
 
@@ -498,6 +536,8 @@ export interface StandaloneOptions {
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
+  /** Called once for each check as it ends. Never throws. */
+  readonly ended?: (end: CheckEnd) => void;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
@@ -507,6 +547,10 @@ export interface StandaloneOptions {
   readonly checkout?: CI.Workspace;
   /** The checks that passed before the run started again in its CI.image (`ImageAsk.checked`): they don't run again. */
   readonly checked?: ReadonlyArray<string>;
+  /** The checks it left to a commit that landed later before it started again (`ImageAsk.replaced`). */
+  readonly alreadyReplaced?: Replaced;
+  /** Called with every check the run left to a commit that landed later, those that follow one included. */
+  readonly onReplaced?: (replaced: Replaced) => void;
   /** Called when the run's plan asks for a CI.image and every check before it passed, just before the run fails.
    * The one way the host learns of it: a command can print anything into the run's error. */
   readonly askImage?: (ask: ImageAsk) => void;
@@ -556,12 +600,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       },
   );
   /** The project's dependencies, installed from its lockfile, in this action's Container. */
-  const install = (repository: CI.Workspace) => Effect.gen(function* () {
+  const install = (repository: CI.Workspace, printed?: (output: { readonly stderr: string }) => void) => Effect.gen(function* () {
+    const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
+    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), shown);
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -572,7 +617,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
     yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { [CIInternal.uncached]: true });
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -612,7 +657,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
       ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
-      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1",
+      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
       "$r run", ...goals, ...flags,
       "--format=text"].join(" ");
@@ -766,15 +811,21 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
   const checks = new Map<string, Effect.Effect<unknown, unknown, any>>();
+  /** What each check that ran here did, for `ended`. */
+  const seen = new Map<string, Partial<CheckEnd>>();
+  const saw = (check: PlannedCheck, what: Partial<CheckEnd>) => { seen.set(check.stepId, { ...seen.get(check.stepId), ...what }); };
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.step<{ readonly check: string; readonly replaced?: boolean }>(check.stepId, function* () {
+    const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
+      const already = options.alreadyReplaced?.[check.stepId];
+      if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
         const previous = all.get(before);
-        const done = previous && (yield* checkAction(previous, all)) as { readonly replaced?: true } | undefined;
+        const done = previous && (yield* checkAction(previous, all).pipe(Effect.tapError(() => Effect.sync(() =>
+          saw(check, { result: "cancelled", why: `${previous.stepId} ${seen.get(previous.stepId)?.result === "cancelled" ? "was cancelled" : "failed"}` }))))) as { readonly replaced?: string } | undefined;
         // What it follows is live from a newer commit: this one has nothing of its own to check.
-        if (done?.replaced) return { check: check.target, replaced: true };
+        if (done?.replaced) return { check: check.target, replaced: done.replaced };
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
@@ -782,6 +833,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
         if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd, secrets: check.secrets }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
+          saw(check, { result: "reused" });
           return { check: check.target };
         }
       }
@@ -789,12 +841,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        const workspace = yield* install(repository);
+        const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
         return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
           Effect.as({ check: check.target }),
+          Effect.tapError(error => Effect.sync(() => {
+            // The host's own words for a check it cancelled (branch-supersede.ts).
+            const why = error instanceof CI.CommandError && error.exitCode === replacedExitCode ? /^effect-ci: (.*)$/m.exec(error.output?.stderr ?? "")?.[1] : undefined;
+            if (why) saw(check, { result: "cancelled", why: why.split(/;|: not run|, cancelled/)[0]!.slice(0, 200) });
+          })),
           Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === replacedExitCode && options.replaced !== undefined,
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
-              Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: true }) : Effect.fail(error)))));
+              Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }), release);
     }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;
@@ -807,8 +864,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // No checks: the plan's Container ran the whole workflow, and is done too.
       if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       const { image } = planned;
-      const ask = (checked: ReadonlyArray<string>) => Effect.suspend(() => {
-        options.askImage?.({ message: image!, checked });
+      const ask = (checked: ReadonlyArray<string>, replaced: Replaced = {}) => Effect.suspend(() => {
+        options.askImage?.({ message: image!, checked, replaced });
         return Effect.fail(new PlanImageRequired({ message: image! }));
       });
       if (image && !planned.checks) return yield* ask([]);
@@ -820,10 +877,21 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       // Then the run fails with the first check that failed.
-      yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)),
+      const planning = (yield* CI.executionMode) === "plan";
+      yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)).pipe(Effect.tap(exit => Effect.sync(() => {
+        // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
+        if (planning || options.alreadyReplaced?.[check.stepId]) return;
+        // An optional check that failed ends with no value.
+        const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } | undefined : undefined;
+        const { result, ...what } = seen.get(check.stepId) ?? {};
+        options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...what,
+          ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(check.optional ? { optional: true as const } : {}) });
+      }))),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
-      yield* Effect.forEach(checks, check => checkAction(check, all), { discard: true });
-      if (image) yield* ask(checks.map(check => check.stepId));
+      const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, any>;
+      const replaced: Replaced = Object.fromEntries(checks.flatMap((check, index) => results[index]?.replaced ? [[check.stepId, results[index].replaced]] : []));
+      if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !(stepId in replaced)), replaced);
+      options.onReplaced?.(replaced);
     }),
   };
 }

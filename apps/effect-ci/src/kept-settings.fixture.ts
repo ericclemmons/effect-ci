@@ -23,6 +23,7 @@ globalThis.fetch = async (input: string | URL | Request) => {
   const { hostname, pathname } = new URL(input instanceof Request ? input.url : input);
   if (hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: pathname.split("/").pop() });
   if (live === "unreadable" && pathname.startsWith(`${account}/workers`)) return new Response("{}", { status: 500 });
+  if (process.env.SETUP_WEAK_LOGIN && pathname === `${account}/tokens`) return new Response("{}", { status: 403 });
   const result = ({
     "/client/v4/user": { id: "1".repeat(32), email: "login@example.invalid" }, "/client/v4/user/tokens": [], [`${account}/tokens`]: [],
     "/client/v4/user/tokens/permission_groups": groups, [`${account}/tokens/permission_groups`]: groups, [`${account}/r2/buckets`]: { buckets: [] },

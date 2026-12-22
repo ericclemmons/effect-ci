@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -96,6 +96,24 @@ test("a later command's rewrite of a file an earlier one wrote is not an input, 
   assert.equal(at.read("own.txt"), "IN\n")
   at.write("own.txt", "mine\n")
   assert.equal(at.run().reused, false)
+})
+
+test("without Git, what is past the 256 MB read before a command is still an input: a change runs the step again", { skip }, () => {
+  using at = project([node("f.writeFileSync('out.txt',f.readFileSync('in.txt','utf8'))"), upper], { "in.txt": "one\n", "own.txt": "one\n" })
+  rmSync(join(at.root, ".git"), { recursive: true })
+  // Takes no disk, and more to read than the limit; found before the files the step reads.
+  at.write("a.bin", "")
+  truncateSync(join(at.root, "a.bin"), 300 * 1024 * 1024)
+  at.run()
+  for (const [path, text] of [["in.txt", "two\n"], ["own.txt", "mine\n"], ["in.txt", "three\n"]] as const) {
+    at.write(path, text)
+    const { reused, output } = at.run()
+    assert.equal(reused, false)
+    // Which file it names depends on which ones the limit left unread: those never match.
+    assert.match(output, /cache miss, '(in|own|out)\.txt' changed/)
+  }
+  assert.equal(at.read("out.txt"), "three\n")
+  assert.equal(at.read("own.txt"), "MINE\n", "the edit was formatted, not replaced by the old output")
 })
 
 test("a rewritten file that was there before the step and is gone now runs the step again", { skip }, () => {
@@ -303,10 +321,10 @@ test("a file a step removes stays removed: a tracked one ends its reuse, its own
   assert.equal(own.run().reused, false)
 })
 
-test("a file an install script generated into node_modules is an input; the package manager's notes are not", { skip }, () => {
-  using at = project(["node check.mjs"], { "check.mjs": "import { fields } from './node_modules/.client/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)" })
-  mkdirSync(join(at.root, "node_modules/.client"), { recursive: true })
-  at.write("node_modules/.client/index.js", "export const fields = 'id email'\n")
+for (const folder of [".client", ".cache/client"]) test(`a file an install script generated into node_modules/${folder} is an input; the package manager's notes are not`, { skip }, () => {
+  using at = project(["node check.mjs"], { "check.mjs": `import { fields } from './node_modules/${folder}/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)` })
+  mkdirSync(join(at.root, `node_modules/${folder}`), { recursive: true })
+  at.write(`node_modules/${folder}/index.js`, "export const fields = 'id email'\n")
   at.write("node_modules/.modules.yaml", "prunedAt: monday\n")
   at.run()
   // A new install of the same files, and a tool's cache.
@@ -314,7 +332,7 @@ test("a file an install script generated into node_modules is an input; the pack
   mkdirSync(join(at.root, "node_modules/.vite"))
   assert.equal(at.run().reused, true)
   // The schema changed, and the install generated the client again.
-  at.write("node_modules/.client/index.js", "export const fields = 'id name'\n")
+  at.write(`node_modules/${folder}/index.js`, "export const fields = 'id name'\n")
   const { reused, output } = at.run()
   assert.equal(reused, false)
   assert.match(output, /id name/)

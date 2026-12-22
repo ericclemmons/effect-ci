@@ -20,7 +20,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { grantedSecrets, uncached } from "./uncached.ts"
+export { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -34,6 +34,7 @@ import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
+export { hideEventVariables, startedWith } from "./event-inputs.ts"
 
 /** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, string>()
@@ -269,9 +270,19 @@ export const matchesCondition = (
   }
 }
 
+/** Where a host reads which variables a check read (`readVariables`): set only by the host, for its own CLI. */
+export const hostVariablesName = "EFFECT_CI_HOST_VARIABLES"
+
+/** The name of every plain variable this process's steps read. Shared by every loaded copy of the SDK. */
+export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/readVariables")] ??= new Set()) as Set<string>
+
 /** In a Container that started from its host's fallback image, not the one the host chose: nothing it
  * runs may be reused as if it ran there. */
 export const otherImageFile = "/tmp/effect-ci-other-image"
+
+/** What a run says, once, when the tracer can't start: on an older glibc than it was built for, or on
+ * musl. Every command runs without it, and nothing that ran so is reused. */
+export const tracerCannotStart = "the tracer can't start in this image"
 
 /** In a host check's command: a command it runs can't run under a tracer (`trace: false`), so the
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */

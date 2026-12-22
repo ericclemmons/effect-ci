@@ -7,11 +7,11 @@ can [deploy](#deploy-from-main-with-short-lived-credentials) with a
 short-lived Cloudflare token of their own.
 
 ```sh tab="npm"
-npm install --global cf effect-ci
+npm i -g cf effect-ci
 ```
 
 ```sh tab="pnpm"
-pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
+pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0
 ```
 
 ```sh
@@ -157,7 +157,7 @@ An older version never replaces a newer host by accident:
 $ ci setup
 Host effect-ci runs version 0.1.200, and this CLI is the older 0.1.95. Nothing was changed.
 Run this instead, with the same flags:
-  npm install --global effect-ci && ci setup
+  npm i -g effect-ci && ci setup
 To roll back on purpose, add --allow-older.
 ```
 
@@ -173,8 +173,16 @@ $ ci setup --email you@example.com --email new@example.com
 Who may sign in to effect-ci is now: you@example.com, new@example.com; added new@example.com; removed old@example.com (a session they already have ends within 24 hours)
 ```
 
+A new Zero Trust account's only login is Cloudflare's own, for the account's members. Setup says
+who that leaves out:
+
+```console
+Not able to sign in yet: new@example.com. The only way to sign in to effect-ci is as a member of this Cloudflare account, and they aren't one.
+```
+
 Setup writes only emails. If the Access application has any other rule, such as a domain
 or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
+To require a security key or other MFA, set it on the application, not on a policy: there it stays.
 
 #### A host whose Worker was deleted
 
@@ -292,7 +300,7 @@ ci push
 ```
 
 If the project's `.agents/ci.ts` imports `effect-ci`, add it as a dev
-dependency (`npm install -D effect-ci`) before you push, so lint and
+dependency (`npm i -D effect-ci`) before you push, so lint and
 type-checking on the host can resolve it.
 Once it is installed, the global `ci` runs that project's copy
 (`ci --version -v` says which; `--no-local` opts out). `ci setup` always runs the
@@ -433,6 +441,9 @@ replaced, with a link to the newer commit's run. Declare a deploy step's credent
 never waits. If two runs of it overlapped, the next commit
 runs it again.
 
+Stopping a run, from the dashboard or with `cf`, stops its running commands too, a
+deploy included, within about a minute.
+
 A check that is granted a secret also runs again when the secret's value changed, or
 the account it deploys to. The host compares hashes made with a key that never
 leaves its own storage; no container, log or run page gets one.
@@ -460,8 +471,8 @@ the run ends. Runs on other branches get no token. You never copy a token.
 1. Run `ci setup --deploy-from-main`. Setup creates the token
    issuer, a user API token named `effect-ci <host> issuer` that may create API
    tokens, with your `cf` login. It keeps the issuer value in its encrypted record
-   and reuses it on redeploy; there is no implicit rotation. Pass the flag on every
-   setup: a setup without it deletes the issuer and the deploy token.
+   and reuses it on redeploy; there is no implicit rotation. Later setups keep both
+   tokens without the flag; `--no-deploy-from-main` deletes them.
 2. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts
@@ -575,6 +586,18 @@ database password): any code in that check's Container can read it.
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
+
+To change a secret, set the new value, then push an empty commit. The steps that
+use it run again:
+
+```sh
+EFFECT_CI_SECRET_NPM_TOKEN="$(cat token.txt)" ci setup &&
+  git commit --allow-empty -m "Rotate NPM_TOKEN" && ci push
+```
+
+Your other secrets, who may sign in and the host's limits stay as they are. Setup
+also moves the host to your CLI's version. Reading the value from a file keeps it
+out of your shell history.
 
 The CLI keeps every host secret out of the commands it runs, except those after
 `CI.env` names it in the same step, and scrubs its value from their output.
@@ -749,6 +772,10 @@ event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
+
+Teardown stops, and deletes nothing, when the host is there but its record isn't
+(another computer set it up), and when you are signed in to another Cloudflare
+account than the one the host was set up in. Setup stops in that second case too.
 
 Kept: the account's Zero Trust organization, the GitHub environment setup wrote,
 Workers your projects deployed (`cf workers scripts delete <name>`), and the
