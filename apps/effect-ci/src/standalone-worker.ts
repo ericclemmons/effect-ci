@@ -644,7 +644,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         },
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
-          return !!await (await reuseQuestion(environment as unknown as Environment, exports, parameters, instanceId))?.ask(check);
+          return (await (await reuseQuestion(environment as unknown as Environment, exports, parameters, instanceId))?.ask(check))?.reused ?? false;
         },
         planned: plan => { const run = plans.get(parameters); if (run) run.plan = plan; },
         keptPlan: async () => {

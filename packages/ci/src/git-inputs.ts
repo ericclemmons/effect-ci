@@ -1,5 +1,5 @@
 /** Git data that names the commit: a ref, or HEAD where it is detached, which a host names `.git/commit`. */
-export const namesCommit = (path: string) => /^\.git\/(common\/)?(refs(\/|$)|packed-refs$|logs\/|commit$|(FETCH|ORIG)_HEAD$)/.test(path)
+export const namesCommit = (path: string) => /^\.git\/(common\/)?(refs(\/|$)|packed-refs$|shallow$|logs\/|commit$|(FETCH|ORIG)_HEAD$)/.test(path)
 
 /**
  * What a check may ask Git without its answer counting as "the commit": the question's name, and Git's arguments,

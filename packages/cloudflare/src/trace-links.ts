@@ -90,7 +90,7 @@ const answersOf = () => {
   putBack(byGit.filter(read => {
     const question = asks(read), { path: name } = read
     if (!question || question === "its commit" && history) return true
-    try { answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
+    try { answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, questions[question], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
     const at = data(path.resolve(name))
     return !at || !(at === ".git/HEAD" || namesCommit(at))
   }))

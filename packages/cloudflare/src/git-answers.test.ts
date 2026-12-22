@@ -37,7 +37,9 @@ interface Host {
   readonly ships?: "secret" | "approval"
 }
 /** Whether a commit after the one that passed `check` reuses its pass. */
-const reuses = async (t: test.TestContext, check: string, host: Host = {}): Promise<boolean> => {
+const reuses = async (t: test.TestContext, check: string, host: Host = {}): Promise<boolean> => !!await reuse(t, check, host)
+/** Why it does, and from which commit: "first" is the one that ran. */
+const reuse = async (t: test.TestContext, check: string, host: Host = {}): Promise<string | undefined> => {
   const temp = () => { const path = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-answers-"))); t.after(() => rmSync(path, { recursive: true, force: true })); return path }
   const source = temp()
   const git: Git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: source, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
@@ -63,7 +65,7 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
   const namespace = { getByName: (name: string) => states.get(name) ?? states.set(name, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(name) } as any
   // One project: its runs share their records, whatever its origin is called now.
   const project = "https://host.example/project"
-  const queue = async (sha: string, origin: string): Promise<boolean> => {
+  const queue = async (sha: string, origin: string): Promise<string | undefined> => {
     const made = branchSupersede({ namespace, repository: origin, ref: undefined, revision: sha, queue: { base: "main" }, landings: async () => landed,
       defaultBranch: "main", environment: "image", tracer: traceBinary()!, changes: async (from, to) => Supersede.commitChanges(source, from, to) })!
     const shared = branchSupersede({ namespace, repository: project, ref: undefined, revision: sha, queue: { base: "main" }, landings: async () => landed,
@@ -71,7 +73,8 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
     const options = { ...shared, changes: made.changes, subscribe: async () => async () => {} }
     const root = "/workspace/repository", work = temp(), at = join(work, "repository")
     const asked = { stepId: "check", command: `${host.ships === "approval" ? `${CIInternal.approvalCheckMarker} ` : ""}sh check.sh`, ...(host.ships === "secret" ? { variables: { TOKEN: { secret: true, seen: "sealed" } } } : {}), cwd: root, root, run: sha, commit: sha, interrupt: async () => {} }
-    if (await reusedResult(options, asked)) return true
+    const pass = await reusedResult(options, asked)
+    if (pass) return `${pass.reused.from === commits[0] ? "first" : "another"}: ${pass.reused.why}`
     // As WorkspaceContainer.checkout does.
     const here = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: at, stdio: "ignore" })
     mkdirSync(at)
@@ -91,9 +94,9 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
         return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
       } })
     assert.equal(exitCode, 0, "the check passes")
-    return false
+    return undefined
   }
-  assert.equal(await queue(commits[0]!, project), false)
+  assert.equal(await queue(commits[0]!, project), undefined)
   landed.unshift(commits[0]!)
   for (const commit of between) { await queue(commit, project); landed.unshift(commit) }
   return queue(commits[1]!, host.origin ?? project)
@@ -127,6 +130,12 @@ const same: Record<string, readonly [string, Host?]> = {
 }
 for (const [name, [check, host]] of Object.entries(same))
   test(`a check that asks Git for ${name} doesn't depend on the commit`, { skip: linux }, async t => assert.equal(await reuses(t, check, host), true))
+
+test("a reused check says why, and which commit's run it is, however many reused it since", { skip: linux }, async t => {
+  assert.equal(await reuse(t, "git rev-parse HEAD", { next: empty }), "first: only the commit id changed")
+  assert.equal(await reuse(t, "git rev-parse HEAD", { between: empty, next: empty }), "first: only the commit id changed")
+  assert.equal(await reuse(t, "cat check.sh"), "first: inputs unchanged")
+})
 
 const own = `${origin} >/dev/null; ${branch} >/dev/null; `
 const changed: Record<string, readonly [string, Host?]> = {

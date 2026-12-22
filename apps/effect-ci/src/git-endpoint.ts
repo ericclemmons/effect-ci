@@ -722,11 +722,12 @@ export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
 };
 
 /** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
-export const checkEndLines = ({ check, result, optional, dependencies, why, failure }: CheckEnd): ReadonlyArray<string> => {
+export const checkEndLines = ({ check, result, optional, dependencies, why, from, failure }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
+  if (result === "reused") return [one(`${mark} ${check}: reused${from ? ` from ${from.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`)];
   if (result !== "failed") return [one(`${mark} ${check}: ${result}${about ? `, ${about}` : ""}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
   return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}`),
