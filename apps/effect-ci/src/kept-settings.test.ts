@@ -33,6 +33,19 @@ test("setup again with no flags changes no setting; a flag changes only its own"
   assert.deepEqual(setup({ EFFECT_CI_INSTANCE_TYPE: "default" }, first.live).settings, others);
 });
 
+test("setup with only a secret changes no setting: size, limits, people, image and tokens stay", () => {
+  const first = setup({ ...chosen, EFFECT_CI_SECRET_OTHER: "x" });
+  const rotated = setup({ EFFECT_CI_SECRET_TOKEN: "new" }, first.live);
+  assert.equal(rotated.status, 0, rotated.stderr);
+  // It writes only this secret; Cloudflare keeps the others (packages/alchemy-cloudflare/src/providers.test.ts).
+  assert.deepEqual(rotated.settings, { ...first.settings, secrets: ["EFFECT_CI_SECRET_TOKEN"] });
+  // A login that can't manage account tokens: the deploy would leave the host's out, which deletes it.
+  const weak = { EFFECT_CI_SECRET_TOKEN: "new", SETUP_WEAK_LOGIN: "1" }, plain = setup({}), stopped = setup(weak, plain.live);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /would delete the host's Containers token, which builds CI\.images\. Nothing was changed\./);
+  assert.deepEqual(setup(weak).settings.tokens, [], "a new host does without");
+});
+
 test("a host that deploys itself keeps its settings, from its own deploy and from a setup on any computer", () => {
   const first = setup({ ...chosen, EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" });
   assert.equal(first.status, 0, first.stderr);

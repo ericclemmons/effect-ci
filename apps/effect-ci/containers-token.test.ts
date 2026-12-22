@@ -9,18 +9,18 @@ const answer = (status: number) => (async () => new Response("{}", { status })) 
 
 test("a login that can manage account tokens gets the Containers token", async () => {
   const lines: string[] = [];
-  assert.equal(await containersTokenAllowed("t", account, line => lines.push(line), answer(200)), true);
+  assert.equal(await containersTokenAllowed("t", account, false, line => lines.push(line), answer(200)), true);
   assert.deepEqual(lines, []);
 });
 
 test("a login that can't still deploys, and setup prints the exact fix", async () => {
   const lines: string[] = [];
-  assert.equal(await containersTokenAllowed("t", account, line => lines.push(line), answer(403)), false);
+  assert.equal(await containersTokenAllowed("t", account, false, line => lines.push(line), answer(403)), false);
   assert.match(lines.join("\n"), /cf auth login --force/);
 });
 
 test("an expired login fails before deploying", async () => {
-  await assert.rejects(containersTokenAllowed("t", account, () => {}, answer(401)), /expired or invalid/);
+  await assert.rejects(containersTokenAllowed("t", account, false, () => {}, answer(401)), /expired or invalid/);
 });
 
 test("the Containers token never reaches a step container's environment, even a landed main run's", async () => {
