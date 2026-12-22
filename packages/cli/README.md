@@ -338,6 +338,16 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
  ! [remote rejected] main -> main (conflicts with main (4a13e5b) in README.md; fetch, rebase and push again)
 ```
 
+The commits behind it were checked on top of it, so a failure they show may not be theirs. The host checks them
+again and says so:
+
+```console
+remote: effect-ci: ✗ main 149f63d: checks failed
+remote: effect-ci: ed86be5 ahead did not land; checking 149f63d again without it
+remote: effect-ci: rebased 149f63d onto b497c3d (main) as f5d8820; checking it
+remote: effect-ci: ✓ main 149f63d: checks passed
+```
+
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
 main's do. The squashed commit is a new one, so the branch's passes don't count for it: only checks

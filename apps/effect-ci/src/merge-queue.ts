@@ -10,7 +10,7 @@
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { branchHead, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
-import { rebase, writePack } from "./rebase.ts";
+import { contains, rebase, writePack } from "./rebase.ts";
 
 const zero = "0".repeat(40);
 const short = (value: string) => value.slice(0, 7);
@@ -34,6 +34,8 @@ export interface QueueEntry {
   blocked?: string;
   /** The run ahead that it was told waits for an approval. */
   waitingOn?: string;
+  /** The entry ahead that failed: what it was checked on is gone, and it was not told yet. */
+  failedAhead?: { readonly after: string; readonly built: string };
   readonly lines: string[];
   done?: QueueOutcome;
 }
@@ -179,6 +181,8 @@ export class BranchQueue implements MergeQueue {
       if (outcome === "running" || outcome === "waiting") break;
       if (outcome === "failed") {
         entry.lines.push(`✗ ${branch} was not updated: ${short(entry.built!)} did not pass`);
+        // Their checks ran on top of it: any failure they saw may be this one's.
+        for (const behind of state.entries.slice(1)) if (behind.runId) behind.failedAhead = { after: entry.after, built: entry.built! };
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
@@ -232,6 +236,12 @@ export class BranchQueue implements MergeQueue {
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
       delete entry.answered;
+      if (entry.failedAhead) {
+        const { after, built } = entry.failedAhead, pushed = short(entry.after);
+        entry.lines.push(`${short(built)} ahead did not land; ${await this.#contains(entry, after)
+          ? `${pushed} contains it: checking ${pushed} again` : `checking ${pushed} again without it`}`);
+        delete entry.failedAhead;
+      }
       entry.lines.push(result.built === entry.after
         ? `checking ${short(entry.after)} on ${onto === head ? branch : "the queue ahead"} (${onto === zero ? "nothing yet" : short(onto)})`
         : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
@@ -244,6 +254,12 @@ export class BranchQueue implements MergeQueue {
     await Promise.all(cleanup);
     // Nothing to wait for: it lands now.
     if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state);
+  }
+
+  /** Whether `entry` was pushed on top of `commit`, so brings it along. */
+  async #contains(entry: QueueEntry, commit: string) {
+    using artifacts = await this.#dependencies.environment.ARTIFACTS.get(this.#dependencies.repo);
+    return contains(artifacts, commit, entry.before, entry.after);
   }
 
   /** The commit to check for `entry` on top of `onto`: the pushed commit itself when
