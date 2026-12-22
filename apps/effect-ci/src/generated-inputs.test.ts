@@ -9,6 +9,7 @@ import test from "node:test";
 import * as Supersede from "@effect-ci/ci/supersede";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { BranchState, runSuperseded, type CheckAttempt, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { unpackReads } from "../../../packages/cloudflare/src/packed-reads.ts";
 import { dependencyMarker, dependencyScripts, needsInstall, projectInstall } from "./standalone-program.ts";
 
 const tracer = traceBinary();
@@ -118,7 +119,11 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
   };
   const origin = temporary("origin");
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim();
-  const environment: NodeJS.ProcessEnv = { ...process.env, CI: "true", PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0",
+  // The host's CLI in its Container, which works out what a check read there (check-reads-main.ts).
+  const cli = temporary("cli");
+  writeFileSync(join(cli, "effect-ci"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  writeFileSync(join(cli, "check-reads-main.js"), `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/check-reads-main.ts", import.meta.url).href)})`);
+  const environment: NodeJS.ProcessEnv = { ...process.env, PATH: `${cli}:${process.env.PATH}`, CI: "true", PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0",
     // A Container starts without pnpm's store, so every script runs.
     PNPM_CONFIG_SIDE_EFFECTS_CACHE: "false" };
   delete environment.EFFECT_CI_TRACED;
@@ -165,7 +170,7 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
         }
         return shell(command);
       },
-      readFile: async path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined });
+      readFile: async path => !path.endsWith(".reads") ? assert.fail(`the host reads ${path}`) : existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined });
     const first = await check("node check.mjs");
     return [ran, (asks ? await check("APPROVED=1 node check.mjs") : first).exitCode];
   };
@@ -174,7 +179,7 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
   if (asks) {
     // What it read before it asked is an input of what it did after.
     const passed = [...(await state.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()].find(attempt => attempt.state === "passed");
-    assert.ok(passed?.reads?.files[input], `${JSON.stringify(passed?.reads)}\n${await why()}`);
+    assert.ok(passed?.reads && unpackReads(passed.reads)?.files[input], `${JSON.stringify(passed?.reads)}\n${await why()}`);
     return;
   }
   // Nothing it depends on: the same pass, unless what the install read isn't known.
