@@ -35,6 +35,17 @@ There are two mechanisms, and the scope is the same for both:
   - A branch off landed main reuses main's passes.
   - A new commit on the same branch with the same tree reuses every traced check.
 
+Eric chose `new-branch: reuse` on 2026-12-21. A check with no attempt on its branch takes main's last
+one (`mainResult`) when all of this holds:
+
+- It passed in main's own push run of a commit the host landed.
+- The image is the same, the branch changed nothing it read, and the variables it read (the branch or
+  the commit, say) have the same values.
+- It is granted no secret, so it can't have shipped something, and it asks for no approval.
+
+The branch only reads main's records. A step can't act on its branch unseen: the variables that say
+what started the run are hidden from commands and ci.ts until the step asks for them (#1026).
+
 ## Known gap
 
 An untraced check has no receipt, because its reads are unknown. A new branch off main therefore

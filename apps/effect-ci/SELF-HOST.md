@@ -481,6 +481,10 @@ A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then.
 
+A check that a new branch never ran takes main's last pass, when the image, and every file and
+variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
+own passes never count for main or another branch.
+
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
 If the newer one passed first, the older one doesn't run: its run shows it as
@@ -644,7 +648,8 @@ EFFECT_CI_SECRET_NPM_TOKEN="$(cat token.txt)" ci setup &&
 ```
 
 Your other secrets, who may sign in and the host's limits stay as they are. Setup
-also moves the host to your CLI's version. Reading the value from a file keeps it
+also moves the host to your CLI's version: if that changes it, every step runs
+again, not only those that use the secret. Reading the value from a file keeps it
 out of your shell history.
 
 The CLI keeps every host secret out of the commands it runs, except those after
