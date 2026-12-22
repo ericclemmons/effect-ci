@@ -3265,8 +3265,6 @@ const makeRuntime = (
       }),
       recoverOptional: (stepId) => Effect.gen(function* () {
         const node = nodes.get(stepId)
-        // Yielded again, it failed and was let through before.
-        if (node?.status === "warning") return true
         if (!node || node.status !== "failed") return false
         node.status = "warning"
         yield* emitEvent({
