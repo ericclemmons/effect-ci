@@ -747,11 +747,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.answers()
     if (options.setupCommand) {
       const setupStarted = Date.now()
+      // Answers once the image is on this machine and running: what is left of the setup's time is the setup's own.
+      const up = container.exec(["true"]).then(run => run.output()).then(() => Date.now() - setupStarted, () => undefined)
       const setup = await (await container.exec(["/bin/sh", "-c", options.setupCommand])).output()
       if (setup.exitCode !== 0)
         throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
       const setupMs = Date.now() - setupStarted
-      console.info("[workspace] setup", { ms: setupMs, image: imageProvisioned ? "provisioned" : "fresh" })
+      console.info("[workspace] setup", { ms: setupMs, startMs: await up, image: imageProvisioned ? "provisioned" : "fresh" })
       // The image already had everything (a baked image): starting it beats restoring a snapshot.
       // A snapshot of an image with baked node_modules restores slower than the image starts.
       const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker]).then(run => run.output())).exitCode === 0
