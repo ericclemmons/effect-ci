@@ -104,6 +104,8 @@ async fn main() -> ExitCode {
     // A link is reported as written too.
     for (link, _) in &links { opened.remove(link); }
     moves.retain(|(from, _)| !opened.contains(from));
+    // What is read at the new path is what was at the old one.
+    reads.extend(moves.iter().map(|(from, _)| from.clone()));
     let text = |quoted: String| -> String { serde_json::from_str(&quoted).unwrap_or(quoted) };
     let parse = |set: BTreeSet<String>| -> Vec<String> { set.into_iter().map(text).collect() };
     let pairs = |set: BTreeSet<(String, String)>| -> Vec<[String; 2]> {
