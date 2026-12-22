@@ -7,6 +7,7 @@
 // `--against <commit>` runs that commit first, its effect-ci and its examples, and shows both side by side.
 // Each example is also copied out and installed as a user would, with effect-ci as npm would publish it from this
 // checkout, or an exact `--release <version>` from npm, and run there with its own command.
+// It exits 1 when something is wrong that wasn't there; without it, when anything is wrong.
 // A run saved with `--out` can be compared with too: give its file.
 import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -284,6 +285,12 @@ const compare = (title: string, before: ReadonlyArray<Result>, after: ReadonlyAr
   }
 }
 
+/** What went wrong in `after` and not in `before`: a round, or the copy. */
+const worseThan = (before: ReadonlyArray<Result>, after: ReadonlyArray<Result>) => after.flatMap(({ name, rounds, copied }) => {
+  const old = before.find((result) => result.name === name), oldWrong = new Set(old?.rounds.filter(({ wrong }) => wrong.length).map((round) => round.name))
+  return [...rounds.filter((round) => round.wrong.length && !oldWrong.has(round.name)).map((round) => `${name}, ${round.name}: ${round.wrong.join("; ")}`), ...(copied && !old?.copied ? [`${name}, copied: ${copied}`] : [])]
+})
+
 const effectCi = values.release ? `effect-ci@${values.release}` : pack(temporary())
 let kept = temporaries.length, before: ReadonlyArray<Result> | undefined, against = "", results: ReadonlyArray<Result> = []
 try {
@@ -319,4 +326,8 @@ if (values.out) {
   writeFileSync(file, `${JSON.stringify({ commit, changed, effectCi: values.release ?? "packed from this commit", date, node: process.version, examples: results }, undefined, 2)}\n`)
   console.log(`\n${file}`)
 }
-process.exitCode = results.every(({ passed, copied }) => passed && !copied) ? 0 : 1
+if (before) {
+  const worse = worseThan(before, results)
+  console.log(worse.length ? `\nWorse than ${against}:\n${worse.map((line) => `- ${line}`).join("\n")}` : `\nNothing is worse than ${against}`)
+  process.exitCode = worse.length ? 1 : 0
+} else process.exitCode = results.every(({ passed, copied }) => passed && !copied) ? 0 : 1
