@@ -45,7 +45,8 @@ const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, f
 export const [test1, test2] = tests;
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
-// 5 minutes of work: on a GitHub runner, which runs every check at once, they wait 10 more for a CPU (scripts/machine-slots.ts).
+// A smoke test after each release (afterRelease, below), not a check on every change: they hold up no
+// pull request, merge or release.
 export const oraclesTraced = CI.step("oracles traced", function* () {
   const workspace = yield* install;
   yield* workspace.exec("node scripts/oracles.ts traced");
@@ -58,7 +59,7 @@ export const [oracles1, oracles2] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
 export const checkNames = ["check", "test small", "test sdk", "test host", "test apps", "test setup", ...shards.map(shard => `test ${shard} of ${shards.length}`),
-  "oracles traced", ...shards.map(shard => `oracles ${shard} of ${shards.length}`), "build", "test and build tutorial"];
+  "build", "test and build tutorial"];
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
@@ -73,7 +74,10 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, ...tests, oraclesTraced, ...oracles, build, tutorial]);
+export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, ...tests, build, tutorial]);
+
+// After each release, once, on the released commit (a dispatch: publish.yml starts it on GitHub).
+export const afterRelease = CI.all([oraclesTraced, ...oracles]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
   yield* validate;
@@ -136,5 +140,6 @@ export default CI.on({
   },
   PullRequest: validate,
   MergeQueue: validate,
+  Dispatch: afterRelease,
   FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
 });

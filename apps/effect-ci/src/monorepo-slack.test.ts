@@ -50,10 +50,10 @@ test("native install uses the recovery-aware single-command boundary with its or
 
 test("monorepo parent keeps its segmented bar for validation and actual main deployment steps", async () => {
   for (const [trigger, ref, total] of [
-    // checkout, install, check, 7 test steps, 3 oracle steps, build, tutorial, deploy (+ 2 app deploys on main).
-    ["github", "refs/heads/feature/demo", 16],
-    ["github", "refs/heads/main", 18],
-    ["remote", "refs/heads/main", 16],
+    // checkout, install, check, 7 test steps, build, tutorial, deploy (the oracles run after a release) (+ 2 app deploys on main).
+    ["github", "refs/heads/feature/demo", 13],
+    ["github", "refs/heads/main", 15],
+    ["remote", "refs/heads/main", 13],
   ] as const) {
     const steps = progressSteps({ trigger, ref });
     const card = new RunCard({ instanceId: "fixture", repository: "owner/repo", revision: "a".repeat(40) }, { progressSteps: steps });
@@ -101,7 +101,7 @@ test("failed monorepo validation retains the bar without claiming a successful d
   }), /Command failed/);
   const parent = card.render({ statusOnly: true }).text;
   assert.match(parent, /^✗ effect-ci-monorepo/);
-  assert.match(parent, /[▰▱].*\/18$/);
+  assert.match(parent, /[▰▱].*\/15$/);
   assert.doesNotMatch(parent, /steps? done/);
   assert.ok(commands.every(command => !command.includes("cf deploy")));
 });
