@@ -16,6 +16,7 @@ test("BranchCoordinator pushes its events to watching Containers", { timeout: 60
     export class WorkspaceContainer extends DurableObject {
       async branchEvent(event){const seen=await this.ctx.storage.get('seen')??[];seen.push(event);await this.ctx.storage.put('seen',seen);return true;}
       async seen(){return await this.ctx.storage.get('seen')??[];}
+      async stopCheck(reason){const seen=await this.ctx.storage.get('seen')??[];seen.push({stopped:reason});await this.ctx.storage.put('seen',seen);}
     }
     export default{async fetch(request,env,ctx){
       const coordinator=ctx.exports.BranchCoordinator.getByName('repo\\nfeature');
@@ -23,7 +24,7 @@ test("BranchCoordinator pushes its events to watching Containers", { timeout: 60
       await coordinator.watch(ctx.exports.WorkspaceContainer.idFromName('check').toString());
       await coordinator.push('c1');
       await coordinator.start({id:'a',key:'k',step:'s',label:'l',run:'r1',commit:'c1',state:'running',countsFor:[]});
-      await coordinator.start({id:'b',key:'k2',step:'s2',label:'l',run:'r2',commit:'c1',state:'running',countsFor:[]});
+      await coordinator.start({id:'b',key:'k2',step:'s2',label:'l',run:'r2',container:ctx.exports.WorkspaceContainer.idFromName('check').toString(),commit:'c1',state:'running',countsFor:[]});
       await coordinator.update('a',{beat:1});
       await coordinator.update('a',{state:'passed',result:{exitCode:0,stdout:'ok',stderr:''}});
       await coordinator.ended('r2');
@@ -40,8 +41,8 @@ test("BranchCoordinator pushes its events to watching Containers", { timeout: 60
   try {
     const seen = await (await runtime.dispatchFetch("https://fixture.invalid")).json() as Array<any>
     // c1's head, a's finish (not its heartbeat), r2's abandoned attempt; nothing after unwatch.
-    assert.deepEqual(seen.map(event => event.head ?? `${event.attempt.id}:${event.attempt.state}`), ["c1", "a:passed", "b:failed"])
-    assert.equal(seen[2].attempt.abandoned, "run r2 ended without its result")
+    assert.deepEqual(seen.map(event => event.head ?? event.stopped ?? `${event.attempt.id}:${event.attempt.state}`), ["c1", "a:passed", "Run r2 ended", "b:failed"])
+    assert.equal(seen[3].attempt.abandoned, "run r2 ended without its result")
   } finally { await runtime.dispose() }
 })
 
