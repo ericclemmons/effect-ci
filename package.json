@@ -19,6 +19,7 @@
     "docs:preview": "pnpm --filter @effect-ci/docs preview",
     "docs:deploy": "pnpm --filter @effect-ci/docs run deploy",
     "prepare": "effect-tsgo patch --typescript --oxlint",
+    "examples": "node scripts/examples.ts",
     "lint": "node scripts/lint.ts"
   },
   "devDependencies": {
