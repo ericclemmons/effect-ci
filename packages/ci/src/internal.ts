@@ -37,8 +37,18 @@ export { contextSources, imageInputs } from "./image-inputs.ts"
 export { hideEventVariables, startedWith } from "./event-inputs.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
-/** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
-export const stepDefinitions = new WeakMap<object, string>()
+/** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
+export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
+/** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
+export const exportNames = new WeakMap<object, string>()
+/** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */
+export const nameSteps = (module: Readonly<Record<string, unknown>>): void => {
+  for (const [name, value] of Object.entries(module)) {
+    if (!isStep(value)) continue
+    const { id, definition } = stepDefinitions.get(value)!
+    if (!exportNames.has(definition) || name === id) exportNames.set(definition, name)
+  }
+}
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -319,7 +329,7 @@ export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown,
   typeof value === "object" && value !== null && stepDefinitions.has(value)
 
 /** The id of a step `isStep` recognizes. */
-export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)
+export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)?.id
 
 /** Identifies action factories exported as direct CLI targets. */
 

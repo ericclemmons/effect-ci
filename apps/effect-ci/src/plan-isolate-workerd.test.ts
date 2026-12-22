@@ -76,7 +76,7 @@ const gitObject = (url: string) => {
   const [repo, ...args] = new URL(url).pathname.slice(1).split("/").map(decodeURIComponent) as [string, ...string[]];
   return new Response(execFileSync("git", args, { cwd: repo }));
 };
-type Planned = { planned?: { imaged?: string[]; plan: { plan: { nodes: ReadonlyArray<{ id: string; condition?: unknown }> }; error?: { message: string } }; targets: Record<string, string> };
+type Planned = { planned?: { imaged?: string[]; plan: { plan: { nodes: ReadonlyArray<{ id: string; target?: string; condition?: unknown }> }; error?: { message: string } } };
   goals: ReadonlyArray<string>; reads: ReadonlyArray<string>; dirs: ReadonlyArray<string>; refused?: string; timings?: unknown };
 const plan = async (project: string, options: { event?: { name: string; ref?: string }; image?: string } = {}) =>
   (await host.dispatchFetch("http://host/", { method: "POST", body: JSON.stringify({ project, ...options }) })).json() as Promise<Planned>;
@@ -96,11 +96,11 @@ test("this repository's own ci.ts plans in the sandbox, in the image its landed 
   // In it, the plan has its checks.
   const result = await plan(repository, { event: push, image });
   assert.equal(result.refused, undefined);
-  const checks = plannedChecks(result.planned, [], event)!.map(check => check.stepId);
+  const checks = plannedChecks(result.planned, event)!.map(check => check.stepId);
   assert.ok(checks.includes("check") && checks.includes("deploy host"), checks.join(", "));
   // Only the deploy runs in it: every check comes first, in the default image.
   assert.deepEqual(asked.planned!.imaged, ["deployHost"]);
-  assert.deepEqual(checksBeforeImage(result.planned, asked.planned!.imaged!, [], event).map(check => check.stepId), checks.filter(check => check !== "deploy host"));
+  assert.deepEqual(checksBeforeImage(result.planned, asked.planned!.imaged!, event).map(check => check.stepId), checks.filter(check => check !== "deploy host"));
 });
 
 test("a branch push that skips the step with an image plans its checks in the default image", async () => {
@@ -108,7 +108,7 @@ test("a branch push that skips the step with an image plans its checks in the de
   const result = await plan(repository, { event: branch });
   assert.equal(result.refused, undefined);
   assert.equal(result.planned!.plan.error, undefined);
-  const checks = plannedChecks(result.planned, [], CIInternal.eventFromName("push", { provider: "cloudflare", ref: branch.ref }))!.map(check => check.stepId);
+  const checks = plannedChecks(result.planned, CIInternal.eventFromName("push", { provider: "cloudflare", ref: branch.ref }))!.map(check => check.stepId);
   assert.ok(checks.includes("check") && !checks.includes("deploy host"), checks.join(", "));
 });
 
@@ -289,7 +289,7 @@ export default CI.workflow("x", function* () { yield* named; yield* inner; yield
   });
   assert.equal(result.refused, undefined);
   assert.deepEqual(ids(result), ["named 2!", "inner late1234", "a0", "b"]);
-  assert.deepEqual(Object.keys(result.planned!.targets), ["a", "b", "inner", "named"]);
+  assert.deepEqual(result.planned!.plan.plan.nodes.map(node => node.target), ["named", "inner", "a", "b"]);
 });
 
 test("a folder lists in Node's order, not a Git tree's", async () => {
