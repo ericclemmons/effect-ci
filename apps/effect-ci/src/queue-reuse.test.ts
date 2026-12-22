@@ -421,9 +421,9 @@ const landing = () => {
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
   /** Runs what the host started last: which checks ran. */
-  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], secrets = ["TOKEN"], plan, no }: Options = {}) => {
+  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure } = await run({ ...params, ...(force ? { force } : {}) }, {
@@ -435,7 +435,7 @@ const landing = () => {
         const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? CIInternal.checkExit.own : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${no ? `${CIInternal.approvalUndoMarker}["undo"]\n` : ""}` : "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/${reads}`], readDirs: [], writes: [] }) });
       },
     }, id);
     ended.set(id, failure ? "errored" : "complete");
@@ -462,6 +462,56 @@ test("the merge queue takes what the commit's own push passed, and main takes it
   assert.deepEqual(await land(revision), [], "both passed in the queue");
   const next = commit({ ...tree, "readme.txt": "2" });
   assert.deepEqual(await queue(next), [], "a later commit, from what landed");
+});
+
+// `ci merge` squashes the branch into one new commit, which no branch was ever pushed.
+test("the merge queue takes what a branch passed for the commit that squashes it", async t => {
+  type Options = Parameters<ReturnType<typeof landing>["push"]>[2];
+  const readme = { ...tree, "readme.txt": "2" };
+  for (const name of ["feature", "another-name"]) await t.test(`from ${name}: only the check with a secret runs`, async () => {
+    const { commit, push, queue, land } = landing(), squash = commit(tree);
+    assert.deepEqual(await push(name, commit(tree)), both);
+    assert.deepEqual(await queue(squash), ["check-b"]);
+    assert.deepEqual(await land(squash), []);
+  });
+  for (const [name, options] of [
+    ["it asked Git for the commit", { reads: ".git/HEAD" }],
+    ["it asked Git for the history", { reads: ".git/logs/HEAD" }],
+    ["it read which commit it is on", { names: ["EFFECT_CI_REVISION"] }],
+    ["it read which branch it is on", { names: ["GITHUB_REF"] }],
+    ["it asks for an approval", { asks: true }],
+  ] as ReadonlyArray<readonly [string, Options]>) await t.test(`not when ${name}`, async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree), options);
+    assert.deepEqual(await queue(commit(tree), options), both);
+  });
+  await t.test("not when main moved, so the files differ", async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree));
+    assert.deepEqual(await queue(commit(readme)), both);
+  });
+  await t.test("not from a run started by hand", async () => {
+    const { commit, byHand, queue } = landing();
+    assert.deepEqual(await byHand("feature", commit(tree)), both);
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
+  await t.test("not when the branch's last commit took the pass from other files", async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree));
+    assert.deepEqual(await push("feature", commit(readme)), []);
+    assert.deepEqual(await queue(commit(readme)), both);
+  });
+  await t.test("not when the last commit with these files failed", async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree));
+    await push("other", commit(tree), { fails: "check-a" });
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
+  await t.test("not when a queued commit with these files never landed", async () => {
+    const { commit, queue } = landing();
+    await queue(commit(tree));
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
 });
 
 test("the merge queue takes a pass of the push's first run, or of its rerun", async t => {

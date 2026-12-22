@@ -444,7 +444,7 @@ export interface SupersedeOptions {
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
-  /** A merge queue run: the coordinator of the branch its commit was pushed to, and the runs the host itself
+  /** A merge queue run: the coordinator of the branch its commit, or one with the very same files, was pushed to, and the runs the host itself
    * started for that push; or `commit`'s, an earlier one. Only a check one of them ran on this very commit, or on one with
    * the very same files, counts here (`pushedResult`). */
   readonly pushed?: (commit?: string) => Promise<{ readonly coordinator: BranchCoordinatorApi; readonly runs: ReadonlyArray<string> } | undefined>
@@ -751,7 +751,7 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   return adopt(options, check, proven, proven.result, `passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
 }
 
-/** A merge queue run's first look at a check: its own commit's push already ran it, with the same command and image,
+/** A merge queue run's first look at a check: the push of its own commit, or of the one it squashes, already ran it, with the same command and image,
  * and given the same variables. What a step does only for some events it reports as a variable, so such a check runs again.
  * So did an earlier commit of that branch with the very same files (an empty commit changes none).
  * Never a check that is granted a secret, one a person approves in the queue (it, or what it waits for), or a pass from a commit with any other file: that commit's code may have forged it. */

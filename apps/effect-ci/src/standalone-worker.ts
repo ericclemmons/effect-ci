@@ -10,7 +10,7 @@ import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, 
 import { answers, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -452,7 +452,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
     ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [],
-      pushed: (commit = parameters.revision) => pushedRuns(runIndex(exports), repo, commit).catch(() => undefined) } : {}),
+      pushed: commit => (commit ? pushedRuns(runIndex(exports), repo, commit) : pushedRunsLike(host, runIndex(exports), repo, parameters.revision)).catch(() => undefined) } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     alive: async run => !await runEnded(effectCIWorkflow({ exports }) as unknown as Parameters<typeof runEnded>[0], run.replace(/:.*$/, "")),

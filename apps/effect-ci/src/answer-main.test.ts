@@ -233,12 +233,12 @@ test("the queue takes what an earlier commit of the same branch passed, when no 
     assert.equal(await branch(readme), "answered");
     assert.deepEqual(await queue(readme), ["test"]);
   });
-  await t.test("not from another branch, or a run started by hand", async () => {
+  await t.test("not from a run started by hand", async () => {
     const { commit, branch, queue, byHand } = host(), change = { "app.txt": "v2" };
     await branch(commit(change), "other");
     const mine = commit(change);
     await branch(mine);
-    assert.deepEqual(await queue(commit(change)), ["test"], "never pushed to a branch itself");
+    assert.deepEqual(await queue(commit(change)), [], "a squash of that branch: the same files");
     const hand = commit({ "app.txt": "v3" }), next = commit({ "app.txt": "v3" });
     await byHand(hand, { ref: "refs/heads/feature" });
     await branch(next);
