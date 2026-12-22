@@ -15,6 +15,7 @@ import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { nodeRequest, nodeSatisfies } from "@effect-ci/ci/project-node"
 import { nodeFolders } from "@effect-ci/ci/project-node-install"
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
@@ -63,6 +64,9 @@ export const ExitCode = {
   ownFailure: 5,
   /** On a host: a step the workflow asks for before this one failed (`--needs`). */
   neededFailure: 6,
+  /** On a host: what the step needs failed, not the step. The codes above and this one say that it failed as code can
+   * go on from: a crash (a plain `throw`) stays 1, as whatever else ends the process. */
+  prerequisiteFailure: 7,
 } as const
 
 type ExitCode = typeof ExitCode[keyof typeof ExitCode]
@@ -1094,7 +1098,7 @@ export const main = async (
   // What a failed run reports beside its error: the plan as far as it got, and the question it stopped on.
   let failedPlan: CI.WorkflowPlan | undefined
   // On a host: the one step asked for, and whether it failed itself.
-  let only: string | undefined, ownFailure = false, neededFailure = false
+  let only: string | undefined, ownFailure = false, neededFailure = false, crashed = true
   const asked = new Map<string, CI.ApprovalRequest>()
 
   try {
@@ -1188,7 +1192,7 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }
@@ -1245,7 +1249,7 @@ export const main = async (
     }
 
     if (failure.exitCode !== ExitCode.workflowFailure) return failure.exitCode
-    return neededFailure ? ExitCode.neededFailure : ownFailure ? ExitCode.ownFailure : failure.exitCode
+    return neededFailure ? ExitCode.neededFailure : !only || crashed ? failure.exitCode : ownFailure ? ExitCode.ownFailure : ExitCode.prerequisiteFailure
   }
 }
 

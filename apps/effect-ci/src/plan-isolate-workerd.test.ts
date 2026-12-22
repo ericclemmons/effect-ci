@@ -137,7 +137,7 @@ export default CI.on(['Push', 'PullRequest', 'MergeQueue'], () => checks)
     assert.ok(JSON.stringify(result.planned).includes('"id":"install"'), "they share an install");
     const checks = plannedChecks(result.planned, CIInternal.eventFromName(queue.name, { provider: "cloudflare", ref: queue.ref }));
     assert.deepEqual(checks?.map(({ stepId, target, after }) => [stepId, target, after]),
-      [["build", "build", []], ["dead code", "deadCode", []], ["typecheck", "typecheck", []]]);
+      [["typecheck", "typecheck", []], ["dead code", "deadCode", []], ["build", "build", []]]);
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 

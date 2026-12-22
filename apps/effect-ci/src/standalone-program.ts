@@ -19,7 +19,7 @@ const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
 /** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval). */
 const approvalExitCode = 4;
 /** The CLI's exit code when the step it was asked for failed itself, and not what it needs. */
-const ownFailureExitCode = 5, neededFailureExitCode = 6;
+const ownFailureExitCode = 5, prerequisiteFailureExitCode = 7;
 const maxApprovals = 16;
 const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() !== "" ? value.slice(0, limit) : undefined;
 
@@ -860,7 +860,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
-          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && marks.needs?.includes(request.stepId)) neededFailures.add(marks.stepId); }));
+          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }));
           const restored = yield* saved.restore();
           yield* writeEvidence(restored);
           return yield* attempt(restored, next);
@@ -981,8 +981,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const seen = new Map<string, Partial<CheckEnd>>();
   /** The checks whose own step failed, or refused its approval: what it needs passed. */
   const ownFailures = new Set<string>();
-  /** Those that failed with a step the workflow asks for before them: the workflow fails with it. */
-  const neededFailures = new Set<string>();
+  /** Those where something they need failed. Any other end isn't one the code can go on from: it crashed, was cancelled, its
+   * Container was lost, or a step failed that the workflow asks for before it. */
+  const prerequisiteFailures = new Set<string>();
   const saw = (check: PlannedCheck, what: Partial<CheckEnd>) => { seen.set(check.stepId, { ...seen.get(check.stepId), ...what }); };
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
@@ -1015,7 +1016,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           Effect.as({ check: check.target }),
           Effect.tapError(error => Effect.sync(() => {
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);
-            if (error instanceof CI.CommandError && error.exitCode === neededFailureExitCode) neededFailures.add(check.stepId);
+            if (error instanceof CI.CommandError && error.exitCode === prerequisiteFailureExitCode) prerequisiteFailures.add(check.stepId);
             // The host's own words for a check it cancelled (branch-supersede.ts).
             const why = error instanceof CI.CommandError && error.exitCode === replacedExitCode ? /^effect-ci: (.*)$/m.exec(error.output?.stderr ?? "")?.[1] : undefined;
             if (why) saw(check, { result: "cancelled", why: why.split(/;|: not run|, cancelled/)[0]!.slice(0, 200) });
@@ -1071,7 +1072,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const exit = yield* Effect.exit(slots.withPermits(1)(checkAction(check, all)));
         const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } : undefined, own = ownFailures.has(check.stepId);
         // The workflow's code says whether it goes on without it.
-        const recovers = !value && seen.get(check.stepId)?.result !== "cancelled" && !neededFailures.has(check.stepId) && (check.recovers === "any" || (check.recovers === "own" && own));
+        const typed = !value && seen.get(check.stepId)?.result !== "cancelled" && (own || prerequisiteFailures.has(check.stepId)), recovers = typed && (check.recovers === "any" || (check.recovers === "own" && own));
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
@@ -1082,7 +1083,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // What comes first in this image runs again in the next one, where its failure counts.
         if (image && recovers) return;
         errors.push((exit as Exit.Failure<unknown, unknown>).cause);
-        failed.push({ id: check.id ?? check.stepId, own });
+        failed.push({ id: check.id ?? check.stepId, own, ...(typed ? {} : { stuck: true as const }) });
         if (!recovers) {
           lost = true;
           if (check.looks && seen.get(check.stepId)?.result !== "cancelled") yield* Effect.logWarning(looksAt([check.id ?? check.stepId]));
