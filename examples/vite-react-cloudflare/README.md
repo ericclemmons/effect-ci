@@ -27,8 +27,8 @@ push the app to it:
 npm i -g cf effect-ci
 cf auth login
 ci setup
-ci login https://effect-ci.<subdomain>.workers.dev
-git remote add origin https://effect-ci.<subdomain>.workers.dev/git/my-app.git
+ci login https://effect-ci-my-app.<subdomain>.workers.dev
+git remote add origin https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git
 git push --set-upstream origin main
 ```
 

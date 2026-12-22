@@ -7,7 +7,7 @@ import { registry, registryCredential, tagsOf } from "./src/host-images.ts"
 type Login = { readonly token: string; readonly accountId: string }
 interface Named { readonly id: string; readonly name?: string; readonly domain?: string }
 
-const flags = (host: string) => host === "effect-ci" ? "" : ` --name ${host}`
+const flags = (host: string) => ` --name ${host}`
 
 /** What the account has under a name `host` uses, and the state doesn't hold. */
 export const notInState = async (login: Login, host: string, record: HostRecord, op: "setup" | "teardown"): Promise<ReadonlyArray<string>> => {
@@ -47,11 +47,21 @@ export const notInState = async (login: Login, host: string, record: HostRecord,
   ] as const).flatMap(([fqn, ids, what]) => ids?.length && !held(fqn, ids) ? [what] : []), ...pushed ? [`Container images ${images.repository.slice(login.accountId.length + 1)}`] : []]
 }
 
+/** Throws when the state already holds a host that was only named after the project: two projects can give one name
+ * (`foo` and `effect-ci-foo`, or two folders called `app`), and the project of this one points its Git remote at it. */
+export const refuseAnothers = (host: string, record: HostRecord, op: "setup" | "teardown"): void => {
+  // A first setup that stopped halfway didn't get to the remote: it goes on.
+  if (!record.names.includes("Host") || (op === "setup" && record.unfinished.length)) return
+  throw Error(`Host ${host} is already set up, and this project's Git remotes don't point at it: it may be another project's. Nothing was ${op === "setup" ? "changed" : "deleted"}.\n` +
+    (op === "setup" ? `To use that host for this project too:\n  ci setup --name ${host}\nFor a host of its own, pick another name:\n  ci setup --name <host>`
+      : `If it is the one you mean:\n  ci teardown --name ${host}`))
+}
+
 /** Throws when `found` has anything in it. */
 export const refuseTaken = (login: Login, host: string, found: ReadonlyArray<string>): void => {
   if (!found.length) return
   throw Error(`Cloudflare account ${login.accountId} already has these, and the state of host ${host} (${stateIn()}) doesn't: setup would take them over. Nothing was changed.\n` +
-    `${found.map(thing => `  ${thing}`).join("\n")}\nGive the host another name:\n  ci setup --name <worker>\n` +
+    `${found.map(thing => `  ${thing}`).join("\n")}\nGive the host another name:\n  ci setup --name <host>\n` +
     `Or, if this host was set up on another computer, run setup there. If its state is lost, delete by hand what you know is the host's.`)
 }
 

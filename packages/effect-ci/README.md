@@ -28,12 +28,12 @@ export default CI.on(["Push", "MergeQueue"], build)
 ## Remote host
 
 ```sh
-ci login https://effect-ci.<you>.workers.dev   # cf access login; remembers the host
-ci push                                        # push HEAD to Cloudflare Artifacts and follow the run
+ci login https://effect-ci-my-app.<you>.workers.dev   # cf access login; remembers the host
+ci push                                               # push HEAD to Cloudflare Artifacts and follow the run
 ```
 
 The host comes from `EFFECT_CI_REMOTE_URL` (shell, `.env`, `.env.local`), then
-the host saved by `effect-ci login` (`~/.config/effect-ci/config.json`).
+the project's own Git remote (`origin` or `cloudflare`), then the host saved by `effect-ci login` (`~/.config/effect-ci/config.json`).
 `login` uses the [`cf` CLI](https://www.npmjs.com/package/cf) (`cf access login`
 / `cf access token`) and falls back to `cloudflared` when `cf` is not installed.
 

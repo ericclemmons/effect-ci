@@ -54,7 +54,7 @@ const accountName = async (login: Login, id: string) => {
   return found ? `${found} (${id})` : id
 }
 
-const flags = (host: string) => host === "effect-ci" ? "" : ` --name ${host}`
+const flags = (host: string) => ` --name ${host}`
 
 /** Throws when the host was set up in another account than the one signed in to. */
 export const refuseOtherAccount = async (login: Login, host: string, record: HostRecord, command: "setup" | "teardown"): Promise<void> => {

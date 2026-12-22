@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string };
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string; unclaimed?: boolean };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
@@ -137,7 +137,7 @@ const write = async (method: string, path: string, request: Request): Promise<Re
 const { deployHost, destroyHost } = await import("../infrastructure.ts");
 const source = { kind: "prebuilt", template, cliVersion: "99.0.0" } as const, said: string[] = [], log = console.error;
 console.error = (line: string) => { said.push(String(line)); };
-const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown" }) : deployHost(source, { plan: input.op === "plan" }))
+const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", unclaimed: input.unclaimed }) : deployHost(source, { plan: input.op === "plan", unclaimed: input.unclaimed }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.error = log;
 const has = [...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),

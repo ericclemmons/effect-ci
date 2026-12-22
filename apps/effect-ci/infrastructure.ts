@@ -30,7 +30,7 @@ import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { hostRecord, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { notInState, refuseStateless, refuseTaken } from "./host-ownership.ts"
+import { notInState, refuseAnothers, refuseStateless, refuseTaken } from "./host-ownership.ts"
 import { firstBudget } from "./budget.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
@@ -82,7 +82,7 @@ const hostVersion = (source: HostSource): string => {
  * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
  * older than the live host is refused. `takeNothingOver`: stop when the account has something under the
  * host's names that its state doesn't hold, or the state is of a host in another account. */
-export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly budget?: number | "off" | undefined } = {}) => {
+export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly unclaimed?: boolean | undefined; readonly budget?: number | "off" | undefined } = {}) => {
   const login = await cloudflareLogin(), givenToken = !!process.env.CLOUDFLARE_API_TOKEN
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
@@ -97,6 +97,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     if (options.takeNothingOver) {
       const record = await readRecord(login, name)
       await refuseOtherAccount(login, name, record, "setup")
+      if (options.unclaimed) refuseAnothers(name, record, "setup")
       refuseTaken(login, name, await notInState(login, name, record, "setup"))
       unfinished = record.unfinished.length > 0
     }
@@ -425,11 +426,12 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       yield* GitHub.Secret(`GitHubSecret-${secret}`, { owner, repository: name, environment, name: secret, value: value as Redacted.Redacted })
         .pipe(RemovalPolicy.retain())
   }
-  return { host: profile.name, url: worker.url, credentialsFile }
+  return { host: profile.name, url: worker.url, credentialsFile, maxContainers: profile.maxContainers }
 }))
 
-export const deployHost = async (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
-  const { access, deployed, unfinished, ...login } = await prepareDeployment({ host: true, source, takeNothingOver: true, budget: options.budget })
+/** `unclaimed`: the host is only named after the project, which isn't on it yet (refuseAnothers). */
+export const deployHost = async (source: HostSource, options: { plan: boolean; unclaimed?: boolean | undefined; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
+  const { access, deployed, unfinished, ...login } = await prepareDeployment({ host: true, source, takeNothingOver: true, unclaimed: options.unclaimed, budget: options.budget })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
   const later = await prepareLogins(login, host, process.env, access, options)
@@ -459,13 +461,14 @@ const readRecord = (login: { readonly token: string }, host: string): Promise<Ho
 
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. */
-export const destroyHost = async (source: HostSource, options: { confirm: boolean }) => {
+export const destroyHost = async (source: HostSource, options: { unclaimed?: boolean | undefined; confirm: boolean }) => {
   const login = await prepareDeployment({ host: true })
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
   // Before anything is looked up by name: whose host the record is about, and whether it has this one.
   await refuseMissingStore(login, host)
   const record = await readRecord(login, host)
   await refuseOtherAccount(login, host, record, "teardown")
+  if (options.unclaimed) refuseAnothers(host, record, "teardown")
   refuseNoAccount(host, record)
   if (!record.names.length) refuseStateless(login, host, record, await notInState(login, host, record, "teardown"))
   // Two things setup doesn't make itself are found through the state: snapshots, by the ids of the Container applications it

@@ -72,7 +72,7 @@ export const hostBudget = async (host: string, budget?: number | "off", options:
   const now = await ask(host)
   if (now === "older") {
     if (budget === undefined) return { host, changed: false, change: budgetCommand(host, undefined) }
-    throw Error(`Host ${host} is older than budgets. Nothing was changed. Update it, then set the budget:\n  ci setup${host === "effect-ci" ? "" : ` --name ${host}`}`)
+    throw Error(`Host ${host} is older than budgets. Nothing was changed. Update it, then set the budget:\n  ci setup --name ${host}`)
   }
   if (budget === undefined || (now && now.budget === budget)) return { host, ...now, changed: false, change: budgetCommand(host, now?.budget) }
   const { token, accountId } = await cloudflareLogin()

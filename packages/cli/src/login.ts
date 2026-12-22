@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSyn
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { installGitCredentialHelper } from "./git-credential.ts"
+import { projectHost } from "./project-host.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 import { remoteOrigin } from "./remote-protocol.ts"
 
@@ -98,6 +99,8 @@ export interface LoginDependencies {
   readonly log?: (line: string) => void
   readonly configPath?: string
   readonly installHelper?: (origin: string) => boolean
+  /** The host the project's Git remotes point at. */
+  readonly projectHost?: () => string | undefined
 }
 
 /** `ci login [url]`: remember the host, sign in to its Access app, verify. */
@@ -106,14 +109,15 @@ export const runLogin = async (args: ReadonlyArray<string>, deps: LoginDependenc
   if (args.includes("--help") || args.includes("-h")) {
     log(`ci login [url]   Sign in to an Effect CI host protected by Cloudflare Access
 
-The URL defaults to EFFECT_CI_REMOTE_URL (shell, .env, .env.local) or the last login.
+The URL defaults to EFFECT_CI_REMOTE_URL (shell, .env, .env.local), then the host this
+project's Git remotes point at, then the last login.
 Uses \`cf access login\` (falls back to cloudflared). Agents can skip the browser by
 setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token).`)
     return
   }
   const positional = args.filter(arg => !arg.startsWith("-"))
   if (positional.length > 1) throw new Error("Use ci login [url]")
-  const configured = positional[0] ?? process.env.EFFECT_CI_REMOTE_URL ?? readUserConfig(deps.configPath).remoteUrl
+  const configured = positional[0] ?? process.env.EFFECT_CI_REMOTE_URL ?? (deps.projectHost ?? (() => projectHost(process.cwd())))() ?? readUserConfig(deps.configPath).remoteUrl
   if (!configured) throw new Error("Use ci login https://your-effect-ci-host")
   const url = remoteOrigin(configured)
   const origin = new URL(url).origin

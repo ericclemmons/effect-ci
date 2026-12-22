@@ -56,7 +56,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
       ...(applications ?? []).filter(application => [`${name}-bypass`, `${name}-git`, `${name}-events`].includes(application.name ?? "")).map(application => `Access application ${application.name}`)]
     const damaged = [...bindings.keys()].some(key => key.startsWith("EFFECT_CI_"))
     if ((later.length || damaged) && !gone) {
-      const flags = name === "effect-ci" ? "" : ` --name ${name}`
+      const flags = ` --name ${name}`
       throw Error(`${damaged ? `Worker ${name} has lost the settings that say it is an Effect CI host` : `Host ${name}'s Worker is gone, and its settings with it`}. Nothing was changed.\n` +
         `What remains:\n${[...(worker ? [`Worker ${name}`] : []), ...later, ...(named ? [`Access application ${named.name}`] : [])].map(part => `  ${part}`).join("\n")}\n` +
         `Remove it, then set the host up again with the settings you want (repositories stay):\n  ci teardown${flags} --yes\n  ci setup${flags}\n` +
@@ -125,7 +125,7 @@ const order = (a: ReadonlyArray<string | undefined>, b: ReadonlyArray<string | u
 export const refuseOlder = (env: Env, name: string, live: string | undefined, own: string, kind: "prebuilt" | "source"): void => {
   if (env.EFFECT_CI_ALLOW_OLDER === "1" || live === undefined) return
   const [current, next] = [parsed(live), parsed(own)]
-  const thing = kind === "source" ? "commit" : "CLI", flags = name === "effect-ci" ? "" : ` --name ${name}`
+  const thing = kind === "source" ? "commit" : "CLI", flags = ` --name ${name}`
   const anyway = kind === "source" ? `:\n  EFFECT_CI_ALLOW_OLDER=1 EFFECT_CI_WORKER_NAME=${name} pnpm exec alchemy deploy --stage ${name} --yes` : ", add --allow-older."
   if (!current || !next) throw Error(`Can't tell whether this ${thing} (${own}) is older than host ${name}, whose version is ${live || "not recorded"}. Nothing was changed.\nTo deploy it anyway${anyway}`)
   const difference = order(next.release, current.release) || (next.before.length && current.before.length ? order(next.before, current.before) : current.before.length - next.before.length)

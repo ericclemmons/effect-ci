@@ -25,26 +25,28 @@ still valid. A browser tab opens; if none does, open the link setup prints:
 
 ```console
 $ ci setup
-Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev
-Agent token: ~/.config/effect-ci/effect-ci.env
-Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…
+Effect CI host effect-ci-my-app is deployed at https://effect-ci-my-app.<subdomain>.workers.dev
+Agent token: ~/.config/effect-ci/effect-ci-my-app.env
+Limit:  20 Containers at once. Each host has its own limit and budget.
+Added Git remote cloudflare → https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git
+Signing in to https://effect-ci-my-app.<subdomain>.workers.dev (ci login)…
 
 Waiting for you to sign in in the browser. If no tab opened, open this link:
 
-https://effect-ci.<subdomain>.workers.dev/cdn-cgi/access/cli?…
+https://effect-ci-my-app.<subdomain>.workers.dev/cdn-cgi/access/cli?…
 
-Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
+Signed in to https://effect-ci-my-app.<subdomain>.workers.dev. Next: git push (or ci push)
 
 Next:
-  git push https://effect-ci.<subdomain>.workers.dev/git/my-app.git main    # or: ci push
+  git push https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git main    # or: ci push
 
 GitHub Actions (examples/github-actions-bridge), in your repository:
-  EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev
-  CF_ACCESS_CLIENT_ID      secret    from ~/.config/effect-ci/effect-ci.env
-  CF_ACCESS_CLIENT_SECRET  secret    from ~/.config/effect-ci/effect-ci.env
-  gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci.<subdomain>.workers.dev
-  (. ~/.config/effect-ci/effect-ci.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
-  (. ~/.config/effect-ci/effect-ci.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
+  EFFECT_CI_REMOTE_URL     variable  https://effect-ci-my-app.<subdomain>.workers.dev
+  CF_ACCESS_CLIENT_ID      secret    from ~/.config/effect-ci/effect-ci-my-app.env
+  CF_ACCESS_CLIENT_SECRET  secret    from ~/.config/effect-ci/effect-ci-my-app.env
+  gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci-my-app.<subdomain>.workers.dev
+  (. ~/.config/effect-ci/effect-ci-my-app.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
+  (. ~/.config/effect-ci/effect-ci-my-app.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
 ```
 
 Without a terminal (`CI`, `--format=json`, `--plan`) setup never signs in; it
@@ -76,9 +78,23 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 
 ```sh
 cf auth login
-ci setup                         # Worker effect-ci
-ci setup --name effect-ci-team   # another host
+cd my-app
+ci setup                         # this project's own host: effect-ci-my-app
 ```
+
+Each project gets a host of its own, named after its Git remote `origin`, or its
+folder. Setup adds the host as the project's `cloudflare` remote, so `ci push`,
+`ci setup` and `ci teardown` in that project always mean that host. Each host has its
+own limit on Containers at once (20), so several busy hosts can cost several times
+as much.
+
+To put several projects on one host, name it:
+
+```sh
+ci setup --name effect-ci-team
+```
+
+If another project already uses the name, setup stops and says so.
 
 Setup uses your `cf` login: no API token to create, nothing else to configure.
 If you are not logged in, it stops and asks you to run `cf auth login`. With
@@ -340,7 +356,7 @@ start from it:
 ## Push a project
 
 ```sh
-ci login https://effect-ci.<subdomain>.workers.dev
+ci login https://effect-ci-my-app.<subdomain>.workers.dev
 cd ~/my-app
 ci push
 ```
@@ -368,8 +384,8 @@ Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
 
 ```sh
-ci login https://effect-ci.<subdomain>.workers.dev
-git clone https://effect-ci.<subdomain>.workers.dev/git/my-app.git
+ci login https://effect-ci-my-app.<subdomain>.workers.dev
+git clone https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git
 git push origin main
 ```
 
@@ -385,16 +401,16 @@ That's expected: Git and event senders can't use the browser sign-in, so the Wor
 request itself: the sign-in above for `/git`, a signature or shared secret for `/events`.
 
 ```console
-$ curl -si https://effect-ci.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
+$ curl -si https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
 HTTP/2 401
 www-authenticate: Basic realm="effect-ci"
 
-effect-ci: sign in to https://effect-ci.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci.<subdomain>.workers.dev
+effect-ci: sign in to https://effect-ci-my-app.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci-my-app.<subdomain>.workers.dev
 ```
 
 ### Browse your repositories
 
-Open `https://effect-ci.<subdomain>.workers.dev/repos`, behind the same Access
+Open `https://effect-ci-my-app.<subdomain>.workers.dev/repos`, behind the same Access
 login: the host's repositories, their files, commits, diffs and compare, in the
 [Kumo Artifacts block](https://kumo-ui.com/blocks/artifacts/). It only reads:
 `/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
@@ -815,7 +831,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 ```sh
 ci teardown                 # lists what setup created; deletes nothing
 ci teardown --yes           # deletes it
-ci teardown --name effect-ci-team --yes
+ci teardown --name effect-ci-team --yes   # another host
 ```
 
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the

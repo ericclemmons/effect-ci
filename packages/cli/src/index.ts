@@ -22,7 +22,8 @@ import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts
 import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { readUserConfig, runLogin } from "./login.ts"
-import { cloneHost, readProjectRemote, resolveRemote } from "./remote-config.ts"
+import { projectHost } from "./project-host.ts"
+import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
@@ -135,7 +136,7 @@ const cloneUrl = (value: string): string => {
 const remoteConnection = (root: string) => {
   const configuredRepository = gitOptional(root, "config", "--get", "remote.origin.url")
   const profile = configuredRepository ? readRemoteProfile(cloneUrl(configuredRepository)) : undefined
-  const configured = resolveRemote(process.env, profile, readProjectRemote(root), readUserConfig(), cloneHost(configuredRepository))
+  const configured = resolveRemote(process.env, profile, readProjectRemote(root), readUserConfig(), projectHost(root))
   const remoteUrl = configured.url
 
   if (!remoteUrl) {
@@ -1281,7 +1282,7 @@ export const runCli = async (
       return
     }
     if (args[0] === "oidc") {
-      const host = process.env.EFFECT_CI_REMOTE_URL || readUserConfig().remoteUrl
+      const host = process.env.EFFECT_CI_REMOTE_URL || projectHost(cwd) || readUserConfig().remoteUrl
       await runOidc(args.slice(1), cwd, host ? remoteHeaders(host) : new Headers({ "content-type": "application/json" }), host)
       return
     }

@@ -7,7 +7,8 @@ import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
 import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
 import { readUserConfig, runLogin } from "./login.ts"
-import { buildProjectImage, pushUrl } from "./push.ts"
+import { chooseHost, type HostChoice } from "./project-host.ts"
+import { buildProjectImage, linkProject, pushUrl } from "./push.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 import { budgetText, parseBudget, type HostBudget } from "./setup-budget.ts"
 
@@ -29,7 +30,7 @@ const askInTerminal: Ask = async question => {
 }
 
 export interface SetupDependencies {
-  readonly deploy?: (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => Promise<unknown>
+  readonly deploy?: (source: HostSource, options: { plan: boolean; unclaimed: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => Promise<unknown>
   /** A person is at the terminal (and not CI): only then does setup ask, or sign in. */
   readonly interactive?: boolean
   /** The existing Access session for the host, never prompting. */
@@ -39,6 +40,10 @@ export interface SetupDependencies {
   /** \`ci login <url>\`; the second argument signs in without a browser when the session is still valid. */
   readonly login?: (url: string, existingSession: boolean) => Promise<void>
   readonly log?: (line: string) => void
+  /** The host to set up, given `--name`. */
+  readonly host?: (asked: string | undefined) => HostChoice
+  /** Adds the project's Git remote for its host; returns it when it wasn't there. */
+  readonly link?: (hostOrigin: string) => string | undefined
   /** Has the host build the project's image, and follows it. */
   readonly projectImage?: (hostOrigin: string, log: (line: string) => void) => Promise<void>
   /** The host's Git URL for the project setup runs in, if it runs in one. */
@@ -65,6 +70,12 @@ export const waitForGit = async (url: string, fetcher: typeof fetch = fetch, tim
 const defaultLogin = (url: string, existingSession: boolean) =>
   runLogin([url], existingSession ? { login: () => "the existing Access session" } : {})
 
+/** An empty one, such as an unset variable, must not become the default host. */
+const hostNamed = (name: string | undefined) => {
+  if (name !== undefined && !name.trim()) throw Error("--name needs a host name")
+  return name ?? (process.env.EFFECT_CI_WORKER_NAME || undefined)
+}
+
 export const runInfrastructure = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }, deps: SetupDependencies = {}) => {
   const log = deps.log ?? console.log
   const { values } = parseArgs({ args: [...args], options: {
@@ -73,8 +84,8 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
     "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci setup [--name <worker>] [--email <address>] [--no-members] [--budget <dollars>] [--deploy-from-main] [--plan]
-Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
+    log(`ci setup [--name <host>] [--email <address>] [--no-members] [--budget <dollars>] [--deploy-from-main] [--plan]
+Deploy or update your project's Effect CI host on Cloudflare: the Worker, Workflows,
 container and Access applications. No API tokens unless --deploy-from-main.
 
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
@@ -84,7 +95,8 @@ session for it is still valid. Run it in a project that has landed a commit:
 the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun ci setup to update the host:
 a setting you don't pass stays as it is.
 
---name <worker>          Host name (default effect-ci)
+--name <host>            Host name. Default: the host your project is on, else
+                         effect-ci-<project>. Use it to share one host
 --members                Let in every member of the Cloudflare account, whatever their role
                          (on a new host: the default, with you)
 --no-members             Let in only people named by email
@@ -116,13 +128,15 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   const budget = values.budget === undefined ? undefined : parseBudget(values.budget)
   const hostBudget = deps.budget ?? (async (...args) => (await import("@effect-ci/app/budget")).hostBudget(...args))
   const json = (values.format ?? options.format) === "json"
+  const host = (deps.host ?? (asked => chooseHost(process.cwd(), asked)))(hostNamed(values.name))
   // Only the budget: nothing is deployed.
   if (budget !== undefined && Object.keys(values).every(flag => ["budget", "name", "plan", "format"].includes(flag))) {
-    const result = await hostBudget(values.name || process.env.EFFECT_CI_WORKER_NAME || "effect-ci", budget, { plan: values.plan ?? false })
+    if (host.unclaimed) throw Error(`This project has no host yet: none of its Git remotes points at one. Nothing was changed.\nTo set one up: ci setup\nFor a host that is there: ci setup --name <host> --budget ${budget}`)
+    const result = await hostBudget(host.name, budget, { plan: values.plan ?? false })
     if (json) return log(JSON.stringify({ ok: true, command: "setup", budget: result }))
     return log(`${budgetText(result)}\n${!result.changed ? "It already was: nothing" : values.plan ? "Planned: nothing" : "Nothing else"} was changed.`)
   }
-  const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
+  const settings = { EFFECT_CI_WORKER_NAME: host.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
     EFFECT_CI_MEMBERS: members,
     EFFECT_CI_OPERATORS_CHOSEN: [...(values.email ? ["emails"] : []), ...(members ? ["members"] : [])].join(",") || undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
@@ -131,9 +145,10 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
-  const result = await deploy(options.source, { plan: values.plan ?? false, budget, ask: interactive && !json ? askInTerminal : undefined }) as SetupResult
-  if (!("plan" in result)) await (deps.ready ?? waitForGit)(result.url)
+  const result = await deploy(options.source, { plan: values.plan ?? false, unclaimed: host.unclaimed, budget, ask: interactive && !json ? askInTerminal : undefined }) as SetupResult
   if ("plan" in result) return log(json ? JSON.stringify({ ok: true, command: "setup", ...result }) : setupText(result))
+  const added = (deps.link ?? (origin => linkProject(process.cwd(), origin)))(new URL(result.url).origin)
+  await (deps.ready ?? waitForGit)(result.url)
   // Apart from the deploy, which brings only a new host's.
   const spending = await hostBudget(result.host, budget).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error)
@@ -141,9 +156,10 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     console.error(`The host's budget couldn't be read: ${reason}`)
     return undefined
   })
-  if (json) return log(JSON.stringify({ ok: true, command: "setup", ...result, githubActions: githubActionsSettings(result), ...(spending ? { budget: spending } : {}) }))
+  if (json) return log(JSON.stringify({ ok: true, command: "setup", ...result, ...(added ? { remote: added } : {}), githubActions: githubActionsSettings(result), ...(spending ? { budget: spending } : {}) }))
   const push = (deps.pushUrl ?? (host => pushUrl(process.cwd(), host)))(new URL(result.url).origin)
-  const deployed = [...deployedText(result), ...(spending ? [budgetText(spending)] : [])]
+  const deployed = [...deployedText(result), ...(spending ? [budgetText(spending)] : []),
+    ...(result.maxContainers ? [`Limit:  ${result.maxContainers} Containers at once. Each host has its own limit and budget.`] : []), ...(added ? [`Added Git remote cloudflare → ${added}`] : [])]
   if (!interactive) return log([...deployed, "", ...nextText(result, false, push)].join("\n"))
   log(deployed.join("\n"))
   const origin = new URL(result.url).origin
@@ -164,7 +180,7 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
 
 type SetupResult =
   | { readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }> }
-  | { readonly host: string; readonly url: string; readonly credentialsFile: string }
+  | { readonly host: string; readonly url: string; readonly credentialsFile: string; readonly maxContainers?: number }
 
 type Deployed = Extract<SetupResult, { readonly url: string }>
 
@@ -214,7 +230,8 @@ export const setupText = (result: SetupResult, push?: string): string => {
 }
 
 export interface TeardownDependencies {
-  readonly destroy?: (source: HostSource, options: { confirm: boolean }) => Promise<TeardownResult>
+  readonly host?: SetupDependencies["host"]
+  readonly destroy?: (source: HostSource, options: { confirm: boolean; unclaimed: boolean }) => Promise<TeardownResult>
   /** Removes the host's git credential helpers; returns the config keys removed. */
   readonly removeHelpers?: (host: string) => ReadonlyArray<string>
   readonly log?: (line: string) => void
@@ -237,12 +254,13 @@ export const runTeardown = async (args: readonly string[], options: { source: Ho
     name: { type: "string" }, yes: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci teardown [--name <worker>] [--yes]
+    log(`ci teardown [--name <host>] [--yes]
 List what ci setup created for the host on Cloudflare: the Worker, its Durable
 Objects and Containers, Workflows, Access applications, service token, API tokens
 and the task cache bucket. Nothing is deleted without --yes.
 
---name <worker>          Host name (default effect-ci)
+--name <host>            Host name. Default: the host your project is on, else
+                         effect-ci-<project>
 --yes                    Delete them
 --format=text|json       Output format
 
@@ -251,11 +269,10 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   }
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run teardown from apps/effect-ci or install effect-ci from npm")
-  // An empty one, such as an unset variable, must not become the default host.
-  if (values.name !== undefined && !values.name.trim()) throw Error("--name needs a host name")
-  if (values.name !== undefined) process.env.EFFECT_CI_WORKER_NAME = values.name
+  const host = (deps.host ?? (asked => chooseHost(process.cwd(), asked)))(hostNamed(values.name))
+  process.env.EFFECT_CI_WORKER_NAME = host.name
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
-  const result = await destroy(options.source, { confirm: values.yes ?? false })
+  const result = await destroy(options.source, { confirm: values.yes ?? false, unclaimed: host.unclaimed })
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
   if (result.removed) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
   if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
@@ -264,7 +281,7 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
 
 const teardownCommand = (host: string) =>
   `${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "EFFECT_CI_STATE_STORE=cloudflare " : ""}` +
-  `ci teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
+  `ci teardown --name ${host} --yes`
 
 export const teardownText = (result: TeardownResult): string => {
   if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`

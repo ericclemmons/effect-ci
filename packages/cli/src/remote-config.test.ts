@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { cloneHost, readProjectRemote, resolveRemote } from "./remote-config.ts"
+import { cloneHost } from "./project-host.ts"
+import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 
 test("fresh project loads its endpoint but never credentials or arbitrary environment", () => {
   const root = mkdtempSync(join(tmpdir(), "ci-remote-config-"))
