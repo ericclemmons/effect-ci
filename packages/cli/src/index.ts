@@ -28,6 +28,9 @@ import { cloneHost, readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
+import { followWorkflowCode } from "./sdk-loader.ts"
+import { reportCode } from "./workflow-code.ts"
+import { changedVariables } from "./changed-variables.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
@@ -696,6 +699,8 @@ export const loadProgram = async (
     return { args: selected.args, path: selected.path,
       program: inferJavaScriptProgram(projectRoot(selected.path)) }
   }
+  reportCode(CIInternal.codeUsed)
+  followWorkflowCode(pathToFileURL(selected.path).href)
   const module = await import(pathToFileURL(selected.path).href) as Readonly<Record<string, unknown>> & {
     readonly default?: CI.Workflow<unknown>
     readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
@@ -1108,6 +1113,7 @@ export const main = async (
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.StepCacheRoot, () => root),
       Effect.provideService(CIInternal.WorkflowModule, () => workflowPath),
+      Effect.provideService(CIInternal.ChangedVariable, changedVariables(workflowPath)),
       Effect.provideService(CIInternal.ApprovalReplay, CIInternal.localApprovalReplay(root, workflowPath)),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
