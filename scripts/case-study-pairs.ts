@@ -42,7 +42,7 @@ const summary = (lines: ReadonlyArray<{ text: string }>, prefix = "") => {
   return steps
 }
 
-/** Per-check time on GitHub: first to last `[<check>]` line of the execute job. */
+/** Per-check time on GitHub: first to last `[<check>]` line of the execute jobs. */
 const githubChecks = (lines: ReadonlyArray<{ at: string; text: string }>) => {
   const spans: Record<string, { start: string; end: string }> = {}
   for (const { at, text } of lines) {
@@ -82,8 +82,7 @@ const baseline = runs("transition-baseline.yml").filter(run => run.conclusion ==
 const bridge = runs("monorepo.yml")
 const pairOf = async (github: Run, host: Run) => {
   const githubJobs = jobs(github.id)
-  const execute = githubJobs.find(job => /execute/.test(job.name))
-  const githubLines = execute ? stamped(ghLog(execute.id)) : []
+  const githubLines = githubJobs.filter(job => /execute/.test(job.name)).flatMap(job => stamped(ghLog(job.id)))
   const bridgeJob = jobs(host.id)[0]
   const bridgeLines = bridgeJob ? stamped(ghLog(bridgeJob.id)) : []
   const remote = bridgeLines.filter(line => line.text.startsWith("remote: effect-ci: "))
