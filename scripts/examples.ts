@@ -4,11 +4,11 @@
 //
 //   node scripts/examples.ts [name...] [--against <commit or saved run>] [--release <version>] [--out <folder>] [-v]
 //
-// `--against <commit>` runs that commit's examples too, with this checkout's effect-ci, and shows both side by side.
+// `--against <commit>` runs that commit first, its effect-ci and its examples, and shows both side by side.
 // Each example is also copied out and installed as a user would, with effect-ci as npm would publish it from this
 // checkout, or an exact `--release <version>` from npm, and run there with its own command.
-// To compare two versions of effect-ci, save a run on one with `--out` and give its file on the other.
-import { execFile, execFileSync } from "node:child_process"
+// A run saved with `--out` can be compared with too: give its file.
+import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { homedir, tmpdir } from "node:os"
@@ -97,10 +97,10 @@ const storage = () => {
 
 const newBranch = () => Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
 
-const runExample = async (name: string, example: Example, folder = join(repository, "examples")): Promise<ReadonlyArray<Round>> => {
+const runExample = async (name: string, example: Example): Promise<ReadonlyArray<Round>> => {
   const origin = temporary(), secrets = example.secrets ?? {}
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=examples", "-c", "user.email=examples@example.invalid", ...args], { cwd: origin, encoding: "utf8", env: clean }).trim()
-  cpSync(join(folder, name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
+  cpSync(join(repository, "examples", name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
   if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n")
   // Its lockfile is this repository's, or left to its user: a project of its own has one.
   const manifest = join(origin, "package.json")
@@ -217,7 +217,7 @@ const runExample = async (name: string, example: Example, folder = join(reposito
 }
 
 /** The example as a user gets it: copied, installed from npm, run. Undefined when that works, else what broke. */
-const runCopy = (name: string, example: Example, effectCi: string, folder = join(repository, "examples")): string | undefined => {
+const runCopy = (name: string, example: Example, effectCi: string): string | undefined => {
   const project = temporary(), secrets = example.secrets ?? {}
   /** What the command says is wrong; undefined when it passes. */
   const attempt = (what: string, command: string, env: Readonly<Record<string, string>> = {}) => {
@@ -227,7 +227,7 @@ const runCopy = (name: string, example: Example, effectCi: string, folder = join
       return `${what}: ${(lines.find((line) => /ERR|error|unsupported/i.test(line) && !/npm (?:ERR!|error) code/.test(line)) ?? lines.find((line) => line) ?? "failed").slice(0, 140)}`
     }
   }
-  cpSync(join(folder, name), project, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
+  cpSync(join(repository, "examples", name), project, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
   if (!existsSync(join(project, "package.json"))) writeFileSync(join(project, "package.json"), '{ "private": true, "type": "module" }\n')
   if (!existsSync(join(project, ".gitignore"))) writeFileSync(join(project, ".gitignore"), "node_modules\n.effect-ci\n")
   const pnpm = existsSync(join(project, "pnpm-lock.yaml")) || existsSync(join(project, "pnpm-workspace.yaml"))
@@ -254,12 +254,13 @@ const resultOf = (result: Result) => result.passed ? ["passed", ...result.rounds
 
 const copyOf = ({ copied }: Result) => copied === undefined ? "—" : copied ? `BROKEN: ${copied}` : "works"
 
-const runAll = async (folder?: string): Promise<ReadonlyArray<Result>> => {
+const runAll = async (): Promise<ReadonlyArray<Result>> => {
   const results: Array<Result> = []
   for (const name of names) {
-    if (folder && !existsSync(join(folder, name))) continue
-    const rounds = await runExample(name, examples[name]!, folder).catch((error: unknown): ReadonlyArray<Round> => [{ name: "setup", seconds: 0, ran: [], reused: [], asked: 0, wrong: [String(error).split("\n")[0]!] }])
-    const result = { name, passed: rounds.every(({ wrong }) => !wrong.length), rounds, copied: runCopy(name, examples[name]!, effectCi, folder) ?? "" }
+    // An older commit may not have it yet.
+    if (!existsSync(join(repository, "examples", name))) continue
+    const rounds = await runExample(name, examples[name]!).catch((error: unknown): ReadonlyArray<Round> => [{ name: "setup", seconds: 0, ran: [], reused: [], asked: 0, wrong: [String(error).split("\n")[0]!] }])
+    const result = { name, passed: rounds.every(({ wrong }) => !wrong.length), rounds, copied: runCopy(name, examples[name]!, effectCi) ?? "" }
     results.push(result)
     console.log(`| ${name} | ${resultOf(result)} | ${copyOf(result)} | ${columns.map((column) => secondsOf(rounds.find((round) => round.name === column))).join(" | ")} |`)
     for (const path of temporaries.splice(kept)) rmSync(path, { recursive: true, force: true })
@@ -290,13 +291,22 @@ try {
     const saved = JSON.parse(readFileSync(values.against, "utf8")) as Saved
     before = saved.examples; against = saved.commit.slice(0, 8)
   } else if (values.against) {
-    against = inRepository("rev-parse", `${values.against}^{commit}`).slice(0, 8)
-    const folder = temporary(), archive = join(folder, "examples.tar"), there = names.filter((name) => inRepository("ls-tree", against, `examples/${name}`))
+    const wanted = inRepository("rev-parse", `${values.against}^{commit}`), folder = join(temporary(), "repository"), out = temporary()
+    against = wanted.slice(0, 8)
     kept = temporaries.length
-    execFileSync("git", ["archive", "--output", archive, against, ...there.map((name) => `examples/${name}`)], { cwd: repository })
-    execFileSync("tar", ["-xf", archive, "-C", folder])
-    table(`The examples of ${against}`)
-    before = await runAll(join(folder, "examples"))
+    console.log(`Installing ${against}`)
+    inRepository("worktree", "add", "--quiet", "--detach", folder, wanted)
+    try {
+      execFileSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], { cwd: folder, stdio: "pipe" })
+      execFileSync(process.execPath, ["scripts/plan-sdk.mjs"], { cwd: join(folder, "apps/effect-ci"), stdio: "pipe" })
+      // This script, on that commit's code.
+      cpSync(fileURLToPath(import.meta.url), join(folder, "scripts/examples.ts"))
+      // It exits 1 when an example fails there, which the comparison shows.
+      spawnSync(process.execPath, ["scripts/examples.ts", ...names, "--out", out, ...values.verbose ? ["--verbose"] : []], { cwd: folder, stdio: "inherit" })
+    } finally { inRepository("worktree", "remove", "--force", folder) }
+    const [file] = readdirSync(out)
+    if (!file) throw new Error(`The run of ${against} wrote no result`)
+    before = (JSON.parse(readFileSync(join(out, file), "utf8")) as Saved).examples
   }
   table(`The examples of ${here}`)
   results = await runAll()
