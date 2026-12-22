@@ -15,6 +15,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {checkFailure} from '../../../apps/effect-ci/src/check-failure.ts';
     // The real launchCheck, over a simulated process: the Workflow, RPCs, events and SQLite are real.
     export class WorkspaceContainer extends DurableObject {
       launching=new Set();launchHeartbeat=60000;
@@ -27,7 +28,10 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
       async execute(command){
         const launches=(await this.ctx.storage.get('launches')??0)+1;await this.ctx.storage.put('launches',launches);
         await new Promise(resolve=>setTimeout(resolve,1500));
-        if(command==='lost')throw Error('Container exited');
+        if(command==='lost'||command==='gone')throw Error('Container exited');
+        if(command==='vitest')return {exitCode:1,stdout:'✓ src/a.test.ts (9 tests) 4ms\\n'.repeat(60000)+' Tests  1 failed | 540000 passed\\n',
+          stderr:' FAIL  src/cart.test.ts > adds the tax\\nAssertionError: expected 2 to be 3\\n'+'Warning: not wrapped in act\\n'.repeat(3000)};
+        if(command==='killed')return {exitCode:1,stdout:'',stderr:'Error [CI_COMMAND_FAILED]: Command failed (137): vitest run\\n',outOfMemory:true};
         return {exitCode:command==='nonzero'?7:0,stdout:'x'.repeat(command==='loud'?600000:3)+'end',stderr:command==='nonzero'?'original failure':''};
       }
       async interrupt(){await this.ctx.storage.put('interrupted',true);}
@@ -36,8 +40,10 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     export class Native extends WorkflowEntrypoint {
       async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
         binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
-        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',options:{timeout:event.payload.mode==='lost'?'30 seconds':'1 minute'},
-          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
+        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',options:{timeout:['lost','gone'].includes(event.payload.mode)?'30 seconds':'1 minute'},
+          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}})).catch(error=>{
+            if(['vitest','killed','gone'].includes(event.payload.mode))return checkFailure(error);throw error;});
+        if(result.lines)return result;
         return {exitCode:result.exitCode,length:result.stdout.length,end:result.stdout.slice(-3)};}
     }
     export default{async fetch(request,env,ctx){const p=await request.json();
@@ -54,7 +60,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     method: "POST", body: JSON.stringify({ op, mode }),
   })).json()
   try {
-    for (const mode of ["ok", "loud", "nonzero", "lost"]) {
+    for (const mode of ["ok", "loud", "nonzero", "lost", "vitest", "killed", "gone"]) {
       await call("start", mode)
       let status: any, waited = false
       for (let poll = 0; poll < 3000; poll++) {
@@ -72,6 +78,15 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
         assert.equal(status.status, "complete", JSON.stringify(status))
         assert.equal(status.output.end, "end")
         assert.ok(status.output.length < 300_000, String(status.output.length))
+      } else if (mode === "vitest" || mode === "killed" || mode === "gone") {
+        // What the push shows of it, from the real error the event became.
+        const { exitCode, lines } = status.output as { exitCode?: number; lines: string[] }
+        assert.equal(exitCode, { vitest: 1, killed: 137, gone: undefined }[mode], JSON.stringify(status))
+        const said = lines.join("\n")
+        if (mode === "vitest") for (const part of ["FAIL  src/cart.test.ts > adds the tax", "AssertionError: expected 2 to be 3", "Tests  1 failed | 540000 passed"]) assert.ok(said.includes(part), said)
+        else if (mode === "killed") assert.match(said, /The step's Container \(\d+ GiB\) ran out of memory\. Set .*memory: /)
+        else assert.ok(lines.length === 1 && lines[0]!.length > 20 && !said.includes("gone"), said)
+        assert.ok(lines.length <= 60 && !said.includes("✓"), said)
       } else {
         assert.equal(status.status, "errored", JSON.stringify(status))
         // The failed command's output reaches the run's error (and `git push`), not only "Command failed (7)".

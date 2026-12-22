@@ -13,6 +13,7 @@ import { replacedBy } from "./commit-checks.ts";
 import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
+import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
 
 const zero = "0".repeat(40);
@@ -445,6 +446,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   const shown = new Set<string>();
   /** The checks that failed the run, in the order they ended. */
   const failures = new Set<string>();
+  /** The ones that said why, so the run's own error (the first of them) adds nothing. */
+  const explained = new Set<string>();
   const errorLines = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
   const quietMs = context.pollMs ?? 2000;
   // Asked once each time the run goes quiet after an event, not on a timer.
@@ -487,7 +490,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const end = checkEndOf(event);
         if (end) {
           if (end.result === "failed" && !end.optional) failures.add(end.check);
-          progress(checkEndLine(end));
+          if (end.failure) explained.add(end.check);
+          for (const text of checkEndLines(end)) progress(text);
           continue;
         }
         for (const text of event.error ? errorLines(event) : eventLines(event)) {
@@ -518,7 +522,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       if (outcome === "failed") {
         const status = await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
-        if (typeof message === "string") for (const line of errorLines({ error: { message } })) progress(line);
+        const said = failures.size > 0 && [...failures].every(check => explained.has(check));
+        if (typeof message === "string" && !said) for (const line of errorLines({ error: { message } })) progress(line);
       }
       const newer = outcome === "passed" ? replacedBy(await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
       progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
@@ -580,12 +585,17 @@ export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
   return typeof end?.check === "string" && ["passed", "failed", "reused", "cancelled"].includes(end.result!) ? end as CheckEnd : undefined;
 };
 
-/** One line for a check that ended. Never `✗`: `effect-ci push` fails on that, and an optional check may fail. */
-export const checkEndLine = ({ check, result, optional, dependencies, why }: CheckEnd): string => {
+/** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
+export const checkEndLines = ({ check, result, optional, dependencies, why, failure }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
-  return `${mark} ${check}: ${result}${result === "failed" && optional ? " (optional)" : ""}${about ? `, ${about}` : ""}`.replace(/[\r\n]+/g, " ");
+  const one = (line: string) => line.replace(/[\r\n]+/g, " ");
+  if (result !== "failed") return [one(`${mark} ${check}: ${result}${about ? `, ${about}` : ""}`)];
+  const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
+  return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}`),
+    ...(failure ? [...(failure.lines.length ? failure.lines : ["It printed nothing."]), `Everything it prints: ci run ${failure.target}`] : []),
+    ...(about ? [about] : [])].map((line, index) => index ? `  ${one(line)}` : line);
 };
 
 /** A request the run published (github-cloudflare's approval handler), with where to answer it. */
@@ -641,10 +651,12 @@ export const eventLines = (event: RunEvent): string[] => {
       if (!json) return line;
       try {
         const error = JSON.parse(json) as { stepId?: string; exitCode?: number; output?: { stdout?: string; stderr?: string } };
-        return [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`, error.output?.stderr ?? "", error.output?.stdout ?? ""].join("\n");
+        const text = [error.output?.stderr ?? "", error.output?.stdout ?? ""].join("\n");
+        return [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`,
+          ...(text.split("\n").length <= 30 ? [text] : failureLines({ stdout: error.output?.stdout ?? "", stderr: error.output?.stderr ?? "" }))].join("\n");
       } catch { return line; }
     }).join("\n");
-    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line) && !installChatter(line)).slice(-40);
+    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line) && !installChatter(line)).slice(-70);
   }
   if (event.type !== "step_completed") return [];
   let value = event.output;
@@ -654,8 +666,4 @@ export const eventLines = (event: RunEvent): string[] => {
   return [output?.stdout, output?.stderr, output?.data?.notice].filter((text): text is string => typeof text === "string" && text.trim() !== "")
     .flatMap(text => text.trimEnd().split("\n")).filter(line => !installChatter(line));
 };
-
-/** pnpm's progress: redrawn counters and the bar of `+`s. What it installed, and its errors, stay. */
-const installChatter = (line: string) =>
-  /^(Progress: resolved \d+|Packages: [+-]\d+|[+-]{8,}\s*$)/.test(line.split("\r").at(-1)!.trim()) || /^Progress: resolved \d+/.test(line);
 
