@@ -20,7 +20,7 @@ registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare
   ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as unknown as { readonly Host: new (ctx: object, env: object) =>
   { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void>;
-    readonly failDependencyImage: (slot: string, failed: { name: string; run: string }) => Promise<void> } };
+    readonly failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => Promise<void>; readonly dependencyImage: (slot: string) => Promise<object | undefined> } };
 const account = "0db135ec469e2f216fcea26426f29755";
 type Files = Readonly<Record<string, string | { readonly link: string }>>;
 
@@ -77,9 +77,9 @@ const host = (t: TestContext) => {
       baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
     },
     setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
-    dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
+    dependencyImage: async (slot: string) => ({ ...await hosted.dependencyImage(slot), ...(baked.has(slot) ? { image: baked.get(slot) } : {}) }),
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
-    failDependencyImage: (slot: string, failed: { name: string; run: string }) => hosted.failDependencyImage(slot, failed),
+    failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => hosted.failDependencyImage(slot, failed),
     dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
@@ -114,10 +114,9 @@ const host = (t: TestContext) => {
     const commands: string[] = [];
     const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, onCommand: (_, command) => {
       commands.push(command);
-      if (fails && /^docker build /m.test(command)) throw Error("the build failed");
       const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
       if (tag) registry.set(tag, digest(tag));
-    } }, id);
+    }, ...(fails ? { onLaunch: async ({ command }) => /^docker build /m.test(command) ? { exitCode: 1, stdout: "", stderr: buildOutput } : undefined } : {}) }, id);
     return { ...result, commands };
   };
   /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
@@ -366,11 +365,25 @@ test("a run that carries a build the host doesn't recognize fails, and starts no
   }
 });
 
+/** What `docker build --progress=plain` prints when a command in it fails. */
+const buildOutput = `#9 [2/3] RUN <<'DEPENDENCIES_INSTALL'
+#9 41.20 ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9
+#9 ERROR: process "/bin/sh -c <<'DEPENDENCIES_INSTALL'" did not complete successfully: exit code: 1
+------
+ > [2/3] RUN <<'DEPENDENCIES_INSTALL':
+------
+ERROR: failed to build: failed to solve: process "/bin/sh -c <<'DEPENDENCIES_INSTALL'" did not complete successfully: exit code: 1
+`;
+
 test("a build that failed isn't one nobody used: the next landing with other dependencies still builds", async t => {
   const { repo, push, created, baked, runCreated } = host(t), { commit } = repo("app");
+  let reason: string | undefined;
+  t.mock.method(console, "info", (label: string, data?: { reason?: string }) => { if (label === "[dependencies]") reason = data?.reason; });
   const land = (n: number) => push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {}, [`node_modules/a${n}`]: {} } }) }), undefined);
   for (let n = 1; n <= 4; n++) {
     await land(n);
+    if (n === 1) assert.equal(reason, "no image has these dependencies yet; this run started its build");
+    else assert.equal(reason, `no image has these dependencies yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
     assert.equal(created.length, n, `landing ${n} starts a build`);
     baked.clear();
     assert.ok((await runCreated(created[n - 1]!, true)).failure, "its run fails");

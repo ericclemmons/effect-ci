@@ -47,6 +47,13 @@ export const failureLines = (output: { readonly stdout: string; readonly stderr:
     .map(line => line.slice(0, maxLineLength)).filter(line => (left -= line.length + 1) >= 0);
 };
 
+/** Why an image's build failed, in one line: the last one its own commands printed that names a failure. What Docker
+ * says after it names only the command. */
+export const buildFailure = (error: unknown): string => {
+  const { lines } = checkFailure(error), printed = lines.flatMap(line => /^#\d+ [\d.]+ (.*\S)/.exec(line)?.[1] ?? []);
+  return (printed.filter(line => CIInternal.namesFailure(line)).at(-1) ?? printed.at(-1) ?? lines.at(-1) ?? "it said nothing").slice(0, 200);
+};
+
 /** What a check's error says about how it failed. */
 export const checkFailure = (error: unknown): CheckFailure => {
   if (error instanceof CI.CommandError) {

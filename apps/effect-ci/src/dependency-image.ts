@@ -447,8 +447,8 @@ export const noDependencyImages = (host: { readonly EFFECT_CI_DEPENDENCY_IMAGES?
 export interface DependencyImage {
   /** The image in use: its name, digest-pinned reference and dependency key. */
   readonly image?: { readonly name: string; readonly ref: string; readonly key: string };
-  /** The last build that failed: the image it was for, and its run. The image in use stays. */
-  readonly failed?: { readonly name: string; readonly run: string };
+  /** The last build that failed: the image it was for, its run, and why. The image in use stays. */
+  readonly failed?: { readonly name: string; readonly run: string; readonly why: string };
 }
 
 /** What a run starts with: the project's image, or why its checks install. */
@@ -483,9 +483,9 @@ export const chooseDependencies = async (options: {
   if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
-  if (current?.failed?.name === name) return { reason: `the image build failed (run ${current.failed.run})`, ...build };
-  return { reason: landed ? "no image has these dependencies yet; this run started its build"
-    : "no image has these dependencies yet; one is built when they land on the default branch", ...build };
+  const failed = current?.failed && `build failed: ${current.failed.why} (run ${current.failed.run})`;
+  if (current?.failed?.name === name) return { reason: `the image ${failed}`, ...build };
+  return { reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
 
 /** The image of a landed commit's run: the one its merge queue run had, so the passes that landed it
