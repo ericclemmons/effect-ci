@@ -429,8 +429,9 @@ test("an install runs on the project's Node.js, drops what another one installed
     write(repository, { ".node-version": "99", "node_modules/addon.node": "built on the host's" });
     chmodSync(join(bin, "effect-ci"), 0o755);
     execFileSync("git", ["init", "-q"], { cwd: repository });
+    // The real Node.js first: a version manager's own `node` would try to download 99.
     const run = () => spawnSync("/bin/sh", ["-c", local(root, projectInstall("node --version > installed"))],
-      { cwd: repository, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(root, "home") } });
+      { cwd: repository, encoding: "utf8", env: { PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, HOME: join(root, "home") } });
     const first = run();
     assert.equal(first.status, 0, first.stderr);
     assert.equal(readFileSync(join(repository, "installed"), "utf8"), "v99.1.0\n");

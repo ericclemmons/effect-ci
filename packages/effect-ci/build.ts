@@ -6,6 +6,9 @@ import { once } from "node:events"
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import { build, type Plugin } from "esbuild"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -14,13 +17,63 @@ const dist = join(here, "dist")
 const sdk = join(packages, "ci", "src")
 const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "ntfy", "google-chat", "project-node-main"]
 
+/** Alchemy, for `ci setup` and `ci teardown`: only the code they use goes inside. As packages it is 340 MB in every install. */
+const alchemy = /^(jose|alchemy|@alchemy\.run\/[^/]+|@distilled\.cloud\/[^/]+|@effect\/platform-node|@effect\/platform-node-shared)(\/|$)/
+/** Only its local development starts these, and setup never does. */
+const localOnly = /^(workerd|sharp|vite|rolldown|bun|react-devtools-core|@puppeteer\/browsers|@effect\/platform-bun|@alchemy\.run\/frontend-frameworks)(\/|$)/
+
+/** Files of Alchemy that look for others of its files, which aren't in our package. Each is only for its local development or its
+ * own repository, or is replaced below. Another one, after an update of Alchemy: read what it is for before it goes here. */
+const lookups = [
+  "@alchemy.run/cloudflare/lib/LocalRuntime.js", "@alchemy.run/cloudflare/lib/StateStore/Api.js", "@alchemy.run/cloudflare/lib/Workers/ViteChild.js",
+  "@alchemy.run/cloudflare-runtime/dist/rolldown/plugins/nodejs-compat.js", "@alchemy.run/docker/lib/ContainerRuntime.js",
+  "alchemy/lib/Bundle/Bundle.js", "alchemy/lib/Command/Dev.js", "alchemy/lib/Contributions.js", "alchemy/lib/Local/RpcProviderProxy.js", "alchemy/lib/Util/Node.js",
+]
+
+/** The Worker of Alchemy's State Store, which it otherwise builds from its own source on the account's first deploy
+ * (`deployStateStoreWorker`). `made` is what it asked for: a deploy that asks for anything else fails. */
+const stateStoreWorker = async () => {
+  const at = (path: string) => new URL(path, import.meta.resolve("@alchemy.run/cloudflare/StateStore")).href
+  const [{ API_MAIN, STATE_STORE_SCRIPT_NAME }, { getCompatibility }, { WorkerBundle }] = await Promise.all([import(at("Api.js")), import(at("../Workers/Compatibility.js")), import(at("../Workers/Sources/Rolldown.js"))])
+  const made = { id: "Api", compatibility: getCompatibility({ main: API_MAIN }), exports: ["Store"], stack: { name: "CloudflareStateStore", stage: STATE_STORE_SCRIPT_NAME } }
+  const { files } = await Effect.runPromise(Effect.gen(function* () {
+    const bundler = yield* WorkerBundle
+    return yield* bundler.build({ id: made.id, main: API_MAIN, compatibility: made.compatibility, stack: made.stack, extraOptions: undefined,
+      entry: { kind: "effect", exports: { Store: { kind: "durableObject", constructor: Effect.never, services: Context.empty() } } } })
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)) as Effect.Effect<{ files: ReadonlyArray<{ path: string; content: string | Uint8Array }> }>)
+  const code = files.filter(file => !file.path.endsWith(".map"))
+  if (code.length !== 1) throw new Error(`Alchemy's State Store is ${code.length} files, not one: ${code.map(file => file.path).join(", ")}`)
+  return { made: JSON.stringify(made), path: code[0]!.path, code: Buffer.from(code[0]!.content).toString("utf8").replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n") }
+}
+const stateStore = await stateStoreWorker()
+
 const external: Plugin = {
   name: "external-npm-dependencies",
   setup(build) {
+    build.onResolve({ filter: localOnly }, ({ path }) => ({ path, namespace: "local-only" }))
+    build.onLoad({ filter: /./, namespace: "local-only" }, ({ path }) => ({
+      contents: `module.exports = new Proxy({}, { get: (_, name) => name === "__esModule" ? false : () => { throw Error(${JSON.stringify(`${path} is only for Alchemy's local development`)}) } })`,
+    }))
+    // It looks up its own files as it loads, also for local development. They aren't there.
+    build.onLoad({ filter: /[\\/]node_modules[\\/](@alchemy\.run|alchemy)[\\/].*\.m?js$/ }, args => {
+      const text = readFileSync(args.path, "utf8")
+      return text.includes("import.meta.resolve(") ? { loader: "js", contents: text.replaceAll("import.meta.resolve(", "(name => name)(") } : undefined
+    })
+    build.onResolve({ filter: /\/Sources\/Rolldown\.js$/ }, args => /[\\/]StateStore[\\/]Deploy\.js$/.test(args.importer) ? { path: "bundler", namespace: "state-store" } : undefined)
+    build.onResolve({ filter: /^state-store-worker$/ }, () => ({ path: "worker", namespace: "state-store" }))
+    build.onLoad({ filter: /^worker$/, namespace: "state-store" }, () => ({ contents: stateStore.code, loader: "text" }))
+    build.onLoad({ filter: /^bundler$/, namespace: "state-store" }, () => ({ contents: `import * as Effect from "effect/Effect"
+export const WorkerBundle = Effect.succeed({ build: ({ id, compatibility, entry, stack }) => {
+  const asked = JSON.stringify({ id, compatibility, exports: Object.keys(entry.exports), stack })
+  return asked === ${JSON.stringify(stateStore.made)}
+    ? Effect.map(Effect.promise(() => import("state-store-worker")), worker => ({ files: [{ path: ${JSON.stringify(stateStore.path)}, content: worker.default }] }))
+    : Effect.die(Error("This version of effect-ci has another State Store than the one it was asked for: " + asked))
+} })` }))
     // `@cloudflare/*` is inlined with its own dependencies, except undici: Cloudflare
     // employees' npm config sends that scope to a registry that doesn't mirror it.
     build.onResolve({ filter: /^[^./]/ }, args => {
-      if (args.path === "undici" || args.path.startsWith("undici/")) return { path: args.path, external: true }
+      if (/^(undici|effect|cloudflare:.*)(\/|$)/.test(args.path)) return { path: args.path, external: true }
+      if (alchemy.test(args.path)) return undefined
       if (args.path.startsWith("@effect-ci/") || args.path.startsWith("@cloudflare/") || /[\\/]node_modules[\\/]/.test(args.importer)) return undefined
       return { path: args.path, external: true }
     })
@@ -55,6 +108,8 @@ void Promise.allSettled([declarations, browser])
 const { metafile } = await build({
   entryPoints: [
     { in: join(packages, "cli", "src", "effect-ci.ts"), out: "effect-ci" },
+    // `ci setup` and `ci teardown`, with Alchemy inside.
+    { in: join(app, "infrastructure.ts"), out: "host-setup" },
     ...sdkEntries.map(name => ({ in: join(sdk, `${name}.ts`), out: name })),
     // Run by a host in its Containers.
     { in: join(packages, "cloudflare", "src", "check-reads-main.ts"), out: "check-reads-main" },
@@ -62,7 +117,15 @@ const { metafile } = await build({
   ],
   absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node24",
   chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning", metafile: true,
+  // Inlined CommonJS packages ask for Node's own modules with it.
+  banner: { js: `import { createRequire as nodeRequire } from "node:module"; const require = nodeRequire(import.meta.url);` },
 })
+const looked = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.entries(inputs).flatMap(([input, { bytesInOutput }]) => {
+  const path = /.*node_modules\/((?:alchemy|@alchemy\.run)\/.*)/.exec(input)?.[1]
+  return bytesInOutput && path && /^(?!\s*(?:\*|\/\/)).*import\.meta\.(?:resolve|url|dirname|filename)/m.test(readFileSync(join(here, input), "utf8")) ? [path] : []
+}))
+const unknown = looked.filter(path => !lookups.includes(path))
+if (unknown.length) throw new Error(`Alchemy looks for its own files somewhere new: ${unknown.join(", ")}. They aren't in our package (lookups, build.ts)`)
 // Inlined npm packages keep their license terms beside the code.
 const inlined = new Set(Object.keys(metafile.inputs).flatMap(input => {
   const match = /node_modules\/(?:@[^/]+\/)?[^/]+\/(?!.*node_modules\/)/.exec(input)

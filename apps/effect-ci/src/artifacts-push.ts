@@ -177,7 +177,7 @@ type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
  * A failed or stopped run is never reused. */
 const startRun = async (
   workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
-  existing: ExistingRun, repo: string, index?: RunIndex, extra: Pick<RemoteWorkflowParameters, "queue"> = {},
+  existing: ExistingRun, repo: string, index?: RunIndex, extra: Pick<RemoteWorkflowParameters, "queue" | "mustRun"> = {},
 ): Promise<RunStart> => {
   const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision, ...extra };
   const { own, current, state, finished } = existing;
@@ -315,12 +315,12 @@ export async function dispatchArtifactsPush(
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
   const earlier = existing.state ? undefined : await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
-  if (earlier) return { skipped: `no check would run: ${earlier} answers it` };
+  if (earlier && "run" in earlier) return { skipped: `no check would run: ${earlier.run} answers it` };
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
   // Asked while the run starts: the push waits for nothing more.
   const tree = treeOf(environment, event.source.repoName, event.payload.after).catch(() => undefined);
-  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
+  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, mustRun(earlier));
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
   return { instanceId: result.instanceId, started: result.started };
@@ -418,8 +418,11 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
   return false;
 };
 
+/** The checks a push already asked about, that no earlier pass answers: the run it starts asks about the others only. */
+export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
+const mustRun = (earlier: MustRun | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
-export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | undefined>;
+export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | MustRun | undefined>;
 
 /** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
@@ -427,12 +430,12 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
-  if (earlier) {
+  if (earlier && "run" in earlier) {
     await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   const tree = treeOf(environment, repo, revision).catch(() => undefined);
-  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
+  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, mustRun(earlier));
   if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
   return "retry" in result ? undefined : result;
 };
@@ -444,8 +447,8 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([known ?? repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref: queueRef(branch, revision), revision, queue: { base: branch } });
-  if (earlier) return { instanceId: earlier.run, started: false, answered: earlier };
-  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
+  if (earlier && "run" in earlier) return { instanceId: earlier.run, started: false, answered: earlier };
+  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch }, ...mustRun(earlier) });
   return "retry" in result ? undefined : result;
 };
 
@@ -456,13 +459,13 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
   repo: string, branch: string, revision: string, answered?: Answered, known?: { readonly remote: string }) => {
   const id = landedRunId(repo, branch, revision), ref = `refs/heads/${branch}`;
   const { remote } = known ?? await repositoryAt(environment.ARTIFACTS!, repo, ref);
-  const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision };
   const earlier = await answered?.({ repository: remote, ref, revision });
-  if (earlier) {
+  if (earlier && "run" in earlier) {
     pinBase(remote, repo, revision);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   try {
+    const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision, ...mustRun(earlier) };
     await index?.startPlan?.(repo, ref, id);
     await workflow.create({ id, params });
     console.info("[artifacts-run] landed", { id, branch, revision });

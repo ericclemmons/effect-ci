@@ -210,6 +210,43 @@ test("Node's compile cache is no input; the source it holds is", { skip }, () =>
   } finally { rmSync(cache, { recursive: true, force: true }) }
 })
 
+test("Vite+'s node in another folder is no change; another version for this project is", { skip }, () => {
+  const home = mkdtempSync(join(tmpdir(), "effect-ci-vite-plus-")), cache = join(home, "cache/resolve_cache.json")
+  try {
+    mkdirSync(join(home, "cache"))
+    writeFileSync(join(home, "config.json"), "24")
+    writeFileSync(cache, JSON.stringify({ entries: { "/elsewhere": { version: "22.0.0" } } }))
+    const pick = (folder: string, version: string) => {
+      const kept = JSON.parse(readFileSync(cache, "utf8"))
+      kept.entries[folder] = { version, resolved_at: Date.now() }
+      writeFileSync(cache, JSON.stringify(kept))
+    }
+    // As Vite+'s `node` does: it reads its settings and what it picked before, and adds a folder it doesn't know.
+    using at = project([`${process.execPath} shim.mjs`], { "shim.mjs": `import { readFileSync, writeFileSync } from "node:fs"
+      const { VP_HOME } = process.env, cache = VP_HOME + "/cache/resolve_cache.json"
+      readFileSync(VP_HOME + "/config.json")
+      const kept = JSON.parse(readFileSync(cache, "utf8"))
+      if (!kept.entries[process.cwd()]) { kept.entries[process.cwd()] = { version: "24.1.0" }; writeFileSync(cache, JSON.stringify(kept)) }` })
+    const run = () => at.run({ VP_HOME: home })
+    assert.doesNotMatch(run().output, /not cached/)
+    const folder = Object.keys(JSON.parse(readFileSync(cache, "utf8")).entries).find(name => name !== "/elsewhere")!
+    assert.equal(run().reused, true)
+    pick("/another", "22.0.0")
+    pick(`${folder}/packages/a`, "24.1.0")
+    assert.equal(run().reused, true)
+    // `.node-version` says 24, and 24 is a newer one now.
+    pick(folder, "24.2.0")
+    pick(`${folder}/packages/a`, "24.2.0")
+    const newer = run()
+    assert.equal(newer.reused, false)
+    assert.match(newer.output, /resolve_cache\.json' changed/)
+    assert.equal(run().reused, true)
+    // The default for every project that names no version.
+    writeFileSync(join(home, "config.json"), "26")
+    assert.equal(run().reused, false)
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
 test("npm's own logs are no input; another file beside its cache is", { skip }, () => {
   const cache = mkdtempSync(join(tmpdir(), "effect-ci-npm-cache-"))
   const other = mkdtempSync(join(tmpdir(), "effect-ci-outside-"))

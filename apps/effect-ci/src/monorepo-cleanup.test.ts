@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { checkNames, platformApps } from "../../../.agents/ci.ts";
 
 const require = createRequire(import.meta.url);
 const plugin = realpathSync(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
@@ -22,6 +23,9 @@ const bundle = await build({
   } }],
 });
 const { MonorepoCIWorkflow } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
+
+/** The run's own, checkout, install, the checks, deploy and each app's deploy. */
+const containers = 4 + checkNames.length + platformApps.length;
 
 function fixture(failure?: Error, stopFailure?: "reject" | "pending") {
   const stops: string[] = [], allowed: string[] = [], checkpoints: { name: string; error?: unknown }[] = [];
@@ -63,8 +67,8 @@ test("failed cleanup preserves the original CI failure and attempts every indepe
   const f = fixture(Error("install deadline"), "reject");
   await assert.rejects(f.run(), error => error === f.primary);
   assert.equal(f.allowed.length, 2);
-  assert.equal(f.stops.length, 17);
-  assert.equal(new Set(f.stops).size, 17);
+  assert.equal(f.stops.length, containers);
+  assert.equal(new Set(f.stops).size, containers);
   assert.ok(f.stops.includes("fixture:step=deploy effect-ci"));
   assert.ok(f.checkpoints.find(entry => entry.name === "monorepo:cleanup")?.error);
 });
@@ -73,8 +77,8 @@ test("a pending provider stop cannot serialize away the remaining cleanup or rep
   const f = fixture(Error("install deadline"), "pending");
   try {
     await assert.rejects(f.run(), error => error === f.primary);
-    assert.equal(f.stops.length, 17);
-    assert.equal(new Set(f.stops).size, 17);
+    assert.equal(f.stops.length, containers);
+    assert.equal(new Set(f.stops).size, containers);
   } finally { f.release(); }
 });
 
@@ -82,11 +86,11 @@ test("cleanup failure after otherwise successful CI remains a failure with no pr
   const f = fixture(undefined, "reject");
   await assert.rejects(f.run(), error => error instanceof Error &&
     /could not stop/.test(error.message) && !error.message.includes("must not escape"));
-  assert.equal(f.stops.length, 17);
+  assert.equal(f.stops.length, containers);
 });
 
 test("successful CI and cleanup preserve the original success result", async () => {
   const f = fixture();
   assert.deepEqual(await f.run(), { success: true });
-  assert.equal(f.stops.length, 17);
+  assert.equal(f.stops.length, containers);
 });
