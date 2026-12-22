@@ -9,7 +9,8 @@ import type { Timeline, TimelineRow, Where } from "./profile.ts"
 
 /** Why a step ran. Undefined where nothing knows for certain. */
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
-  | { readonly reason: "first-run" | "failed-before" | "forced" }
+  /** `no-earlier-pass`: on a host that doesn't know what differs. */
+  | { readonly reason: "first-run" | "failed-before" | "forced" | "no-earlier-pass" }
   /** Reused: no file changed since `commit`. */
   | { readonly reason: "commit-id-only" }
   /** It didn't run: this step it needs failed. */

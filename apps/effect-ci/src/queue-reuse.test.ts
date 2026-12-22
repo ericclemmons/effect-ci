@@ -863,6 +863,7 @@ test("a pass counts whether the project's dependencies came from its image or an
     const { "pnpm-lock.yaml": _, ...unlocked } = files, keyless = commit(unlocked);
     assert.deepEqual(await queue(keyless, none), both);
     assert.equal((await because(keyless))["check-a"], undefined, "no key: as when the host can't read it in time");
+    assert.deepEqual(said()["check-a"], { reason: "no-earlier-pass" }, "a push says what is true all the same");
     assert.deepEqual(await run({ "app.txt": "2" }), { reason: "inputs-changed", files: ["app.txt"] });
     assert.deepEqual(await run({}, { version: "1.2.4" }), { reason: "setting-changed", name: "effect-ci", from: "1.2.3", to: "1.2.4" });
     assert.deepEqual(await run({ "readme.txt": "2" }, { force: true }), { reason: "forced" });

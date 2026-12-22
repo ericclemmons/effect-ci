@@ -301,8 +301,8 @@ remote: effect-ci: checking <commit> on main (nothing yet)
 remote: effect-ci: main <commit>: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: still running (40s)
 …
-remote: effect-ci: ✓ lint: passed
-remote: effect-ci: ✓ build: passed
+remote: effect-ci: ✓ lint: ran, its first run
+remote: effect-ci: ✓ build: ran, its first run
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
 remote: effect-ci: <commit> on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-<commit>
@@ -490,8 +490,8 @@ $ git commit -am "feat: Retitle the page"
 $ git push cloudflare retitle
 remote: effect-ci: retitle 275f16d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
 …
-remote: effect-ci: ✓ lint: passed
-remote: effect-ci: ✓ build: passed
+remote: effect-ci: ✓ lint: ran, index.html changed
+remote: effect-ci: ✓ build: ran, index.html changed
 remote: effect-ci: ✓ retitle 275f16d: checks passed
 ```
 

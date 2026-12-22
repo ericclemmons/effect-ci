@@ -12,6 +12,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "setting-changed": return "from" in why ? `${why.name} ${why.from} → ${why.to}` : `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
     case "first-run": return "first run"
+    case "no-earlier-pass": return "nothing earlier to reuse"
     case "failed-before": return "failed before"
     case "commit-id-only": return "only the commit id changed"
     case "forced": return "--force"
@@ -19,6 +20,12 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "replaced": return cut(why.name, 40)
     case "not-reusable": return cut(why.name, 40)
   }
+}
+
+/** Why each of these steps ran, a line each: what `ci profile` says above their calls. */
+export const whyLines = (steps: ReadonlyArray<StepTime>): ReadonlyArray<string> => {
+  const said = steps.flatMap(step => { const why = step.status === "ran" || step.status === "failed" ? whyText(step.why) : undefined; return why ? [`${nameOf(step)} ran: ${why}`] : [] })
+  return said.length > most ? [...said.slice(0, most - 1), `and ${said.length - most + 1} more: --format=json`] : said
 }
 
 const nameOf = (step: StepTime) => step.title ?? step.id

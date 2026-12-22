@@ -38,7 +38,7 @@ export default CI.on(["Push"], ship)\n`)
   assert.match(changed, /^ {2}⚡ \d reused {2}.*test/m); assert.match(changed, /^ {2}lint +\d\.\d s +█+ {2}src\/a\.txt changed$/m)
   // What `ci profile` shows is the last run's calls, and it runs nothing.
   const profile = ci("profile").stdout
-  assert.match(profile, /^ci run · /); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
+  assert.match(profile, /^ci run · /); assert.match(profile, /^lint ran: src\/a\.txt changed$/m); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
 
   // One step: its calls and those of the steps it needed. Reused, it is the run that did the work. It has a commit's name too.
   git("branch", "test")

@@ -24,6 +24,20 @@ export interface HostStep {
   readonly why?: string;
 }
 
+/** Why a check ran, in a few words. */
+export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
+  switch (reason) {
+    case "inputs-changed": return `${files.join(", ")} changed`;
+    case "setting-changed": return from ? `${name} ${from} → ${to}` : `${name} changed`;
+    case "not-reusable": return `its earlier pass can't count: ${name}`;
+    case "failed-before": return "it didn't pass before";
+    case "first-run": return "its first run";
+    case "forced": return "asked to run everything";
+    case "always": return "it always runs";
+    case "no-earlier-pass": return "nothing earlier to reuse";
+  }
+};
+
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 
 type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number };

@@ -98,6 +98,7 @@ failed one `× <step>  <time>  failed`.
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
   `not-reusable` (`name`: why its last pass doesn't count), `always` (`name`: what for, where effect-ci runs it itself), `forced`, `waits-for` (it didn't run),
+  `no-earlier-pass` (a host that doesn't know what differs),
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
 - `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
@@ -341,6 +342,8 @@ $ ci login https://<host>
 git now signs in to https://<host> with effect-ci (credential.https://<host>.helper)
 $ ci push
 remote: effect-ci: my-branch 5df4365: run https://<host>/runs/artifacts-my-app-5df4365…
+remote: effect-ci: ✓ lint: reused from 7ffcb8d: inputs unchanged
+remote: effect-ci: ✓ build: ran, src/port.ts changed
 remote: effect-ci: ✓ my-branch 5df4365: checks passed
  * [new branch]      my-branch -> my-branch
 ```
