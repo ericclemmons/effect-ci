@@ -1548,7 +1548,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
     const snapshot = await this.container().snapshotContainer({ name })
     // A run waiting for an approval restores its checkpoint when answered; the host deletes it then.
-    await this.tookSnapshot(snapshot, name.startsWith("awaiting approval") ? { keepMs: 7 * snapshotKeepMs } : {})
+    await this.tookSnapshot(snapshot, awaitsApproval(name) ? { keepMs: 7 * snapshotKeepMs } : {})
 
     await this.ctx.storage.put({
       activeCheckpoint: snapshot,
@@ -1609,6 +1609,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 }
 
+/** The checkpoint a check takes before it asks for an approval (standalone-program.ts). */
+const awaitsApproval = (checkpoint: string) => checkpoint.startsWith("awaiting approval")
+
 export type WorkspaceSnapshots = "every-action" | "when-needed"
 
 export interface RunnerOptions {
@@ -1656,10 +1659,12 @@ export interface RunnerOptions {
   readonly checkEvents?: { readonly instanceId: string; readonly context?: unknown }
   /** A host-wide cap on Containers (COST-GUARD): before a step's first event-driven launch, its
    * run asks for a slot. Refused, the run waits on `eventType(stepId)`, which the host sends when
-   * a slot frees: no poll, no failure. The host frees the slot when the step ends. */
+   * a slot frees: no poll, no failure. The host frees the slot when the step ends; a step that
+   * waits for an approval gives its own back (`release`) and asks again, as its next `turn`. */
   readonly containerSlots?: {
-    readonly acquire: (stepId: string) => Promise<boolean>
-    readonly eventType: (stepId: string) => string
+    readonly acquire: (stepId: string, turn: number) => Promise<boolean>
+    readonly release: (stepId: string) => Promise<void>
+    readonly eventType: (stepId: string, turn: number) => string
   }
 }
 
@@ -1825,6 +1830,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const routes = new Map<string, Promise<string>>()
   // Steps that hold (or waited for) a Container slot this run (`containerSlots`).
   const slotted = new Set<string>()
+  // How many times each step asked for one: once, and once more after each approval it waited for.
+  const slotTurns = new Map<string, number>()
   const containerFor = async (
     stepId: string,
     workspace?: CI.Workspace,
@@ -1875,9 +1882,24 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     if (!options.containerSlots || slotted.has(stepId)) return
     slotted.add(stepId)
     const slots = options.containerSlots
-    const at = `slot:${JSON.stringify(stepId)}`
-    if (!await options.step.do(at, () => slots.acquire(stepId)))
-      await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId), timeout: "24 hours" })
+    const turn = (slotTurns.get(stepId) ?? 0) + 1
+    slotTurns.set(stepId, turn)
+    const at = `slot:${JSON.stringify(stepId)}${turn > 1 ? `#${turn}` : ""}`
+    if (!await options.step.do(at, () => slots.acquire(stepId, turn)))
+      await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId, turn), timeout: "24 hours" })
+  }
+  /** A step saved its workspace to wait for an answer, which may take days: its Container stops, and only
+   * then is its slot another check's. `restore` asks for a slot again. Journaled: a replay after the
+   * answer must not stop the Container the step continues in. */
+  const pause = async (stepId: string, container: WorkspaceContainerStub) => {
+    const slots = options.containerSlots
+    if (!slots || !slotted.has(stepId) || activeBodies.has(stepId)) return
+    await options.step.do(`pause:${JSON.stringify(stepId)}#${slotTurns.get(stepId)}`, async () => {
+      await container.interrupt("Waiting for an approval")
+      await slots.release(stepId)
+      // Not stopped or not told: it keeps its slot, and is asked for one all the same.
+    }).catch(error => console.warn("[workspace] waits for an approval in its slot", { stepId, error: String(error) }))
+    slotted.delete(stepId)
   }
   /** The fork's Container start as a step of its own (`start:"<step>"`), before the step's first
    * operation, so a run shows its starts apart from its checkouts. */
@@ -2325,6 +2347,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             if (!exists) throw new Error("Cannot checkpoint a missing workspace")
             return container.checkpoint(name)
           })
+          if (awaitsApproval(name)) await pause(stepId, container)
 
           return {
             provider: "cloudflare-container",
@@ -2343,6 +2366,9 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           }
 
           const container = await containerFor(stepId, checkpoint.workspace)
+          if (slotTurns.has(stepId)) await slot(stepId)
+          // What it ran before is in the snapshot: a launch lost after this starts from there.
+          launched.delete(stepId)
           await bodyOperation(stepId, `${stepId}:restore`, () =>
             container.restore(
               checkpoint.handle.value as ContainerSnapshotValue,
