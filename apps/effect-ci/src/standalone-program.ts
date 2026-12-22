@@ -773,7 +773,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
-    const nothing = packageJson !== undefined && (yield* CI.installsNothing(workspace));
+    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(workspace));
     if (nothing && root === ".") return yield* workspace.exec(projectInstall(noInstall), { [CIInternal.uncached]: true });
     const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
     if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);

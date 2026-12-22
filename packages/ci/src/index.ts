@@ -32,7 +32,7 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
 } from "./internal.ts"
@@ -917,8 +917,6 @@ export class Approval extends Context.Service<Approval, ApprovalService>()(
 
 export type WorkspaceKind = "local" | "remote"
 
-/** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
-const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })
 const lookedFor = (found: boolean) => Effect.gen(function* () {
   const { guess, mode } = yield* Runtime, stepId = yield* CurrentStep
   if (mode !== "plan" || (yield* OwnLookup)) return
@@ -4108,16 +4106,6 @@ export const packageManagerOf = (
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
 }).pipe(Effect.provideService(OwnLookup, true))
 
-/** A package.json that names no dependency, workspace or install script, without a lockfile: there is nothing to install, so nothing
- * has to say which package manager would. */
-export const installsNothing = (workspace: Workspace): Effect.Effect<boolean, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
-  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as Record<string, object | undefined>
-  if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "workspaces"].some(field => Object.keys(manifest[field] ?? {}).length)) return false
-  if (["preinstall", "install", "postinstall", "prepare"].some(name => Object.hasOwn(manifest.scripts ?? {}, name))) return false
-  for (const file of [...Object.values(lockfileNames).flat(), "pnpm-workspace.yaml"]) if (yield* workspace.exists(file)) return false
-  return true
-}).pipe(Effect.provideService(OwnLookup, true))
-
 /** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again;
  * every other manager's install finds them there. */
 const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
@@ -4137,13 +4125,6 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
     }
     return `${manager} install`
   }).pipe(Effect.provideService(OwnLookup, true))
-
-const lockfileNames = {
-  npm: ["package-lock.json", "npm-shrinkwrap.json"],
-  pnpm: ["pnpm-lock.yaml"],
-  yarn: ["yarn.lock"],
-  bun: ["bun.lock", "bun.lockb"],
-} as const
 
 /**
  * This run's checkout with its dependencies installed, as one step named `install`. It runs
