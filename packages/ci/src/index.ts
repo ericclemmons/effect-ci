@@ -933,7 +933,7 @@ const ownWorkspace = (runtime: RuntimeShape, stepId: string, workspace: Workspac
   if (stepId === "$workflow" || !captured(runtime, stepId, workspace)) return Effect.void
   const { from, given } = cameFrom(runtime, workspace)
   // A command in the workflow is a node too, but nothing a step can yield.
-  const giver = from.findLast((id) => runtime.definitions.get(id)?.command) ?? from.at(-1), made = giver === undefined ? undefined : runtime.definitions.get(giver)
+  const giver = from.filter((id) => runtime.definitions.get(id)?.command).at(-1) ?? from.at(-1), made = giver === undefined ? undefined : runtime.definitions.get(giver)
   const constantOf = (id: string) => exportNames.get(runtime.definitions.get(id) ?? {}) ?? variableName(id)
   const folder = relative(given.cwd, workspace.cwd)
   const refuse = (why: string, code: string) => Effect.die(new WorkflowPlanError(`${stepId} uses a workspace it never asked for${why}:
