@@ -238,7 +238,7 @@ without a package.json skip the JavaScript install step. See
 
 ## Connect your app
 
-Use the [walkthrough](../../examples/demo/README.md) to create and run a new app
+Use the [walkthrough](../../examples/walkthrough/README.md) to create and run a new app
 locally. Before its **Run on a host** commands:
 
 1. From your app's clean, pushed checkout, put `EFFECT_CI_REMOTE_URL=https://<new-host>`

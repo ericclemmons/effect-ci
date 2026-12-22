@@ -75,8 +75,7 @@ from historical coverage ticks. Each snapshot reports evidence for one commit, n
 whether a recipe is supported. Checks labeled `GitHub Actions / <recipe>` do not
 establish Cloudflare execution, even when the Effect CI App publishes them.
 
-The walkthrough comes from
-`examples/demo/README.md` at `/walkthrough/`; `/examples/demo/` remains a compatibility route.
+The walkthrough comes from `examples/walkthrough/README.md` at `/walkthrough/`.
 Getting started and Examples both link to the walkthrough.
 
 Reference contains the SDK overview, CLI, and `CI.*` APIs. API groups come from the

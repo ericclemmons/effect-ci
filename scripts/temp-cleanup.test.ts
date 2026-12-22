@@ -8,7 +8,7 @@ import test from "node:test"
 
 // Every entry says why it keeps its directory. Keep this list tiny.
 const keeps: Record<string, string> = {
-  "examples/demo/tutorial/verify-local.mjs": "a hand-run proof: its logs and proof.json are the output",
+  "examples/walkthrough/tutorial/verify-local.mjs": "a hand-run proof: its logs and proof.json are the output",
 }
 
 const makes = /\bmkdtemp(Sync)?\(/

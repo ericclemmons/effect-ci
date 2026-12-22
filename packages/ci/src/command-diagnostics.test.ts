@@ -52,7 +52,7 @@ test("a command killed inside effect-ci run is known by its own exit code, 137",
   writeFileSync(join(project, "package.json"), '{"type":"module"}')
   writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
 export const test = CI.step("test", function* () { const source = yield* CI.Source; const workspace = yield* source.checkout(); return yield* workspace.exec("kill -9 $$", { trace: false }) })
-export default test
+export default CI.on(["Push"], test)
 `)
   const run = spawnSync(process.execPath, [fileURLToPath(new URL("../../cli/src/hosted.ts", import.meta.url)), "run", "test"], { cwd: project, encoding: "utf8" })
   assert.equal(run.status, 1, run.stderr)

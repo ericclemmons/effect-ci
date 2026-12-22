@@ -1,6 +1,6 @@
 # Start from a Vite+ React Worker
 
-The app [the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md) starts from:
+The app [the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/walkthrough/README.md) starts from:
 a Vite+ React starter, a Worker API under `/api/`, `cloudflare.config.ts`,
 TypeScript 7.1, and `effect-ci` as a dev dependency
 for the workflow you write later. It lints, type-checks and builds clean.
@@ -19,7 +19,7 @@ git commit -m "feat: Create the app"
 
 The name in `package.json` is also the Worker's name, so it's the page's address.
 
-Next, [the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#3-zero-config-tasks)
+Next, [the walkthrough](https://github.com/ericclemmons/effect-ci/blob/main/examples/walkthrough/README.md#3-zero-config-tasks)
 runs its checks, sets up a host, deploys the app, and removes it all again.
 
 ## What is in it

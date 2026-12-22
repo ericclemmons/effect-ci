@@ -61,7 +61,7 @@ ci push        # in your app
 To update the host, run the install again, then `ci setup`.
 
 The host is one Worker with one container application. Each push runs your
-project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
+project's checks in a fresh container: its [workflow](../../examples/walkthrough/README.md)
 if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 
 ## Before you start
