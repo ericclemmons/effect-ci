@@ -1976,6 +1976,8 @@ class StepReplayed {
 /** A value one step gave another, comparable with a later run's; undefined when it can't be compared or holds a secret. */
 const valueDigest = (value: unknown): string | undefined => {
   const seen = new Set<object>()
+  // One folder may have two names (macOS: /var and /private/var), and a replay gives the real one.
+  const real = (path: string) => { try { return realpathSync(path) } catch { return path } }
   const plain = (item: unknown): unknown => {
     if (item === undefined) return ["undefined"]
     if (item === null || typeof item === "boolean" || (typeof item === "number" && Number.isFinite(item))) return item
@@ -1983,7 +1985,7 @@ const valueDigest = (value: unknown): string | undefined => {
       if (scrubSecrets(item) !== item) throw new Error("secret")
       return item
     }
-    if (item instanceof Workspace) return ["workspace", item.kind, item.id, item.kind === "local" ? relative(process.cwd(), item.cwd) : item.cwd, item.revision]
+    if (item instanceof Workspace) return ["workspace", item.kind, item.id, item.kind === "local" ? relative(real(process.cwd()), real(item.cwd)) : item.cwd, item.revision]
     if (typeof item !== "object" || seen.has(item)) throw new Error("not comparable")
     seen.add(item)
     const copy = Array.isArray(item) ? ["array", item.map(plain)]
