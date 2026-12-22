@@ -1,8 +1,8 @@
 # Walkthrough
 
 Take a React app with a Worker API from zero to a deploy you approve from the
-terminal, on your own Cloudflare account. Steps 1–3 run on your machine with no
-accounts. Output is trimmed; `<…>` values vary.
+terminal, on your own Cloudflare account, and clean it all up again. Steps 1–4
+run on your machine with no accounts. Output is trimmed; `<…>` values vary.
 
 Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
 
@@ -37,6 +37,8 @@ git commit -m "feat: Create the app"
 
 [The template](../vite-react-cloudflare/README.md) is a Vite+ React app, a Worker
 under `/api/`, and `effect-ci` as a dev dependency. It has no CI configuration.
+The name in `package.json`, `walkthrough`, is also the Worker's name and the
+start of your app's address.
 
 ## 3. Zero-config tasks
 
@@ -212,22 +214,40 @@ Access. It needs the Workers Paid plan:
 
 ```sh
 cf auth login
+cf whoami          # the account that gets the host
 ci setup --deploy-from-main
 ```
 
-Setup deploys the `effect-ci` release you installed, signs you in, and adds the
-Git remote `cloudflare`. `--deploy-from-main` gives each run on `main` its own
-30-minute deploy token, which never enters the container
-([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
+Not the account you want? `cf auth login --force`, and choose again. If it lists
+several, name one first: `export CLOUDFLARE_ACCOUNT_ID=<id>`.
+
+Setup takes about a minute. It deploys the `effect-ci` release you installed, opens
+a browser tab to sign you in, and adds the Git remote `cloudflare`.
+`--deploy-from-main` gives each run on `main` its own 30-minute deploy token,
+which never enters the container ([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
+
+On an account whose members can't sign in with Cloudflare yet, setup asks first:
+
+```console frame="terminal"
+Add it to this Cloudflare account? Its other Access applications that don't choose their logins will offer it too. [y/N]
+```
+
+**Enter** changes nothing in the account: only you can sign in, with a code by
+email. **`y`** lets every member of the account in.
+
+| If setup stops with                    | Type                                |
+| -------------------------------------- | ----------------------------------- |
+| `signing in failed`                    | the `ci login …` line it prints     |
+| `The Worker was modified concurrently` | `ci setup --deploy-from-main` again |
 
 ## 6. Log in
 
 Setup signed you in. Anyone else on your team does it once:
 
 ```console frame="terminal"
-$ ci login https://effect-ci-my-app.<subdomain>.workers.dev
-git now signs in to https://effect-ci-my-app.<subdomain>.workers.dev with effect-ci (credential.https://effect-ci-my-app.<subdomain>.workers.dev.helper)
-Signed in to https://effect-ci-my-app.<subdomain>.workers.dev. Next: git push (or ci push)
+$ ci login https://effect-ci-walkthrough.<subdomain>.workers.dev
+git now signs in to https://effect-ci-walkthrough.<subdomain>.workers.dev with effect-ci (credential.https://effect-ci-walkthrough.<subdomain>.workers.dev.helper)
+Signed in to https://effect-ci-walkthrough.<subdomain>.workers.dev. Next: git push (or ci push)
 ```
 
 `ci login` makes `ci` Git's credential helper for the host, so plain Git works
@@ -285,7 +305,8 @@ Error [CI_COMMAND_FAILED]: Command failed (2): pnpm build
 ```
 
 Commit and push with Git. The push waits for the checks, moves main, then
-follows main's own run:
+follows main's own run. The first push after a setup takes about 3 minutes, because
+the host's machines start from nothing. Later ones take about a minute:
 
 ```console frame="terminal"
 $ git add .
@@ -293,10 +314,16 @@ $ git commit -m "ci: Lint and build"
 $ git push --set-upstream cloudflare main
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (nothing yet)
-remote: effect-ci: main <commit>: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
+remote: effect-ci: main <commit>: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
+remote: effect-ci: still running (40s)
+…
+remote: effect-ci: ✓ lint: passed
+remote: effect-ci: ✓ build: passed
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
-remote: effect-ci: <commit> on main: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>-main
+remote: effect-ci: <commit> on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-<commit>
+remote: effect-ci: ✓ lint: reused
+remote: effect-ci: ✓ build: reused
 remote: effect-ci: ✓ <commit> on main: checks passed
  * [new branch]      main -> main
 ```
@@ -337,7 +364,7 @@ remote: effect-ci: checking <commit> on main (<commit>)
 remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint
 remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.
 remote: effect-ci: ✗ main was not updated: <commit> did not pass
- ! [remote rejected] main -> main (checks failed (https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>))
+ ! [remote rejected] main -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>))
 ```
 
 Main stays on the last commit that passed. Undo yours:
@@ -444,7 +471,7 @@ flowchart LR
 ```
 
 Commit, and push with `ci push`. Main moves once lint and build pass. Then
-main's run asks; answer `y`:
+main's run asks, after a minute or two in all; answer `y`:
 
 ```console frame="terminal"
 $ git add .
@@ -452,21 +479,21 @@ $ git commit -m "ci: Ship with approval"
 $ ci push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 543ab1d on main (d6e673d)
-remote: effect-ci: main 543ab1d: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-543ab1d…
+remote: effect-ci: main 543ab1d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-543ab1d…
 remote: effect-ci: ✓ main 543ab1d: checks passed
 remote: effect-ci: ✓ main → 543ab1d
-remote: effect-ci: 543ab1d on main: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
+remote: effect-ci: 543ab1d on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Run: https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
-remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main/approvals/hosted-ci%3Adeploy%3Adeploy
+remote: effect-ci:   Run: https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…
+remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…/approvals/hosted-ci%3Adeploy%3Adeploy
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ 543ab1d on main: checks passed
    d6e673d..543ab1d  HEAD -> main
 ```
 
-Your app is live. Its **Name from API** button calls the Worker under `/api/`,
+Your app is live, about half a minute after your answer. Its **Name from API** button calls the Worker under `/api/`,
 and shows the name you set in step 4:
 
 ```console frame="terminal"
@@ -571,14 +598,14 @@ ship:
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page"
 $ ci merge
-remote: effect-ci: retitle 275f16d: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
+remote: effect-ci: retitle 275f16d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 376f4ef on main (543ab1d)
-remote: effect-ci: main 376f4ef: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-376f4ef…
+remote: effect-ci: main 376f4ef: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-376f4ef…
 remote: effect-ci: ✓ retitle 275f16d: checks passed
 remote: effect-ci: ✓ main 376f4ef: checks passed
 remote: effect-ci: ✓ main → 376f4ef
-remote: effect-ci: 376f4ef on main: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-376f4ef…-main
+remote: effect-ci: 376f4ef on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-376f4ef…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 …
@@ -663,6 +690,8 @@ Release rolled back
 Error [CI_COMMAND_FAILED]: Command failed (1): echo "Deploying…" && exit 1
 ```
 
+Back to the workflow that deploys: `git restore .agents/ci.ts`.
+
 To rerun one failed step and only what depends on it, see
 [Rerun only affected checks](../dependency-aware-reruns).
 
@@ -715,6 +744,25 @@ $ ci run
 – deploy after build, lint
   if: ref in [refs/heads/main]
 ```
+
+## 14. Clean up
+
+Delete the app, then the host. `ci teardown` alone only lists what it would delete:
+
+```console frame="terminal"
+$ cf workers delete walkthrough
+$ ci teardown
+These projects lose their host:
+  walkthrough
+Host effect-ci-walkthrough would remove:
+…
+$ ci teardown --yes
+```
+
+That deletes the host, its sign-in page and both API tokens. The code you pushed stays in
+your account ([what stays](../../apps/effect-ci/SELF-HOST.md#remove-the-host)).
+
+Using another Effect CI host too? `ci login <its address>` makes it the default again.
 
 ## Next
 
