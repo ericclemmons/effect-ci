@@ -111,6 +111,18 @@ const cases: Readonly<Record<string, { readonly files: Files; readonly check: st
   "a link the check makes and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a link outside the checkout, back into it": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.symlinkSync(process.cwd() + "/config", made); if (fs.readFileSync(made + "/limits.json", "utf8").includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a link the check makes, writes below and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); fs.writeFileSync("made/tmp", ""); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made/tmp"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file link the check makes and removes": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; fs.symlinkSync("config/limits.json", "made"); text = fs.readFileSync("made", "utf8"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file link the check replaces with a file": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; fs.symlinkSync("config/limits.json", "made"); text = fs.readFileSync("made", "utf8"); fs.unlinkSync("made"); fs.writeFileSync("made", ""); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link the check points elsewhere after": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; fs.symlinkSync("config", "made"); text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made"); fs.symlinkSync("app", "made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link the check makes under one name and reads under another": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; fs.symlinkSync("config", "made"); fs.renameSync("made", "moved"); text = fs.readFileSync("moved/limits.json", "utf8"); fs.unlinkSync("moved"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link in a folder the check moves": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; fs.mkdirSync("made"); fs.symlinkSync("../config", "made/to"); fs.renameSync("made", "moved"); text = fs.readFileSync("moved/to/limits.json", "utf8"); fs.rmSync("moved", { recursive: true }); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link to the checkout in a temporary folder that is removed": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; const at = fs.mkdtempSync(os.tmpdir() + "/link-"); fs.symlinkSync(process.cwd(), at + "/repo"); text = fs.readFileSync(at + "/repo/config/limits.json", "utf8"); fs.rmSync(at, { recursive: true }); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a hard link the check makes and removes": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; let text; fs.linkSync("config/limits.json", "made"); text = fs.readFileSync("made", "utf8"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a folder the check moves away and back": { files: {}, check: `import fs from "node:fs"; let text = ""; fs.renameSync("config", "moved"); text = fs.readFileSync("moved/limits.json", "utf8"); fs.renameSync("moved", "config"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a folder it once tried to write to, moved away and back": { files: {}, check: `import fs from "node:fs"; let text = ""; try { fs.writeFileSync("config", "") } catch {}; fs.renameSync("config", "moved"); text = fs.readFileSync("moved/limits.json", "utf8"); fs.renameSync("moved", "config"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a folder the check lists where it moved it, and moves back": { files: {}, check: `import fs from "node:fs"; let text = ""; fs.renameSync("config", "moved"); if (fs.readdirSync("moved").length > 1) text = "bad"; fs.renameSync("moved", "config"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/new.json": "" } },
+  "the whole checkout, moved away and back": { files: {}, check: `import fs from "node:fs"; const at = process.cwd(); process.chdir(".."); fs.renameSync(at, at + "2"); const text = fs.readFileSync(at + "2/config/limits.json", "utf8"); fs.renameSync(at + "2", at); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  ...(process.platform === "linux" && { "a folder moved by way of /proc": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; if (execFileSync("sh", ["-c", "cd app; mv /proc/self/cwd/../config ../moved; cat ../moved/limits.json; mv ../moved ../config"], { encoding: "utf8" }).includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } } }),
   "a file the check moves": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
 }
 for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${name}: a commit that breaks what it leads to never lands on an earlier pass`, skip, async t => {
@@ -119,18 +131,20 @@ for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${na
   assert.equal(await queue(commit(breaks)), "failed")
 })
 
-/** The tracer here says which paths were made as folders (`RawTrace.folders`). */
-const listsFolders = () => {
+/** The tracer here says which paths were made as folders, or as links (`RawTrace`). */
+const tells = (what: "folders" | "links") => () => {
   const at = mkdtempSync(join(tmpdir(), "effect-ci-folders-")), { EFFECT_CI_TRACED: _, ...env } = process.env
   try {
     spawnSync(traceBinary()!, [join(at, "trace.json"), "mkdir", join(at, "made")], { env })
-    return !!JSON.parse(readFileSync(join(at, "trace.json"), "utf8")).folders
+    return !!JSON.parse(readFileSync(join(at, "trace.json"), "utf8"))[what]
   } finally { rmSync(at, { recursive: true, force: true }) }
 }
 for (const [name, script, only] of [
-  ["looks for a file below another file", `fs.existsSync("readme.txt/tsconfig.json")`, false],
-  ["looks below a folder it made and removed", `const made = fs.mkdtempSync("app/made-"); fs.mkdirSync(made + "/cache"); fs.readdirSync(made); fs.existsSync(made + "/cache/bin/node"); fs.rmSync(made, { recursive: true })`, true],
-] as const) test(`a check that ${name} is reused`, { skip: skip.skip || (only && !listsFolders() && "this tracer doesn't tell a folder from a link") }, async t => {
+  ["looks for a file below another file", `fs.existsSync("readme.txt/tsconfig.json")`, undefined],
+  ["looks for a file below one it made and removed", `fs.mkdirSync("made"); fs.writeFileSync("made/probe.ts", ""); fs.existsSync("made/probe.ts/tsconfig.json"); fs.rmSync("made", { recursive: true })`, tells("links")],
+  ["reads through a link it made and removed", `fs.symlinkSync("config", "made"); fs.readFileSync("made/limits.json"); fs.unlinkSync("made")`, tells("links")],
+  ["looks below a folder it made and removed", `const made = fs.mkdtempSync("app/made-"); fs.mkdirSync(made + "/cache"); fs.readdirSync(made); fs.existsSync(made + "/cache/bin/node"); fs.rmSync(made, { recursive: true })`, tells("folders")],
+] as const) test(`a check that ${name} is reused`, { skip: skip.skip || (only && !only() && "this tracer doesn't tell a folder from a link") }, async t => {
   const { first, commit, queue } = project(t, { ...base, "readme.txt": "", "a.test.mjs": `import fs from "node:fs"; ${script}` })
   assert.equal(await queue(first), "passed")
   assert.equal(await queue(commit({ "other/more.txt": "2" })), "reused")

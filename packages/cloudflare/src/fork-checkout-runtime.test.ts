@@ -23,7 +23,7 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
       const workflow=(shape)=>{
         // The host's own program, planned with no Container, its checks on the real runner.
         if(shape==='host')return standaloneProgram('.',[],undefined,undefined,undefined,undefined,undefined,{containers:20,
-          checkout:runCheckout('run','a'.repeat(40)),planInIsolate:async()=>({planned:{plan:{plan:{nodes:['left','right','third'].map(id=>({id,after:[],dependencies:[],secrets:[]}))}},targets:{left:'left',right:'right',third:'third'}},reads:[],dirs:[],goals:[]})}).workflow;
+          checkout:runCheckout('run','a'.repeat(40)),planInIsolate:async()=>({planned:{plan:{plan:{nodes:['left','right','third'].map(id=>({id,target:id,after:[],dependencies:[],secrets:[]}))}}},reads:[],dirs:[],goals:[]})}).workflow;
         const checkout=CI.step('checkout',function*(){const source=yield* CI.Source;return yield* source.checkout()});
         const install=CI.step('install',function*(){const ws=yield* checkout;return yield* ws.exec('pnpm install --offline --frozen-lockfile')});
         return CI.workflow('fanout',function*(){
