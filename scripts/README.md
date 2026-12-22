@@ -3,6 +3,10 @@
 Run `pnpm check` for type checks, lint and the package, docs, example and workflow
 checks. `pnpm lint` runs only the lint.
 
+- `examples.ts` (`pnpm examples [name...]`) runs examples as a host does, without Docker or Cloudflare: queue, land,
+  main, then an empty commit, which must reuse every check. It also copies each
+  one out and installs `effect-ci` packed from this checkout, or `--release <version>` from npm, as a user would. `--against <commit>` runs
+  that commit first, its effect-ci and its examples, shows both side by side, and fails only for what got worse; `--out <folder>` keeps the seconds as JSON.
 - `lint.ts` checks the types of every file and lints it in one Oxlint pass, with [every
   Effect rule as an error](../oxlint.config.ts), and compares the counts with
   `lint-baseline/`. The docs application uses its Astro build; the independent
