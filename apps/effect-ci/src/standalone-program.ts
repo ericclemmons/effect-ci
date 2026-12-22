@@ -300,11 +300,13 @@ const traceInstall = [
   "  o=$(mktemp -d $t/run-XXXXXX) || return 1",
   "  pwd > $o/cwd; [ -z \"${h:-}\" ] || : > $o/branch",
   "  if [ -x /usr/local/bin/effect-ci-trace ]; then",
-  "    if EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh -c \"$1\"; then",
+  "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh -c \"$1\"; c=$?",
+  // `dependencyScripts` ran to its end and asks for an install after it.
+  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ]; then`,
   // What it left running may still write, and its trace is over.
   "      if [ -d /proc/self ]; then ! grep -qs \"EFFECT_CI_INSTALL=$o\" /proc/[0-9]*/environ",
   "      else ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F'; fi || touch $o/running",
-  "      return 0",
+  "      return $c",
   "    fi",
   // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
   "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
@@ -318,7 +320,11 @@ const describeInstall = ["cat > $t/describe.mjs <<'DESCRIBE_END'",
 const [folder, out] = process.argv.slice(2), read = file => { try { return fs.readFileSync(file, "utf8") } catch { return undefined } }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
 // A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
-const folders = new Map(), real = folder => { if (!folders.has(folder)) { let at = folder; try { at = fs.realpathSync(folder) } catch {} folders.set(folder, at) } return folders.get(folder) }
+// A script may look for what isn't there: the nearest folder that is there says where it looked.
+const folders = new Map(), real = folder => {
+  if (!folders.has(folder)) { let at = folder; try { at = fs.realpathSync(folder) } catch { if (path.dirname(folder) !== folder) at = path.join(real(path.dirname(folder)), path.basename(folder)) } folders.set(folder, at) }
+  return folders.get(folder)
+}
 const inside = list => [...new Set(list.filter(file => file.startsWith(root + "/") || file === root).map(file => {
   if (!file.includes("/node_modules/")) return file
   const at = path.join(real(path.dirname(file)), path.basename(file))
