@@ -30,6 +30,8 @@ import * as SlackCard from "./slack-card.ts"
 export { SlackCard }
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
+import type { FailedCheck } from "./plan-checks.ts"
+export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
@@ -43,6 +45,15 @@ export const stepDefinitions = new WeakMap<object, { readonly id: string; readon
 export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean }
 /** Gathers every step a plan asks for, by id: exactly the one the workflow yields, exported or not. */
 export const StepsAsked = Context.Reference<Map<string, AskedStep> | undefined>("@effect-ci/StepsAsked", { defaultValue: () => undefined })
+/** A host asks a plan which checks to run, given those that failed. Undefined: nobody asks. */
+export const ChecksAsked = Context.Reference<ReadonlyArray<FailedCheck> | undefined>("@effect-ci/ChecksAsked", { defaultValue: () => undefined })
+/** How `effect-ci run` ends on a host when its step failed itself, when one the workflow asks for before it did (`--needs`),
+ * and when what it needs did. Node.js and shells use none of these: a crash is never taken for one. */
+export const checkExit = { own: 105, needed: 106, prerequisite: 107 } as const
+/** The steps a run fails with, even where the code goes on without them: a host runs none of them anywhere else. `failed` hears of it. */
+/** How long a host lets the workflow's code take to plan. */
+export const PlanLimit = Context.Reference<number>("@effect-ci/PlanLimit", { defaultValue: () => 60_000 })
+export const StepsNeeded = Context.Reference<{ readonly ids: ReadonlyArray<string>; readonly failed: () => void }>("@effect-ci/StepsNeeded", { defaultValue: () => ({ ids: [], failed: () => {} }) })
 /** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
 export const exportNames = new WeakMap<object, string>()
 /** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */
@@ -177,6 +188,8 @@ export const approvedRequestEnvironmentName = (stepId: string): string => `${app
 /** In a host check's command: a person just approved it. */
 export const approvedRequestPrefix = "EFFECT_CI_APPROVED_REQUEST_"
 
+/** Requests a hosted run told the host about: it goes on once they are answered. No failure, so nothing is rolled back. */
+export const hostedApprovals = new WeakSet<object>()
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"
 

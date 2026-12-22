@@ -36,6 +36,13 @@ $ ci plan
   $ echo cf deploy
 ```
 
+A workflow may only decide by what a step returns, `if (yield* detect) yield* approve`: on a host, deciding by a
+variable that a step sets can skip the approval.
+
+On a host, the steps that passed before the question don't run again after the yes: a deploy goes out once.
+Cleanup such as `Effect.ensuring` runs when the run stops to wait, so don't tear down there a preview you need after
+the yes.
+
 A step that asks for approval never replays whole from a cache, because that
 would skip the question. The work before and after the question replays on its
 own terms.
