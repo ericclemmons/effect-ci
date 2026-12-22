@@ -51,7 +51,8 @@ with Turbo's own scheduler, in one action, and takes no snapshot.
 
 Zero-config CI detects the package manager with `CI.packageManagerOf(workspace)`
 from `package.json#packageManager` or a lockfile, then runs its
-`CI.lockedInstall` command. `CI.fromPackageJson(manifest)` turns package scripts
+`CI.lockedInstall` command. A project without dependencies needs neither: nothing
+is installed. `CI.fromPackageJson(manifest)` turns package scripts
 into selectable actions. An authored workflow names its own install.
 
 [Locked installs](./src/index.ts#symbol=lockedInstall "source")
