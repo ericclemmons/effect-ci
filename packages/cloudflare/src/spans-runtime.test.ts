@@ -62,7 +62,7 @@ test("a run's trace names its steps once, and holds nothing of a failure but tha
     assert.equal(output.kept, "kept")
     assert.match(output.said, /SECRET-IN-OUTPUT/, "the run itself still gets the whole error")
     const trace = await until(spans, body => stepsIn(body).length >= 3)
-    assert.deepEqual(stepsIn(trace), ["checkout run-1 abc123 passed", "install run-1 abc123 failed", "land run-1 abc123 passed"])
+    assert.deepEqual(stepsIn(trace), ["step.do: checkout run-1 abc123 passed", "step.do: install run-1 abc123 failed", "step.do: land run-1 abc123 passed"])
     assert.ok(!trace.includes("SECRET"), "no error text in any span")
   } finally { await runtime.dispose(); await rm(directory, { recursive: true, force: true }) }
 })

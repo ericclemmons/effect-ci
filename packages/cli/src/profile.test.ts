@@ -43,27 +43,35 @@ test("a run is its id or its URL", () => {
   assert.equal(runIdOf("artifacts-x-1"), "artifacts-x-1")
 })
 
-test("a timeline shows the Container's own operations in place of the step that waited for them, and what nothing covers", () => {
-  const timeline = timelineOf("run-1", [
+test("a timeline shows the real calls of a push's runs, the Container's own in place of the step that waited for them, and what nothing covers", () => {
+  const timeline = timelineOf([{ id: "landed", events: [
+    { type: "workflow_queued", timestamp: at(21) },
+    { type: "workflow_running", timestamp: at(22) },
+  ] }, { id: "queue", events: [
     { type: "workflow_queued", timestamp: at(0) },
     { type: "workflow_running", timestamp: at(1) },
     { type: "step_started", timestamp: at(1), stepName: 'file:["test",1,"read"]-1' },
     { type: "step_completed", timestamp: at(11), stepName: 'file:["test",1,"read"]-1' },
     { type: "step_started", timestamp: at(11), stepName: 'command:["test",1]:launch-1' },
     { type: "step_completed", timestamp: at(11.2), stepName: 'command:["test",1]:launch-1',
-      output: { spans: [{ name: "git fetch", start: at(1), end: at(4) }, { name: "setup: pnpm", start: at(6), end: at(11.21) }] } },
+      output: { exec: "pnpm install --frozen-lockfile", spans: [{ name: "git fetch", where: "exec", start: at(1), end: at(4) }, { name: "npm install --global pnpm", where: "exec", start: at(6), end: at(11.21) }] } },
     // The Container's clock is 10 ms ahead: its last part ends after the command began.
     { type: "wait_started", timestamp: at(11.2), stepName: 'command:["test",1]:result-1' },
     { type: "wait_completed", timestamp: at(20), stepName: 'command:["test",1]:result-1' },
+  ] }])
+  assert.deepEqual(timeline.rows.map(row => [row.runId, row.lane, row.where, row.name, row.startMs, row.endMs]), [
+    ["queue", "run", "workflow", "workflow.create → started", 0, 1000],
+    ["queue", "test", "exec", "git fetch", 1000, 4000],
+    ["queue", "test", "workflow", "not covered", 4000, 6000],
+    ["queue", "test", "exec", "npm install --global pnpm", 6000, 11210],
+    ["queue", "test", "exec", "pnpm install --frozen-lockfile", 11200, 20000],
+    ["landed", "run", "workflow", "not covered", 20000, 21000],
+    ["landed", "run", "workflow", "workflow.create → started", 21000, 22000],
   ])
-  assert.deepEqual(timeline.rows.map(row => [row.lane, row.name, row.startMs, row.endMs]), [
-    ["run", "Workflow queued", 0, 1000],
-    ["test", "git fetch", 1000, 4000],
-    ["test", "not covered", 4000, 6000],
-    ["test", "setup: pnpm", 6000, 11210],
-    ["test", "command 1 runs", 11200, 20000],
-  ])
-  assert.equal(timeline.uncoveredMs, 2000)
-  assert.match(renderTimeline(timeline), /░/)
-  assert.match(renderTimeline(timeline), /^total 20\.00 s, not covered: 2\.00 s$/m)
+  assert.equal(timeline.uncoveredMs, 3000)
+  const plain = renderTimeline(timeline)
+  assert.match(plain, /^CI total: 22\.00 s, not covered: 3\.00 s$/m)
+  assert.match(plain, / 8\.80 {2}test {2}exec {6}pnpm install --frozen-lockfile/)
+  assert.ok(!plain.includes("\x1b"))
+  assert.equal(renderTimeline(timeline, { colour: true }).replace(/\x1b\[[\d;]+m/g, ""), plain)
 })

@@ -18,9 +18,10 @@ import * as Redacted from "effect/Redacted"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
-import { setupSpans, type TimedSpan } from "./setup-times.ts"
+import { execLine, setupSpans, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
-export { spanSteps } from "./spans.ts"
+export { span, SpanLog, spanSteps, type SpanAttributes } from "./spans.ts"
+export type { TimedSpan, Where } from "./setup-times.ts"
 import { awaitCapturedCommand, capturedCommand, readCapturedCommand } from "./captured-command.ts"
 import { makeHostAttemptHandler, type HostAttemptHandler } from "./host-attempt.ts"
 export { makeHostAttemptHandler, type HostAttemptHandler, type HostAttemptContext } from "./host-attempt.ts"
@@ -516,7 +517,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         await this.ctx.storage.put(key, { ...record, begun: true, ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
         await this.ctx.storage.sync()
       } }
-      return span("command", { ...this.spans.attributes, "ci.run": launch.instance, "ci.step": stepId }, () =>
+      return span(`exec: ${execLine(launch.command) ?? "a command of the project"}`, { ...this.spans.attributes, "ci.where": "exec", "ci.run": launch.instance, "ci.step": stepId }, () =>
         this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings))
         // Written down first: what follows (reading its trace) may reset this Object.
         .then(async result => {
@@ -738,7 +739,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   private answers(from: MachineSource, instance: ContainerInstance = defaultInstance): Promise<unknown> {
     const started = this.onStarted
     this.upAt = undefined
-    return this.spans.time("machine start (includes image pull)", () => this.container().exec(["true"]).then(run => run.output()))
+    return this.spans.time("exec", "container.start (includes image pull)", () => this.container().exec(["true"]).then(run => run.output()))
       .then(() => {
         this.upAt = Date.now()
         started?.()
@@ -850,7 +851,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const setupStarted = Date.now()
       // Answers once the image is on this machine and running: what is left of the setup's time is the setup's own.
       const up = answers.then(() => this.upAt && this.upAt - setupStarted)
-      const setup = await span("setup", this.spans.attributes, async () => (await container.exec(["/bin/sh", "-c", options.setupCommand!])).output())
+      const setup = await span("exec: setupCommand", { ...this.spans.attributes, "ci.where": "exec" }, async () => (await container.exec(["/bin/sh", "-c", options.setupCommand!])).output())
       this.spans.add(...setupSpans(decoder.decode(setup.stdout), Date.now()))
       if (setup.exitCode !== 0)
         throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
@@ -906,13 +907,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   private async waitUntilReady(options: WorkspaceContainerOptions): Promise<void> {
     if (options.startCommand) {
-      const started = await this.spans.time("start command", async () => (await this.container().exec(["/bin/sh", "-c", options.startCommand!])).output(), this.up)
+      const started = await this.spans.time("exec", "startCommand", async () => (await this.container().exec(["/bin/sh", "-c", options.startCommand!])).output(), this.up)
       if (started.exitCode !== 0)
         throw new Error(`Container start command failed: ${(decoder.decode(started.stderr) || decoder.decode(started.stdout)).slice(-2000)}`)
     }
     if (!options.readyCommand) return
 
-    const ready = await this.spans.time("ready check", () => this.run(containerShell(options.readyCommand!, options), undefined, options), this.up)
+    const ready = await this.spans.time("exec", "readyCommand", () => this.run(containerShell(options.readyCommand!, options), undefined, options), this.up)
 
     if (ready.exitCode !== 0) {
       throw new Error(ready.stderr || ready.stdout || "Container readiness check failed")
@@ -1284,7 +1285,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // One exec, not four: right after a fast snapshot restore each exec round trip is slow, and the
     // first git request reached the Worker ~2.2 s after the start (DOG-1). It runs while the
     // host's outbound proxy is set up. It persists the canonical, token-free source identity.
-    const prepare = () => this.spans.time("git init", () => this.run(["sh", "-c", [
+    const prepare = () => this.spans.time("exec", "git init", () => this.run(["sh", "-c", [
       'T="$1"; R="$2"; shift 2',
       "command -v git >/dev/null || exit 3",
       // An empty repository, not a clone: the shallow fetch below brings the one commit.
@@ -1323,11 +1324,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const existing = prepared.stdout.includes("existing")
       lap("init")
       // No tag following: it is one more round-trip to the server (ls-refs, ~0.5 s).
-      const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.spans.time("git fetch", () => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit]))
+      const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.spans.time("exec", ["git fetch --no-tags", ...depth].join(" "), () => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit]))
       // A restored workspace (a snapshot with a checkout) already holds an ancestor:
       // pinned as the baseline ref, the fetch below brings only the commits after it.
       const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
-      const baseline = !existing ? await this.spans.time("find a commit to fetch from", () => baselineChoice) : undefined
+      const baseline = !existing ? await this.spans.time("worker", "checkoutBaseline", () => baselineChoice) : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
       // The baseline needs a ref: Git only offers what refs point at as `have` (FETCH_HEAD alone
@@ -1345,7 +1346,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       lap("fetch")
       // Revoke before checking out project-controlled files or running any hooks.
       this.gitCheckout = undefined
-      const checkout = await this.spans.time("git checkout", () => this.run([
+      const checkout = await this.spans.time("exec", "git checkout --force FETCH_HEAD", () => this.run([
         "git",
         ...gitPolicy,
         "-C",
@@ -1364,9 +1365,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // only the declared cache directories; stale outputs and dependencies go away.
       // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
       // kept only when this checkout has that exact lockfile, so its install has nothing to do.
-      const baked = (await this.spans.time("look for installed packages in the image", () => this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker]))).exitCode === 0
+      const baked = (await this.spans.time("exec", "sha256sum <lockfile>", () => this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker]))).exitCode === 0
       if (baked) ms.baked = 1
-      const clean = await this.spans.time("git clean", () => this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths)))
+      const clean = await this.spans.time("exec", "git clean -ffdx", () => this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths)))
       if (clean.exitCode !== 0) {
         throw new Error(clean.stderr || clean.stdout || "git clean failed")
       }
@@ -2242,7 +2243,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
-                return { spans: spans ?? [] }
+                const exec = execLine(command)
+                return { ...(exec ? { exec } : {}), spans: spans ?? [] }
               })
               try {
                 return (await options.step.waitForEvent<CheckOutcome>(`${at}:result`,

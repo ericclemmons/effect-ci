@@ -79,7 +79,7 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   assert.deepEqual(events, ["start", "setup done", "checkout"]);
   // What it did, for `--profile`; taken once.
   const names = () => (fork as any).spans.take().map((span: { name: string }) => span.name);
-  assert.deepEqual(names(), ["machine start (includes image pull)", "measure the machine"]);
+  assert.deepEqual(names(), ["container.start (includes image pull)", "measure the machine"]);
   assert.deepEqual(names(), []);
   await Promise.all(background);
 });
@@ -108,23 +108,23 @@ test("a check's machine start, setup items and Git commands each have a time in 
     storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, sync: async () => {}, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
       put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } }) as any;
   try {
-    const options = { loginShell: false, setupCommand: timedSetup([["git", "sleep 0.2; echo SECRET"], ["pnpm", "sleep 0.3"]]) }, began = Date.now();
+    const options = { loginShell: false, setupCommand: timedSetup([["apt-get install git", "sleep 0.2; echo SECRET"], ["npm install --global pnpm", "sleep 0.3"]]) }, began = Date.now();
     await fork.startFork("live:1", source, git("rev-parse", "HEAD"), options);
     await fork.checkoutFork("live:1", source, git("rev-parse", "HEAD"), workspace, options);
     const spans = await fork.launchCheck({ id: "one", instance: "run-1", command: "echo SECRET", cwd: workspace, stepId: "test", root: workspace }, undefined, undefined, options);
     const launched = Date.now();
     await Promise.all(background);
     assert.equal(await readFile(join(workspace, "a.txt"), "utf8"), "a");
-    for (const name of ["machine start (includes image pull)", "setup: git", "setup: pnpm", "git init", "git fetch", "git checkout", "git clean"])
+    for (const name of ["container.start (includes image pull)", "apt-get install git", "npm install --global pnpm", "git init", "git fetch --no-tags --depth=1", "git checkout --force FETCH_HEAD", "git clean -ffdx"])
       assert.equal(spans.filter((span: any) => span.name === name).length, 1, `${name} in ${JSON.stringify(spans)}`);
     const { machine } = spans.find((span: any) => span.machine);
     assert.deepEqual([machine.cpus, machine.size, machine.from], [4, "standard-4", "its image, nothing prepared"]);
     assert.ok(!JSON.stringify(spans).includes("SECRET") && !JSON.stringify(spans).includes(root));
-    const timeline = timelineOf("run-1", [{ type: "step_started", timestamp: began, stepName: 'file:["test",1,"read"]-1' },
-      { type: "step_completed", timestamp: launched, stepName: 'command:["test",1]:launch-1', output: { spans } }]);
-    t.diagnostic(renderTimeline(timeline, 10));
+    const timeline = timelineOf([{ id: "run-1", events: [{ type: "step_started", timestamp: began, stepName: 'file:["test",1,"read"]-1' },
+      { type: "step_completed", timestamp: launched, stepName: 'command:["test",1]:launch-1', output: { spans } }] }]);
+    t.diagnostic(renderTimeline(timeline, { leastMs: 10 }));
     // How much of it a loaded machine leaves uncovered varies; that most of it isn't, doesn't.
-    assert.ok(timeline.uncoveredMs < timeline.totalMs / 2, renderTimeline(timeline, 0));
+    assert.ok(timeline.uncoveredMs < timeline.totalMs / 2, renderTimeline(timeline, { leastMs: 0 }));
   } finally { await Promise.all(background); await rm(root, { recursive: true, force: true }); }
 });
 

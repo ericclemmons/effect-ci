@@ -1,7 +1,7 @@
 import { layer } from "@effect/platform-cloudflare/CloudflareTracer"
 import * as Effect from "effect/Effect"
 import type { MachineFacts } from "./machine-facts.ts"
-import type { TimedSpan } from "./setup-times.ts"
+import type { TimedSpan, Where } from "./setup-times.ts"
 
 /** What a span may say besides its name and whether it passed: ids and names, never a command, its output, an address or a token. */
 export interface SpanAttributes {
@@ -9,6 +9,7 @@ export interface SpanAttributes {
   readonly "ci.commit"?: string
   readonly "ci.run"?: string
   readonly "ci.step"?: string
+  readonly "ci.where"?: Where
 }
 const machineAttributes = (facts: MachineFacts | undefined) =>
   Object.fromEntries(Object.entries(facts ?? {}).map(([name, value]) => [`ci.machine.${name}`, value]))
@@ -38,20 +39,20 @@ export class SpanLog {
   add(...spans: ReadonlyArray<TimedSpan>): void { this.spans.push(...spans) }
 
   /** `from`: what it had to wait for first ended then (a command sent to a machine that is still starting). */
-  async time<A>(name: string, work: () => Promise<A>, from: () => number | undefined = () => undefined): Promise<A> {
+  async time<A>(where: Where, name: string, work: () => Promise<A>, from: () => number | undefined = () => undefined): Promise<A> {
     const asked = Date.now()
-    try { return await span(name, this.attributes, work) }
+    try { return await span(name, { ...this.attributes, "ci.where": where }, work) }
     finally {
       const end = Date.now()
-      this.add({ name, start: Math.min(end, Math.max(asked, from() ?? 0)), end })
+      this.add({ name, where, start: Math.min(end, Math.max(asked, from() ?? 0)), end })
     }
   }
 
   /** Asks a machine that just started what it is. */
   async measure(facts: () => Promise<MachineFacts | undefined>): Promise<void> {
     const start = Date.now()
-    const machine = await span("measure the machine", this.attributes, facts, found => found).catch(() => undefined)
-    this.add({ name: "measure the machine", start, end: Date.now(), ...(machine ? { machine } : {}) })
+    const machine = await span("measure the machine", { ...this.attributes, "ci.where": "exec" }, facts, found => found).catch(() => undefined)
+    this.add({ name: "measure the machine", where: "exec", start, end: Date.now(), ...(machine ? { machine } : {}) })
   }
 
   take(): ReadonlyArray<TimedSpan> { return this.spans.splice(0) }
@@ -65,7 +66,7 @@ export const spanSteps = <Step>(step: Step, attributes: SpanAttributes): Step =>
   const steps = step as unknown as Steps
   return {
     do: (name: string, ...rest: ReadonlyArray<unknown>) => steps.do(name, ...rest.map(given => typeof given === "function"
-      ? (...args: ReadonlyArray<unknown>) => span(name, attributes, async () => given(...args) as unknown) : given)),
+      ? (...args: ReadonlyArray<unknown>) => span(`step.do: ${name}`, { ...attributes, "ci.where": "step.do" }, async () => given(...args) as unknown) : given)),
     sleep: (name: string, ...rest: ReadonlyArray<unknown>) => steps.sleep(name, ...rest),
     sleepUntil: (name: string, ...rest: ReadonlyArray<unknown>) => steps.sleepUntil(name, ...rest),
     waitForEvent: (name: string, ...rest: ReadonlyArray<unknown>) => steps.waitForEvent(name, ...rest),

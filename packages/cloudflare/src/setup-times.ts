@@ -1,9 +1,13 @@
 import type { MachineFacts } from "./machine-facts.ts"
 
+/** Where a call's time is spent. */
+export type Where = "mac" | "network" | "worker" | "step.do" | "exec" | "workflow"
 /** One operation's time, on the host's clock. Kept in a Workflow step's result, for `--profile`:
  * Cloudflare's spans can't be given a time afterwards, or outlive a restart. */
 export interface TimedSpan {
+  /** The real call (`git fetch --no-tags`, `artifacts.createToken`), never a value it was given. */
   readonly name: string
+  readonly where: Where
   readonly start: number
   readonly end: number
   /** Once for each machine, on the span that measured it. */
@@ -22,5 +26,15 @@ export const setupSpans = (stdout: string, end: number): ReadonlyArray<TimedSpan
   const marks = [...stdout.matchAll(/^effect-ci-setup (\d+) (.+)$/gm)].map(match => ({ at: Number(match[1]), item: match[2]! }))
   const last = marks.at(-1)
   if (last?.item !== setupDone) return []
-  return marks.slice(0, -1).map((mark, index) => ({ name: `setup: ${mark.item}`, start: end - (last.at - mark.at), end: end - (last.at - marks[index + 1]!.at) }))
+  return marks.slice(0, -1).map((mark, index) => ({ where: "exec" as const, name: mark.item, start: end - (last.at - mark.at), end: end - (last.at - marks[index + 1]!.at) }))
+}
+
+/** What `--profile` calls a command: its real line, when the host wrote it. A project's own command is only
+ * counted: by now its line holds the values `ci.ts` put in it, and one can be a secret. */
+export const execLine = (command: string): string | undefined => {
+  const own = /^# effect-ci ((?:run|plan)\b[^\n]*)\n/.exec(command)
+  if (own) return `ci ${own[1]}`
+  // The host's install: its first command, without what the host puts around it (standalone-program.ts projectInstall).
+  if (command.startsWith("# effect-ci install\n")) return /\|\| \{ (.+?)(?: && .*)?; exit \$\?; \}/.exec(command)?.[1]
+  return /^cat > \/tmp\/effect-ci-trusted-evidence\.json(?= )/.exec(command)?.[0]
 }
