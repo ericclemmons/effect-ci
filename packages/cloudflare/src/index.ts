@@ -461,11 +461,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     })
     if (!fresh) return
     this.launching.add(key)
+    this.stopped = undefined
     if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
     const { command, cwd, stepId, root } = launch
     // `CI.env` bindings: visible to the command only, redacted from its output (run).
     // Its command writes its result into `capture`, which a next incarnation reads (resumeLaunches).
-    const execute = (text: string) => {
+    const execute = async (text: string) => {
+      if (this.stopped) throw new Error(this.stopped)
       this.checkCapture = capture
       return this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
         .finally(() => { this.checkCapture = undefined })
@@ -484,7 +486,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
           }
         } } satisfies SupersedeRun
         return checkOutcome(supersede ? await runSuperseded(supersede, {
-          stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
+          stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           interrupt: reason => this.interrupt(reason),
         }) : await execute(command))
@@ -970,6 +972,16 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const container = this.container()
     if (container.running) await container.destroy(reason)
   }
+
+  /** For a run that ended: nothing of it runs here once this returns, nor starts later. */
+  async stopCheck(reason: string): Promise<void> {
+    this.stopped = reason
+    // A start still on its way would come up after its destroy.
+    if (this.forking) await within(this.forking.done.catch(() => undefined), this.stopTimeout)
+    await within(this.interrupt(reason), this.stopTimeout)
+    if (this.container().running) throw new Error("Its Container still runs")
+  }
+  private stopped: string | undefined
 
   /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
   async release(reason: string): Promise<void> {

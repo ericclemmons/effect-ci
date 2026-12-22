@@ -177,7 +177,7 @@ for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last"
 for (const deploys of [true, false]) test(`a run stopped from outside never holds up a later one: ${deploys ? "a deploy waiting its turn" : "a check waiting for its result"}`, async () => {
   const main = newState(), asked: string[] = []
   const start = (run: string, commit: string, alive: boolean, execute: () => Promise<CheckResult>, forced = false) => runSuperseded({ ...branch(main, "main"), forced,
-    ...(deploys ? { landed: async () => ["c3", "c2"] } : {}), alive: async name => { asked.push(name); return alive } }, {
+    ...(deploys ? { landed: async () => ["c3", "c2"] } : {}), alive: async name => { if (name === "stopped") asked.push(name); return name !== "stopped" || alive } }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
     readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
@@ -187,9 +187,10 @@ for (const deploys of [true, false]) test(`a run stopped from outside never hold
   void start("stopped", "c2", true, () => new Promise(() => {}), true)
   await new Promise(resolve => setTimeout(resolve, 20))
   await main.push("c3")
+  asked.length = 0
   assert.equal((await start("next", "c3", false, passes)).exitCode, 0)
   assert.deepEqual(asked, ["stopped"], "asked once, not polled")
-  assert.ok((await main.timeline()).some(line => line.includes("stopped without saying so") || line.includes("run stopped ended without its result")))
+  assert.ok((await main.timeline()).some(line => line.includes("run stopped was stopped, and so is its Container")))
 })
 
 for (const deploys of [true, false]) test(`its run is stopped while a later one waits: starting the step again lets both go on: ${deploys ? "a deploy" : "a check"}`, async () => {

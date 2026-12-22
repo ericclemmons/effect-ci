@@ -450,22 +450,16 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
   });
 };
 
-/** A plan that failed with CI_IMAGE_REQUIRED fails its step with the same message: the host's
- * inRequiredImage reads it and runs the whole run again in that image. */
+/** The run ended because its plan asks for a CI.image. The message only says so: the host acts on `askImage`. */
 export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ readonly message: string }> {}
+/** A plan's request for another image, and the checks that passed before it: they needn't run again there. */
+export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string> }
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
-export const imageRequired = (planned: unknown): Effect.Effect<void, PlanImageRequired> => {
+/** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
+export const imageAsked = (planned: unknown): string | undefined => {
   const message = planError(planned);
-  return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? Effect.fail(new PlanImageRequired({ message })) : Effect.void;
-};
-
-/** A run whose checks passed asks for its image with this line after the message: the steps that needn't run again there. */
-const checkedMarker = "\nCI_IMAGE_CHECKED: ";
-export const checkedBefore = (error: unknown): ReadonlyArray<string> => {
-  const message = error instanceof Error ? error.message : String(error), at = message.lastIndexOf(checkedMarker);
-  if (at < 0) return [];
-  try { return (JSON.parse(message.slice(at + checkedMarker.length).split("\n")[0]!) as ReadonlyArray<unknown>).filter(step => typeof step === "string"); } catch { return []; }
+  return typeof message === "string" && message.includes("CI_IMAGE_REQUIRED:") ? message : undefined;
 };
 
 /** The checks that run in the run's first image although a later step asks for its own (`CI.image` inside a step): those
@@ -512,8 +506,11 @@ export interface StandaloneOptions {
   /** The commit as each check checks it out, in its own Container: the run needs no checkout of its
    * own unless its plan falls back to a Container. Undefined: checks share the run's checkout. */
   readonly checkout?: CI.Workspace;
-  /** The checks that passed before the run started again in its CI.image (`checkedBefore`): they don't run again. */
+  /** The checks that passed before the run started again in its CI.image (`ImageAsk.checked`): they don't run again. */
   readonly checked?: ReadonlyArray<string>;
+  /** Called when the run's plan asks for a CI.image and every check before it passed, just before the run fails.
+   * The one way the host learns of it: a command can print anything into the run's error. */
+  readonly askImage?: (ask: ImageAsk) => void;
   /** Frees the run's own Container once a plan that needed one is made. Never throws. */
   readonly releasePlan?: () => Promise<void>;
   /** Plans the project with no Container (plan-isolate.ts): planScript's output and what it read, or
@@ -710,7 +707,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, isolated.goals, options.event);
         if (before.length) return { checks: before, image: asked as string };
       }
-      yield* imageRequired(isolated.planned);
+      if (imageAsked(isolated.planned)) return { image: imageAsked(isolated.planned)! };
       const checks = plannedChecks(isolated.planned, isolated.goals, options.event);
       if (!checks?.length) {
         // It exports no step to run on its own: it runs whole, with nothing left to plan.
@@ -753,11 +750,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // install (seconds, not the install's minute). One that imports the project's own
       // dependencies fails to load; it plans again once they are installed.
       let plan = yield* planIn(unInstalled);
-      // The workflow runs in a CI.image: fail now, so the host starts the run again in that image,
+      // The workflow runs in a CI.image: stop here, so the host starts the run again in that image,
       // before anything runs in this one (host-images.ts).
-      yield* imageRequired(plan);
+      if (imageAsked(plan)) return { image: imageAsked(plan)!, ...noticed };
       if (!plannedChecks(plan, goals, options.event)) plan = yield* planIn(installed = yield* install(repository));
-      yield* imageRequired(plan);
+      if (imageAsked(plan)) return { image: imageAsked(plan)!, ...noticed };
       const checks = plannedChecks(plan, goals, options.event);
       declared = planSecrets(plan);
       if (checks?.length) {
@@ -804,6 +801,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planned = yield* project;
       // No checks: the plan's Container ran the whole workflow, and is done too.
       if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
+      const { image } = planned;
+      const ask = (checked: ReadonlyArray<string>) => Effect.suspend(() => {
+        options.askImage?.({ message: image!, checked });
+        return Effect.fail(new PlanImageRequired({ message: image! }));
+      });
+      if (image && !planned.checks) return yield* ask([]);
       if (!planned.checks) return;
       // Those that passed in the run's first image, before it started again in this one.
       const passed = new Set(options.checked);
@@ -815,7 +818,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
       yield* Effect.forEach(checks, check => checkAction(check, all), { discard: true });
-      if (planned.image) yield* new PlanImageRequired({ message: `${planned.image}${checkedMarker}${JSON.stringify(checks.map(check => check.stepId))}` });
+      if (image) yield* ask(checks.map(check => check.stepId));
     }),
   };
 }

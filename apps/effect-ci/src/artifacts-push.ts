@@ -425,10 +425,18 @@ export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanc
   return state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
 };
 
-/** Whether a run is over, however it ended, or is gone. Not when its status can't be read. */
+/** Whether a run is over, however it ended, or is gone. Throws when it can't tell: a run that may still
+ * deploy never counts as over. */
 export const runEnded = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
-  const state = await runState(workflow, instanceId);
-  return state === undefined || ["complete", "errored", "terminated"].includes(state);
+  let instance: WorkflowInstance;
+  try { instance = await workflow.get(instanceId); }
+  catch (error) {
+    if (String(error).includes("instance.not_found")) return true;
+    throw error;
+  }
+  const { status } = await instance.status();
+  if (status === "unknown") throw new Error("Its status is unknown");
+  return ["complete", "errored", "terminated"].includes(status);
 };
 
 /** runOutcome, telling a run paused on `waitForEvent` (an approval) from one still working. */

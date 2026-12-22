@@ -96,10 +96,9 @@ test("whoever was removed from the host on Cloudflare stays out, on its own next
   assert.deepEqual(landing.settings.operators, [a], landing.stderr);
   assert.match(landing.stderr, /changed on Cloudflare, and stays that way: a@example\.invalid; not let back in: b@example\.invalid/);
   assert.deepEqual(setup({}, removed).settings.operators, [a]);
-  // Only --email changes it, and says how.
+  // Only --email changes it (host-access.test.ts: and says how, once it did).
   const asked = setup({ EFFECT_CI_OPERATOR_EMAILS: `${b},${c}`, EFFECT_CI_OPERATORS_CHOSEN: "1" }, removed);
   assert.deepEqual(asked.settings.operators, [b, c]);
-  assert.match(asked.stderr, /becomes: b@example\.invalid, c@example\.invalid; added b@example\.invalid, c@example\.invalid; removed a@example\.invalid/);
 });
 
 test("access setup can't write the same again stops it; a renamed application or policy doesn't", () => {
