@@ -518,28 +518,9 @@ When others push to main too, commits wait in line, and the host rebases one tha
 was built on an older main. [`ci merge`](../../packages/cli/README.md#land-on-main)
 squashes a whole branch into one commit and lands it.
 
-## 11. Clean up
-
-Delete the app, then the host. `ci teardown` alone only lists what it would delete:
-
-```console frame="terminal"
-$ cf workers delete walkthrough
-$ ci teardown
-These projects lose their host:
-  walkthrough
-Host effect-ci-walkthrough would remove:
-…
-$ ci teardown --yes
-```
-
-That deletes the host, its sign-in page and both API tokens. The code you pushed stays in
-your account ([what stays](../../apps/effect-ci/SELF-HOST.md#remove-the-host)).
-
-Using another Effect CI host too? `ci login <its address>` makes it the default again.
-
 ## Optional: keep GitHub
 
-Do this before step 11, while the host is up. Your code and pull requests stay on
+Your code and pull requests stay on
 GitHub; the host is the check that decides. Put the project on GitHub, with the
 [GitHub Actions example](../github-actions-bridge)'s workflow and its check required:
 
@@ -572,6 +553,33 @@ $ gh pr merge --squash
 $ ci profile
 …
 ```
+
+## 11. Clean up
+
+Delete the app, then the host. `ci teardown` alone only lists what it would delete:
+
+```console frame="terminal"
+$ cf workers delete walkthrough
+$ ci teardown
+These projects lose their host:
+  walkthrough
+Host effect-ci-walkthrough would remove:
+…
+$ ci teardown --yes
+```
+
+That deletes the host, its sign-in page and both API tokens. The code you pushed stays in
+your account ([what stays](../../apps/effect-ci/SELF-HOST.md#remove-the-host)).
+
+Did the optional GitHub part? Undo it there too:
+
+```sh
+gh secret delete CF_ACCESS_CLIENT_ID && gh secret delete CF_ACCESS_CLIENT_SECRET
+gh variable delete EFFECT_CI_REMOTE_URL
+gh api repos/{owner}/{repo}/rulesets --jq '.[] | select(.name == "Effect CI") | .id' | xargs -I % gh api -X DELETE repos/{owner}/{repo}/rulesets/%
+```
+
+Using another Effect CI host too? `ci login <its address>` makes it the default again.
 
 ## Next
 
