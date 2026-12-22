@@ -1039,6 +1039,7 @@ export const main = async (
   workflowPath: string = resolve(process.cwd(), ".agents/ci.ts"),
 ): Promise<ExitCode> => {
   let format: OutputFormat = detectedFormat()
+  CIInternal.nameSteps(program.steps ?? {})
   const logs: StepLog[] = []
   // What a failed run reports beside its error: the plan as far as it got, and the question it stopped on.
   let failedPlan: CI.WorkflowPlan | undefined

@@ -259,6 +259,9 @@ type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always">>;
 
 interface PlanNodeShape {
   readonly id: string;
+  readonly target?: unknown;
+  readonly required?: boolean;
+  readonly loose?: ReadonlyArray<string>;
   readonly dependencies: ReadonlyArray<string>;
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
@@ -427,29 +430,22 @@ export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project work
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`
- * the run's): the project's plan (`effect-ci plan --format=json`), and the action
- * each exported target (`effect-ci list`) selects, from that target's own plan. */
+ * the run's): the project's plan (`effect-ci plan --format=json`). */
 export const planScript = `import { exec } from "node:child_process"
-const run = args => new Promise(resolve => exec(process.env.R + " " + args + " " + process.env.FLAGS + " --format=json",
-  { maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => { try { resolve(JSON.parse(stdout)) } catch { resolve(undefined) } }))
-const [plan, list] = await Promise.all([run("plan " + process.env.GOALS), run("list")])
-const names = (list?.targets ?? []).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name))
-const targets = await Promise.all(names.map(async name => {
-  const own = await run("plan " + name)
-  const nodes = own?.ok ? own.plan?.nodes ?? [] : []
-  const consumed = new Set(nodes.flatMap(node => node.dependencies))
-  const roots = nodes.filter(node => !consumed.has(node.id))
-  return [name, roots.length === 1 ? roots[0].id : undefined]
-}))
-process.stdout.write(JSON.stringify({ plan, targets: Object.fromEntries(targets.filter(([, id]) => id)) }))`;
+exec(process.env.R + " plan " + process.env.GOALS + " " + process.env.FLAGS + " --format=json", { maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => {
+  let plan
+  try { plan = JSON.parse(stdout) } catch {}
+  process.stdout.write(JSON.stringify({ plan }))
+})`;
 
-/** The checks to fork from a project's plan (`planScript`'s output): the requested
- * goals (every action, without goals) that no other requested one runs on its way.
+/** The checks to fork from a project's plan (`planScript`'s output): every step the
+ * goals ask for that no other one runs on its way.
  * Each runs its own prerequisites in its own Container, as a GitHub job does. A
  * rollback runs only inside its own action's run. Undefined when there is no plan (`planFailure`),
- * or a check is no target `effect-ci run` can select (its action isn't exported). */
-export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
-  const { plan, targets = {} } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } }; readonly targets?: Record<string, unknown> };
+ * or a check can't run by itself: ci.ts doesn't export that very step (PlanNode.target). An exported
+ * workflow that ends in it never stands in for it: that workflow may skip it, or let it fail. */
+export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
+  const { plan } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } };
   const nodes = plan?.plan?.nodes;
   if (planFailure(planned) !== undefined || !Array.isArray(nodes)) return undefined;
   const byId = new Map<string, PlanNodeShape>();
@@ -457,41 +453,42 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
     if (typeof node?.id !== "string" || !Array.isArray(node.dependencies) || !Array.isArray(node.after)) return undefined;
     byId.set(node.id, node);
   }
-  const names = new Map<string, string>();
-  for (const [name, id] of Object.entries(targets))
-    if (typeof id === "string" && targetName.test(name) && (!names.has(id) || name === id)) names.set(id, name);
-  const closures = new Map<string, ReadonlySet<string>>();
-  const closure = (id: string): ReadonlySet<string> => {
-    let found = closures.get(id);
+  const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && targetName.test(target) ? target : undefined; };
+  const closures = new Map<string, ReadonlySet<string>>(), firmClosures = new Map<string, ReadonlySet<string>>();
+  /** What `id` runs on its way; with `firm`, without what it may skip or let fail. */
+  const closure = (id: string, firm = false): ReadonlySet<string> => {
+    const known = firm ? firmClosures : closures;
+    let found = known.get(id);
     if (found) return found;
     const seen = new Set<string>();
     const visit = (next: string) => {
       if (seen.has(next)) return;
       seen.add(next);
-      for (const dependency of byId.get(next)?.dependencies ?? []) visit(dependency);
+      const { dependencies = [], loose = [] } = byId.get(next) ?? {};
+      for (const dependency of dependencies) if (!firm || !loose.includes(dependency)) visit(dependency);
     };
     visit(id);
-    closures.set(id, found = seen);
+    known.set(id, found = seen);
     return found;
   };
-  const byName = new Map([...names].map(([id, name]) => [name, id] as const));
   // The plan lists every step with its `CI.when` condition; `effect-ci run <target>` runs
   // a target whatever its condition. A step whose condition this run's event fails (a
   // deploy on a branch or a merge-queue candidate) is no check here: the workflow skips it.
   const skipped = (id: string) => !!event && !!byId.get(id)?.condition && !CIInternal.matchesCondition(byId.get(id)!.condition!, event);
-  const requested = (goals.length ? goals.map(goal => byName.get(goal) ?? goal) : [...byId.keys()])
-    .filter(id => byId.has(id) && !byId.get(id)!.rollbackFor && !skipped(id));
-  const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id)));
-  if (!leaves.length || leaves.some(id => !names.has(id))) return undefined;
+  const requested = [...byId.keys()].filter(id => !byId.get(id)!.rollbackFor && !skipped(id));
+  const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
+    // One the workflow asks for itself isn't proven by a check that may go on without it.
+    (byId.get(id)!.required !== true || (byId.get(other)!.optional !== true && closure(other, true).has(id)))));
+  if (!leaves.length || leaves.some(id => !targetOf(id))) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
   return leaves.map(id => {
     const own = closure(id);
-    const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !own.has(node)));
+    const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !closure(id, true).has(node)));
     const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
-    return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
+    return { target: targetOf(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
       ...(untraced ? { untraced: true as const } : {}),
       ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, own),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
@@ -562,8 +559,8 @@ export const imageAsked = (planned: unknown): string | undefined => {
 /** The checks that run in the run's first image although a later step asks for its own (`CI.image` inside a step): those
  * every other check waits for, and no other check runs on its own way (its Container's image would have to match). What
  * passed them in that image counts, as on any run. `planned` is the whole plan, made as if in the image asked for. */
-export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string>, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> => {
-  const all = plannedChecks(planned, goals, event) ?? [];
+export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> => {
+  const all = plannedChecks(planned, event) ?? [];
   let before = all.filter(check => !imaged.includes(check.target));
   for (let count = -1; count !== before.length;) {
     count = before.length;
@@ -853,13 +850,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const image = typeof asked === "string" ? /"(image-[0-9a-f]{12})"/.exec(asked)?.[1] : undefined;
       if (image && imaged) {
         const whole = yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", image).catch(() => ({ refused: "" })));
-        const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, isolated.goals, options.event);
+        const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, options.event);
         if (before.length) return { checks: before, image: asked as string };
       }
       if (imageAsked(isolated.planned)) return { image: imageAsked(isolated.planned)! };
       const failure = planFailure(isolated.planned);
       if (failure !== undefined) return yield* planFailed(failure, versions);
-      const checks = plannedChecks(isolated.planned, isolated.goals, options.event);
+      const checks = plannedChecks(isolated.planned, options.event);
       if (!checks?.length) {
         // It exports no step to run on its own: it runs whole, with nothing left to plan.
         yield* Effect.logInfo("planned with no Container: no check is an exported step, so the whole workflow runs here");
@@ -905,11 +902,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // The workflow runs in a CI.image: stop here, so the host starts the run again in that image,
       // before anything runs in this one (host-images.ts).
       if (imageAsked(plan)) return { image: imageAsked(plan)!, ...skipped };
-      if (!plannedChecks(plan, goals, options.event)) plan = yield* planIn(installed = yield* install(repository));
+      if (!plannedChecks(plan, options.event)) plan = yield* planIn(installed = yield* install(repository));
       if (imageAsked(plan)) return { image: imageAsked(plan)!, ...skipped };
       const failure = planFailure(plan);
       if (failure !== undefined) return yield* planFailed(failure, versions);
-      const checks = plannedChecks(plan, goals, options.event);
+      const checks = plannedChecks(plan, options.event);
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan);
       if (checks?.length) {

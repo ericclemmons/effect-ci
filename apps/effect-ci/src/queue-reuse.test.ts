@@ -96,7 +96,7 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
-  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] }] } }, targets: { ship: "ship" } });
+  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", target: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] }] } } });
   let runs = 0;
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
@@ -308,7 +308,7 @@ const branching = () => {
     const revision = commit(files), ran: string[] = [];
     if (lands) landed.unshift(revision);
     await run({ repository: url, revision, ref: `refs/heads/${name}` }, {
-      plan: () => JSON.stringify({ plan: { plan: { nodes: nodes.map(node => ({ ...node, ...(always ? { always } : {}) })) } }, targets: { checkA: "check-a", checkB: "check-b" } }),
+      plan: () => JSON.stringify({ plan: { plan: { nodes: nodes.map(node => ({ ...node, target: node.id === "check-a" ? "checkA" : "checkB", ...(always ? { always } : {}) })) } } }),
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version },
       store: { landed: async (_repo: string, branch: string, commit: string) => branch === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
@@ -364,7 +364,7 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 test("a check named after something every object has runs, and passes, like any other", async () => {
   const names = ["constructor", "toString"], ran: string[] = [];
   const { failure, output } = await run({ repository: "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", revision: "a".repeat(40), ref: "refs/heads/main" }, {
-    plan: () => JSON.stringify({ plan: { plan: { nodes: names.map(id => ({ id, dependencies: [], after: [] })) } }, targets: Object.fromEntries(names.map(id => [id, id])) }),
+    plan: () => JSON.stringify({ plan: { plan: { nodes: names.map(id => ({ id, target: id, dependencies: [], after: [] })) } } }),
     environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme" }, onLaunch: async ({ stepId, command }) => { if (command.includes("# effect-ci run")) ran.push(stepId); },
   }, "names");
   assert.equal(failure, undefined, String(failure));
