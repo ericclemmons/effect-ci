@@ -81,9 +81,6 @@ const undoOf = (error: CI.CommandError): ReadonlyArray<string> => {
 
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
-/** The operating system release of the host's own images: what a pass keeps of them. They are built again with security
- * patches, and nothing runs again for that; a new release runs every check again. */
-export const systemRelease = "debian-trixie";
 
 export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alpha"] as const;
 
