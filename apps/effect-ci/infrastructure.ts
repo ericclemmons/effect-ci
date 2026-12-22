@@ -80,7 +80,7 @@ const hostVersion = (source: HostSource): string => {
  * older than the live host is refused. */
 export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean } = {}) => {
   const login = await cloudflareLogin()
-  let access: SignIn | undefined, worker = false
+  let access: SignIn | undefined, worker = false, containersToken: boolean | undefined
   if (options.host) {
     const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
     if (options.source) {
@@ -90,13 +90,14 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     keepSettings(process.env, live.settings)
     access = live.access
     worker = live.worker
+    if (options.source) containersToken = live.containersToken
     if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
     process.env.EFFECT_CI_LIVE_IMAGES = JSON.stringify(live.images)
   }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
     if (deployFromMain()) await assertCanCreateTokens(login.token, process.env.CLOUDFLARE_API_TOKEN ? "token" : "login")
-    else if (!await containersTokenAllowed(login.token, login.accountId)) process.env.EFFECT_CI_CONTAINERS_TOKEN = "off"
+    else if (!await containersTokenAllowed(login.token, login.accountId, containersToken)) process.env.EFFECT_CI_CONTAINERS_TOKEN = "off"
     process.env.EFFECT_CI_TOKEN_ISSUER = login.token
   }
   process.env.CLOUDFLARE_API_TOKEN = login.token

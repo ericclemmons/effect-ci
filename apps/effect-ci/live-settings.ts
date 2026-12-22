@@ -32,6 +32,8 @@ export interface LiveHost {
   readonly applicationId?: string
   /** The `CI.image`s it holds, of every repository on it. */
   readonly images: ReadonlyArray<LiveImage>
+  /** It has the account API token a plain setup creates (containers-token.ts). */
+  readonly containersToken?: boolean
 }
 /** `mfa`: naming who may sign in doesn't make it writable either. */
 export type SignIn = { readonly emails: ReadonlyArray<string> } | { readonly unkept: string; readonly mfa?: true }
@@ -117,7 +119,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
   }).filter((entry): entry is [string, string] => entry[1] !== undefined))
   // A host deployed before EFFECT_CI_HOST_VERSION names only the CLI its checks run.
   return { worker: true, settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION") ?? "",
-    access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)), images }
+    access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)), images, containersToken: bindings.has("CLOUDFLARE_CONTAINERS_TOKEN") }
 }
 
 /** `listed` with what each one starts from: only the live version says that. */

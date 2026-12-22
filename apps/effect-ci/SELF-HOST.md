@@ -463,8 +463,8 @@ the run ends. Runs on other branches get no token. You never copy a token.
 1. Run `ci setup --deploy-from-main`. Setup creates the token
    issuer, a user API token named `effect-ci <host> issuer` that may create API
    tokens, with your `cf` login. It keeps the issuer value in its encrypted record
-   and reuses it on redeploy; there is no implicit rotation. Pass the flag on every
-   setup: a setup without it deletes the issuer and the deploy token.
+   and reuses it on redeploy; there is no implicit rotation. Later setups keep both
+   tokens without the flag; `--no-deploy-from-main` deletes them.
 2. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts

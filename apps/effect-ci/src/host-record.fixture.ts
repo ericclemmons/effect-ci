@@ -15,6 +15,7 @@ const [one, two] = ["1".repeat(32), "2".repeat(32)] as const;
 const input = JSON.parse(process.argv[2]!) as { op: "teardown" | "setup"; signedIn: 1 | 2; confirm?: boolean; worker?: 1 | 2; images?: 1 | 2;
   record?: "whole" | "without account" | "without Worker"; store?: boolean };
 const directory = mkdtempSync(join(tmpdir(), "effect-ci-record-"));
+process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: input.signedIn === 1 ? one : two,
   ALCHEMY_DIR: join(directory, "alchemy"), ALCHEMY_STATE_PASSPHRASE: "fixture-only", ...(input.store ? { EFFECT_CI_STATE_STORE: "cloudflare" } : {}) });
@@ -77,5 +78,4 @@ const source = { kind: "prebuilt", template: fileURLToPath(new URL("..", import.
 const result = await (input.op === "teardown" ? destroyHost(source, { confirm: input.confirm ?? true }) : deployHost(source, { plan: false, adopt: false }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.log(`\n${JSON.stringify({ ...result, changes, envFile: readdirSync(join(directory, "config/effect-ci")).includes("effect-ci.env") })}`);
-rmSync(directory, { recursive: true, force: true });
 process.exit(0);
