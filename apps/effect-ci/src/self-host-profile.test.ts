@@ -434,8 +434,8 @@ test("standalone selects authored goals in root and nested workspaces without ru
     assert.equal(readFileSync(join(project, "setup.txt"), "utf8"), "setup");
     assert.equal(existsSync(join(project, "default.txt")), false);
     assert.ok(commands.every((command) => command.cwd === project));
-    assert.equal(commands.filter((command) => command.command.includes("install")).length, 1);
-    assert.ok(commands.find((command) => command.command.includes("install"))?.command.includes("--frozen-lockfile"));
+    assert.equal(commands.filter((command) => command.command.startsWith("# effect-ci install")).length, 1);
+    assert.ok(commands.find((command) => command.command.startsWith("# effect-ci install"))?.command.includes("--frozen-lockfile"));
     await assert.rejects(run(["notes", "missing"]));
     assert.equal(readFileSync(join(project, "setup.txt"), "utf8"), "setup",
       "all requested goals are checked before any authored action executes");
