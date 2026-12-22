@@ -71,7 +71,7 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "check.mjs": `import fs from "node:fs"; if (!fs.readFileSync("node_modules/dep/index.js", "utf8").includes("1")) process.exit(1)` },
     dep: { "package.json": manifest({ name: "dep", scripts: { postinstall: "node gen.mjs" } }), "gen.mjs": `import fs from "node:fs"; fs.writeFileSync("index.js", fs.readFileSync(process.env.INIT_CWD + "/schema.js"))` } },
   "a check finds a file missing, and a later install generates it": { manager: "npm", input: "schema.js", files: {
-    "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": `import fs from "node:fs"; if (fs.existsSync("schema.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/lib.js") }`,
+    "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": `import fs from "node:fs"; if (fs.existsSync("schema.js")) { fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync("schema.js", "dist/lib.js") }`,
     "check.mjs": `import fs from "node:fs"; if (fs.existsSync("dist/lib.js")) process.exit(1)` } },
   "the project runs its scripts in a shell of its own": { manager: "npm", input: "src/lib.js", unknown: true, files: {
     ".npmrc": "script-shell=/bin/sh\n", "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "node build.mjs" } }),
@@ -121,8 +121,11 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
     const { exitCode } = await runSuperseded(options, { stepId: "test", command: "node check.mjs", root: "/workspace/repository", cwd: "/workspace/repository", run: id, commit: revision, interrupt: async () => {},
       execute: async command => {
         ran = true;
-        const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));
-        assert.equal(install.exitCode, 0, install.stdout + install.stderr);
+        // Twice, as when a run installs again in its Container: pnpm then runs no script.
+        for (const _ of [1, 2]) {
+          const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));
+          assert.equal(install.exitCode, 0, install.stdout + install.stderr);
+        }
         return shell(command);
       },
       readFile: async path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined });

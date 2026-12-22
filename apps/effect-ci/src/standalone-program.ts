@@ -258,7 +258,8 @@ export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
  * check depends on what each of them read (@effect-ci/cloudflare's `InstallTrace`). npm and pnpm start every
  * script with the shell this names; Yarn's whole install is one trace. */
 const traceInstallScripts = (install: string) => [
-  "t=/workspace/.effect-ci-install; rm -rf $t $t.json; mkdir -p $t",
+  // An install that finds the tree up to date runs no script: what an earlier one here read still counts.
+  "t=/workspace/.effect-ci-install; rm -f $t.json; mkdir -p $t",
   "cat > $t/sh <<'SCRIPT_SHELL_END'",
   "#!/bin/sh",
   // A script that starts another: the outer trace sees both.
