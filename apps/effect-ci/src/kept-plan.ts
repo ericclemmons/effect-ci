@@ -34,6 +34,9 @@ export const samePlan = async (kept: KeptPlan, ask: Ask, changes: (from: string)
   return Supersede.changedInput({ files: named(plan.reads), dirs: named(plan.dirs) }, await changes(kept.commit)) === undefined;
 };
 
-/** Whether the kept run answers for this commit; otherwise a run decides. */
-export const answers = async (kept: KeptPlan, ask: Ask, changes: (from: string) => Promise<CommitChanges>): Promise<boolean> =>
-  (await Promise.all([samePlan(kept, ask, changes), ...kept.checks.map(async check => !!await ask(check))])).every(Boolean);
+/** Whether this commit is planned the same (`same`), and which of `checks` no earlier pass answers. The kept run
+ * answers for the commit when it is and there are none; otherwise a run decides. */
+export const askKept = async (kept: KeptPlan, ask: Ask, changes: (from: string) => Promise<CommitChanges>, checks = kept.checks) => {
+  const [same, ...passed] = await Promise.all([samePlan(kept, ask, changes), ...checks.map(async check => !!await ask(check))]);
+  return { same, mustRun: checks.filter((_, index) => !passed[index]) };
+};

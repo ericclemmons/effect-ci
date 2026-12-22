@@ -213,6 +213,7 @@ interface WorkspaceContainerStub {
   readonly hasForkCheckout: (revisionId: string) => Promise<boolean>
   readonly checkoutFork: (...fork: ForkCheckout) => Promise<void>
   readonly startFork: (revisionId: string, repository: string, revision: string, options?: WorkspaceContainerOptions) => Promise<void>
+  readonly startAhead: (revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number) => Promise<void>
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
   readonly getCachedFingerprint: () => Promise<string | undefined>
   readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
@@ -1100,6 +1101,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
   async release(reason: string): Promise<void> {
+    await this.ctx.storage.put("released", true)
     await this.stopBy(Date.now(), reason)
     this.ctx.waitUntil(this.stopDue())
   }
@@ -1124,6 +1126,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const starting = this.forking && await within(this.forking.done.catch(() => undefined), this.stopTimeout).then(() => false, () => true)
       await within(this.interrupt(stop.reason), this.stopTimeout)
       if (starting) throw new Error("It was still starting")
+      // Whoever still needs it starts it again.
+      this.forking = undefined
     } catch (error) {
       if (tries < stopTries) return console.warn("[workspace] not stopped; trying again", String(error))
       console.error(`[workspace] not stopped after ${tries} tries; Cloudflare stops it once this Object is idle`, String(error))
@@ -1469,17 +1473,46 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * steps time the start and the checkout apart. What the host sets up in it (nothing, in a baked
    * image) goes on meanwhile, and counts as the checkout's. */
   async startFork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions = {}): Promise<void> {
+    const early = await this.ctx.storage.get<string>("ahead")
+    if (early !== undefined) {
+      // Its run takes the Container, unless it would start another one: that one it starts itself.
+      if (early !== startedFrom(options)) await this.stopStarting("Its run starts from something else")
+      await this.ctx.storage.delete(["ahead", "stopBy"])
+    }
+    await this.fork(revisionId, revision, options)
+  }
+
+  /** `startFork` before the run asks: from the push that made the run. Nothing of the project is in it, no
+   * checkout, token or secret. It stops after `keepMs` unless its run took it, and never starts for a check
+   * that already started or ended. */
+  async startAhead(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number): Promise<void> {
+    if (await this.ctx.storage.get("ahead") !== undefined || await this.ctx.storage.get("released") || this.forking || this.container().running) return
+    await this.ctx.storage.put("ahead", startedFrom(options))
+    await this.stopBy(Date.now() + keepMs, "Its run never used it")
+    await this.fork(revisionId, revision, options, ["workingMutation", "forkCheckout"])
+  }
+
+  private async fork(revisionId: string, revision: string, options: WorkspaceContainerOptions, stale = ["workingMutation", "forkCheckout", "stopBy"]): Promise<void> {
     this.spans.attributes = { "ci.commit": revision }
     if (this.forking?.revisionId !== revisionId) {
       if (this.container().running) return
-      await this.ctx.storage.delete(["workingMutation", "forkCheckout", "stopBy"])
+      await this.ctx.storage.delete(stale)
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
       const done = this.ensureRunning(options).finally(() => { this.onStarted = undefined })
-      this.ctx.waitUntil(done.catch(() => undefined))
-      this.forking = { revisionId, started, done }
+      const forking = this.forking = { revisionId, started, done }
+      // A failed start is no start: whoever asks next starts it again.
+      this.ctx.waitUntil(done.catch(() => { if (this.forking === forking) this.forking = undefined }))
     }
     const { started, done } = this.forking
     await Promise.race([started, done])
+  }
+
+  /** Stops this fork's Container, or the start still on its way, so another can start. */
+  private async stopStarting(reason: string): Promise<void> {
+    if (this.forking) await within(this.forking.done.catch(() => undefined), this.stopTimeout)
+    await within(this.interrupt(reason), this.stopTimeout)
+    if (this.container().running) throw new Error("Its Container still runs")
+    this.forking = undefined
   }
   private forking: { readonly revisionId: string; readonly started: Promise<void>; readonly done: Promise<void> } | undefined
 
@@ -1899,6 +1932,20 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
 /** The Container Object an action forked from the run's workspace runs in: one per action. */
 export const forkedWorkspaceName = (workspaceId: string, stepId: string) => `${workspaceId}:step=${stepId}`
 
+/** A step's own Container: the run's, with the memory the step asked for. */
+const containerWithMemory = <O extends WorkspaceContainerOptions | undefined>(container: O, memory: number | undefined): O | WorkspaceContainerOptions =>
+  memory === undefined ? container : { ...container, instance: withMemory(container?.instance ?? defaultInstance, memory) }
+
+/** The options a Container started from, to tell whether another start would be the same. */
+const startedFrom = (options: WorkspaceContainerOptions) => JSON.stringify(options)
+
+/** Starts the Container of a run's check before the run asks for it (`startAhead`), as the run would. */
+export const startCheckAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs }: {
+  readonly workspaceId: string; readonly repository: string; readonly revision: string; readonly stepId: string
+  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number }): Promise<void> =>
+  (binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub)
+    .startAhead(`${runCheckoutId}${revision}`, repository, revision, containerWithMemory(container, CIInternal.memoryMib(memory)), keepMs)
+
 export const makeRunner = (options: RunnerOptions): Runner => {
   if (options.commandEnvironment && options.durableCommands) throw new Error("Ephemeral workload credentials cannot be recorded in durable commands")
   // A check supersedes in its Container's Object, which hears its branch's events: nothing polls.
@@ -1933,11 +1980,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   /** A command killed for want of memory says how to give its step more. No retry: it would be killed again. */
   const killed = <R extends CI.CommandExecutionResult & { readonly outOfMemory?: true }>(stepId: string, result: R): R =>
     result.outOfMemory ? { ...result, stderr: `${result.stderr}\n${memoryHint(stepId)}\n` } : result
-  const stepContainer = (stepId: string): WorkspaceContainerOptions | undefined => {
-    const memory = stepMemory.get(stepId)
-    return memory === undefined ? options.container
-      : { ...options.container, instance: withMemory(options.container?.instance ?? defaultInstance, memory) }
-  }
+  const stepContainer = (stepId: string) => containerWithMemory(options.container, stepMemory.get(stepId))
   const primaryName = options.workspaceId
   const primary = options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
   let fanout: ReadonlyArray<string> | null | undefined

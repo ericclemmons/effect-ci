@@ -274,6 +274,8 @@ export interface PlannedCheck {
   readonly needs?: ReadonlyArray<string>;
   /** It asks for an approval, or waits for a check that does, maybe through others. */
   readonly approval?: true;
+  /** One of its steps runs only on some events (`CI.when`). */
+  readonly conditional?: true;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
   /** It runs a `CI.always` step, prerequisites included: no earlier pass stands in for it. */
@@ -544,6 +546,7 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
+    ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
     ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
@@ -745,8 +748,12 @@ const checksAfter = (check: PlannedCheck & Pick<CheckMarks, "failed">, all: Read
 
 /** A command as the host's reuse question names it (`options.reuse`). */
 export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
+/** A check the run starts with: it waits for no other, and asks for no approval. */
+export type FirstCheck = Pick<PlannedCheck, "stepId" | "memory" | "conditional">;
+const planOf = (checks: ReadonlyArray<PlannedCheck>) => ({ checks: checks.map(check => check.stepId),
+  first: checks.filter(({ after, approval }) => !after.length && !approval).map(({ stepId, memory, conditional }): FirstCheck => ({ stepId, ...(memory ? { memory } : {}), ...(conditional ? { conditional } : {}) })) });
 /** A run's plan: its checks, and what it depends on: files the sandbox read, or the command a Container ran, traced as a check is. */
-export type RunPlan = { readonly checks: ReadonlyArray<string> } & (
+export type RunPlan = { readonly checks: ReadonlyArray<string>; readonly first: ReadonlyArray<FirstCheck> } & (
   | { readonly reads: ReadonlyArray<string>; readonly dirs: ReadonlyArray<string> }
   | { readonly asked: AskedCommand; readonly text: string });
 
@@ -1019,7 +1026,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${next.checks.length} checks with no Container`);
-      options.planned?.({ checks: next.checks.map(check => check.stepId), reads: isolated.reads, dirs: isolated.dirs });
+      options.planned?.({ ...planOf(next.checks), reads: isolated.reads, dirs: isolated.dirs });
       return { ...next, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
     // Never silent: planning here costs a checkout and a Container on every push (4-9 s).
@@ -1063,7 +1070,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan, options.event);
       if (next && "checks" in next) {
-        options.planned?.({ checks: next.checks.map(check => check.stepId), asked: { stepId: "project workflow", command: asked, cwd: checkDirectory, secrets: [] }, text: text()! });
+        options.planned?.({ ...planOf(next.checks), asked: { stepId: "project workflow", command: asked, cwd: checkDirectory, secrets: [] }, text: text()! });
         return { ...next, checkedOut: true, ...skipped };
       }
       const unreadable = unreadablePlan(plan, options.event);
