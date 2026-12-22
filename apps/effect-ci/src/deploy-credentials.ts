@@ -2,7 +2,7 @@
 //
 // `effect-ci setup` creates these from the operator's `cf` login:
 // - `CLOUDFLARE_TOKEN_ISSUER`: a user API token that may create API tokens. A run
-//   on an allowed ref (default `refs/heads/main`), for a commit the host itself landed
+//   on an allowed ref (default: the repository's default branch), for a commit the host itself landed
 //   there after its MergeQueue run passed, then gets a fresh 30-minute
 //   token scoped to Workers Scripts Write on the account. The run revokes every
 //   token it minted when it ends; expiry covers an interrupted run.
@@ -18,7 +18,7 @@ export interface DeployCredentialsEnvironment {
   /** An account token with only Workers Containers Write, which a plain setup creates instead of the issuer. */
   readonly CLOUDFLARE_CONTAINERS_TOKEN?: string;
   readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
-  /** Space-separated refs that may deploy. Default `refs/heads/main`. */
+  /** Space-separated refs that may deploy, of those the host lands on. Default: each repository's default branch. */
   readonly EFFECT_CI_DEPLOY_REFS?: string;
   /** Comma-separated permission group names. Default `Workers Scripts Write`. */
   readonly EFFECT_CI_DEPLOY_PERMISSIONS?: string;
@@ -43,8 +43,11 @@ export const containersToken = (environment: DeployCredentialsEnvironment, insta
   environment.CLOUDFLARE_CONTAINERS_TOKEN ? Promise.resolve(environment.CLOUDFLARE_CONTAINERS_TOKEN)
     : mintRunToken(environment, instanceId, ["Workers Containers Write"], fetcher);
 
-export const deployRefs = (environment: DeployCredentialsEnvironment): ReadonlyArray<string> =>
-  (environment.EFFECT_CI_DEPLOY_REFS || "refs/heads/main").split(/\s+/).filter(Boolean);
+/** Whether a commit landed on `ref`, always a default branch, may deploy. */
+const deploysFrom = (environment: DeployCredentialsEnvironment, ref: string): boolean => {
+  const refs = (environment.EFFECT_CI_DEPLOY_REFS ?? "").split(/\s+/).filter(Boolean);
+  return !refs.length || refs.includes(ref);
+};
 
 /** Stable per run, so revocation finds every token a retried step minted. */
 export const runTokenName = (instanceId: string) => `effect-ci run ${instanceId}`.slice(0, 120);
@@ -85,7 +88,7 @@ export const runEventName = (run: RunEventSource): { readonly name: string; read
 
 /** Whether a run gets the deploy token: a commit the host landed, on a deploy ref, or an event's handler on it. */
 export const deployTokenFor = (environment: DeployCredentialsEnvironment, run: { readonly landed: boolean; readonly ref?: string; readonly event?: unknown; readonly queue?: unknown }): boolean =>
-  run.landed && !run.queue && accountKnown(environment) && (!!run.event || !!run.ref && deployRefs(environment).includes(run.ref));
+  run.landed && !run.queue && accountKnown(environment) && (!!run.event || !!run.ref && deploysFrom(environment, run.ref));
 
 /** The project command's environment: the push event, and on an allowed ref with
  * an issuer, a fresh deploy token. Called by the trusted Workflow only. */

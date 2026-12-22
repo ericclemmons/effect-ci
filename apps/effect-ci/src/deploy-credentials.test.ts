@@ -88,6 +88,13 @@ test("a main run of a commit the host did not land (a raw push, POST /runs) gets
   assert.equal(api.calls.length, 0);
 });
 
+test("a landed run on any repository's default branch gets a token, whatever the branch is called; a branch's run gets none", async () => {
+  for (const [landed, token] of [[true, true], [false, false]] as const) {
+    const environment = await runEnvironment({ ...configured, EFFECT_CI_DEPLOY_REFS: "" }, { instanceId: "run-6", ref: "refs/heads/master", landed }, fakeApi().fetcher);
+    assert.equal(environment.CLOUDFLARE_API_TOKEN !== undefined, token);
+  }
+});
+
 test("allowed refs are configurable", async () => {
   const api = fakeApi();
   const environment = await runEnvironment({ ...configured, EFFECT_CI_DEPLOY_REFS: "refs/heads/release" },

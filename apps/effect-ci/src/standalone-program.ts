@@ -242,6 +242,8 @@ export interface PlannedCheck {
   readonly stepId: string;
   /** Checks that run before this one: the project ordered them (`after`). */
   readonly after: ReadonlyArray<string>;
+  /** Other checks wait for it. What it asks approval for is also what they do, which its own inputs don't tell. */
+  readonly followed?: true;
   readonly optional: boolean;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
@@ -255,13 +257,17 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always">>;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "followed">>;
 
 interface PlanNodeShape {
   readonly id: string;
   readonly target?: unknown;
   readonly required?: boolean;
   readonly loose?: ReadonlyArray<string>;
+  readonly skips?: ReadonlyArray<string>;
+  readonly within?: ReadonlyArray<string>;
+  readonly ahead?: ReadonlyArray<string>;
+  readonly late?: ReadonlyArray<string>;
   readonly dependencies: ReadonlyArray<string>;
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
@@ -488,8 +494,8 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
     const visit = (next: string) => {
       if (seen.has(next)) return;
       seen.add(next);
-      const { dependencies = [], loose = [] } = byId.get(next) ?? {};
-      for (const dependency of dependencies) if (!firm || !loose.includes(dependency)) visit(dependency);
+      const { dependencies = [], loose = [], skips = [] } = byId.get(next) ?? {};
+      for (const dependency of dependencies) if (!skips.includes(dependency) && (!firm || !loose.includes(dependency))) visit(dependency);
     };
     visit(id);
     known.set(id, found = seen);
@@ -500,15 +506,47 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   // deploy on a branch or a merge-queue candidate) is no check here: the workflow skips it.
   const skipped = (id: string) => isSkipped(byId.get(id), event);
   const requested = [...byId.keys()].filter(id => !byId.get(id)!.rollbackFor && !skipped(id));
-  const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
+  const ends = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
     // One the workflow asks for itself isn't proven by a check that may go on without it.
     (byId.get(id)!.required !== true || (byId.get(other)!.optional !== true && closure(other, true).has(id)))));
+  // What proves a step the workflow asks for has to be a check of its own that must pass.
+  const proven = (id: string) => ends.some(end => byId.get(end)!.optional !== true && closure(end, true).has(id));
+  const missing = requested.filter(id => byId.get(id)!.required === true && !ends.includes(id) && !proven(id));
+  const leaves = [...ends, ...missing.filter(id => !missing.some(other => other !== id && closure(other, true).has(id)))];
+  /** What `id` uses itself, but too late in its own run: it waits for them too, and they are checks of their own. */
+  const lateOf = (id: string) => (byId.get(id)?.late ?? []).filter(step => requested.includes(step));
+  /** The steps `id` waits for. The plan gives a step only the nearest ones before it: one this event skips stands for all it yields and waits for itself.
+   * One an earlier step uses first waits for what's ahead of that step. */
+  const waits = (id: string): ReadonlySet<string> => {
+    const firm = closure(id, true), found = new Set(lateOf(id)), seen = new Set<string>();
+    const wait = (nodes: Iterable<string>) => { for (const node of nodes) for (const before of [...byId.get(node)?.after ?? [], ...byId.get(node)?.ahead ?? []]) if (!firm.has(before) && !seen.has(before)) {
+      seen.add(before);
+      const stands = skipped(before) ? closure(before) : [before];
+      for (const step of stands) if (!firm.has(step) && requested.includes(step)) found.add(step);
+      // Nor does an optional check that runs it say that it passed, or what's ahead of it: what it uses may be a check that must.
+      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) {
+        for (const step of closure(before)) if (!firm.has(step) && leaves.includes(step)) found.add(step);
+        wait(closure(before));
+      }
+    } };
+    wait([...closure(id), ...byId.get(id)?.within ?? []]);
+    return found;
+  };
+  const runsOf = (id: string, node: string) => leaves.includes(node) ? [node] : leaves.filter(other => other !== id && closure(other).has(node));
+  const afterOf = (id: string) => { const nodes = [...waits(id)].flatMap(node => runsOf(id, node)); return leaves.filter(other => nodes.includes(other)); };
+  /** `id` waits for `other`, maybe through others. */
+  const follows = (id: string, other: string, seen = new Set<string>()): boolean => afterOf(id).some(before => before === other || (!seen.has(before) && (seen.add(before), follows(before, other, seen))));
+  // `yield* test; yield* deploy; yield* smoke`, where `smoke` uses `test`: `deploy` can't wait for `smoke`, so `test` is a check too.
+  for (let count = -1; count !== leaves.length;) {
+    count = leaves.length;
+    const late = leaves.flatMap(id => [...waits(id)].filter(node => !leaves.includes(node) && (lateOf(id).includes(node) || runsOf(id, node).some(other => follows(other, id)))));
+    leaves.push(...new Set(late));
+  }
+  if (leaves.some(id => follows(id, id))) return undefined;
   if (!leaves.length || leaves.some(id => !targetOf(id))) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
-  return leaves.map(id => {
-    const own = closure(id);
-    const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !closure(id, true).has(node)));
-    const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
+  const checks = leaves.map((id): PlannedCheck => {
+    const own = closure(id), after = afterOf(id);
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
@@ -517,6 +555,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
       ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, [...own].filter(node => !skipped(node))),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
+  return checks.map(check => checks.some(other => other.after.includes(check.stepId)) ? { ...check, followed: true as const } : check);
 };
 
 const named = (refs: ReadonlyArray<string>) => refs.map(ref => ref.replace(/^refs\/(heads|tags)\//, "")).join(" or ");
@@ -642,8 +681,8 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -821,7 +860,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
           if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets }).catch(() => false)))) {
+            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
