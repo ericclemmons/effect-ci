@@ -108,6 +108,11 @@ export const makeDemandOrder = () => {
         return Effect.succeed({ before: first ? before : [], holds: true, opens })
       })),
     ),
+    /** The body is about to ask for its first steps, and waits for them all. */
+    opening: Effect.withFiber((fiber) => {
+      const sequence = sequences.get(fiber)
+      return Effect.succeed(!!sequence && sequence.own && !raced.has(fiber) && !completed(sequence).length)
+    }),
     demanded: (id: string): boolean => demanded.has(id),
     /** Counts `id` as demanded; false when it already was. */
     mark: (id: string): boolean => !demanded.has(id) && !!demanded.add(id),

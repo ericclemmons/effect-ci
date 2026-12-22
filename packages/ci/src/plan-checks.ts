@@ -75,7 +75,7 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<
 /**
  * Which steps the workflow's own code asks for, and in what order, found by running the code: with one step left
  * open, whatever the code doesn't get to comes after it. So `CI.optional`, `catch` and `if` need no rule of their own.
- * `opens` is what a step does before anything else, and `runs` all it may run.
+ * `opens`: a step does another before anything else, but for steps beside it that are `earlier`. `runs` is all it may run.
  */
 export const planChecks = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
   // A check may have started before the last failure, so a later plan never counts on more from it than an earlier one asked.
@@ -83,7 +83,7 @@ export const planChecks = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, 
   for (let count = 1; count <= down.length; count++) plan = yield* planOnce(down.slice(0, count), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])))
   return plan
 })
-interface Bodies { readonly opens: (id: string) => ReadonlySet<string>; readonly runs: (id: string) => ReadonlySet<string> }
+interface Bodies { readonly opens: (from: string, id: string, earlier: (other: string) => boolean) => boolean; readonly runs: (id: string) => ReadonlySet<string> }
 const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
   const failed = new Map(down.map((check) => [check.id, check]))
   const evaluate = Effect.fnUntraced(function* (blocked: (id: string) => boolean, also: ReadonlyArray<FailedCheck> = []) {
@@ -112,6 +112,8 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   // One the code goes on without does: what comes next may not wait for it.
   // That one runs it too when it doesn't get to it, so nothing else may still have to come before.
   const kept = new Set(ids)
+  /** Beside `id`, only steps that passed before the code got to `from`, and didn't wait for `id`. */
+  const opens = (from: string, id: string) => bodies.opens(from, id, (other) => after.get(from)!.has(other) && !after.get(other)!.has(id))
   const needs = (id: string, also?: string) => {
     const all = [...bodies.runs(id)].filter((other) => after.has(other) && (!kept.has(other) || other === also))
     const found = new Set<string>()
@@ -121,7 +123,7 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   for (const id of ids) {
     const followers = ids.filter((other) => after.get(other)!.has(id))
     const others = [...kept].filter((other) => other !== id && bodies.runs(other).has(id) && needs(other, id).includes(id))
-    if (!recovers.has(id) && others.length && followers.every((other) => bodies.opens(other).has(id) || others.some((first) => after.get(other)!.has(first)))) kept.delete(id)
+    if (!recovers.has(id) && others.length && followers.every((other) => opens(other, id) || others.some((first) => after.get(other)!.has(first)))) kept.delete(id)
   }
   const nearest = (id: string) => [...after.get(id)!].filter((other) => kept.has(other)).filter((other, _, all) => !all.some((between) => after.get(between)!.has(other)))
   return { checks: ids.filter((id) => kept.has(id)).map((id) => {
