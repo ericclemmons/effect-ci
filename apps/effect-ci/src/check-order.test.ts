@@ -80,7 +80,7 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
   };
   const code = expected(shape, event);
   // Known gap: with no failure, the code has it earlier, in an optional step. A plan can't tell that this one fails halfway.
-  const calm = expected({ ...shape, steps: steps.map(step => ({ ...step, fails: false })) }, event).ran;
+  const calm = expected({ ...shape, steps: shape.steps.map(step => ({ ...step, fails: false })) }, event).ran;
   const early = (id: number) => !code.ran.includes(id) && calm.indexOf(id) > calm.indexOf(code.ran.at(-1)!);
   const passed = new Map<string, boolean>();
   let ok = true;
@@ -128,7 +128,9 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
       if (!check) return "checks wait for each other";
       left = left.filter(other => other !== check);
       const own = runner(stuck, how);
-      ended.set(check.stepId, check.after.every(id => ended.get(id) === "ok") ? own.step(Number(check.target.slice(1))) : "waits");
+      const end = check.after.every(id => ended.get(id) === "ok") ? own.step(Number(check.target.slice(1))) : "waits";
+      // What comes after an optional check goes on without it.
+      ended.set(check.stepId, end === "fails" && check.optional ? "ok" : end);
       for (const each of own.did) did.add(each);
     }
     const first = how === "waits" && [...did].find(each => !code.did.has(each));
