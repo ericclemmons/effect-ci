@@ -10,7 +10,7 @@ const { build } = require(require.resolve("esbuild", { paths: [pluginPath] }))
 // platform base classes are mocked; Git checkout and proxy policy are production.
 const output = await build({ entryPoints: [new URL("../../../../packages/cloudflare/src/index.ts", import.meta.url).pathname], bundle: true, write: false, format: "esm", platform: "node", target: "esnext", plugins: [{ name: "platform-base", setup(builder: any) {
   builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "platform", namespace: "mock" }))
-  builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({ contents: "export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}; export class WorkerEntrypoint extends DurableObject {}; export class WorkflowEntrypoint extends DurableObject {};" }))
+  builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({ contents: "export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}; export class WorkerEntrypoint extends DurableObject {}; export class WorkflowEntrypoint extends DurableObject {}; export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};" }))
 } }] })
 const { WorkspaceContainer } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString("base64")}`)
 
