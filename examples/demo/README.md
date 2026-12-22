@@ -604,7 +604,7 @@ $ git log -1 --format='%h %s%n%b' origin/main
 * feat: Retitle the page
 ```
 
-Lint and build ran again on the merged commit: a pass on a branch
+Lint and build ran again: the merged commit is a new one, and another commit's pass on a branch
 [doesn't count for main](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes).
 
 ## 12. Roll back a failed deploy

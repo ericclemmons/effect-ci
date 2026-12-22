@@ -506,8 +506,11 @@ A receipt counts for one commit: its merge-queue run writes it, and the default
 branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
 the CLI that reports it, so a branch could forge it. The queue therefore runs every
-check again, unless an earlier commit that landed passed it there with the same inputs: a
-pass on a branch doesn't count.
+check again, unless an earlier commit that landed passed it there with the same inputs, or
+the very commit it tests passed it when its branch was pushed: that run ran the same code.
+The branch's pass doesn't count for a check that uses the event, is granted a secret, asks
+for an approval or waits for one. Nor does it count for a rebased or squashed commit, which
+is a new one.
 The Vite+ remote task cache is one run's own: its checks share what they build.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
@@ -523,7 +526,7 @@ Tools' telemetry is off in checks: the host sets `DO_NOT_TRACK=1` and `ALCHEMY_T
 
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
-own passes never count for main or another branch.
+own passes never count for another branch, and in the merge queue only for that same commit.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.

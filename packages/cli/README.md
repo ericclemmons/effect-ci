@@ -335,8 +335,8 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
 
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
-main's do. A branch's passes aren't reused for main: only checks main already
-passed for the same inputs are. It refuses uncommitted changes. A branch you haven't pushed goes up
+main's do. The squashed commit is a new one, so the branch's passes don't count for it: only checks
+main already passed for the same inputs do. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console

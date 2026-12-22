@@ -246,6 +246,8 @@ export interface PlannedCheck {
   readonly after: ReadonlyArray<string>;
   /** Other checks wait for it. What it asks approval for is also what they do, which its own inputs don't tell. */
   readonly followed?: true;
+  /** It asks for an approval, or waits for a check that does, maybe through others. */
+  readonly approval?: true;
   readonly optional: boolean;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
@@ -259,7 +261,7 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed">>;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "approval">>;
 
 interface PlanNodeShape {
   readonly id: string;
@@ -279,6 +281,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
+  readonly approvals?: ReadonlyArray<unknown>;
   readonly unsure?: boolean;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
@@ -577,7 +580,9 @@ const splitPlan = (planned: unknown, event?: CI.Event): { readonly checks: Reado
       ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, [...own].filter(node => !skipped(node))),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
-  return { checks: checks.map(check => checks.some(other => other.after.includes(check.stepId)) ? { ...check, followed: true as const } : check) };
+  const asking = new Set(leaves.filter(id => [...closure(id)].some(node => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(stepId));
+  for (let count = -1; count !== asking.size;) { count = asking.size; for (const check of checks) if (check.after.some(id => asking.has(id))) asking.add(check.stepId); }
+  return { checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}) })) };
 };
 
 const named = (refs: ReadonlyArray<string>) => refs.map(ref => ref.replace(/^refs\/(heads|tags)\//, "")).join(" or ");
@@ -862,7 +867,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
-      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
       "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...flags,
