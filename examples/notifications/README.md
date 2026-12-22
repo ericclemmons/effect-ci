@@ -59,7 +59,7 @@ Reject buttons.
 [`.agents/ntfy.ts`](./.agents/ntfy.ts "source")
 
 ```sh
-NTFY_TOPIC=my-deploys ci --workflow .agents/ntfy.ts run
+NTFY_TOPIC=<your-topic> ci --workflow .agents/ntfy.ts run
 ```
 
 [CI.Notifier](../../packages/ci/NOTIFIER.md)

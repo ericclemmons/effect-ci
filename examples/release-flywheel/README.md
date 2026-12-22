@@ -26,7 +26,7 @@ with the SDK import and a checkout:
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=checkout "source")
 
 Like every step, the test is reused: the host may skip the command when it finds valid
-signed evidence for the same inputs. The command runs with an empty environment:
+signed evidence for the same inputs. The command gets only `PATH` from the environment:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source {3}")
 

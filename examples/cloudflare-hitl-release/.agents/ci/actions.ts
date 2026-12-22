@@ -28,4 +28,4 @@ export const release = CI.step("release", function* () {
   })
 
   return yield* workspace.exec("echo npx cf deploy --prebuilt --mode production")
-})
+}).pipe(CI.always)

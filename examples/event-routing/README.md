@@ -10,7 +10,7 @@ Every other event runs nothing.
 ```console
 $ EFFECT_CI_EVENT=push effect-ci run
 ✓ test
-$ NTFY_TOPIC=my-topic EFFECT_CI_EVENT=flag_changed \
+$ NTFY_TOPIC=<your-topic> EFFECT_CI_EVENT=flag_changed \
   EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true,"delivery":"d1"}' effect-ci run
 ✓ announce new-checkout
 $ EFFECT_CI_EVENT=slack_reaction EFFECT_CI_EVENT_PAYLOAD='{"reaction":"eyes","message":{"channel":"C1","ts":"1"}}' effect-ci run

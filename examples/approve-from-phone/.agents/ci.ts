@@ -25,8 +25,7 @@ export default CI.on({
   },
   MergeQueue: build,
 }).pipe(CI.provide(
-  // On ntfy.sh, anyone who knows the topic can read it and tap Approve: make it hard to guess.
-  Ntfy.layer({ topic: "deploys-5f3a9c1e7b2d" }),
+  ...(process.env.NTFY_TOPIC ? [Ntfy.layer({ topic: process.env.NTFY_TOPIC })] : []),
   GoogleChat.layer,
   Slack.layer({ channel: "#deploys" }),
 ))
