@@ -40,6 +40,20 @@ export type CheckVariables = Readonly<Record<string, { readonly secret: boolean;
  * with a hash of its own, to name the one that changed. */
 export interface InstalledFrom { readonly key: string; readonly made: Readonly<Record<string, string>> }
 
+/** Why a check ran, only where the host knows it for certain: shown, and never part of a decision. */
+export interface Because {
+  /** `first-run`: no run of it before, on its branch or the default branch. `not-reusable`: a pass exists, and `name` says why it
+   * doesn't count. */
+  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "forced" | "not-reusable"
+  /** At most three, the one that decided first. A folder ends in `/`. */
+  readonly files?: ReadonlyArray<string>
+  /** What changed or stands in the way, by name: never a value. */
+  readonly name?: string
+  /** The two versions, for the host's own (`name: "effect-ci"`). */
+  readonly from?: string
+  readonly to?: string
+}
+
 /** One run of one check command on one commit. */
 export interface CheckAttempt {
   readonly id: string
@@ -64,8 +78,8 @@ export interface CheckAttempt {
   readonly installed?: InstalledFrom
   /** The Effect CI version of the host that ran it. */
   readonly version?: string
-  /** Why it ran, for people: what changed since the check's run before it (`pnpm-lock.yaml changed`). Absent on its first. */
-  readonly because?: string
+  /** Why it ran. Absent: not known. */
+  readonly because?: Because
   /** Absent: it was given none, or it ran before the host kept them. */
   readonly variables?: CheckVariables
   /** Its CLI said which plain variables it read: they are in `variables`. Without that its pass counts for no other run. */
@@ -106,7 +120,7 @@ export interface BranchCoordinatorApi {
   /** Whether `step` ever ran here, with any command and image. */
   ran(step: string): Promise<boolean>
   /** The step's last attempt by another run than `run`, whatever image and command it had. */
-  previous(step: string, run: string): Promise<CheckAttempt | undefined>
+  previous(step: string, run: string): Promise<CheckAttempt | null | undefined>
   /** The commits the branch ran since attempt `id`, and the newest run's number. Undefined when its pass
    * can't count: another run of its step went alongside it or after it, or too many commits ran since.
    * What run `asking` itself did of the step since doesn't count: it stopped to ask for an approval. */
@@ -235,9 +249,9 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     return (await this.#step(step)).last !== undefined
   }
 
-  async previous(step: string, run: string): Promise<CheckAttempt | undefined> {
+  async previous(step: string, run: string): Promise<CheckAttempt | null | undefined> {
     const { last, before } = await this.#step(step), id = last !== undefined && runOf(last) === run ? before : last
-    return id === undefined ? undefined : this.attempt(id)
+    return id === undefined ? undefined : await this.attempt(id) ?? null
   }
 
   async head(): Promise<string | undefined> {
@@ -753,7 +767,7 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
  * variable its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
  * have shipped something else.
  */
-const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string } | { readonly through: number }> => {
+const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true } | { readonly through: number }> => {
   const since = await options.coordinator.since(attempt.id, asking)
   for (const by of new Set([check.commit, ...since?.commits ?? []])) {
     const input = changedRead(attempt.reads, await options.changes(attempt.commit, by))
@@ -761,31 +775,49 @@ const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, ch
   }
   if (!since) return { input: "what ran since", by: check.commit }
   const variable = await changedVariable(options, attempt, check)
-  return variable === undefined ? { through: since.through } : { input: variable, by: check.commit }
+  return variable === undefined ? { through: since.through } : { input: variable, by: check.commit, variable: true }
 }
 
-const endedBefore = ({ state }: CheckAttempt) => state === "failed" ? "it failed before" : state === "cancelled" ? "it was cancelled before" : undefined
-/** `changedSince` names a file or a variable, or says why neither is known. */
-const changedInput = (input: string) => /^(its result|what ran since|a variable it didn't report)$/.test(input) ? undefined : `${input} changed`
+/** What stands in the way of a pass when no file or variable does: `changedSince`'s own words, by the name people see. */
+const notReusable: Readonly<Record<string, string>> = { "its result": "no result", "what ran since": "other runs since", "a variable it didn't report": "unreported variables",
+  "no trace yet": "no trace", "a record that can't be read": "no trace", "an unreadable diff": "no diff" }
+/** What `changedSince` or `changedRead` found, as a reason. */
+const becauseOf = ({ input, variable }: { readonly input: string; readonly variable?: true }): Because =>
+  input in notReusable ? { reason: "not-reusable", name: notReusable[input]! }
+    : variable ? { reason: "setting-changed", name: input }
+    : { reason: "inputs-changed", files: [input.startsWith(".git, asked for ") ? ".git/" : input.replace(/\*\*$/, "")] }
+const becauseText = ({ reason, files, name, from, to }: Because): string =>
+  reason === "inputs-changed" ? `${files!.join(", ")} changed` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
+    : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before"
+    : reason === "first-run" ? "its first run" : reason === "forced" ? "asked to run everything" : "it always runs"
 
-/** What differs from the check's last run, when it had another key: for people, never a decision. Undefined on its first run. */
-const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<string | undefined> => {
-  const step = checkStep(check), before = await options.coordinator.previous(step, check.run) ?? await options.fallback?.previous(step, check.run)
-  if (!before) return undefined
+/** What differs from the check's last run, when it had another key: for people, never a decision. */
+const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Because | undefined> => {
+  const step = checkStep(check), found = [await options.coordinator.previous(step, check.run)]
+  if (!found[0]) found.push(await options.fallback?.previous(step, check.run))
+  // A queued commit's own coordinator is new: its branch may have run the check.
+  if (!found.some(Boolean)) found.push(await (await options.pushed?.())?.coordinator.previous(step, check.run))
+  const before = found.find(Boolean)
+  // Null: it ran, too long ago to say more.
+  if (!before) return found.includes(null) ? undefined : { reason: "first-run" }
   const was = before.installed, now = options.installed
-  const updated = before.version && options.version && before.version !== options.version ? `effect-ci ${before.version} → ${options.version}` : undefined
+  const updated: Because | undefined = before.version && options.version && before.version !== options.version
+    ? { reason: "setting-changed", name: "effect-ci", from: before.version, to: options.version } : undefined
   // It had none, or ran before the host kept it: not known.
   if (now && !was) return updated
   if (was?.key !== now?.key) {
-    const file = was && now && Object.keys({ ...now.made, ...was.made }).find(path => was.made[path] !== now.made[path])
-    return file || !updated ? `${file ?? "what its dependencies are installed from"} changed` : updated
+    const files = was && now ? Object.keys({ ...now.made, ...was.made }).filter(path => was.made[path] !== now.made[path]).slice(0, 3) : []
+    return files.length ? { reason: "inputs-changed", files } : updated ?? { reason: "setting-changed", name: "dependency inputs" }
   }
   const [, environment, , command] = JSON.parse(before.key) as ReadonlyArray<string>
-  if (environment !== options.environment) return updated ?? "the host's image or its Effect CI version changed"
-  if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return "its command changed"
-  if (before.state !== "passed") return endedBefore(before)
-  const input = changedRead(before.reads, await options.changes(before.commit, check.commit)) ?? await changedVariable(options, before, check)
-  return input === undefined ? undefined : changedInput(input)
+  if (environment !== options.environment) return updated
+  if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return { reason: "setting-changed", name: "command" }
+  if (before.state === "running") return undefined
+  if (before.state !== "passed") return { reason: "failed-before" }
+  const input = changedRead(before.reads, await options.changes(before.commit, check.commit))
+  if (input !== undefined) return becauseOf({ input })
+  const variable = await changedVariable(options, before, check)
+  return variable === undefined ? undefined : becauseOf({ input: variable, variable: true })
 }
 
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */
@@ -923,8 +955,9 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   if (queued) return queued
   const main = options.mainRun && !earlier && !fresh ? await mainResult(options, check) : undefined
   if (main) return main
-  let because = fresh || earlier ? undefined : await whyAnew(options, check).catch(() => undefined)
-  if (because) await say(`${because}: running on ${short(check.commit)}`)
+  let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? { reason: "always" }
+    : fresh || earlier ? undefined : await whyAnew(options, check).catch(() => undefined)
+  if (because && !fresh && because.reason !== "first-run") await say(`${becauseText(because)}: running on ${short(check.commit)}`)
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
     const changes = await options.changes(earlier.commit, check.commit)
     if (earlier.state === "passed") {
@@ -934,7 +967,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
         await say(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)
         return earlier.result!
       }
-      because = changedInput(since.input)
+      because = becauseOf(since)
       await say(`passed on ${short(earlier.commit)}; ${short(since.by)} changed '${since.input}': running on ${short(check.commit)}`)
     } else {
       const predicted = changedRead(earlier.prediction, changes)
@@ -952,14 +985,14 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
           await say(`passed on ${short(done.commit)}, counts for ${short(check.commit)}: inputs unchanged`)
           return done.result!
         }
-        because = since && "input" in since ? changedInput(since.input) : undefined
+        because = since && "input" in since ? becauseOf(since) : !done.abandoned && done.state !== "passed" ? { reason: "failed-before" } : undefined
         await say(`on ${short(done.commit)} ${done.state === "passed" && done.result && !done.abandoned ? `read '${read}', which ${short(since && "by" in since ? since.by : check.commit)} changed` : read}: running on ${short(check.commit)}`)
       } else {
-        because = changedInput(predicted)
+        because = predicted in notReusable ? undefined : becauseOf({ input: predicted })
         await say(`running on ${short(earlier.commit)}, but ${short(check.commit)} changed '${predicted}': running on ${short(check.commit)}`)
       }
     }
-  } else if (earlier) because = endedBefore(earlier)
+  } else if (earlier) because = { reason: "failed-before" }
   if (earlier && earlier.state !== "passed" && earlier.state !== "running") await say(`${earlier.state} on ${short(earlier.commit)}${earlier.cancelled ? ` (superseded by ${short(earlier.cancelled.by)})` : ""}: running on ${short(check.commit)}`)
 
   // Run it here, traced, and watch the branch for newer commits.
