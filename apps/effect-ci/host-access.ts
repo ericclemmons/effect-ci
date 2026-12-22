@@ -1,39 +1,23 @@
 // Who may sign in to the host: its Access application. Alchemy plans from its own record of the last
 // deploy, so on its own it writes nothing when only Cloudflare changed since.
-import { Action } from "alchemy/Action"
 import { isResolved } from "alchemy/Diff"
 import * as Provider from "alchemy/Provider"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
 import type { Input } from "alchemy/Input"
-import type { Output } from "alchemy/Output"
 import * as Effect from "effect/Effect"
-import * as Stream from "effect/Stream"
 import { chosenPeople, signIn, wantedPeople, type Application, type People } from "./sign-in.ts"
-
-// Discover the existing Access application once when adopting a host.
-const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
-  const { accountId } = yield* yield* CloudflareEnvironment
-  return ({ name }: { name: string }) => Effect.gen(function* () {
-    const apps = yield* Access.listAccessApplicationsForAccount.items({ accountId }).pipe(Stream.runCollect)
-    const matches = apps.filter(app => app.name === name)
-    if (matches.length > 1) throw Error("Multiple Access applications have the host name")
-    return { accessId: matches[0]?.id ?? undefined }
-  })
-}))
-
-export const existingHost = (name: string) => ExistingHost({ name })
 
 const rules = ({ emails, members }: People, accountId: string) =>
   [...(members ? [{ cloudflareAccountMember: { accountId } }] : []), ...emails.map(email => ({ email: { email } }))]
 
-export const hostAccess = (options: { readonly name: string; readonly people: People; readonly accountId: string; readonly applicationId: Input<string> | Output<string | undefined>; readonly agents: Input<string> }) =>
+export const hostAccess = (options: { readonly name: string; readonly people: People; readonly accountId: string; readonly agents: Input<string> }) =>
 {
   // Said outright: a rule left out is one Alchemy leaves as Cloudflare has it.
   const nothingElse = { exclude: [], require: [], approvalRequired: false, isolationRequired: false, purposeJustificationRequired: false }
   return Cloudflare.Access.Application("Access", {
-    applicationId: options.applicationId, name: options.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
+    name: options.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
     policies: [
       { name: "operators", decision: "allow", include: rules(options.people, options.accountId), ...nothingElse },
       { name: "agents", decision: "non_identity", include: [{ serviceToken: { tokenId: options.agents } }], ...nothingElse },

@@ -62,7 +62,7 @@ export const WorkflowProvider = Provider.succeed(Workflow, {
       return yield* new InvalidResource({ message: "Workflow concurrency must be a positive integer" })
     const existing = yield* get(accountId, news.workflowName)
     if (existing && !output) return yield* new OwnedBySomeoneElse({ resourceType: "Cloudflare.Workflow", logicalId: news.workflowName,
-      physicalName: news.workflowName, message: "Workflow already exists; deploy with --adopt" })
+      physicalName: news.workflowName, message: "Workflow already exists, and the deployment state doesn't hold it" })
     yield* API.putWorkflow({ accountId, workflowName: news.workflowName, scriptName: scripts[0]!, className: news.className,
       concurrency: news.concurrency, limits: news.limits, jurisdiction: news.jurisdiction,
       schedules: (news.schedules ?? existing?.schedules?.map(s => s.cron) ?? []).map(cron => ({ cron })),

@@ -105,12 +105,10 @@ With `CLOUDFLARE_API_TOKEN`, give the token the user permission API Tokens Write
 
 Rerun the same command to update the host: setup updates the resources it
 created before, in place. `--plan` lists the changes without deploying.
-`--adopt` takes over the resources of a host deployed by an older release that
-setup has no record of. Access applications are attached by their existing ID,
-preserving the audience. Existing receipt keys and the local service-token
-credentials are preserved. If that token's secret has been lost, restore the
-private env file or increment `EFFECT_CI_SERVICE_TOKEN_VERSION` to rotate it
-explicitly.
+Setup never takes over what it didn't make: when something else already has one
+of the host's names, it stops before any change and lists it. Its record is the
+only proof of what is the host's. Without it, setup and teardown stop and list
+what they see, for you to delete by hand.
 
 Setup records what it deployed under `~/.config/effect-ci/` and encrypts the
 secret values in that record with a key it generates on the first deployment
@@ -583,7 +581,7 @@ a workstation logged in with `cf`:
 ```sh
 cd apps/effect-ci
 EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
-  EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
+  EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes
 ```
 
 `EFFECT_CI_SELF_DEPLOY=1` implies `EFFECT_CI_DEPLOY_FROM_MAIN=1` (`setup --deploy-from-main`).
@@ -824,7 +822,10 @@ Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push
 event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
-`<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
+`<worker>.env` agent token file. Its Container images and snapshots go too:
+those of the container application in the record, and the images its runs built
+(`<worker>-ci-images`). Anything else with one of the host's names stays, and
+teardown lists it. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
 
 Teardown stops, and deletes nothing, when the host is there but its record isn't

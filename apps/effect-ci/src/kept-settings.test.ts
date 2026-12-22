@@ -183,9 +183,6 @@ test("a host whose Worker is gone isn't a new one; a first setup that failed hal
   const stopped = setup({}, gone);
   assert.notEqual(stopped.status, 0);
   assert.match(stopped.stderr, /Host effect-ci's Worker is gone, and its settings with it\. Nothing was changed\.\nWhat remains:\n {2}workflow effect-ci\n {2}Access application effect-ci-bypass\n {2}Access application effect-ci\n[^]*ci teardown --yes\n {2}ci setup\n/);
-  // Set up over what remains: new settings, but the same people.
-  const adopted = setup({ SETUP_ADOPT: "1" }, gone);
-  assert.deepEqual([adopted.settings.maxRuns, adopted.settings.operators], [20, [a, b]], adopted.stderr);
   const damaged = setup({}, changed(live, host => { host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => binding.name !== "EFFECT_CI_HOST_NAME"); }));
   assert.match(damaged.stderr, /Worker effect-ci has lost the settings that say it is an Effect CI host\. Nothing was changed\./);
   // The Access application comes before the Worker, the rest after it.
@@ -199,7 +196,7 @@ const budget = (host: { settings: Record<string, any> }) => host.settings.EFFECT
 test("a new host has a budget from its first deploy, so an interrupted setup or a later one never loses it", () => {
   const first = setup({});
   // The second setup finds the Worker the first left, whatever stopped it after that.
-  assert.deepEqual([budget(first), budget(setup({}, first.live)), budget(setup({ SETUP_ADOPT: "1" }))], [10, 10, 10], first.stderr);
+  assert.deepEqual([budget(first), budget(setup({}, first.live))], [10, 10], first.stderr);
   // Someone's own choice is in the first deploy too.
   for (const [asked, dollars] of [["off", "off"], ["75", 75]] as const) {
     const chosen = setup({ SETUP_BUDGET: asked });

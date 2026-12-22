@@ -29,7 +29,7 @@ const askInTerminal: Ask = async question => {
 }
 
 export interface SetupDependencies {
-  readonly deploy?: (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => Promise<unknown>
+  readonly deploy?: (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => Promise<unknown>
   /** A person is at the terminal (and not CI): only then does setup ask, or sign in. */
   readonly interactive?: boolean
   /** The existing Access session for the host, never prompting. */
@@ -70,10 +70,10 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, members: { type: "boolean" }, "no-members": { type: "boolean" }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, budget: { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
-    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci setup [--name <worker>] [--email <address>] [--no-members] [--budget <dollars>] [--deploy-from-main] [--plan] [--adopt]
+    log(`ci setup [--name <worker>] [--email <address>] [--no-members] [--budget <dollars>] [--deploy-from-main] [--plan]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
 container and Access applications. No API tokens unless --deploy-from-main.
 
@@ -100,7 +100,6 @@ a setting you don't pass stays as it is.
 --no-deploy-from-main    Turn that off and delete the two tokens
 --allow-older            Roll back: put this CLI's version on a host that runs a newer one
 --plan                   Show the changes without deploying
---adopt                  Adopt existing host resources
 --format=text|json       Output format
 
 Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardown.`)
@@ -132,7 +131,7 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
-  const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false, budget, ask: interactive && !json ? askInTerminal : undefined }) as SetupResult
+  const result = await deploy(options.source, { plan: values.plan ?? false, budget, ask: interactive && !json ? askInTerminal : undefined }) as SetupResult
   if (!("plan" in result)) await (deps.ready ?? waitForGit)(result.url)
   if ("plan" in result) return log(json ? JSON.stringify({ ok: true, command: "setup", ...result }) : setupText(result))
   // Apart from the deploy, which brings only a new host's.
@@ -227,6 +226,8 @@ export interface TeardownResult {
   /** Where the host's pushed repositories live; teardown keeps them. */
   readonly artifactsNamespace?: string
   readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
+  /** What has a name of the host's and isn't in its state: not deleted. */
+  readonly left?: ReadonlyArray<string>
 }
 
 /** `ci teardown`: list what setup created for the host; delete it only with --yes. */
@@ -275,5 +276,7 @@ export const teardownText = (result: TeardownResult): string => {
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
     "Kept: Workers your projects deployed.",
+    ...(result.left?.length ? ["Kept: these have a name of this host's, but aren't in its state. If they are left from an earlier host, delete them by hand:",
+      ...result.left.map(what => `  ${what}`)] : []),
     ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])].join("\n")
 }

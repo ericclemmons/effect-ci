@@ -214,7 +214,7 @@ export const prepareImage = async (target: Registry, ref: string, token: string,
   throw Error(`${ref} was not ready to start after 5 minutes`)
 }
 
-const tagsOf = async (repository: string, credential: RegistryCredential, fetcher: typeof fetch): Promise<ReadonlyArray<string>> => {
+export const tagsOf = async (repository: string, credential: RegistryCredential, fetcher: typeof fetch = fetch): Promise<ReadonlyArray<string>> => {
   const response = await fetcher(`https://${managedRegistry}/v2/${repository}/tags/list`, { signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) } })
   if (response.status === 404) return []
   if (!response.ok) throw Error(`Listing ${repository} failed (${response.status})`)

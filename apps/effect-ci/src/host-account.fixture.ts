@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "adopt" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "other"> };
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
@@ -42,8 +42,11 @@ const theirs = {
   workflow: () => { kept[`${A}/workflows/${name}`] = { id: "w", name, class_name: "Orders", script_name: "orders" }; },
   push: () => { kept[`${A}/workflows/${name}-push`] = { id: "w", name: `${name}-push`, class_name: "Orders", script_name: "orders" }; },
   bypass: () => add(`${A}/access/apps`, { id: "55555555-0000-4000-8000-000000000000", name: "Git", aud: "theirs", type: "self_hosted", domain: `${name}.t.workers.dev/git`, policies: [] }),
-  // Names a host called this doesn't use.
-  other: () => { add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
+  images: () => { kept.registry[`${account}/${name}-ci-images`] = ["latest"]; },
+  // What this host's runs leave behind.
+  runs: () => { kept.registry[`${account}/${name}-ci-images`] = ["built"]; const [{ id }] = listAt(`${A}/containers/applications`)!; add(`${A}/containers/snapshots`, { id: newId(), application_id: id }); },
+  // Names a host called this doesn't use, or an earlier host's that is in no state.
+  other: () => { kept.registry[`${account}/effectci-workspace-${name}-abcdefgh2345`] = ["old"]; add(`${A}/containers/snapshots`, { id: newId(), application_id: "someone" }); add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
 };
 for (const thing of input.theirs ?? []) theirs[thing]();
 
@@ -102,6 +105,12 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   }
   if (url.hostname !== "api.cloudflare.com") throw new Error(`no network: ${url.hostname}`);
   if (method === "GET") return read(path);
+  const answer = await write(method, path, request);
+  // Ctrl-C: Cloudflare did it, and the state never heard. What was made beside it is finished first.
+  if (input.stopAfter === `${method} ${path.replace(A, "")}`) { await new Promise(resolve => setTimeout(resolve, 2_000)); writeFileSync(saved, JSON.stringify(kept)); console.log(`\n${JSON.stringify({ stopped: true, changes })}`); process.exit(0); }
+  return answer;
+}) as typeof fetch;
+const write = async (method: string, path: string, request: Request): Promise<Response> => {
   const list = path.slice(0, path.lastIndexOf("/")), last = path.slice(path.lastIndexOf("/") + 1), body = method === "DELETE" ? {} : await bodyOf(request);
   changes.push(`${method} ${path.replace(A, "").replace("/client/v4", "")}${body?.name ? ` (${body.name})` : ""}`);
   if (method === "DELETE") {
@@ -123,17 +132,17 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   const items = listAt(list), index = items?.findIndex(each => each.id === last) ?? -1;
   if (index >= 0) items![index] = now;
   return ok(now);
-}) as typeof fetch;
+};
 
 const { deployHost, destroyHost } = await import("../infrastructure.ts");
 const source = { kind: "prebuilt", template, cliVersion: "99.0.0" } as const, said: string[] = [], log = console.error;
 console.error = (line: string) => { said.push(String(line)); };
-const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown" }) : deployHost(source, { plan: input.op === "plan", adopt: input.op === "adopt" }))
+const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown" }) : deployHost(source, { plan: input.op === "plan" }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.error = log;
 const has = [...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),
   ...listAt("/client/v4/user/tokens")!.map(each => `user token ${each.name}`), ...listAt(`${A}/r2/buckets`)!.map(each => `bucket ${each.name}`), ...Object.keys(kept).flatMap(key => /scripts\/([^/]+)\/settings$/.exec(key)?.[1] ?? []).map(each => `worker ${each}`),
-  ...Object.keys(kept).flatMap(key => /workflows\/([^/]+)$/.exec(key)?.[1] ?? []).map(each => `workflow ${each}`), ...Object.entries(kept.registry as Record<string, string[]>).flatMap(([repository, tags]) => tags.map(tag => `image ${repository.slice(account.length + 1)}:${tag}`))].sort();
+  ...Object.keys(kept).flatMap(key => /workflows\/([^/]+)$/.exec(key)?.[1] ?? []).map(each => `workflow ${each}`), ...listAt(`${A}/containers/snapshots`)!.map(() => "snapshot"), ...Object.entries(kept.registry as Record<string, string[]>).flatMap(([repository, tags]) => tags.map(tag => `image ${repository.slice(account.length + 1)}:${tag}`))].sort();
 writeFileSync(saved, JSON.stringify(kept));
 console.log(`\n${JSON.stringify({ ...result, said, changes, has })}`);
 process.exit(0);

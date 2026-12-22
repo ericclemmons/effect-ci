@@ -97,7 +97,7 @@ test("setup without a terminal, with --format=json or --plan never signs in", as
 
   const plan = await setup(["--plan"])
   assert.deepEqual(plan.logins, [])
-  assert.deepEqual(plan.deploys, [{ plan: true, adopt: false, budget: undefined }])
+  assert.deepEqual(plan.deploys, [{ plan: true, budget: undefined }])
   assert.deepEqual(plan.lines, ["Planned changes:", "  update Host"])
 })
 
@@ -120,7 +120,7 @@ test("setup sets a budget only with --budget, shows it every time, and says how 
   assert.deepEqual((await setup([])).budgets, [["effect-ci", undefined]])
   assert.deepEqual((await setup(["--plan"])).budgets, [])
   const both = await setup(["--max-runs", "5", "--budget", "75"])
-  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, adopt: false, budget: 75 }]])
+  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, budget: 75 }]])
   const lines = async (budget: Omit<HostBudget, "host" | "changed" | "change">) => (await setup([], { budget: async host => ({ host, ...budget, changed: false, change }) })).lines.slice(2, 6)
   assert.deepEqual((await lines(spending)).slice(0, 3), budgetLines)
   assert.deepEqual(await lines({ used: 3, since: spending.since, resets: Date.UTC(2027, 0, 1), calendar: true }), ["Budget: none.", budgetLines[1]!.replace("$1.35", "$3.00").replace("Jan 4", "Jan 1"),

@@ -20,16 +20,14 @@ export interface LiveHost {
   readonly version: string | undefined
   /** Who may sign in now, or why setup can't write the same access again. Undefined: a new host. */
   readonly access: SignIn | undefined
-  /** Its Access application, where only this found it: renamed, with its Worker gone. */
-  readonly applicationId?: string
   /** The `CI.image`s it holds, of every repository on it. */
   readonly images: ReadonlyArray<LiveImage>
   /** It has the account API token a plain setup creates (containers-token.ts). */
   readonly containersToken?: boolean
 }
-/** The live host, for a setup with `env`; no settings when there is no such host yet. `adopt`: go on
+/** The live host, for a setup with `env`; no settings when there is no such host yet. `gone`: go on
  * where a host's Worker is gone. */
-export const liveHost = async ({ token, accountId }: Login, name: string, env: Env, adopt = false): Promise<LiveHost> => {
+export const liveHost = async ({ token, accountId }: Login, name: string, env: Env, gone = false): Promise<LiveHost> => {
   const get = async <T>(path: string, mayRefuse = false): Promise<T | undefined> => {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, { headers: { authorization: `Bearer ${token}` } })
     if (response.status === 404 || (mayRefuse && response.status === 403)) return undefined
@@ -57,7 +55,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     const later = [...(versions?.length ? [`workflow ${name}`] : []),
       ...(applications ?? []).filter(application => [`${name}-bypass`, `${name}-git`, `${name}-events`].includes(application.name ?? "")).map(application => `Access application ${application.name}`)]
     const damaged = [...bindings.keys()].some(key => key.startsWith("EFFECT_CI_"))
-    if ((later.length || damaged) && !adopt) {
+    if ((later.length || damaged) && !gone) {
       const flags = name === "effect-ci" ? "" : ` --name ${name}`
       throw Error(`${damaged ? `Worker ${name} has lost the settings that say it is an Effect CI host` : `Host ${name}'s Worker is gone, and its settings with it`}. Nothing was changed.\n` +
         `What remains:\n${[...(worker ? [`Worker ${name}`] : []), ...later, ...(named ? [`Access application ${named.name}`] : [])].map(part => `  ${part}`).join("\n")}\n` +
@@ -66,7 +64,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     }
     // Something of the host is left, but not who could sign in: never guess.
     const access: SignIn | undefined = named ? signIn(named, accountId) : later.length || damaged ? signIn(undefined, accountId) : undefined
-    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
+    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [] }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
   const images = await liveImages(parseImageList(text("EFFECT_CI_IMAGES")), name, get)
