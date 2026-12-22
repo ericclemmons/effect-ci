@@ -1,5 +1,5 @@
-// Each queued commit reruns every check, and main's run takes the passes that landed it: the host's real
-// run (EffectCIWorkflow) of each candidate, with each check's real supersession in its Container.
+// A changed push reruns only what changed, in the merge queue too: the host's real run
+// (EffectCIWorkflow) of each candidate, with each check's real supersession in its Container.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
@@ -41,7 +41,8 @@ const storage = (records: string[] = []) => {
   } as unknown as ConstructorParameters<typeof BranchState>[0];
 };
 
-test("a queued commit reruns every check, whatever landed before it: no earlier record decides a landing", async () => {
+/** One host's queue and main. Each check reads check.mjs and its own folder, and check-a the variables `names`. */
+const mergeQueue = (names: ReadonlyArray<string> = []) => {
   const { commit, artifacts } = repository();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
@@ -58,22 +59,34 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
         const folder = stepId.at(-1);
         await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables,
           execute: async () => ({ exitCode: fails === stepId ? 1 : 0, stdout: "", stderr: "" }), interrupt: async () => {},
-          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(folder === "a" ? names : []) : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
       },
     }, `run-${++runs}`);
     assert.equal(failure, undefined, String(failure));
     if (queue && !fails) landed.unshift(revision);
     return started.flatMap(name => name.match(/:step=(.*)$/)?.[1] ?? []);
   };
-  const files = { "check.mjs": "", "a/input.txt": "1", "b/input.txt": "1" };
+  return { commit, push };
+};
+const inputs = { "check.mjs": "", "a/input.txt": "1", "b/input.txt": "1" };
+
+test("a queued commit that changes only b/ reruns only check-b; after a failed commit too", async () => {
+  const { commit, push } = mergeQueue(), files = inputs;
   const first = commit(files);
   assert.deepEqual(await push(first), ["check-a", "check-b"]);
   assert.deepEqual(await push(first, { queue: false }), [], "main's run takes the passes that landed it");
   await push(commit({ ...files, "b/input.txt": "broken" }), { fails: "check-b" });
   const second = commit({ ...files, "b/input.txt": "2" });
-  assert.deepEqual(await push(second), ["check-a", "check-b"]);
+  assert.deepEqual(await push(second), ["check-b"], "check-a read nothing the push changed");
   assert.deepEqual(await push(second, { queue: false }), []);
-  assert.deepEqual(await push(commit({ ...files, "b/input.txt": "2" })), ["check-a", "check-b"], "an empty commit too");
+  assert.deepEqual(await push(commit({ ...files, "b/input.txt": "2" })), [], "an empty commit runs nothing");
+});
+
+// The host gives a run no GITHUB_SHA: the commit is EFFECT_CI_REVISION.
+for (const name of ["GITHUB_REF", "EFFECT_CI_REVISION"]) test(`a queued check that reads ${name} runs again for another commit`, async () => {
+  const { commit, push } = mergeQueue([name]);
+  assert.deepEqual(await push(commit(inputs)), ["check-a", "check-b"]);
+  assert.deepEqual(await push(commit({ ...inputs, "readme.md": "2" })), ["check-a"], "check-b read nothing of the commit");
 });
 
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
